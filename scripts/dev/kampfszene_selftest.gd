@@ -4,7 +4,9 @@ extends SceneTree
 ## mitten drin (Metallschleim entwischt, Dieb flieht, Beschwörung endet),
 ## muss seine Figur abgemeldet werden, und _process darf an einem schon
 ## freigegebenen Platzhalter nicht abbrechen. Dazu die strenge Zielprüfung
-## für Pläne von außen (Koop-Gast, KI-Brücke).
+## für Pläne von außen (Koop-Gast, KI-Brücke). Außerdem die Tastatur-
+## Bedienung der Befehlsphase: Startfokus in jedem Menü, Abbrechen-Taste,
+## Zeiger-Gedächtnis je Held und die abkürzbare Lesepause der Runde.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/kampfszene_selftest.gd
 ##
 ## Bühne und Kampfszene greifen auf Autoloads zu: Sie werden erst nach dem
@@ -31,6 +33,10 @@ func _initialize() -> void:
 	await _test_kampfszene(gs)
 	await _test_gast_niederlage()
 	await _test_sonderregeln_menue(gs)
+	await _test_kampfmenue(gs)
+	await _test_kampfende_taste(gs)
+	await _test_fokus_tafel(gs)
+	await _test_gast_menue(gs)
 	failures += waechter.fehler_melden()
 	_ende()
 
@@ -489,6 +495,703 @@ func _test_gast_niederlage() -> void:
 	_check(not "\n".join(texte).contains(Loc.pick("XP und Beute bleiben.", "XP and loot are kept.")),
 		"nach einer Flucht steht die Zeile nicht da")
 	szene.queue_free()
+	await _bilder(2)
+
+
+## Druck oder Loslassen einer Menü-Aktion, zugestellt über das Fenster wie
+## von Tastatur oder Gamepad.
+func _aktion(name: StringName, gedrueckt := true) -> void:
+	var ev := InputEventAction.new()
+	ev.action = name
+	ev.pressed = gedrueckt
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
+
+func _tippen(name: StringName) -> void:
+	_aktion(name)
+	_aktion(name, false)
+
+
+## Text des fokussierten Knopfs ("" ohne Fokus auf einem Knopf).
+func _fokus_text() -> String:
+	var fokus := root.gui_get_focus_owner()
+	return (fokus as Button).text if fokus is Button else ""
+
+
+## Überschrift des offenen Befehlsmenüs.
+func _kopf_text(szene: Node) -> String:
+	for kind in szene._action_box.get_children():
+		if kind is Label and not kind.is_queued_for_deletion():
+			return (kind as Label).text
+	return ""
+
+
+func _test_skill(name: String, bausteine: Array) -> Skill:
+	var skill := Skill.new()
+	skill.display_name = name
+	for id in bausteine:
+		skill.blocks.append(BlockLibrary.get_block(id))
+	return skill
+
+
+## Kampf gegen drei Wölfe, die nicht fallen.
+func _menue_kampf(gs: Node, party: Array[Combatant]) -> Node:
+	gs.party = party
+	gs.current_run = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31
+	var gegner: Array[Combatant] = []
+	for i in 3:
+		var wolf := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 1, rng)
+		wolf.max_hp = 100000
+		wolf.hp = wolf.max_hp
+		gegner.append(wolf)
+	gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": gegner}
+	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	return szene
+
+
+func _auffrischen(party: Array[Combatant]) -> void:
+	for held in party:
+		held.hp = held.max_hp
+		held.mp = held.max_mp
+
+
+## Alle noch offenen Helden verteidigen; mit dem letzten Befehl beginnt die Runde.
+func _alle_verteidigen(szene: Node) -> void:
+	while not szene._pending_local.is_empty():
+		szene._set_plan(szene._pending_local[0], {"kind": "defend"})
+
+
+## Wartet, bis die Runde abgewickelt ist und die nächste Befehlsphase steht.
+func _runde_abwarten(szene: Node) -> bool:
+	var ende := Time.get_ticks_msec() + 60000
+	while Time.get_ticks_msec() < ende:
+		if not szene._resolving and szene._active != null:
+			await _bilder(2)  # Startfokus kommt am Ende des Bilds
+			return true
+		await process_frame
+	return false
+
+
+## Befehlsphase mit der Tastatur: Startfokus in jedem Menü, Abbrechen-Taste,
+## Zeiger-Gedächtnis je Held (nur Startfokus, nie eine bestätigte Wahl) und
+## die Lesepause der Runde, die die Bestätigen-Taste abkürzt.
+func _test_kampfmenue(gs: Node) -> void:
+	var einstellungen: Node = root.get_node(^"Settings")
+	var merken_vorher: bool = einstellungen.zeiger_merken
+	einstellungen.zeiger_merken = true
+	gs.first_time("kampf")  # das Hinweisfenster des ersten Kampfs ist hier nicht Thema
+	gs.consumables.clear()
+	gs.add_consumable(&"manatrank", 1)
+	gs.add_consumable(&"heiltrank", 3)
+	var traenke = load("res://scripts/data/consumable_library.gd")
+	var manatrank: ConsumableDef = traenke.get_def(&"manatrank")
+	var heiltrank: ConsumableDef = traenke.get_def(&"heiltrank")
+	var party: Array[Combatant] = TestContent.make_party()
+	var held: Combatant = party[0]
+	var hieb := _test_skill("Testhieb", [&"src_weapon"])
+	var feuer := _test_skill("Testfeuer", [&"src_spell", &"elem_fire"])
+	var heilung := _test_skill("Testheilung", [&"src_spell", &"form_ally"])
+	held.peak_level = 20  # drei Skill-Slots
+	held.skills = [hieb, feuer, heilung]
+	party[2].skills = [heilung]
+	for mitglied in party:
+		mitglied.max_hp = 100000  # niemand fällt: in jeder Befehlsphase wählen alle vier
+	_auffrischen(party)
+	var szene := _menue_kampf(gs, party)
+	await _bilder(3)
+	var gegner: Array[Combatant] = szene.battle.enemies
+	var box: Control = szene._action_box
+	var befehl_kopf := Loc.pick("Befehl für %s", "Command for %s") % held.display_name
+	var angriff := Loc.pick("Angriff", "Attack")
+
+	print("Kampfmenü: Startfokus in Item-Menü, Item-Zielwahl und Verbündeten-Auswahl:")
+	_check(szene._active == held and _fokus_text() == angriff, "frischer Kampf: Fokus auf „Angriff“")
+	szene._show_item_menu()
+	await _bilder(2)
+	var fokus := root.gui_get_focus_owner()
+	_check(fokus is Button and fokus.get_parent() == box and _fokus_text().begins_with(manatrank.display_name),
+		"Item-Menü: Fokus auf dem ersten Trank („%s“)" % _fokus_text())
+	szene._show_item_targets(heiltrank)
+	await _bilder(2)
+	fokus = root.gui_get_focus_owner()
+	_check(fokus is Button and fokus.get_parent() == box and _fokus_text().begins_with(held.display_name),
+		"Item-Zielwahl: Fokus auf dem ersten Verbündeten („%s“)" % _fokus_text())
+	_check(_kopf_text(szene) == Loc.pick("%s auf wen?", "%s on whom?") % heiltrank.display_name,
+		"Item-Zielwahl: Überschrift über Loc.pick („%s“)" % _kopf_text(szene))
+
+	print("Kampfmenü: Abbrechen-Taste in Untermenüs und Zielwahl:")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == Loc.pick("Item wählen", "Choose an item")
+		and _fokus_text().begins_with(manatrank.display_name), "Abbrechen in der Item-Zielwahl: zurück ins Item-Menü")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == befehl_kopf and _fokus_text() == angriff, "Abbrechen im Item-Menü: zurück zu den Befehlen")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == befehl_kopf and szene._active == held and szene._plans.is_empty(),
+		"Abbrechen in der Befehlsebene ohne gewählten Helden: nichts passiert")
+	szene._begin_ally_selection(heilung)
+	await _bilder(2)
+	fokus = root.gui_get_focus_owner()
+	_check(fokus is Button and fokus.get_parent() == box and _fokus_text().begins_with(held.display_name),
+		"Verbündeten-Auswahl: Fokus auf dem ersten Verbündeten („%s“)" % _fokus_text())
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == befehl_kopf, "Abbrechen in der Verbündeten-Auswahl: zurück zu den Befehlen")
+	szene._begin_target_selection(null)
+	await _bilder(2)
+	var vorschau: Label = szene._panels[gegner[0]]["preview"]
+	_check(szene._selecting_target and not vorschau.text.is_empty()
+		and root.gui_get_focus_owner() == szene._enemy_buttons[gegner[0]], "Zielwahl offen: Vorschau da, Fokus auf dem ersten Gegner")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(not szene._selecting_target and vorschau.text.is_empty()
+		and (szene._enemy_buttons[gegner[0]] as Button).disabled and _kopf_text(szene) == befehl_kopf,
+		"Abbrechen in der Zielwahl: Vorschauen weg, Gegner gesperrt, zurück zu den Befehlen")
+	# Während der Runde und im Ergebnisfenster gibt es nichts abzubrechen.
+	var skill_kopf := Loc.pick("Skill wählen", "Choose a skill")
+	szene._show_skill_menu()
+	await _bilder(2)
+	szene._resolving = true
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	szene._resolving = false
+	_check(_kopf_text(szene) == skill_kopf, "Abbrechen während der Rundenabwicklung: nichts passiert")
+	szene.battle.is_over = true
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	szene.battle.is_over = false
+	_check(_kopf_text(szene) == skill_kopf, "Abbrechen nach Kampfende (Ergebnisfenster): nichts passiert")
+	# Ein Fenster über dem Menü hält die Tastatur bei sich.
+	load("res://scripts/ui/ui_theme.gd").show_hint(szene, "Test", "Test")
+	await _bilder(2)
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == skill_kopf, "Abbrechen unter einem offenen Hinweisfenster: nichts passiert")
+	var ok := root.gui_get_focus_owner() as Button
+	_check(ok != null and ok.text == "OK", "Hinweisfenster hält den Fokus")
+	if ok != null:
+		ok.pressed.emit()
+	await _bilder(2)
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == befehl_kopf, "Abbrechen im Skill-Menü: zurück zu den Befehlen")
+	# Ein Hinweisfenster über der laufenden Runde (erster Kampf als Hinterhalt):
+	# Die Bestätigen-Taste gehört seinem Knopf und kürzt dabei keine Pause ab.
+	szene._resolving = true
+	load("res://scripts/ui/ui_theme.gd").show_hint(szene, "Test", "Test")
+	await _bilder(2)
+	ok = root.gui_get_focus_owner() as Button
+	_check(ok != null and ok.text == "OK", "Hinweisfenster über der laufenden Runde hält den Fokus")
+	_tippen(&"ui_accept")
+	await _bilder(2)
+	_check(not is_instance_valid(ok), "Bestätigen während der Runde schließt das Hinweisfenster")
+	_check(not szene._weiter_gedrueckt and not szene._weiter_gehalten,
+		"der Druck auf den Knopf des Fensters kürzt keine Lesepause ab")
+	if is_instance_valid(ok):
+		ok.pressed.emit()  # nur im Fehlerfall: Fenster trotzdem schließen
+		await _bilder(2)
+	szene._weiter_gedrueckt = false
+	szene._weiter_gehalten = false
+	szene._resolving = false
+	# Befehlsebene: „Befehl ändern“ für den zuletzt gewählten Helden.
+	szene._set_plan(held, {"kind": "defend"})
+	await _bilder(2)
+	_check(szene._active == party[1], "nach dem ersten Befehl ist der zweite Held dran")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(szene._active == held and not szene._plans.has(held), "Abbrechen in der Befehlsebene: „Befehl ändern“")
+
+	print("Kampfmenü: Zeiger-Gedächtnis je Held:")
+	# Runde 1: Held 1 Skill 2 auf Gegner 2, Held 2 verteidigt, Held 3 heilt
+	# Held 4, Held 4 gibt Held 3 einen Heiltrank.
+	szene._show_skill_menu()
+	szene._on_skill_pressed(feuer)
+	szene._on_enemy_clicked(gegner[1])
+	szene._set_plan(party[1], {"kind": "defend"})
+	szene._on_skill_pressed(heilung)
+	szene._plan_action(heilung, party[3])
+	szene._show_item_targets(heiltrank)
+	szene._use_item_on(heiltrank, party[2])
+	_check(szene._resolving, "alle Befehle stehen: die Runde läuft")
+	Engine.time_scale = 20.0  # die Lesepausen des Tests kurz halten
+	_check(await _runde_abwarten(szene), "Runde 1 abgewickelt, Befehlsphase 2 steht")
+	_auffrischen(party)
+	_check(szene._active == held and _fokus_text().begins_with("Skills"),
+		"Held 1: Fokus auf „Skills“ („%s“)" % _fokus_text())
+	szene._show_skill_menu()
+	await _bilder(2)
+	_check(_fokus_text().begins_with(feuer.display_name), "Skill-Menü: Fokus auf dem letzten Skill („%s“)" % _fokus_text())
+	szene._on_skill_pressed(feuer)
+	await _bilder(2)
+	_check(root.gui_get_focus_owner() == szene._enemy_buttons[gegner[1]], "Zielwahl: Fokus auf dem letzten Ziel (Gegner 2)")
+	_check(szene._plans.is_empty() and szene._pending_local.size() == 4,
+		"vorgewählt ist nur der Fokus: kein Befehl ist bestätigt")
+	# Gegenprobe: das gemerkte Ziel ist gefallen.
+	_tippen(&"ui_cancel")
+	gegner[1].hp = 0
+	szene._begin_target_selection(feuer)
+	await _bilder(2)
+	_check(root.gui_get_focus_owner() == szene._enemy_buttons[gegner[0]], "gemerktes Ziel tot: Fokus auf dem ersten lebenden Gegner")
+	gegner[1].hp = gegner[1].max_hp
+	_tippen(&"ui_cancel")
+	# Gegenprobe: für den gemerkten Skill fehlen die MP.
+	var kosten_feuer := feuer.get_mp_cost(held)
+	_check(kosten_feuer > hieb.get_mp_cost(held), "Testaufbau: der Zauber kostet mehr MP als der Hieb")
+	held.mp = kosten_feuer - 1
+	szene._show_actions(held)
+	await _bilder(2)
+	_check(_fokus_text() == angriff, "gemerkter Skill ohne MP: Fokus wieder auf „Angriff“ („%s“)" % _fokus_text())
+	szene._show_skill_menu()
+	await _bilder(2)
+	_check(_fokus_text().begins_with(hieb.display_name), "Skill-Menü ohne MP: Fokus auf dem ersten nutzbaren Skill („%s“)" % _fokus_text())
+	held.mp = held.max_mp
+	# Gegenprobe: der gemerkte Skill liegt nicht mehr in den Slots.
+	held.skills = [hieb, heilung]
+	szene._show_actions(held)
+	await _bilder(2)
+	_check(_fokus_text() == angriff, "gemerkter Skill nicht mehr vorhanden: Fokus auf „Angriff“")
+	held.skills = [hieb, feuer, heilung]
+	# Gegenprobe: Der Held ist verstummt, der Kampf würde den gemerkten Zauber ablehnen.
+	held.add_status(Enums.Status.SCHWEIGEN, 2, 0)
+	szene._show_actions(held)
+	await _bilder(2)
+	var stumm_befehl := _fokus_text()
+	szene._show_skill_menu()
+	await _bilder(2)
+	_check(stumm_befehl == angriff and _fokus_text().begins_with(hieb.display_name),
+		"verstummt: Fokus auf „Angriff“, im Skill-Menü nicht auf dem gemerkten Zauber („%s“, „%s“)"
+		% [stumm_befehl, _fokus_text()])
+	for eintrag in held.statuses.duplicate():
+		if int(eintrag["status"]) == Enums.Status.SCHWEIGEN:
+			held.statuses.erase(eintrag)
+	# Gegenprobe: Schalter „Zeiger merken“ aus.
+	einstellungen.zeiger_merken = false
+	szene._show_actions(held)
+	await _bilder(2)
+	var aus_befehl := _fokus_text()
+	szene._show_skill_menu()
+	await _bilder(2)
+	var aus_skill := _fokus_text()
+	szene._begin_target_selection(feuer)
+	await _bilder(2)
+	_check(aus_befehl == angriff and aus_skill.begins_with(hieb.display_name)
+		and root.gui_get_focus_owner() == szene._enemy_buttons[gegner[0]],
+		"Schalter aus: Angriff, erster Skill, erster Gegner („%s“, „%s“)" % [aus_befehl, aus_skill])
+	_tippen(&"ui_cancel")
+	einstellungen.zeiger_merken = true
+	# Die anderen Helden: Verteidigen, Heil-Skill auf Held 4, Heiltrank auf Held 3.
+	szene._set_plan(held, {"kind": "defend"})
+	await _bilder(2)
+	_check(szene._active == party[1] and _fokus_text() == Loc.pick("Verteidigen", "Defend"),
+		"Held 2: Fokus auf „Verteidigen“ („%s“)" % _fokus_text())
+	szene._set_plan(party[1], {"kind": "defend"})
+	await _bilder(2)
+	_check(szene._active == party[2] and _fokus_text().begins_with("Skills"), "Held 3: Fokus auf „Skills“ („%s“)" % _fokus_text())
+	szene._on_skill_pressed(heilung)
+	await _bilder(2)
+	_check(_fokus_text().begins_with(party[3].display_name),
+		"Verbündeten-Auswahl: Fokus auf dem letzten Ziel („%s“)" % _fokus_text())
+	szene._set_plan(party[2], {"kind": "defend"})
+	await _bilder(2)
+	_check(szene._active == party[3] and _fokus_text() == "Item", "Held 4: Fokus auf „Item“ („%s“)" % _fokus_text())
+	szene._show_item_menu()
+	await _bilder(2)
+	_check(_fokus_text().begins_with(heiltrank.display_name), "Item-Menü: Fokus auf dem letzten Trank („%s“)" % _fokus_text())
+	szene._show_item_targets(heiltrank)
+	await _bilder(2)
+	_check(_fokus_text().begins_with(party[2].display_name), "Item-Zielwahl: Fokus auf dem letzten Ziel („%s“)" % _fokus_text())
+
+	print("Kampfmenü: Lesepause der Runde, abkürzbar mit der Bestätigen-Taste:")
+	# Ohne Taste: jede Pause läuft ganz.
+	var vor: Dictionary = szene._pausen.duplicate()
+	_alle_verteidigen(szene)
+	_check(await _runde_abwarten(szene), "Runde ohne Taste abgewickelt")
+	var alle: int = szene._pausen["alle"] - vor["alle"]
+	var gekuerzt: int = szene._pausen["gekuerzt"] - vor["gekuerzt"]
+	_check(alle >= 2 and gekuerzt == 0, "ohne Taste: %d Pausen, keine abgekürzt (%d)" % [alle, gekuerzt])
+	# Taste in jedem Bild getippt: jede Pause endet vorzeitig. Halbes Tempo,
+	# damit auch bei einem Ruckler keine Pause schon von selbst abläuft.
+	_auffrischen(party)
+	Engine.time_scale = 0.5
+	vor = szene._pausen.duplicate()
+	_alle_verteidigen(szene)
+	var ende := Time.get_ticks_msec() + 60000
+	while szene._resolving and Time.get_ticks_msec() < ende:
+		_tippen(&"ui_accept")
+		await process_frame
+	alle = szene._pausen["alle"] - vor["alle"]
+	gekuerzt = szene._pausen["gekuerzt"] - vor["gekuerzt"]
+	_check(alle >= 2 and gekuerzt == alle, "Taste getippt: alle %d Pausen abgekürzt (%d)" % [alle, gekuerzt])
+	await _bilder(2)
+	_check(not szene._resolving and szene._active == held and szene._plans.is_empty(),
+		"danach steht die Befehlsphase, kein Befehl ist bestätigt")
+	# Der nächste Druck gleich nach einer abgekürzten Pause bestätigt nichts.
+	_check(szene._bestaetigen_gesperrt_bis > 0, "abgekürzte Pause sperrt die Bestätigen-Taste kurz")
+	szene._bestaetigen_gesperrt_bis = Time.get_ticks_msec() + 60000
+	_tippen(&"ui_accept")
+	await _bilder(2)
+	_check(szene._plans.is_empty() and szene._active == held and not szene._selecting_target,
+		"Druck in der Sperrzeit: kein Befehl ausgelöst")
+	szene._bestaetigen_gesperrt_bis = 0
+	_tippen(&"ui_accept")
+	await _bilder(2)
+	_check(String(szene._plans.get(held, {}).get("kind", "")) == "defend" and szene._active == party[1],
+		"nach der Sperrzeit bestätigt die Taste wieder (vorgewählt: Verteidigen)")
+	# Taste gehalten: jede Pause der Runde endet vorzeitig.
+	_auffrischen(party)
+	vor = szene._pausen.duplicate()
+	_alle_verteidigen(szene)
+	await process_frame
+	_aktion(&"ui_accept")
+	_check(await _runde_abwarten(szene), "Runde mit gehaltener Taste abgewickelt")
+	_aktion(&"ui_accept", false)
+	alle = szene._pausen["alle"] - vor["alle"]
+	gekuerzt = szene._pausen["gekuerzt"] - vor["gekuerzt"]
+	_check(alle >= 2 and gekuerzt == alle, "Taste gehalten: alle %d Pausen abgekürzt (%d)" % [alle, gekuerzt])
+	_check(szene._plans.is_empty() and szene._active == held, "gehaltene Taste bestätigt in der Befehlsphase nichts")
+	# Mit mitkämpfenden Gästen bleibt jede Pause ganz.
+	_auffrischen(party)
+	szene._coop_fighters = [77]
+	Engine.time_scale = 20.0
+	vor = szene._pausen.duplicate()
+	_alle_verteidigen(szene)
+	ende = Time.get_ticks_msec() + 60000
+	while szene._resolving and Time.get_ticks_msec() < ende:
+		_tippen(&"ui_accept")
+		await process_frame
+	alle = szene._pausen["alle"] - vor["alle"]
+	gekuerzt = szene._pausen["gekuerzt"] - vor["gekuerzt"]
+	_check(alle >= 2 and gekuerzt == 0, "mit Mitspielern: %d Pausen, keine abgekürzt (%d)" % [alle, gekuerzt])
+	szene._coop_fighters = []
+	szene.queue_free()
+	gs.pending_battle = {}
+	await _bilder(2)
+
+	print("Kampfmenü: das Zeiger-Gedächtnis beginnt in jedem Kampf neu:")
+	_auffrischen(party)
+	szene = _menue_kampf(gs, party)
+	await _bilder(3)
+	_check(szene._zeiger.is_empty() and szene._active == held and _fokus_text() == angriff,
+		"neuer Kampf, dieselben Helden: Fokus auf „Angriff“ („%s“)" % _fokus_text())
+	szene.queue_free()
+	gs.pending_battle = {}
+	gs.consumables.clear()
+	einstellungen.zeiger_merken = merken_vorher
+	await _bilder(2)
+
+
+## Kampfende mitten in der Runde: Wer Lesepausen mit der Bestätigen-Taste
+## wegdrückt, löst mit dem nächsten Druck nicht den Knopf des Ergebnisfensters
+## aus — die kurze Sperre der Taste gilt auch dort.
+func _test_kampfende_taste(gs: Node) -> void:
+	print("Kampfende: eine weggedrückte Lesepause löst im Ergebnisfenster nichts aus:")
+	var party: Array[Combatant] = TestContent.make_party()
+	for mitglied in party:
+		mitglied.max_hp = 100000  # niemand fällt
+	_auffrischen(party)
+	var szene := _menue_kampf(gs, party)
+	await _bilder(3)
+	# Ohne Dungeon-Bezug (wie der Testkampf aus dem Menü): kein Lauf, keine
+	# Beute, der Abschluss-Knopf heißt „Zurück zum Menü“.
+	szene._dungeon_context = {}
+	Engine.time_scale = 1.0
+	for wolf: Combatant in szene.battle.enemies:
+		wolf.hp = 1
+	var gekuerzt_vorher: int = szene._pausen["gekuerzt"]
+	# Alle greifen an; während die Runde läuft, wird die Taste in jedem Bild getippt.
+	var ende := Time.get_ticks_msec() + 60000
+	while not szene.battle.is_over and Time.get_ticks_msec() < ende:
+		if szene._resolving:
+			_tippen(&"ui_accept")
+		else:
+			while not szene._pending_local.is_empty():
+				szene._set_plan(szene._pending_local[0], {"kind": "attack", "target": szene.battle.enemies[0]})
+		await process_frame
+	var gekuerzt: int = szene._pausen["gekuerzt"] - gekuerzt_vorher
+	_check(szene.battle.is_over and gekuerzt > 0,
+		"der letzte Gegner fällt in einer Runde mit weggedrückten Pausen (%d abgekürzt)" % gekuerzt)
+	await _bilder(2)  # der Fokus des Ergebnisfensters kommt am Ende des Bilds
+	var knopf := root.gui_get_focus_owner() as Button
+	_check(knopf != null and knopf.text == Loc.pick("Zurück zum Menü", "Back to menu"),
+		"das Ergebnisfenster steht, Fokus auf „Zurück zum Menü“")
+	if knopf != null:
+		# Der Knopf würde die Szene wechseln: Im Test zählt er nur.
+		for verbindung in knopf.pressed.get_connections():
+			knopf.pressed.disconnect(verbindung["callable"])
+		var ausgeloest := [0]
+		knopf.pressed.connect(func() -> void: ausgeloest[0] += 1)
+		szene._bestaetigen_gesperrt_bis = Time.get_ticks_msec() + 60000
+		_tippen(&"ui_accept")
+		await _bilder(2)
+		_check(ausgeloest[0] == 0 and root.gui_get_focus_owner() == knopf,
+			"Druck in der Sperrzeit: der Knopf des Ergebnisfensters löst nicht aus (%d)" % ausgeloest[0])
+		szene._bestaetigen_gesperrt_bis = 0
+		_tippen(&"ui_accept")
+		await _bilder(2)
+		_check(ausgeloest[0] == 1, "nach der Sperrzeit bestätigt die Taste wieder (%d)" % ausgeloest[0])
+	szene.queue_free()
+	gs.pending_battle = {}
+	await _bilder(2)
+	# Das Fenster kann auch ohne weggedrückte Pause mitten in der Runde
+	# erscheinen (Tod durch Brand am Zugbeginn, Druck während der Effekte):
+	# Es setzt die Sperre selbst. Mit Mitspielern gibt es nichts wegzudrücken.
+	for mit_gast: bool in [false, true]:
+		_auffrischen(party)
+		szene = _menue_kampf(gs, party)
+		await _bilder(3)
+		szene._dungeon_context = {}
+		if mit_gast:
+			szene._coop_fighters = [77]
+		szene._bestaetigen_gesperrt_bis = 0
+		var jetzt := Time.get_ticks_msec()
+		szene._on_battle_ended(true)
+		if mit_gast:
+			_check(szene._bestaetigen_gesperrt_bis == 0, "mit Mitspielern: das Ergebnisfenster sperrt die Taste nicht")
+		else:
+			_check(szene._bestaetigen_gesperrt_bis >= jetzt + int(szene.BESTAETIGEN_SPERRE_MS),
+				"das Ergebnisfenster sperrt die Bestätigen-Taste kurz, auch ohne weggedrückte Pause")
+		szene._coop_fighters = []
+		szene.queue_free()
+		gs.pending_battle = {}
+		await _bilder(2)
+
+
+## Tastendruck ohne Belegung, zugestellt wie von der Tastatur (über das
+## Fenster, also auch an den Autoload Fokus): ab da gilt „zuletzt Taste“.
+func _taste() -> void:
+	for gedrueckt in [true, false]:
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_F15
+		ev.physical_keycode = KEY_F15
+		ev.pressed = gedrueckt
+		Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
+
+## Wartet die Verzögerung der Tooltip-Tafel ab (echte Zeit, wie die Tafel).
+func _tafel_abwarten(ui_theme: Variant) -> void:
+	await create_timer(ui_theme.FOKUS_TAFEL_VERZUG + 0.2, true, false, true).timeout
+	await process_frame
+
+
+## Die sichtbare Tooltip-Tafel (null = keine).
+func _fokus_tafel(ui_theme: Variant) -> PanelContainer:
+	var ebene: Variant = ui_theme._tafel
+	if not is_instance_valid(ebene) or (ebene as Node).is_queued_for_deletion() or not (ebene as CanvasLayer).visible:
+		return null
+	return (ebene as Node).get_child(0) as PanelContainer
+
+
+## Text der Tafel in einer Zeile ("~" = keine Tafel) — der Umbruch der Tafel
+## zählt beim Vergleich nicht.
+func _tafel_text(ui_theme: Variant) -> String:
+	var tafel := _fokus_tafel(ui_theme)
+	return "~" if tafel == null else _einzeilig((tafel.get_child(0) as Label).text)
+
+
+func _einzeilig(text: String) -> String:
+	return text.strip_edges().replace("\n", " ")
+
+
+## Liegt die Tafel im Bild, ohne eines der Elemente zu verdecken? ("" = ja)
+func _tafel_verdeckt(ui_theme: Variant, elemente: Array) -> String:
+	var tafel := _fokus_tafel(ui_theme)
+	if tafel == null:
+		return "keine Tafel"
+	var feld := tafel.get_global_rect()
+	if not root.get_visible_rect().encloses(feld):
+		return "nicht im Bild %s" % feld
+	for element in elemente:
+		if element != null and feld.intersects((element as Control).get_global_rect()):
+			return "verdeckt %s %s (Tafel %s)" % [(element as Control).get_class(), (element as Control).get_global_rect(), feld]
+	return ""
+
+
+## Tastatur im Kampf: Skill-Details, Trankbeschreibung und Gegner-Infos stehen
+## als Tafel am vorgewählten Fokus (Zeiger-Gedächtnis) und verschwinden beim
+## Abbrechen. Mit der Maus erscheint keine Tafel.
+func _test_fokus_tafel(gs: Node) -> void:
+	print("Kampfmenü: Tooltip-Tafel am Tastaturfokus:")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var einstellungen: Node = root.get_node(^"Settings")
+	var merken_vorher: bool = einstellungen.zeiger_merken
+	einstellungen.zeiger_merken = true
+	gs.first_time("kampf")
+	gs.consumables.clear()
+	gs.add_consumable(&"heiltrank", 3)
+	var heiltrank: ConsumableDef = load("res://scripts/data/consumable_library.gd").get_def(&"heiltrank")
+	var party: Array[Combatant] = TestContent.make_party()
+	var held: Combatant = party[0]
+	var hieb := _test_skill("Testhieb", [&"src_weapon"])
+	var feuer := _test_skill("Testfeuer", [&"src_spell", &"elem_fire"])
+	held.peak_level = 20
+	held.skills = [hieb, feuer]
+	_auffrischen(party)
+	var szene := _menue_kampf(gs, party)
+	await _bilder(3)
+	var gegner: Array[Combatant] = szene.battle.enemies
+	var spalte: Control = szene._action_box.get_parent().get_parent()
+	_check(szene._active == held and spalte is ScrollContainer, "Testaufbau: Held 1 ist dran, Befehlsspalte gefunden")
+
+	# Maus: der Startfokus der Menüs zeigt keine Tafel.
+	var klick := InputEventMouseButton.new()
+	klick.button_index = MOUSE_BUTTON_LEFT
+	klick.pressed = true
+	ui_theme.eingabe_merken(klick)
+	szene._show_skill_menu()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_text().begins_with(hieb.display_name) and _tafel_text(ui_theme) == "~",
+		"letzte Eingabe Maus: Skill-Menü ohne Tafel")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+
+	# Taste: Die Tafel folgt dem vorgewählten Fokus (zuletzt: Feuer auf Gegner 2).
+	szene._zeiger_merken(held, {"kind": "skill", "skill": feuer, "target": gegner[1]})
+	_taste()
+	szene._show_skill_menu()
+	await _tafel_abwarten(ui_theme)
+	var details: String = kampf_ui.skill_tooltip(feuer, feuer.get_mp_cost(held))
+	_check(_fokus_text().begins_with(feuer.display_name) and _tafel_text(ui_theme) == _einzeilig(details),
+		"Skill-Menü: Tafel mit den Details des vorgewählten Skills („%s“)" % _tafel_text(ui_theme))
+	var verdeckt := _tafel_verdeckt(ui_theme, [root.gui_get_focus_owner(), spalte, szene._enemy_row])
+	_check(verdeckt.is_empty(), "Tafel im Bild, Skill-Knopf, Befehlsspalte und Gegnerreihe frei (%s)" % verdeckt)
+	szene._on_skill_pressed(feuer)
+	await _tafel_abwarten(ui_theme)
+	_check(root.gui_get_focus_owner() == szene._enemy_buttons[gegner[1]]
+		and _tafel_text(ui_theme) == _einzeilig(szene._enemy_tooltip(gegner[1])),
+		"Zielwahl: Tafel mit den Infos des vorgewählten Gegners („%s“)" % _tafel_text(ui_theme).left(60))
+	verdeckt = _tafel_verdeckt(ui_theme, [szene._enemy_row, spalte])
+	_check(verdeckt.is_empty(), "Tafel im Bild, Gegnerreihe (Schadensvorschau) und Befehlsspalte frei (%s)" % verdeckt)
+	# Abbrechen: zurück auf „Skills“ (ohne Tooltip) — die Tafel ist weg.
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(not szene._selecting_target and _tafel_text(ui_theme) == "~", "Abbrechen in der Zielwahl: Tafel weg")
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_text().begins_with("Skills") and _tafel_text(ui_theme) == "~",
+		"Befehlsebene: „Skills“ hat keinen Tooltip, keine Tafel")
+	# Trankbeschreibung im Item-Menü.
+	szene._show_item_menu()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_text().begins_with(heiltrank.display_name) and _tafel_text(ui_theme) == _einzeilig(heiltrank.description),
+		"Item-Menü: Tafel mit der Trankbeschreibung („%s“)" % _tafel_text(ui_theme))
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_tafel_text(ui_theme) == "~", "Abbrechen im Item-Menü: Tafel weg")
+	szene.queue_free()
+	gs.pending_battle = {}
+	gs.consumables.clear()
+	einstellungen.zeiger_merken = merken_vorher
+	await _bilder(2)
+
+
+## Co-op-Gast: dieselbe Bedienung in seinen eigenen Menüs, nur für den eigenen
+## Helden (Zeiger-Gedächtnis über Slot-Nummer und Netz-ID, Abbrechen-Taste).
+func _test_gast_menue(gs: Node) -> void:
+	print("Co-op-Kampfansicht: Zeiger-Gedächtnis und Abbrechen-Taste des Gasts:")
+	var einstellungen: Node = root.get_node(^"Settings")
+	var merken_vorher: bool = einstellungen.zeiger_merken
+	einstellungen.zeiger_merken = true
+	var netz: Node = root.get_node(^"Net")
+	var party: Array[Combatant] = TestContent.make_party()
+	var held: Combatant = party[0]
+	var hieb := _test_skill("Testhieb", [&"src_weapon"])
+	var feuer := _test_skill("Testfeuer", [&"src_spell", &"elem_fire"])
+	held.peak_level = 20
+	held.skills = [hieb, feuer]
+	gs.party = party
+	var name_vorher: String = netz._my_hero_name
+	netz._my_hero_name = held.display_name
+	var szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._my_name = held.display_name
+	var einheit := func(id: int, seite: String, name: String) -> Dictionary:
+		return {"id": id, "side": seite, "name": name, "hp": 50, "maxhp": 50, "mp": 99, "maxmp": 99, "alive": true}
+	szene._units = {0: einheit.call(0, "p", held.display_name), 1: einheit.call(1, "p", party[1].display_name),
+		2: einheit.call(2, "e", "Wolf A"), 3: einheit.call(3, "e", "Wolf B")}
+	var angriff := Loc.pick("Angriff", "Attack")
+	var befehl_kopf := Loc.pick("Befehl für %s", "Command for %s") % held.display_name
+	szene._show_command_menu()
+	await _bilder(2)
+	_check(_fokus_text() == angriff, "erste Befehlsphase: Fokus auf „Angriff“ („%s“)" % _fokus_text())
+	# Skill 2 auf den zweiten Gegner wählen.
+	szene._show_skill_menu()
+	szene._on_skill_pressed(feuer, 1)
+	await _bilder(2)
+	var ziel_b: Button = null
+	for kind in szene._action_box.get_children():
+		if kind is Button and (kind as Button).text.begins_with("Wolf B"):
+			ziel_b = kind
+	_check(ziel_b != null, "Zielwahl zeigt den zweiten Gegner")
+	if ziel_b != null:
+		ziel_b.pressed.emit()
+	await _bilder(2)
+	szene._show_command_menu()  # nächste Befehlsphase („cmd_phase“ vom Host)
+	await _bilder(2)
+	_check(_fokus_text().begins_with("Skills"), "nächste Befehlsphase: Fokus auf „Skills“ („%s“)" % _fokus_text())
+	szene._show_skill_menu()
+	await _bilder(2)
+	_check(_fokus_text().begins_with(feuer.display_name), "Skill-Menü: Fokus auf dem letzten Skill („%s“)" % _fokus_text())
+	# Tastatur: dieselbe Tooltip-Tafel wie beim Host, neben der Befehlsspalte.
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	_taste()
+	szene._show_skill_menu()
+	await _tafel_abwarten(ui_theme)
+	var details: String = load("res://scripts/ui/kampf_ui.gd").skill_tooltip(feuer, feuer.get_mp_cost(held))
+	var verdeckt := _tafel_verdeckt(ui_theme, [root.gui_get_focus_owner(), szene._action_box.get_parent().get_parent()])
+	_check(_tafel_text(ui_theme) == _einzeilig(details) and verdeckt.is_empty(),
+		"Skill-Menü per Tastatur: Tafel mit den Skill-Details neben der Befehlsspalte (%s)" % verdeckt)
+	szene._on_skill_pressed(feuer, 1)
+	await _bilder(2)
+	_check(_fokus_text().begins_with("Wolf B"), "Zielwahl: Fokus auf dem letzten Ziel („%s“)" % _fokus_text())
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == befehl_kopf and _fokus_text().begins_with("Skills"),
+		"Abbrechen in der Zielwahl: zurück zu den Befehlen")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == befehl_kopf, "Abbrechen in der Befehlsebene: nichts passiert")
+	# Gegenproben: Ziel gefallen, MP reichen nicht, Schalter aus.
+	szene._units[3]["alive"] = false
+	szene._show_enemy_targets({"kind": "skill", "skill": 1})
+	await _bilder(2)
+	_check(_fokus_text().begins_with("Wolf A"), "gemerktes Ziel tot: Fokus auf dem ersten lebenden Gegner („%s“)" % _fokus_text())
+	szene._units[3]["alive"] = true
+	szene._units[0]["mp"] = 0
+	szene._show_command_menu()
+	await _bilder(2)
+	_check(_fokus_text() == angriff, "gemerkter Skill ohne MP: Fokus auf „Angriff“ („%s“)" % _fokus_text())
+	szene._units[0]["mp"] = 99
+	# Verstummt (die Zustände kommen vom Host, als Kommazahlen): Der Kampf
+	# würde den gemerkten Zauber ablehnen.
+	szene._units[0]["sid"] = [float(Enums.Status.SCHWEIGEN)]
+	szene._show_command_menu()
+	await _bilder(2)
+	var stumm_befehl := _fokus_text()
+	szene._show_skill_menu()
+	await _bilder(2)
+	_check(stumm_befehl == angriff and _fokus_text().begins_with(hieb.display_name),
+		"verstummt: Fokus auf „Angriff“, im Skill-Menü nicht auf dem gemerkten Zauber („%s“, „%s“)"
+		% [stumm_befehl, _fokus_text()])
+	szene._units[0].erase("sid")
+	einstellungen.zeiger_merken = false
+	szene._show_command_menu()
+	await _bilder(2)
+	_check(_fokus_text() == angriff, "Schalter aus: Fokus auf „Angriff“ („%s“)" % _fokus_text())
+	einstellungen.zeiger_merken = true
+	# Der nächste Kampf in derselben Ansicht beginnt ohne Gedächtnis.
+	szene._on_new_battle({"host": "Host", "fighters": [netz.my_hero_name()]})
+	_check(szene._zeiger.is_empty(), "neuer Kampf: Gedächtnis leer")
+	szene.queue_free()
+	netz._my_hero_name = name_vorher
+	einstellungen.zeiger_merken = merken_vorher
 	await _bilder(2)
 
 

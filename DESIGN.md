@@ -58,12 +58,22 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     boss_ebene (Gang zum Boss), boss, sieg (Fanfare + Schleife), niederlage. Nach dem Bosssieg läuft
     auf der Boss-Ebene der Sieg-Track weiter (`Music.ebenen_track`). Noch nicht gerenderte Varianten
     spielen bis dahin ihren Grund-Track (`Music.ERSATZ`).
-  - Effekte in `autoload/sfx.gd` (~47 Klänge, Bus „Effekte“, Tonhöhen-Variation, Drosselung 45 ms);
+  - Effekte in `autoload/sfx.gd` (~50 Klänge, Bus „Effekte“, Tonhöhen-Variation, Drosselung 45 ms);
     jedes Kampf-Ereignis hat seinen Klang (`Sfx.klang_fuer`). WAV-Export: `scripts/dev/musik_export.gd`.
 - **Optionen:** Tabs Audio (Gesamt/Musik/Effekte, stumm im Hintergrund), Anzeige (Fenstermodus,
   Auflösung, VSync, FPS-Grenze), Spiel (Sprache DE/EN, Kampftempo 1–3× über `Engine.time_scale`
-  nur im Kampf, Bildschirmwackeln), Steuerung (Hotkeys). „Standard wiederherstellen“ lässt
-  Hotkeys in Ruhe. Gespeichert in `user://settings.json`, getrennt vom Spielstand.
+  nur im Kampf, Bildschirmwackeln, Zeiger merken: im Kampf sind je Held der letzte Befehl, der
+  letzte Skill, das letzte Item und das letzte Ziel vorgewählt), Steuerung (Hotkeys). „Standard
+  wiederherstellen“ lässt Hotkeys in Ruhe. Gespeichert in `user://settings.json`, getrennt vom
+  Spielstand.
+- **Tooltips per Tastatur (Fokus-Tafel):** Der Tooltip eines Elements erscheint auch bei Tastatur-
+  und Gamepad-Fokus, nach 0,3 s als Pergament-Tafel neben dem Element (zentral in `UiTheme`, kein
+  Fenster, Ebene 95) — nur wenn die letzte Eingabe eine Taste war; Mausklick, Mausrad und
+  Mausbewegung schalten zurück auf den Maus-Tooltip. Ein Tooltip, der nur die Beschriftung
+  wiederholt, erscheint nur bei gekürzter Beschriftung. Gesperrte Knöpfe sind nicht fokussierbar und
+  nennen ihren Grund sichtbar in der Zeile (Inventar » Tränke & Feldzauber). Regel für neue
+  Bildschirme: `tooltip_text` genügt; eigene Tastatur-Anzeigen (Item-Karte) setzen keinen
+  `tooltip_text`. Wunschplatz der Tafel je Bereich: `UiTheme.fokus_tafel_platz`.
 - **Spielstände:** 5 Slots, Autosave an vielen Punkten (Menü, Ebenenwechsel, Hub-Aktionen).
 - **Co-op:** LAN/IP über ENet (`autoload/net.gd`), Karten-Beitritt, Welt- und Kampf-Sync.
 - **Tests:** 22 Headless-Selbsttests (`scripts/dev/*_selftest.gd`) + Skript-Check
@@ -188,6 +198,19 @@ Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch
 - Rundenbasiert wie Dragon Quest: **Befehlsphase** (alle Helden planen), dann handeln alle nach
   Zugreihenfolge (Geschick + Würfel). Zugleiste, Kampflog, Schadensvorschau, Typ-Chips.
 - Aktionen: Angriff, Skills, Verteidigen, Konzentrieren, Waffenset wechseln, Fliehen.
+- **Bedienung der Befehlsphase:** Jedes Menü (Befehle, Skills, Items, Ziele) startet mit Fokus. Die
+  Abbrechen-Taste löst in Untermenü und Zielwahl „Zurück“ aus, in der Befehlsebene „Befehl ändern“;
+  während der Runde und im Ergebnisfenster tut sie nichts. **Zeiger-Gedächtnis:** Je Held sind der
+  letzte Befehl, Skill, Trank und das letzte Ziel (Gegner und Verbündeter getrennt) vorgewählt — nur
+  der Startfokus, jeder Befehl wird weiter bestätigt. Geht der gemerkte Skill oder Trank gerade nicht
+  (MP, falsche Waffe, verstummt, aufgebraucht), startet der Fokus auf „Angriff“; ist das gemerkte
+  Ziel gefallen, auf dem ersten lebenden. Schalter „Zeiger merken“ (Optionen » Spiel, Standard an);
+  das Gedächtnis beginnt in jedem Kampf leer. Host und Koop-Gast bedienen sich gleich.
+- **Lesepause:** Vor jeder Aktion 0,9 s, am Rundenende 0,54 s (läuft mit dem Kampftempo). Die
+  Bestätigen-Taste kürzt sie ab — getippt die nächste, gehalten jede —, solange kein Gast
+  mitkämpft; die Effekte laufen immer ganz. Danach verbraucht die Kampfszene die Taste 250 ms lang,
+  in der Befehlsphase und im Ergebnisfenster: Der Druck, der noch eine Pause wegdrücken wollte,
+  bestätigt nichts.
 - **Erstschlag/Hinterhalt:** Kontakt mit dem Rücken eines Gegners → in Runde 1 handelt nur die
   Party; wird man von hinten erwischt, nur die Gegner. Mimics immer Hinterhalt.
 - **Überlegenheit:** Party ≥ 8 Level über Karte → normale Gegner fliehen; Berühren = Sofortsieg mit

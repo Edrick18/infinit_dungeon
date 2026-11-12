@@ -1,7 +1,7 @@
 extends Node
 ## Autoload "Settings": Geräte-Einstellungen — Lautstärken (Gesamt, Musik,
 ## Effekte), Anzeige (Fenstermodus, Auflösung, VSync, FPS-Grenze), Spiel
-## (Kampftempo, Bildschirmwackeln) und frei belegbare Hotkeys. Liegt bewusst NICHT im Spielstand,
+## (Kampftempo, Bildschirmwackeln, Zeiger merken) und frei belegbare Hotkeys. Liegt bewusst NICHT im Spielstand,
 ## sondern in einer eigenen Datei (user://settings.json).
 
 const SETTINGS_PATH := "user://settings.json"
@@ -35,6 +35,7 @@ const STANDARD := {
 	"master_volume": 0.8, "music_volume": 0.7, "sfx_volume": 0.8,
 	"window_mode": 0, "resolution": [1280, 720], "vsync": true, "fps_limit": 0,
 	"kampf_tempo": 1.0, "bildschirm_wackeln": true, "hintergrund_stumm": false,
+	"zeiger_merken": true,
 }
 
 var master_volume := 0.8          ## 0.0 – 1.0
@@ -47,6 +48,8 @@ var fps_limit := 0                ## 0 = unbegrenzt
 var kampf_tempo := 1.0            ## einer aus KAMPF_TEMPI
 var bildschirm_wackeln := true    ## Kamerastoß bei kritischen Treffern
 var hintergrund_stumm := false    ## stumm, solange das Fenster keinen Fokus hat
+## Kampfmenüs starten auf der letzten Wahl des Helden (Befehl, Skill, Ziel).
+var zeiger_merken := true
 var keybinds: Dictionary = {}     ## Aktion » Keycode (int)
 ## Sprache ("de"/"en"; "" = noch nie in den Optionen gewählt » Spielstand gilt).
 var language := ""
@@ -304,6 +307,7 @@ func to_dict() -> Dictionary:
 		"kampf_tempo": kampf_tempo,
 		"bildschirm_wackeln": bildschirm_wackeln,
 		"hintergrund_stumm": hintergrund_stumm,
+		"zeiger_merken": zeiger_merken,
 		"keybinds": binds,
 		"save_slot": save_slot,
 		"language": language,
@@ -355,6 +359,7 @@ func apply_dict(data: Dictionary) -> void:
 		kampf_tempo = 1.0
 	bildschirm_wackeln = _schalter(data, "bildschirm_wackeln", true)
 	hintergrund_stumm = _schalter(data, "hintergrund_stumm", false)
+	zeiger_merken = _schalter(data, "zeiger_merken", true)
 	save_slot = clampi(int(_zahl(data, "save_slot", 1)), 1, SaveManager.SLOT_COUNT)
 	var sprache: Variant = data.get("language")
 	language = String(sprache) if sprache is String and sprache in ["de", "en"] else ""

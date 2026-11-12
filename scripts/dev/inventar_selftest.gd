@@ -303,6 +303,16 @@ func _test_inventar_szene(gs: Node) -> void:
 		rahmen_sichtbar = rahmen_sichtbar or (panel as Panel).visible
 	_check(rahmen_sichtbar, "Fokusrahmen sichtbar")
 	_check(szene._popup != null and szene._popup_anker == erste, "Werte-Karte steht an der fokussierten Kachel")
+	# Die Werte-Karte IST die Tastatur-Anzeige der Kachel: Die Tooltip-Tafel
+	# (UiTheme) legt sich nicht noch darüber.
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	ui_theme._tastatur = true
+	zweite.grab_focus()
+	erste.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(szene._popup != null and szene._popup_anker == erste and _tafel_text(ui_theme) == "~",
+		"Kachel im Tastaturfokus: Werte-Karte, keine Tooltip-Tafel darüber")
+	ui_theme._tastatur = false
 	var accept := InputEventAction.new()
 	accept.action = &"ui_accept"
 	accept.pressed = true
@@ -538,6 +548,28 @@ func _test_stufe_lager_voll(gs: Node) -> void:
 	gs.cards.append_array(karten_vorher)
 
 
+## Wartet die Verzögerung der Tooltip-Tafel ab (echte Zeit, wie die Tafel).
+func _tafel_abwarten(ui_theme: Variant) -> void:
+	await create_timer(ui_theme.FOKUS_TAFEL_VERZUG + 0.2, true, false, true).timeout
+	await process_frame
+
+
+## Text der sichtbaren Tooltip-Tafel ("~" = keine Tafel).
+func _tafel_text(ui_theme: Variant) -> String:
+	var ebene: Variant = ui_theme._tafel
+	if not is_instance_valid(ebene) or (ebene as Node).is_queued_for_deletion() or not (ebene as CanvasLayer).visible:
+		return "~"
+	return ((ebene as Node).get_child(0).get_child(0) as Label).text
+
+
+## Steht `text` als sichtbares Label in `zeile`?
+func _zeile_zeigt(zeile: Node, text: String) -> bool:
+	for knoten in zeile.find_children("*", "Label", true, false):
+		if (knoten as Label).text == text and (knoten as Label).is_visible_in_tree():
+			return true
+	return false
+
+
 func _label_texte(wurzel: Node) -> String:
 	var texte := ""
 	for knoten in wurzel.find_children("*", "Label", true, false):
@@ -651,6 +683,43 @@ func _test_traenke_ergebnis(gs: Node) -> void:
 		and not ruhe_knopf.tooltip_text.contains(patient.display_name),
 		"Innere Ruhe auf Verbündeten, Wirkender gesund: gesperrt, der Hinweis nennt den Wirkenden (%s)"
 		% [ruhe_knopf.tooltip_text if ruhe_knopf else "-"])
+
+	# Der Grund steht sichtbar in der Zeile: Ein gesperrter Knopf ist per
+	# Tastatur nicht erreichbar, sein Tooltip also nie zu sehen.
+	var ohne_wirkung := Loc.pick("Keine Wirkung auf %s", "No effect on %s")
+	_check(ruhe_knopf != null and ruhe_knopf.focus_mode == Control.FOCUS_NONE
+		and _zeile_zeigt(ruhe_knopf.get_parent(), ohne_wirkung % heiler.display_name),
+		"gesperrter Feldzauber: per Tastatur nicht erreichbar, Grund steht als Nebenzeile in der Zeile")
+	var trank_frei := _knopf_mit(szene._inventory_list, ["Benutzen", "Use ("])
+	_check(trank_frei != null and not trank_frei.disabled
+		and _label_texte(trank_frei.get_parent()).count("\n") == 1,
+		"bedienbarer Trank: keine Nebenzeile (%s)" % _label_texte(trank_frei.get_parent()).strip_edges().replace("\n", " | "))
+	# Trank ohne Bedarf: gesperrt, bisher ganz ohne Grund.
+	patient.hp = patient.max_hp
+	patient.statuses.clear()
+	szene._refresh()
+	await _bilder(2)
+	var trank_voll := _knopf_mit(szene._inventory_list, ["Benutzen", "Use ("])
+	_check(trank_voll != null and trank_voll.disabled
+		and _zeile_zeigt(trank_voll.get_parent(), ohne_wirkung % patient.display_name),
+		"gesperrter Trank (volle HP): Grund steht als Nebenzeile in der Zeile")
+	# Feldzauber mit Nutzen, aber ohne Mana: der andere Grund.
+	heiler.skills = skills
+	patient.hp = 1
+	heiler.mp = 0
+	szene._refresh()
+	await _bilder(2)
+	var ohne_mana := _knopf_mit(szene._inventory_list, ["Wirken", "Cast"])
+	_check(ohne_mana != null and ohne_mana.disabled
+		and _zeile_zeigt(ohne_mana.get_parent(), Loc.pick("Zu wenig MP", "Not enough MP"))
+		and not _label_texte(ohne_mana.get_parent()).contains(ohne_wirkung % patient.display_name),
+		"Feldzauber ohne Mana: Nebenzeile nennt die MP, nicht „Keine Wirkung“")
+	heiler.mp = heiler.max_mp
+	szene._refresh()
+	await _bilder(2)
+	var mit_mana := _knopf_mit(szene._inventory_list, ["Wirken", "Cast"])
+	_check(mit_mana != null and not mit_mana.disabled and _label_texte(mit_mana.get_parent()).count("\n") == 1,
+		"bedienbarer Feldzauber: keine Nebenzeile")
 	szene.queue_free()
 	await _bilder(2)
 	gs.consumables.clear()
@@ -823,6 +892,26 @@ func _test_heldenleiste_zustand(gs: Node) -> void:
 	var fokus := root.get_viewport().gui_get_focus_owner()
 	_check(leiste.get_child_count() == eigene.size() and fokus != null and fokus == leiste.get_child(2),
 		"Fokus auf dem dritten Helden bleibt nach dem Neuaufbau dort")
+	# Tastatur: Der fokussierte Heldenknopf zeigt seine Zahlen als Tafel —
+	# derselbe Text wie der Maus-Tooltip.
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	ui_theme._tastatur = true
+	(leiste.get_child(1) as Button).grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_tafel_text(ui_theme).replace("\n", " ") == String(pz.zeile(eigene[1])).replace("\n", " "),
+		"Heldenknopf im Tastaturfokus: Tafel nennt die Zahlen (%s)" % _tafel_text(ui_theme).replace("\n", " "))
+	# Die Tafel steht unter der Leiste, nicht über den Nachbarn, zu denen A/D führt.
+	var tafel_feld := Rect2()
+	if is_instance_valid(ui_theme._tafel):
+		tafel_feld = ((ui_theme._tafel as Node).get_child(0) as Control).get_global_rect()
+	var verdeckt: Array[String] = []
+	for knopf in leiste.get_children():
+		if tafel_feld.intersects((knopf as Control).get_global_rect()):
+			verdeckt.append((knopf as Button).text)
+	_check(tafel_feld.has_area() and verdeckt.is_empty(), "die Tafel verdeckt keinen Heldenknopf %s" % str(verdeckt))
+	ui_theme._tastatur = false
+	(leiste.get_child(2) as Button).grab_focus()
+	_check(_tafel_text(ui_theme) == "~", "Fokus weiter: Tafel weg")
 
 	# Trank und Feldzauber auf den gewählten Helden: der Knopf zeigt sofort den neuen Stand.
 	szene._tab_buttons[&"traenke"].pressed.emit()

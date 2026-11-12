@@ -11,6 +11,8 @@ extends Node3D
 ## optional "element", "faktor", "status", "fern"); `ort_fuer(schluessel)`
 ## liefert {"welt": Vector3} für Arena-Figuren oder {"rect": Rect2} für Karten.
 ## Jedes Ereignis spielt beim Abflug und beim Einschlag seinen Klang (Sfx).
+## Was an der Figur geschehen ist, steht dort auch als Schrift: der Name eines
+## angelegten Leidens, „widersteht“, „ausgewichen“ (nie eine Absicht).
 
 const FLUGZEIT := 0.22
 const VFX_CODE := """
@@ -50,8 +52,26 @@ const STATUS_FARBEN := {
 	Enums.Status.DECKUNG: Color("7fb8ff"), Enums.Status.PROVOKATION: Color("ff5a5a"),
 	Enums.Status.EISERNE_ABWEHR: Color("9fb0d0"), Enums.Status.ZORN: Color("ff6a2a"),
 	Enums.Status.SCHWEIGEN: Color("8f8fa8"), Enums.Status.EILE: Color("7fe0ff"),
-	Enums.Status.ZAUBERSPIEGEL: Color("d0b8ff"),
+	Enums.Status.ZAUBERSPIEGEL: Color("d0b8ff"), Enums.Status.FROZEN: Color("7fe8ff"),
 }
+## Abgewehrtes: Block, Widerstand gegen Kontrolle, Ausweichen.
+const ABWEHR_FARBE := Color("9fc0ff")
+## Leiden und Kontrolle, deren Name beim Anlegen über dem Ziel erscheint. In
+## der Statuszeile stehen alle Zustände; an der Figur fehlte nur der Moment,
+## in dem ein Leiden trifft. Stärkungen (oft auf die ganze Gruppe), Reinigung
+## und Entzaubern bleiben ohne Schrift, Brand/Gift/Blutung zeigen ihre Stacks
+## schon als eigenes Ereignis.
+const LEIDEN_MIT_NAMEN: Array[Enums.Status] = [Enums.Status.STUN, Enums.Status.FROZEN,
+	Enums.Status.SCHWEIGEN, Enums.Status.WEAKEN, Enums.Status.SLOW, Enums.Status.CURSED,
+	Enums.Status.MARKED, Enums.Status.ARMOR_BREAK, Enums.Status.MAGIE_BRUCH,
+	Enums.Status.ELEMENT_SCHWAECHE]
+## Ereignisse, die nur Schrift an die Figur setzen (ohne eigenen Einschlag).
+const NUR_SCHRIFT: Array[StringName] = [&"zustand", &"widerstand", &"ausweichen"]
+## Diese Schrift kommt nach dem Treffer, dessen Popups noch stehen: reine
+## Schrift im selben Schritt, ein Zustand mit eigenem Einschlag ("status")
+## einen Schritt später. Sie rückt deshalb über alles, was die Aktion für das
+## Ziel schon gezeigt hat (_popup_stufe).
+const SCHRIFT_NACH_TREFFER: Array[StringName] = [&"status", &"zustand", &"widerstand", &"ausweichen"]
 
 ## Effekt-Lichter: ein fester Pool (Compatibility: 8 Lichter je Objekt —
 ## KampfHalle.LICHT_BUDGET). Ein neues Aufleuchten nimmt das schwächste.
@@ -157,12 +177,14 @@ func abspielen(ereignisse: Array, ort_fuer: Callable) -> void:
 		else:
 			rest.append(e)
 	ereignisse = rest
+	verfehlte_markieren(ereignisse)
 	var schritte := in_schritte(ereignisse)
 	var summen := {}  # Ziel » [Summe, Treffer]
+	var gezeigt := {}  # Ziel » Popups dieser Aktion (für nachgereichte Schrift)
 	for i in schritte.size():
 		if i > 0:
 			await get_tree().create_timer(TREFFER_PAUSE).timeout
-		await _schritt(schritte[i], ort_fuer, summen)
+		await _schritt(schritte[i], ort_fuer, summen, gezeigt)
 	for ziel in summen:
 		if int(summen[ziel][1]) >= 2:
 			_zahl(ort_fuer.call(ziel), int(summen[ziel][0]), 0, true)
@@ -180,19 +202,40 @@ func _faehigkeit(e: Dictionary, ort_fuer: Callable) -> void:
 			bool(e.get("zauber", false)))
 
 
-## Zerlegt die Ereignisse in Treffer-Schritte (statisch, testbar).
+## Markiert die Hiebe, denen das Ziel ausgewichen ist ("verfehlt"): Battle
+## meldet erst den Hieb, dann das Ausweichen. So ein Hieb trifft nicht — kein
+## Rückstoß, kein Trefferklang (statisch, testbar).
+static func verfehlte_markieren(ereignisse: Array) -> void:
+	for i in ereignisse.size():
+		var e: Dictionary = ereignisse[i]
+		if e.get("art") != &"ausweichen":
+			continue
+		for k in range(i - 1, -1, -1):
+			var hieb: Dictionary = ereignisse[k]
+			if hieb.get("art") == &"waffe" and hieb.get("von") == e.get("von") \
+					and hieb.get("an") == e.get("an"):
+				hieb["verfehlt"] = true
+				break
+
+
+## Zerlegt die Ereignisse in Treffer-Schritte (statisch, testbar). Reine
+## Schrift (NUR_SCHRIFT) beginnt keinen Schritt, sie gehört zum Treffer davor:
+## Sonst zerfiele ein Flächentreffer an jedem Ziel, das dabei einen Zustand
+## bekommt, in Einzeltreffer mit eigenem Flug. Ein ausgewichener Hieb schließt
+## den Treffer ab wie eine Zahl — der nächste Hieb ist ein eigener Schritt.
 static func in_schritte(ereignisse: Array) -> Array:
 	var schritte: Array = []
 	var aktuell: Array = []
 	var getroffen := {}
 	for e in ereignisse:
 		var ziel: Variant = e.get("an")
-		if ziel != null and getroffen.has(ziel) and not aktuell.is_empty():
+		var art := StringName(str(e.get("art", "")))  # übers Netz kommt String
+		if ziel != null and getroffen.has(ziel) and not aktuell.is_empty() and not (art in NUR_SCHRIFT):
 			schritte.append(aktuell)
 			aktuell = []
 			getroffen.clear()
 		aktuell.append(e)
-		if StringName(str(e.get("art", ""))) == &"zahl" and ziel != null:
+		if (art == &"zahl" or art == &"ausweichen") and ziel != null:
 			getroffen[ziel] = true
 	if not aktuell.is_empty():
 		schritte.append(aktuell)
@@ -200,7 +243,7 @@ static func in_schritte(ereignisse: Array) -> Array:
 
 
 ## Ein Treffer-Schritt: Projektile (parallel), dann Einschläge, Popups, Zahlen.
-func _schritt(ereignisse: Array, ort_fuer: Callable, summen: Dictionary) -> void:
+func _schritt(ereignisse: Array, ort_fuer: Callable, summen: Dictionary, gezeigt: Dictionary) -> void:
 	var flug := false
 	var geflogen := {}
 	for e in ereignisse:
@@ -223,16 +266,13 @@ func _schritt(ereignisse: Array, ort_fuer: Callable, summen: Dictionary) -> void
 	# Mehrere Popups auf demselben Ziel stapeln (Krit + sehr effektiv …).
 	var stapel := {}
 	for e in ereignisse:
-		var ziel := str(e.get("an"))
-		var hoehe: int = stapel.get(ziel, 0)
 		if e.get("art") == &"zahl":
 			var wert := int(e.get("wert", 0))
 			var bisher: Array = summen.get(e.get("an"), [0, 0])
 			summen[e.get("an")] = [int(bisher[0]) + wert, int(bisher[1]) + 1]
 			_zahl(ort_fuer.call(e.get("an")), wert, int(bisher[1]), false)
 			continue
-		if _hat_popup(e):
-			stapel[ziel] = hoehe + 1
+		var hoehe := _popup_stufe(e, stapel, gezeigt)
 		var klang: StringName = Sfx.klang_fuer(e)
 		if klang != &"":
 			Sfx.play(klang)
@@ -282,15 +322,31 @@ func _zahl(ort: Variant, wert: int, nummer: int, gesamt: bool) -> void:
 
 
 
-func _hat_popup(e: Dictionary) -> bool:
+static func _hat_popup(e: Dictionary) -> bool:
 	match e.get("art"):
-		&"krit", &"block":
+		&"krit", &"block", &"widerstand", &"ausweichen":
 			return true
 		&"element":
 			return not is_equal_approx(float(e.get("faktor", 1.0)), 1.0)
-		&"status":
-			return int(e.get("schild", 0)) > 0
+		&"status", &"zustand":
+			return int(e.get("schild", 0)) > 0 or int(e.get("status", -1)) in LEIDEN_MIT_NAMEN
 	return false
+
+
+## Stufe (Höhenversatz) für das Popup eines Ereignisses. `stapel` zählt die
+## Popups je Ziel in diesem Schritt, `gezeigt` die der ganzen Aktion: Schrift,
+## die nach dem Treffer kommt, setzt sich über dessen noch sichtbare Popups;
+## Treffer-Popups späterer Schritte bleiben, wo sie immer standen.
+static func _popup_stufe(e: Dictionary, stapel: Dictionary, gezeigt: Dictionary) -> int:
+	var ziel := str(e.get("an"))
+	var hoehe: int = stapel.get(ziel, 0)
+	if not _hat_popup(e):
+		return hoehe
+	if e.get("art") in SCHRIFT_NACH_TREFFER:
+		hoehe = maxi(hoehe, int(gezeigt.get(ziel, 0)))
+	stapel[ziel] = hoehe + 1
+	gezeigt[ziel] = maxi(int(gezeigt.get(ziel, 0)), hoehe + 1)
+	return hoehe
 
 
 func _hat_projektil(e: Dictionary) -> bool:
@@ -359,7 +415,8 @@ func _einschlag(e: Dictionary, ort: Variant, stufe := 0) -> void:
 	var boden := Vector3(pos.x, 0.05, pos.z)
 	# Treffer stoßen die Figur kurz zurück und stauchen sie (Krit stärker,
 	# dazu ein kurzer Hit-Stop).
-	if art in SCHADEN_ARTEN and not heilt and buehne != null and ort.has("schluessel"):
+	if art in SCHADEN_ARTEN and not heilt and not e.get("verfehlt", false) \
+			and buehne != null and ort.has("schluessel"):
 		buehne.rueckstoss(ort["schluessel"], 1.8 if art == &"krit" else 1.0)
 		if echter_krit:
 			buehne.trefferstopp(ort["schluessel"])
@@ -371,13 +428,16 @@ func _einschlag(e: Dictionary, ort: Variant, stufe := 0) -> void:
 			_kugel(pos, farbe, 0.9, 0.35)
 			_funken(pos, farbe, 16, 2.5)
 		&"waffe":
-			if e.get("fern", false):
+			if e.get("verfehlt", false):
+				_schnitt(pos)  # der Hieb geht ins Leere: kein Funkenschlag, kein Aufleuchten
+			elif e.get("fern", false):
 				_kugel(pos, farbe, 0.45, 0.2)
 				_funken(pos, Color("ffe8b0"), 12, 3.0)
+				_licht(pos, Color("ffe8b0"), 1.2, 0.15)
 			else:
 				_schnitt(pos)
 				_funken(pos, Color("ffe8b0"), 12, 3.5)
-			_licht(pos, Color("ffe8b0"), 1.2, 0.15)
+				_licht(pos, Color("ffe8b0"), 1.2, 0.15)
 		&"heilung":
 			_licht(pos, HEIL_FARBE, 1.8, 0.4)
 			_funken(pos, HEIL_FARBE, 22, 1.2, Vector3(0, 2.2, 0))
@@ -739,7 +799,11 @@ func _karten_effekt(ort: Dictionary, e: Dictionary, farbe: Color, stufe := 0) ->
 		return
 	var rect: Rect2 = ort["rect"]
 	var art: StringName = e.get("art", &"")
-	if art in SCHADEN_ARTEN:
+	var schrift_punkt := rect.get_center() - Vector2(0, rect.size.y * 0.5 + 30 * stufe)
+	if art in NUR_SCHRIFT:
+		_popup(e, schrift_punkt)
+		return
+	if art in SCHADEN_ARTEN and not e.get("verfehlt", false):
 		if art == &"waffe" and not e.get("fern", false):
 			_krallen(rect)
 		var karte: Control = ort.get("karte")
@@ -779,7 +843,7 @@ func _karten_effekt(ort: Dictionary, e: Dictionary, farbe: Color, stufe := 0) ->
 	var tween := blitz.create_tween()
 	tween.tween_property(blitz, "color:a", 0.0, 0.3)
 	tween.tween_callback(blitz.queue_free)
-	_popup(e, rect.get_center() - Vector2(0, rect.size.y * 0.5 + 30 * stufe))
+	_popup(e, schrift_punkt)
 
 
 ## Drei Krallenspuren quer über die Karte (Nahkampftreffer auf Helden).
@@ -835,6 +899,8 @@ func _bildpunkt(pos: Vector3) -> Vector2:
 
 
 ## Große Texte über dem Ziel: „SEHR EFFEKTIV!“, „resistent — halbe Wirkung“, „KRITISCH!“, „Block!“.
+## Kleiner (18 px) die Schrift für Geschehenes ohne Zahl: Name eines
+## angelegten Leidens, „widersteht“, „ausgewichen“.
 func _popup(e: Dictionary, punkt: Vector2) -> void:
 	var text := ""
 	var farbe := Color.WHITE
@@ -869,12 +935,27 @@ func _popup(e: Dictionary, punkt: Vector2) -> void:
 				groesse = 26
 		&"block":
 			text = Loc.pick("Block!", "Block!")
-			farbe = Color("9fc0ff")
-		&"status":
+			farbe = ABWEHR_FARBE
+		&"widerstand":
+			text = Loc.pick("widersteht", "resists")
+			farbe = ABWEHR_FARBE
+			groesse = 18
+		&"ausweichen":
+			text = Loc.pick("ausgewichen", "dodged")
+			farbe = ABWEHR_FARBE
+			groesse = 18
+		&"status", &"zustand":
+			var status := int(e.get("status", -1))
 			if int(e.get("schild", 0)) > 0:
 				text = Loc.pick("Schild %d", "Shield %d") % int(e["schild"])
 				farbe = SCHILD_FARBE
 				groesse = 22
+			elif status in LEIDEN_MIT_NAMEN:
+				text = Battle.status_display_name(status as Enums.Status)
+				# Statusfarbe, aufgehellt: die dunklen Töne (Fluch, Verstummt)
+				# wären als kleine Schrift vor der Halle schwer zu lesen.
+				farbe = (STATUS_FARBEN.get(status, MAGIE_FARBE) as Color).lerp(Color.WHITE, 0.3)
+				groesse = 18
 	if text.is_empty() or ui == null:
 		return
 	var label := Label.new()

@@ -12,6 +12,7 @@ func _init() -> void:
 	_test_dual_wield()
 	_test_ranged_weapons()
 	_test_armor_classes()
+	_test_wucht_meldung()
 	_test_gegner_klassen()
 	_test_support_blocks()
 	_test_protection()
@@ -262,6 +263,63 @@ func _test_armor_classes() -> void:
 	_check(hammer_damage > axe_damage,
 		"Knüppel (%d) schlägt Schwert (%d) gegen Platte trotz weniger Waffenschaden"
 		% [hammer_damage, axe_damage])
+
+
+## Wucht stumpfer Waffen: Der Hieb, der betäubt, meldet den Zustand als
+## Bühnen-Ereignis gleich nach seiner Schadenszahl (Schrift „Betäubt“ an der
+## Figur) — nur dieser Hieb, und nicht erneut, solange die Betäubung anliegt.
+func _test_wucht_meldung() -> void:
+	print("Wucht stumpfer Waffen als Bühnen-Ereignis:")
+	var battle := _battle()
+	var hammer := _fighter("Hammer", 5)
+	hammer.equip(_item(&"knueppel"))
+	var klinge := _fighter("Klinge", 5)
+	klinge.equip(_item(&"schwert"))
+	var ziel := _fighter("Ziel", 5, false)
+	battle.start([hammer, klinge], [ziel])
+	ziel.max_hp = 100000
+	var folge: Array = []
+	battle.effekt.connect(func(d: Dictionary) -> void: folge.append(d))
+	var arten := func(art: StringName) -> Array:
+		return folge.filter(func(d: Dictionary) -> bool: return d.get("art") == art)
+	# 15 % je Hieb, fester Zufall (Seed aus _battle): Hiebe bis zur Betäubung.
+	var hiebe := 0
+	var vorher_still := true
+	for i in 100:
+		folge.clear()
+		ziel.hp = ziel.max_hp
+		battle.basic_attack(hammer, ziel)
+		hiebe += 1
+		if ziel.has_status(Enums.Status.STUN):
+			break
+		vorher_still = vorher_still and arten.call(&"zustand").is_empty()
+	var gemeldet: Array = arten.call(&"zustand")
+	_check(ziel.has_status(Enums.Status.STUN) and gemeldet.size() == 1
+		and int(gemeldet[0].get("status", -1)) == Enums.Status.STUN
+		and gemeldet[0].get("an") == ziel and gemeldet[0].get("von") == hammer,
+		"der betäubende Hieb meldet genau einen Zustand „Betäubt“ am Ziel (Hieb %d, %d Meldungen)"
+		% [hiebe, gemeldet.size()])
+	var zahlen: Array = arten.call(&"zahl")
+	_check(zahlen.size() == 1 and not gemeldet.is_empty() and folge.find(gemeldet[0]) > folge.find(zahlen[0])
+		and arten.call(&"status").is_empty() and arten.call(&"widerstand").is_empty(),
+		"die Meldung steht hinter der Schadenszahl, ohne zweites Zustands-Ereignis")
+	_check(vorher_still, "Hiebe ohne Betäubung melden keinen Zustand")
+	# Gegenproben (sie fangen nur eine Meldung zu viel, nicht eine fehlende):
+	# Der Betäubte wird nicht erneut gemeldet, eine Klinge betäubt nie.
+	folge.clear()
+	for i in 30:
+		ziel.hp = ziel.max_hp
+		battle.basic_attack(hammer, ziel)
+	_check(arten.call(&"zustand").is_empty(), "solange die Betäubung anliegt, meldet die Wucht nichts")
+	for eintrag in ziel.statuses.duplicate():
+		if int(eintrag["status"]) == Enums.Status.STUN:
+			ziel.statuses.erase(eintrag)
+	folge.clear()
+	for i in 60:
+		ziel.hp = ziel.max_hp
+		battle.basic_attack(klinge, ziel)
+	_check(arten.call(&"zustand").is_empty() and not ziel.has_status(Enums.Status.STUN),
+		"ein Schwert betäubt nicht und meldet keinen Zustand")
 
 
 func _test_support_blocks() -> void:

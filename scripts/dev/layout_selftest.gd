@@ -88,6 +88,34 @@ func _bilder(anzahl: int) -> void:
 		await process_frame
 
 
+## Wartet die Verzögerung der Tooltip-Tafel ab (echte Zeit, wie die Tafel).
+func _tafel_abwarten(ui_theme: Variant) -> void:
+	await create_timer(ui_theme.FOKUS_TAFEL_VERZUG + 0.2, true, false, true).timeout
+	await process_frame
+
+
+## Die sichtbare Tooltip-Tafel (null = keine).
+func _fokus_tafel(ui_theme: Variant) -> PanelContainer:
+	var ebene: Variant = ui_theme._tafel
+	if not is_instance_valid(ebene) or (ebene as Node).is_queued_for_deletion() or not (ebene as CanvasLayer).visible:
+		return null
+	return (ebene as Node).get_child(0) as PanelContainer
+
+
+## Liegt die Tafel im Bild, ohne eines der Elemente zu verdecken? ("" = ja)
+func _tafel_verdeckt(ui_theme: Variant, elemente: Array) -> String:
+	var tafel := _fokus_tafel(ui_theme)
+	if tafel == null:
+		return "keine Tafel"
+	var feld := tafel.get_global_rect()
+	if not root.get_visible_rect().encloses(feld):
+		return "nicht im Bild %s" % feld
+	for element in elemente:
+		if element != null and feld.intersects((element as Control).get_global_rect()):
+			return "verdeckt %s %s (Tafel %s)" % [(element as Control).get_class(), (element as Control).get_global_rect(), feld]
+	return ""
+
+
 ## Bedienbare Elemente und Texte außerhalb des Bildes (Elemente in einer
 ## Scroll-Liste zählen, wenn die Liste selbst im Bild liegt).
 func _ausserhalb(wurzel: Node) -> Array[String]:
@@ -475,6 +503,11 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 	await _bilder(4)
 	raus = _ausserhalb(szene)
 	_check(raus.is_empty(), "Item-Menü mit allen Tränken: im Bild oder in der Liste %s" % [raus.slice(0, 4)])
+	# Startfokus: der erste Trank direkt unter der Überschrift, nicht erst nach
+	# einem Tastendruck, den das Fokus-Netz verbraucht.
+	var item_fokus := root.gui_get_focus_owner()
+	_check(item_fokus is Button and item_fokus.get_parent() == szene._action_box and item_fokus.get_index() == 1,
+		"Item-Menü: Startfokus auf dem ersten Trank")
 	var spalte: ScrollContainer = _scroll_vorfahr(szene._action_box)
 	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
 	_check(spalte != null and spalte.laeuft_ueber() and spalte.size.y <= kampf_ui.AKTIONEN_MAX_HOEHE + 0.5,
@@ -487,6 +520,57 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 	for knopf in szene._action_box.get_children():
 		breit = maxf(breit, (knopf as Control).size.x)
 	_check(breit <= kampf_ui.AKTIONEN_MAX_BREITE + 0.5, "lange Skillnamen verbreitern die Spalte nicht (%d px)" % int(breit))
+	# Nach dem langen Item-Menü: Die Spalte zeigt den vorgewählten Skill (den
+	# ersten, also die Liste von oben), statt an der Stelle zu bleiben, an der
+	# er beim Einhängen noch stand.
+	var start_skill := root.gui_get_focus_owner()
+	_check(start_skill is Button and start_skill.get_parent() == szene._action_box
+		and spalte.get_global_rect().grow(1.0).encloses(start_skill.get_global_rect()) and spalte.scroll_vertical == 0,
+		"Skill-Menü nach dem Item-Menü: der vorgewählte Skill liegt sichtbar in der Spalte, die Liste beginnt oben (%s, Scroll %d)"
+		% [start_skill.get_global_rect() if start_skill else "-", spalte.scroll_vertical])
+
+	print("Tooltip-Tafel bei Tastaturfokus (1280×720, 8 Gegner, volle Befehlsspalte):")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	ui_theme._tastatur = true
+	szene._show_skill_menu()
+	await _tafel_abwarten(ui_theme)
+	var skill_fokus := root.gui_get_focus_owner()
+	var verdeckt := _tafel_verdeckt(ui_theme, [skill_fokus, spalte, szene._enemy_row])
+	_check(skill_fokus is Button and skill_fokus.get_parent() == szene._action_box and verdeckt.is_empty(),
+		"erster Skill: Tafel im Bild, Knopf, Befehlsspalte und Gegnerreihe frei (%s)" % verdeckt)
+	# Zuletzt gewählt: der letzte Skill der langen Liste. Der Startfokus liegt
+	# auf ihm, die Spalte zeigt ihn (unten am Bildrand), die Tafel steht daneben.
+	var am_zug: Combatant = szene._active
+	var letzter_skill: Skill = am_zug.skills[am_zug.skill_slots() - 1]
+	szene._zeiger_merken(am_zug, {"kind": "skill", "skill": letzter_skill})
+	szene._show_skill_menu()
+	await _tafel_abwarten(ui_theme)
+	var letzter := root.gui_get_focus_owner() as Button
+	_check(letzter != null and letzter != skill_fokus and letzter.text.begins_with(letzter_skill.display_name)
+		and spalte.scroll_vertical > 0 and spalte.get_global_rect().grow(1.0).encloses(letzter.get_global_rect()),
+		"gemerkter letzter Skill: Startfokus liegt sichtbar in der gescrollten Spalte (%s)"
+		% (letzter.get_global_rect() if letzter else "-"))
+	verdeckt = _tafel_verdeckt(ui_theme, [letzter, spalte, szene._enemy_row])
+	_check(verdeckt.is_empty(), "letzter Skill am unteren Bildrand: Tafel im Bild, nichts verdeckt (%s)" % verdeckt)
+	# Zielwahl: Gegner ganz links und ganz rechts (über der Befehlsspalte).
+	szene._begin_target_selection(null)
+	await _tafel_abwarten(ui_theme)
+	var ziel_fokus := root.gui_get_focus_owner()
+	verdeckt = _tafel_verdeckt(ui_theme, [szene._enemy_row, spalte])
+	_check(ziel_fokus == szene._enemy_buttons[feinde[0]] and verdeckt.is_empty(),
+		"Zielwahl, Gegner links außen: Tafel im Bild, Gegnerreihe und Befehlsspalte frei (%s)" % verdeckt)
+	(szene._enemy_buttons[feinde[7]] as Button).grab_focus()
+	await _tafel_abwarten(ui_theme)
+	verdeckt = _tafel_verdeckt(ui_theme, [szene._enemy_row, spalte])
+	_check(verdeckt.is_empty(),
+		"Zielwahl, Gegner rechts außen: Tafel im Bild, Gegnerreihe und Befehlsspalte frei (%s)" % verdeckt)
+	var zurueck: Button = kampf_ui.zurueck_knopf(szene._action_box)
+	_check(zurueck != null, "Zielwahl: „Zurück“ gefunden (KampfUi.zurueck_knopf)")
+	if zurueck != null:
+		zurueck.pressed.emit()
+	await _bilder(2)
+	_check(not szene._selecting_target and _fokus_tafel(ui_theme) == null, "Zielwahl verlassen: Tafel weg")
+	ui_theme._tastatur = false
 
 	print("Sieg mit 8-facher Beute, Aufstiegen und langen Bank-Namen:")
 	var battle = szene.battle

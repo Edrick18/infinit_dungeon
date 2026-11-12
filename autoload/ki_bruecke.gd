@@ -587,6 +587,8 @@ static func _gekuerzt(text: String, max_zeichen: int) -> String:
 func _texte_sammeln(knoten: Node, teile: Array[String]) -> void:
 	if knoten is CanvasItem and not (knoten as CanvasItem).is_visible_in_tree():
 		return
+	if knoten.has_meta(UiTheme.FOKUS_TAFEL):
+		return  # Tastatur-Tafel: ihr Text ist der Tooltip des Elements (siehe „details“)
 	if _details and knoten is Control and not (knoten as Control).tooltip_text.strip_edges().is_empty():
 		var tipp := "ⓘ " + (knoten as Control).tooltip_text.strip_edges().replace("\n", " · ")
 		if teile.is_empty() or teile.back() != tipp:

@@ -15,6 +15,8 @@ const MENUE_AKTIONEN: Array[StringName] = [&"ui_up", &"ui_down", &"ui_left", &"u
 
 
 func _input(event: InputEvent) -> void:
+	# Taste oder Maus? Danach richtet sich, ob der Fokus die Tooltip-Tafel zeigt.
+	UiTheme.eingabe_merken(event)
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var viewport := get_viewport()

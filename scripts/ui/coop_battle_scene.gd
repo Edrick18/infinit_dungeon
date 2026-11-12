@@ -20,6 +20,10 @@ var _last_gains: Dictionary = {}
 var _result_overlay: Control
 ## Rücknahme der Tastatur-Sperre (UiTheme.fokus_einsperren) des Ergebnis-Fensters.
 var _ergebnis_freigeben: Callable
+## Zeiger-Gedächtnis des eigenen Helden: {"befehl", "skill" (Slot-Nummer),
+## "ziel_e"/"ziel_p" (Netz-ID je Seite), "item"} der letzten Wahl. Bestimmt nur
+## den Startfokus der Menüs und beginnt in jedem Kampf leer.
+var _zeiger := {}
 
 var _info_label: Label
 var _enemy_row: HBoxContainer
@@ -121,6 +125,7 @@ func _on_new_battle(data: Dictionary) -> void:
 	_round = 1
 	_my_down = false
 	_last_gains = {}
+	_zeiger.clear()  # die Netz-IDs des alten Kampfs gelten nicht mehr
 	if _ergebnis_freigeben.is_valid():
 		_ergebnis_freigeben.call()  # Tastatur-Sperre des Ergebnis-Fensters aufheben
 		_ergebnis_freigeben = Callable()
@@ -421,12 +426,14 @@ func _show_command_menu() -> void:
 	head.text = Loc.pick("Befehl für %s", "Command for %s") % _my_name
 	_action_box.add_child(head)
 
+	# Befehl (Art der Wahl) » Knopf, für den Startfokus aus dem Zeiger-Gedächtnis.
+	var knoepfe := {}
 	var attack := Button.new()
 	attack.text = Loc.pick("Angriff", "Attack")
 	attack.pressed.connect(func() -> void:
 		_show_enemy_targets({"kind": "attack"}))
 	_action_box.add_child(attack)
-	attack.grab_focus.call_deferred()
+	knoepfe["attack"] = attack
 
 	if hero != null:
 		var usable := 0
@@ -438,12 +445,14 @@ func _show_command_menu() -> void:
 			skills_button.text = Loc.pick("Skills (%d) »", "Skills (%d) »") % usable
 			skills_button.pressed.connect(_show_skill_menu)
 			_action_box.add_child(skills_button)
+			knoepfe["skill"] = skills_button
 
 	var defend := Button.new()
 	defend.text = Loc.pick("Verteidigen", "Defend")
 	defend.pressed.connect(func() -> void:
 		_send_pick({"kind": "defend"}))
 	_action_box.add_child(defend)
+	knoepfe["defend"] = defend
 
 	var focus := Button.new()
 	focus.text = Loc.pick("Konzentrieren", "Focus")
@@ -453,12 +462,14 @@ func _show_command_menu() -> void:
 	focus.pressed.connect(func() -> void:
 		_send_pick({"kind": "focus"}))
 	_action_box.add_child(focus)
+	knoepfe["focus"] = focus
 
 	if _hat_traenke():
 		var items := Button.new()
 		items.text = Loc.pick("Items »", "Items »")
 		items.pressed.connect(_show_item_menu)
 		_action_box.add_child(items)
+		knoepfe["item"] = items
 
 	var flee := Button.new()
 	flee.text = Loc.pick("Fliehen", "Flee")
@@ -467,6 +478,7 @@ func _show_command_menu() -> void:
 	flee.pressed.connect(func() -> void:
 		_send_pick({"kind": "flee"}))
 	_action_box.add_child(flee)
+	knoepfe["flee"] = flee
 
 	# Waffenset wechseln: FREIE Aktion — der Host wechselt sofort, das Menü
 	# bleibt offen (lokale Kopie zieht mit, damit die Skill-Sperren stimmen).
@@ -481,6 +493,67 @@ func _show_command_menu() -> void:
 			Sfx.play(&"bestaetigen")
 			_show_command_menu())
 		_action_box.add_child(set_swap)
+
+	# Tastatur: sofort bedienbar — auf dem zuletzt gewählten Befehl, sonst „Angriff“.
+	KampfUi.start_fokus([knoepfe.get(_gemerkter_befehl(hero)), attack])
+
+
+## Zeiger-Gedächtnis füllen: Was zuletzt gewählt wurde, ist beim nächsten Mal
+## vorgewählt (Befehl, Skill, Ziel je Seite, Item).
+func _zeiger_merken(pick: Dictionary) -> void:
+	_zeiger["befehl"] = String(pick.get("kind", ""))
+	if pick.has("skill"):
+		_zeiger["skill"] = int(pick["skill"])
+	if pick.has("item"):
+		_zeiger["item"] = String(pick["item"])
+	if pick.has("target"):
+		var seite := String(_units.get(pick["target"], {}).get("side", ""))
+		_zeiger["ziel_" + seite] = pick["target"]
+
+
+## Gemerkter Wert ("befehl", "skill", "ziel_e", "ziel_p", "item") — null, wenn
+## nichts gemerkt ist oder „Zeiger merken“ aus ist.
+func _gemerkt(schluessel: String) -> Variant:
+	return _zeiger.get(schluessel) if Settings.zeiger_merken else null
+
+
+## Befehl für den Startfokus der Befehlsebene. Ein gemerkter Skill oder Trank,
+## der gerade nicht geht (MP, falsche Waffe, verstummt, aufgebraucht), führt
+## zurück zu „Angriff“: Der Zeiger soll nie zu einer anderen Wahl führen als
+## der letzten.
+func _gemerkter_befehl(hero: Combatant) -> Variant:
+	var befehl: Variant = _gemerkt("befehl")
+	if befehl == "skill" and not _skill_waehlbar(hero, _gemerkt("skill")):
+		return null
+	if befehl == "item" and GameState.consumable_count(StringName(String(_zeiger.get("item", "")))) <= 0:
+		return null
+	return befehl
+
+
+## Liegt die Slot-Nummer in den freien Slots und wäre der Knopf im Skill-Menü
+## bedienbar? Gleiche Prüfung wie dort (KampfUi.skill_knopf), dazu Schweigen.
+func _skill_waehlbar(hero: Combatant, index: Variant) -> bool:
+	if hero == null or not (index is int) or index < 0 \
+			or index >= mini(hero.skills.size(), hero.skill_slots()) \
+			or hero.skills[index].get_sources().is_empty() or _zauber_verstummt(hero.skills[index]):
+		return false
+	var knopf := KampfUi.skill_knopf(hero.skills[index], hero, _my_mp(), int(_my_unit().get("hp", hero.hp)))
+	var waehlbar := not knopf.disabled
+	knopf.free()
+	return waehlbar
+
+
+## Ein verstummter Held zaubert nicht: Der Host lehnt den Zauber ab, aus dem
+## Zug wird ein Basisangriff. Das Skill-Menü sperrt solche Zauber nicht — der
+## Zeiger soll aber nicht von selbst auf einen führen. Die Zustände des
+## eigenen Helden kommen vom Host (als Kommazahlen, daher int()).
+func _zauber_verstummt(skill: Skill) -> bool:
+	if not skill.has_source(Enums.SkillSource.SPELL):
+		return false
+	for id in _my_unit().get("sid", []):
+		if int(id) == Enums.Status.SCHWEIGEN:
+			return true
+	return false
 
 
 func _hat_traenke() -> bool:
@@ -498,6 +571,7 @@ func _show_item_menu() -> void:
 	head.text = Loc.pick("Item wählen", "Choose an item")
 	_action_box.add_child(head)
 	var first: Button = null
+	var gemerkt: Button = null
 	for id in GameState.consumables:
 		var def := ConsumableLibrary.get_def(id)
 		if def == null or GameState.consumable_count(id) <= 0:
@@ -513,11 +587,14 @@ func _show_item_menu() -> void:
 		_action_box.add_child(button)
 		if first == null:
 			first = button
+		if String(id) == _gemerkt("item"):
+			gemerkt = button
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
+	back.set_meta(&"zurueck", true)
 	back.pressed.connect(_show_command_menu)
 	_action_box.add_child(back)
-	(first if first != null else back).grab_focus.call_deferred()
+	KampfUi.start_fokus([gemerkt, first, back])
 
 
 func _show_item_targets(def: ConsumableDef) -> void:
@@ -527,6 +604,7 @@ func _show_item_targets(def: ConsumableDef) -> void:
 	_action_box.add_child(head)
 	var braucht_tote := def.effect == Enums.ConsumableEffect.REVIVE
 	var first: Button = null
+	var gemerkt: Button = null
 	for id in _units:
 		var unit: Dictionary = _units[id]
 		if String(unit.get("side", "")) != "p" or bool(unit.get("alive", true)) == braucht_tote:
@@ -539,11 +617,14 @@ func _show_item_targets(def: ConsumableDef) -> void:
 		_action_box.add_child(button)
 		if first == null:
 			first = button
+		if id == _gemerkt("ziel_p"):
+			gemerkt = button
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
+	back.set_meta(&"zurueck", true)
 	back.pressed.connect(_show_item_menu)
 	_action_box.add_child(back)
-	(first if first != null else back).grab_focus.call_deferred()
+	KampfUi.start_fokus([gemerkt, first, back])
 
 
 func _show_skill_menu() -> void:
@@ -557,6 +638,7 @@ func _show_skill_menu() -> void:
 	_action_box.add_child(head)
 	var mp := _my_mp()
 	var first_enabled: Button = null
+	var gemerkt: Button = null
 	for i in mini(hero.skills.size(), hero.skill_slots()):
 		var skill: Skill = hero.skills[i]
 		if skill.get_sources().is_empty():
@@ -564,13 +646,18 @@ func _show_skill_menu() -> void:
 		var button := KampfUi.skill_knopf(skill, hero, mp, int(_my_unit().get("hp", hero.hp)))
 		button.pressed.connect(_on_skill_pressed.bind(skill, i))
 		_action_box.add_child(button)
-		if first_enabled == null and not button.disabled:
+		if button.disabled:
+			continue
+		if first_enabled == null:
 			first_enabled = button
+		if i == _gemerkt("skill") and not _zauber_verstummt(skill):
+			gemerkt = button
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
+	back.set_meta(&"zurueck", true)
 	back.pressed.connect(_show_command_menu)
 	_action_box.add_child(back)
-	(first_enabled if first_enabled != null else back).grab_focus.call_deferred()
+	KampfUi.start_fokus([gemerkt, first_enabled, back])
 
 
 func _on_skill_pressed(skill: Skill, index: int) -> void:
@@ -597,6 +684,7 @@ func _show_targets(base: Dictionary, side: String, title: String) -> void:
 	head.text = title
 	_action_box.add_child(head)
 	var first: Button = null
+	var gemerkt: Button = null
 	for id in _units:
 		var unit: Dictionary = _units[id]
 		if String(unit.get("side", "")) != side or not bool(unit.get("alive", true)):
@@ -611,14 +699,29 @@ func _show_targets(base: Dictionary, side: String, title: String) -> void:
 		_action_box.add_child(button)
 		if first == null:
 			first = button
+		if id == _gemerkt("ziel_" + side):
+			gemerkt = button
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
+	back.set_meta(&"zurueck", true)
 	back.pressed.connect(_show_command_menu)
 	_action_box.add_child(back)
-	(first if first != null else back).grab_focus.call_deferred()
+	KampfUi.start_fokus([gemerkt, first, back])
+
+
+## Abbrechen-Taste: löst in Untermenü und Zielwahl des eigenen Helden „Zurück“
+## aus. Ohne offenes Untermenü (Runde läuft, Ergebnisfenster) tut sie nichts.
+func _unhandled_input(event: InputEvent) -> void:
+	if not event.is_action_pressed(&"ui_cancel"):
+		return
+	var knopf := KampfUi.zurueck_knopf(_action_box)
+	if knopf != null:
+		get_viewport().set_input_as_handled()
+		knopf.pressed.emit()
 
 
 func _send_pick(pick: Dictionary) -> void:
+	_zeiger_merken(pick)
 	Net.send_to_host("cmd_pick", pick)
 	Sfx.play(&"bestaetigen")
 	_clear_actions()

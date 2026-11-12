@@ -66,6 +66,23 @@ var _next_net_id := 0
 ## true, solange die Runde abläuft (keine Befehls-Menüs).
 var _resolving := false
 
+## Zeiger-Gedächtnis: Held » {"befehl", "skill", "gegner", "verbuendeter",
+## "item"} seiner letzten Wahl. Bestimmt nur den Startfokus der Menüs; jeder
+## Befehl wird weiter bestätigt. Lebt in der Szene, beginnt also in jedem
+## Kampf leer.
+var _zeiger := {}
+## Bestätigen-Taste während der Rundenauflösung: einmal gedrückt kürzt sie die
+## nächste Lesepause ab, gehalten jede weitere.
+var _weiter_gedrueckt := false
+var _weiter_gehalten := false
+## Bis zu diesem Zeitpunkt (ms) schlucken Befehlsphase und Ergebnisfenster die
+## Bestätigen-Taste: Wer Pausen wegdrückt, soll mit dem nächsten Druck weder
+## einen Befehl bestätigen noch „Weiter“ auslösen.
+var _bestaetigen_gesperrt_bis := 0
+const BESTAETIGEN_SPERRE_MS := 250
+## Lesepausen dieses Kampfs: alle und die davon abgekürzten (Selftest).
+var _pausen := {"alle": 0, "gekuerzt": 0}
+
 ## Combatant » {"root", "hp", "mp" (nur Party), "status"}
 var _panels := {}
 ## Combatant » Button (nur Gegner, für die Zielauswahl)
@@ -279,6 +296,7 @@ func _set_plan(member: Combatant, plan: Dictionary) -> void:
 	_set_enemy_buttons_enabled(false)
 	_clear_target_previews()
 	_plans[member] = plan
+	_zeiger_merken(member, plan)
 	_pending_local.erase(member)
 	_local_done.append(member)
 	_broadcast_plans()
@@ -328,6 +346,7 @@ func _show_waiting_panel() -> void:
 	if not _local_done.is_empty():
 		var undo := Button.new()
 		undo.text = Loc.pick("« Befehl ändern", "« Change command")
+		undo.set_meta(&"zurueck", true)
 		undo.pressed.connect(_undo_last_plan)
 		_action_box.add_child(undo)
 	if erster != null:
@@ -349,6 +368,9 @@ func _fuer_gast_verteidigen(member: Combatant) -> void:
 ## Alle Befehle stehen » die Runde läuft in Temporeihenfolge ab.
 func _resolve_round() -> void:
 	_resolving = true
+	# Der Druck, der den letzten Befehl bestätigt hat, kürzt noch nichts ab.
+	_weiter_gedrueckt = false
+	_weiter_gehalten = false
 	_clear_actions()
 	_flucht_pruefen()
 	_plaene_anmelden()
@@ -375,7 +397,7 @@ func _resolve_round() -> void:
 		_active = actor
 		_refresh_all()
 		_broadcast_state()
-		await get_tree().create_timer(ACTION_DELAY).timeout
+		await _pause(ACTION_DELAY)
 		if not is_inside_tree() or battle.is_over:
 			break
 		var before := _snapshot_hp()
@@ -399,9 +421,71 @@ func _resolve_round() -> void:
 	if not battle.is_over:
 		battle.runden_schutz_aufheben()
 	if not battle.is_over and is_inside_tree():
-		await get_tree().create_timer(ACTION_DELAY * 0.6).timeout
+		await _pause(ACTION_DELAY * 0.6)
 		if is_inside_tree() and not battle.is_over:
 			_begin_command_phase()
+
+
+## Lesepause der Rundenauflösung. Ohne mitkämpfende Gäste kürzt die
+## Bestätigen-Taste sie ab (mindestens ein Bild bleibt, damit der Wechsel zu
+## sehen ist); die Effekte selbst laufen immer ganz.
+func _pause(sekunden: float) -> void:
+	_pausen["alle"] += 1
+	var uhr := get_tree().create_timer(sekunden)
+	while true:
+		await get_tree().process_frame
+		if not is_inside_tree() or uhr.time_left <= 0.0:
+			break
+		if not Input.is_action_pressed(&"ui_accept"):
+			_weiter_gehalten = false
+		if _pause_abkuerzbar() and (_weiter_gedrueckt or _weiter_gehalten):
+			_pausen["gekuerzt"] += 1
+			_bestaetigen_gesperrt_bis = Time.get_ticks_msec() + BESTAETIGEN_SPERRE_MS
+			break
+	_weiter_gedrueckt = false
+
+
+## Mit mitkämpfenden Gästen bleibt jede Pause ganz: Sie lesen dieselbe Runde
+## mit, der Host soll ihnen die Zeit nicht nehmen.
+func _pause_abkuerzbar() -> bool:
+	return _coop_fighters.is_empty()
+
+
+## Bestätigen-Taste außerhalb der Menüs. Läuft vor der GUI und vor dem
+## Fokus-Netz (das den Druck sonst für einen Knopf verbrauchen würde).
+func _input(event: InputEvent) -> void:
+	if event.is_action_released(&"ui_accept"):
+		_weiter_gehalten = false
+		return
+	if not event.is_action_pressed(&"ui_accept"):
+		return
+	# Kurz nach einer weggedrückten Pause bestätigt der Druck nichts — auch
+	# nicht im Ergebnisfenster, das mitten in der Runde erscheint.
+	if (battle.is_over or not _resolving) and Time.get_ticks_msec() < _bestaetigen_gesperrt_bis:
+		get_viewport().set_input_as_handled()
+		return
+	if battle.is_over or not _resolving or not _pause_abkuerzbar():
+		return
+	# Liegt der Fokus auf einem bedienbaren Knopf (Hinweisfenster über der
+	# laufenden Runde), gehört der Druck ihm.
+	var besitzer := get_viewport().gui_get_focus_owner() as BaseButton
+	if besitzer != null and not besitzer.disabled and not besitzer.is_queued_for_deletion():
+		return
+	_weiter_gedrueckt = true
+	_weiter_gehalten = true
+	get_viewport().set_input_as_handled()
+
+
+## Abbrechen-Taste: löst in Untermenü und Zielwahl „Zurück“ aus, in der
+## Befehlsebene „Befehl ändern“. Während der Runde und im Ergebnisfenster
+## gibt es nichts abzubrechen.
+func _unhandled_input(event: InputEvent) -> void:
+	if not event.is_action_pressed(&"ui_cancel") or _resolving or battle.is_over:
+		return
+	var knopf := KampfUi.zurueck_knopf(_action_box)
+	if knopf != null:
+		get_viewport().set_input_as_handled()
+		knopf.pressed.emit()
 
 
 ## Was der Kampf schon vor dem ersten Zug der Runde aus den Plänen braucht.
@@ -757,11 +841,13 @@ func _show_actions(actor: Combatant) -> void:
 	head.text = Loc.pick("Befehl für %s", "Command for %s") % actor.display_name
 	_action_box.add_child(head)
 
+	# Befehl (Plan-Art) » Knopf, für den Startfokus aus dem Zeiger-Gedächtnis.
+	var knoepfe := {}
 	var attack := Button.new()
 	attack.text = Loc.pick("Angriff", "Attack")
 	attack.pressed.connect(_begin_target_selection.bind(null))
 	_action_box.add_child(attack)
-	attack.grab_focus.call_deferred()  # Tastatur-Navigation: sofort bedienbar
+	knoepfe["attack"] = attack
 
 	# Skills in einem eigenen Untermenü statt direkt in den Aktionen —
 	# bei vielen gebauten Skills bleibt das Menü übersichtlich.
@@ -774,6 +860,7 @@ func _show_actions(actor: Combatant) -> void:
 		skills_button.text = Loc.pick("Skills (%d) »", "Skills (%d) »") % skill_count
 		skills_button.pressed.connect(_show_skill_menu)
 		_action_box.add_child(skills_button)
+		knoepfe["skill"] = skills_button
 
 	# Sonderregeln: gesperrte Befehle fehlen im Menü (wie Fliehen vor Bossen).
 	if befehl_gesperrt("defend").is_empty():
@@ -782,6 +869,7 @@ func _show_actions(actor: Combatant) -> void:
 		defend.pressed.connect(func() -> void:
 			_set_plan(_active, {"kind": "defend"}))
 		_action_box.add_child(defend)
+		knoepfe["defend"] = defend
 
 	var focus := Button.new()
 	focus.text = Loc.pick("Konzentrieren", "Focus")
@@ -797,12 +885,14 @@ func _show_actions(actor: Combatant) -> void:
 	focus.pressed.connect(func() -> void:
 		_set_plan(_active, {"kind": "focus"}))
 	_action_box.add_child(focus)
+	knoepfe["focus"] = focus
 
 	if not GameState.consumables.is_empty() and befehl_gesperrt("item").is_empty():
 		var item_button := Button.new()
 		item_button.text = "Item"
 		item_button.pressed.connect(_show_item_menu)
 		_action_box.add_child(item_button)
+		knoepfe["item"] = item_button
 
 	# Waffenset wechseln: FREIE Aktion — Skills/Vorschau passen sich an.
 	if actor.has_second_weapon_set():
@@ -830,13 +920,76 @@ func _show_actions(actor: Combatant) -> void:
 			"Escape chance from the agility comparison (party vs. enemies).\nA failed attempt spends the turn.")
 		flee_button.pressed.connect(_on_flee_pressed)
 		_action_box.add_child(flee_button)
+		knoepfe["flee"] = flee_button
 
 	# „Befehl ändern“: die Wahl des vorherigen Helden zurücknehmen.
 	if not _local_done.is_empty():
 		var undo := Button.new()
 		undo.text = Loc.pick("« Befehl ändern", "« Change command")
+		undo.set_meta(&"zurueck", true)
 		undo.pressed.connect(_undo_last_plan)
 		_action_box.add_child(undo)
+
+	# Tastatur: sofort bedienbar — auf dem zuletzt gewählten Befehl, sonst „Angriff“.
+	KampfUi.start_fokus([knoepfe.get(_gemerkter_befehl(actor)), attack])
+
+
+## Zeiger-Gedächtnis füllen: Was der Held zuletzt gewählt hat, ist beim
+## nächsten Mal vorgewählt (Befehl, Skill, Ziel je Seite, Item).
+func _zeiger_merken(member: Combatant, plan: Dictionary) -> void:
+	var zeiger: Dictionary = _zeiger.get_or_add(member, {})
+	zeiger["befehl"] = String(plan.get("kind", ""))
+	if plan.get("skill") != null:
+		zeiger["skill"] = plan["skill"]
+	if plan.get("def") != null:
+		zeiger["item"] = (plan["def"] as ConsumableDef).id
+	var ziel := plan.get("target") as Combatant
+	if ziel != null:
+		zeiger["verbuendeter" if ziel.is_player else "gegner"] = ziel
+
+
+## Gemerkter Wert des Helden am Zug ("skill", "gegner", "verbuendeter",
+## "item") — null, wenn nichts gemerkt ist oder „Zeiger merken“ aus ist.
+func _gemerkt(schluessel: String) -> Variant:
+	if not Settings.zeiger_merken or _active == null:
+		return null
+	return _zeiger.get(_active, {}).get(schluessel)
+
+
+## Befehl für den Startfokus der Befehlsebene. Ein gemerkter Skill oder Trank,
+## der gerade nicht geht (MP, falsche Waffe, verstummt, aufgebraucht), führt
+## zurück zu „Angriff“: Der Zeiger soll nie zu einer anderen Wahl führen als
+## der letzten.
+func _gemerkter_befehl(actor: Combatant) -> String:
+	if not Settings.zeiger_merken:
+		return ""
+	var zeiger: Dictionary = _zeiger.get(actor, {})
+	var befehl := String(zeiger.get("befehl", ""))
+	if befehl == "skill" and not _skill_waehlbar(actor, zeiger.get("skill")):
+		return ""
+	if befehl == "item" and GameState.consumable_count(zeiger.get("item", &"")) <= 0:
+		return ""
+	return befehl
+
+
+## Steht der Skill in den freien Slots und wäre sein Knopf im Skill-Menü
+## bedienbar? Gleiche Prüfung wie dort (KampfUi.skill_knopf), dazu Schweigen.
+func _skill_waehlbar(actor: Combatant, skill: Variant) -> bool:
+	if not (skill is Skill) or not actor.skills.slice(0, actor.skill_slots()).has(skill) \
+			or (skill as Skill).get_sources().is_empty() or _zauber_verstummt(actor, skill):
+		return false
+	var knopf := KampfUi.skill_knopf(skill, actor, actor.mp)
+	var waehlbar := not knopf.disabled
+	knopf.free()
+	return waehlbar
+
+
+## Ein verstummter Held zaubert nicht: Der Kampf lehnt den Zauber ab, aus dem
+## Zug wird ein Basisangriff (Battle.use_skill, _execute_plan). Das Skill-Menü
+## sperrt solche Zauber nicht — der Zeiger soll aber nicht von selbst auf
+## einen führen.
+func _zauber_verstummt(actor: Combatant, skill: Skill) -> bool:
+	return actor.has_status(Enums.Status.SCHWEIGEN) and skill.has_source(Enums.SkillSource.SPELL)
 
 
 ## Skills-Untermenü: alle gebauten Skills der freigeschalteten Slots
@@ -847,19 +1000,25 @@ func _show_skill_menu() -> void:
 	head.text = Loc.pick("Skill wählen", "Choose a skill")
 	_action_box.add_child(head)
 	var first_enabled: Button = null
+	var gemerkt: Button = null
 	for skill: Skill in _active.skills.slice(0, _active.skill_slots()):
 		if skill.get_sources().is_empty():
 			continue  # leere Werkstatt-Slots tauchen im Kampf nicht auf
 		var button := KampfUi.skill_knopf(skill, _active, _active.mp)
 		button.pressed.connect(_on_skill_pressed.bind(skill))
 		_action_box.add_child(button)
-		if first_enabled == null and not button.disabled:
+		if button.disabled:
+			continue
+		if first_enabled == null:
 			first_enabled = button
+		if skill == _gemerkt("skill") and not _zauber_verstummt(_active, skill):
+			gemerkt = button
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
+	back.set_meta(&"zurueck", true)
 	back.pressed.connect(func() -> void: _show_actions(_active))
 	_action_box.add_child(back)
-	(first_enabled if first_enabled != null else back).grab_focus.call_deferred()
+	KampfUi.start_fokus([gemerkt, first_enabled, back])
 
 
 func _on_flee_pressed() -> void:
@@ -906,6 +1065,8 @@ func _show_item_menu() -> void:
 	var head := Label.new()
 	head.text = Loc.pick("Item wählen", "Choose an item")
 	_action_box.add_child(head)
+	var first: Button = null
+	var gemerkt: Button = null
 	for id in GameState.consumables:
 		var def := ConsumableLibrary.get_def(id)
 		if def == null:
@@ -919,18 +1080,26 @@ func _show_item_menu() -> void:
 			button.add_theme_constant_override("icon_max_width", 26)
 		button.pressed.connect(_show_item_targets.bind(def))
 		_action_box.add_child(button)
+		if first == null:
+			first = button
+		if id == _gemerkt("item"):
+			gemerkt = button
 	var back := Button.new()
 	back.text = Loc.pick("Zurück", "Back")
+	back.set_meta(&"zurueck", true)
 	back.pressed.connect(func() -> void: _show_actions(_active))
 	_action_box.add_child(back)
+	KampfUi.start_fokus([gemerkt, first, back])
 
 
 func _show_item_targets(def: ConsumableDef) -> void:
 	_clear_actions()
 	var head := Label.new()
-	head.text = "%s auf wen?" % def.display_name
+	head.text = Loc.pick("%s auf wen?", "%s on whom?") % def.display_name
 	_action_box.add_child(head)
 	var needs_dead := def.effect == Enums.ConsumableEffect.REVIVE
+	var first: Button = null
+	var gemerkt: Button = null
 	for member in battle.players:
 		if needs_dead and member.is_summon:
 			continue  # gefallene Beschwörungen kommen nicht zurück
@@ -940,10 +1109,16 @@ func _show_item_targets(def: ConsumableDef) -> void:
 		button.text = "%s (%d/%d HP)" % [member.display_name, member.hp, member.max_hp]
 		button.pressed.connect(_use_item_on.bind(def, member))
 		_action_box.add_child(button)
+		if first == null:
+			first = button
+		if member == _gemerkt("verbuendeter"):
+			gemerkt = button
 	var back := Button.new()
 	back.text = Loc.pick("Zurück", "Back")
+	back.set_meta(&"zurueck", true)
 	back.pressed.connect(_show_item_menu)
 	_action_box.add_child(back)
+	KampfUi.start_fokus([gemerkt, first, back])
 
 
 func _use_item_on(def: ConsumableDef, target: Combatant) -> void:
@@ -966,6 +1141,8 @@ func _begin_ally_selection(skill: Skill) -> void:
 	var head := Label.new()
 	head.text = Loc.pick("Verbündeten wählen …", "Choose an ally …")
 	_action_box.add_child(head)
+	var first: Button = null
+	var gemerkt: Button = null
 	for member in battle.players:
 		if not member.is_alive():
 			continue
@@ -973,10 +1150,16 @@ func _begin_ally_selection(skill: Skill) -> void:
 		button.text = "%s (%d/%d HP)" % [member.display_name, member.hp, member.max_hp]
 		button.pressed.connect(_plan_action.bind(skill, member))
 		_action_box.add_child(button)
+		if first == null:
+			first = button
+		if member == _gemerkt("verbuendeter"):
+			gemerkt = button
 	var cancel := Button.new()
 	cancel.text = Loc.pick("Zurück", "Back")
+	cancel.set_meta(&"zurueck", true)
 	cancel.pressed.connect(func() -> void: _show_actions(_active))
 	_action_box.add_child(cancel)
+	KampfUi.start_fokus([gemerkt, first, cancel])
 
 
 func _begin_target_selection(skill: Skill) -> void:
@@ -990,6 +1173,7 @@ func _begin_target_selection(skill: Skill) -> void:
 
 	var cancel := Button.new()
 	cancel.text = Loc.pick("Zurück", "Back")
+	cancel.set_meta(&"zurueck", true)
 	cancel.pressed.connect(func() -> void:
 		_selecting_target = false
 		_set_enemy_buttons_enabled(false)
@@ -999,11 +1183,18 @@ func _begin_target_selection(skill: Skill) -> void:
 
 	_set_enemy_buttons_enabled(true)
 	_show_target_previews()
-	# Tastatur: erstes lebendes Ziel fokussieren (Pfeile wechseln, Enter wählt).
+	# Tastatur: das zuletzt gewählte Ziel fokussieren, sonst das erste lebende
+	# (Pfeile wechseln, Enter wählt).
+	var first: Button = null
+	var gemerkt: Button = null
 	for enemy in _enemy_buttons:
-		if enemy.is_alive():
-			(_enemy_buttons[enemy] as Button).grab_focus.call_deferred()
-			break
+		if not enemy.is_alive():
+			continue
+		if first == null:
+			first = _enemy_buttons[enemy]
+		if enemy == _gemerkt("gegner"):
+			gemerkt = _enemy_buttons[enemy]
+	KampfUi.start_fokus([gemerkt, first, cancel])
 
 
 func _on_enemy_clicked(enemy: Combatant) -> void:
@@ -1185,6 +1376,11 @@ func _set_enemy_buttons_enabled(enabled: bool) -> void:
 	for enemy in _enemy_buttons:
 		var button: Button = _enemy_buttons[enemy]
 		button.disabled = not (enabled and enemy.is_alive())
+		# Sofort wieder fokussierbar: Das Theme nimmt gesperrte Knöpfe aus der
+		# Fokus-Kette und gibt sie erst nach dem Neuzeichnen zurück — zu spät
+		# für den Startfokus der Zielwahl (er ging ins Leere).
+		if not button.disabled:
+			button.focus_mode = Control.FOCUS_ALL
 
 
 func _clear_actions() -> void:
@@ -1195,6 +1391,10 @@ func _clear_actions() -> void:
 # --- Kampfende --------------------------------------------------------------
 
 func _on_battle_ended(victory: bool) -> void:
+	# Das Fenster erscheint mitten in der Runde: Wer Pausen wegdrückt, soll
+	# mit dem nächsten Druck nicht „Weiter“ auslösen.
+	if _pause_abkuerzbar():
+		_bestaetigen_gesperrt_bis = Time.get_ticks_msec() + BESTAETIGEN_SPERRE_MS
 	_clear_actions()
 	# Ergebnisfenster der Bildschirm-Vorlage (Rand, Tafel, Titel wie überall).
 	var fenster := Bildschirm.fenster(self)
@@ -1725,6 +1925,10 @@ func _build_layout() -> void:
 	_log_label = unten["log"]
 	_party_row = unten["party"]
 	_action_box = unten["aktionen"]
+	# Tooltip-Tafel der Zielwahl per Tastatur: unter dem Gegner (über Log und
+	# Party-Karten) — die anderen Gegner mit ihrer Schadensvorschau und die
+	# Befehlsspalte mit „Zurück“ bleiben frei.
+	UiTheme.fokus_tafel_platz(_enemy_row, SIDE_BOTTOM, [_enemy_row, unten["spalte"]])
 
 
 func _make_enemy_panel(enemy: Combatant) -> Control:

@@ -54,6 +54,7 @@ func _initialize() -> void:
 	_test_kulisse()
 	await _test_reste_paket5()
 	await _test_party_zustand()
+	await _test_fokus_tafel()
 	failures += waechter.fehler_melden()
 	_ende()
 
@@ -1046,3 +1047,254 @@ func _test_party_zustand() -> void:
 	hp.queue_free()
 	mp.queue_free()
 	await _bilder(1)
+
+
+## Tastendruck ohne Belegung, zugestellt wie von der Tastatur (über das
+## Fenster, also auch an den Autoload Fokus): ab da gilt „zuletzt Taste“.
+func _taste() -> void:
+	for gedrueckt in [true, false]:
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_F15
+		ev.physical_keycode = KEY_F15
+		ev.pressed = gedrueckt
+		Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
+
+## Mausklick in die leere Bildecke: ab da gilt „zuletzt Maus“.
+func _mausklick() -> void:
+	for gedrueckt in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.position = Vector2(2, 2)
+		ev.global_position = Vector2(2, 2)
+		ev.pressed = gedrueckt
+		Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+
+
+## Wartet die Verzögerung der Fokus-Tafel ab (echte Zeit, wie die Tafel).
+func _tafel_abwarten(ui_theme: Variant) -> void:
+	await create_timer(ui_theme.FOKUS_TAFEL_VERZUG + 0.2, true, false, true).timeout
+	await process_frame
+
+
+## Die sichtbare Fokus-Tafel (null = keine).
+func _fokus_tafel(ui_theme: Variant) -> PanelContainer:
+	var ebene: Variant = ui_theme._tafel
+	if not is_instance_valid(ebene) or (ebene as Node).is_queued_for_deletion() or not (ebene as CanvasLayer).visible:
+		return null
+	return (ebene as Node).get_child(0) as PanelContainer
+
+
+func _tafel_text(ui_theme: Variant) -> String:
+	var tafel := _fokus_tafel(ui_theme)
+	if tafel == null:
+		return ""
+	return (tafel.get_child(0) as Label).text
+
+
+## Fokus-Tafel (UiTheme): Wer mit Tasten bedient, sieht den Tooltip des
+## fokussierten Elements als Pergament daneben — zentral für jedes Element,
+## nicht je Bildschirm. Mit der Maus bleibt alles beim Maus-Tooltip. Die Tafel
+## ist kein Fenster (kein Fokus, keine Maus, kein Knopf) und steht nicht im
+## Bildschirmtext der KI-Brücke.
+func _test_fokus_tafel() -> void:
+	print("Fokus-Tafel: Tooltip bei Tastaturfokus:")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var szene := Control.new()
+	szene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	szene.theme = ui_theme.get_theme()
+	root.add_child(szene)
+	var bild := root.get_visible_rect()
+	var mit := Button.new()
+	mit.text = "Feuerball (12 MP)"
+	mit.position = Vector2(400, 300)
+	szene.add_child(mit)
+	var ohne := Button.new()
+	ohne.text = "Angriff"
+	ohne.position = Vector2(400, 360)
+	szene.add_child(ohne)
+	# Der Tooltip kommt erst NACH dem Einhängen (im Spiel der Normalfall).
+	var tipp := "Bausteine: Zauber + Feuer\nKosten: 12 MP"
+	mit.tooltip_text = tipp
+	await _bilder(1)
+
+	# Maus: Fokus per Klick oder Skript zeigt keine Tafel.
+	_mausklick()
+	mit.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(mit.has_focus() and _fokus_tafel(ui_theme) == null, "letzte Eingabe Maus: keine Tafel")
+	ohne.grab_focus()
+
+	# Taste: Tafel nach kurzer Verzögerung, nicht im selben Bild.
+	_taste()
+	mit.grab_focus()
+	await _bilder(1)
+	_check(_fokus_tafel(ui_theme) == null, "Tafel erscheint nicht sofort (kurze Verzögerung)")
+	await _tafel_abwarten(ui_theme)
+	var tafel := _fokus_tafel(ui_theme)
+	_check(tafel != null and _tafel_text(ui_theme) == tipp, "letzte Eingabe Taste: Tafel mit dem Tooltip-Text („%s“)"
+		% _tafel_text(ui_theme).replace("\n", " · "))
+	if tafel != null:
+		var feld := tafel.get_global_rect()
+		_check(bild.encloses(feld) and feld.size.x > 20.0 and feld.size.y > 20.0, "Tafel liegt im Bild (%s)" % feld)
+		_check(not feld.intersects(mit.get_global_rect()), "Tafel verdeckt das fokussierte Element nicht")
+		_check(feld.position.x >= mit.get_global_rect().end.x, "Platz rechts frei: Tafel steht rechts daneben")
+		var thema: Theme = ui_theme.get_theme()
+		var label := tafel.get_child(0) as Label
+		_check(tafel.get_theme_stylebox("panel") == thema.get_stylebox("panel", "TooltipPanel")
+			and label.get_theme_color("font_color") == thema.get_color("font_color", "TooltipLabel"),
+			"dieselbe Pergament-Tafel wie der Maus-Tooltip (Pergament, Tinte)")
+		# Kein Fenster: fängt weder Maus noch Fokus, enthält keinen Knopf.
+		var ebene := tafel.get_parent()
+		var harmlos := ebene is CanvasLayer and ebene.get_parent() == root and ebene.has_meta(ui_theme.FOKUS_TAFEL)
+		for knoten in ebene.find_children("*", "Control", true, false):
+			var c := knoten as Control
+			harmlos = harmlos and c.focus_mode == Control.FOCUS_NONE and c.mouse_filter == Control.MOUSE_FILTER_IGNORE \
+				and not c is BaseButton
+		_check(harmlos, "Tafel ist kein Fenster: eigene Ebene, kein Fokus, keine Maus, kein Knopf")
+		_check(mit.has_focus(), "der Fokus bleibt auf dem Element")
+		var netz: Node = root.get_node(^"Fokus")
+		var bester: BaseButton = netz.bester_knopf(root)
+		_check(bester != null and szene.is_ancestor_of(bester), "Fokus-Netz wählt weiter einen Knopf der Szene")
+		# fokus_einsperren eines Fensters: die Tafel wird nicht mit eingesperrt.
+		var freigeben: Callable = ui_theme.fokus_einsperren(ohne)
+		_check(not tafel.has_meta(ui_theme.FOKUS_EINGESPERRT) and tafel.focus_mode == Control.FOCUS_NONE,
+			"fokus_einsperren lässt die Tafel in Ruhe")
+		freigeben.call()
+
+		# KI-Brücke: liest Tooltips selbst (Taste „details“), die Tafel nicht noch einmal.
+		var ki: Node = (load("res://autoload/ki_bruecke.gd") as Script).new()
+		root.add_child(ki)
+		var ohne_details: String = ki._texte(szene)
+		ki._details = true
+		var mit_details: String = ki._texte(szene)
+		_check(not ohne_details.contains("Bausteine") and mit_details.count("Bausteine") == 1,
+			"KI-Brücke: Tafel nicht im Bildschirmtext, Tooltip mit „details“ genau einmal")
+		ki.queue_free()
+
+	# Fokus wandert zu einem Element ohne Tooltip: Tafel weg, keine neue.
+	_taste()
+	ohne.grab_focus()
+	_check(_fokus_tafel(ui_theme) == null, "Fokus wandert weiter: Tafel sofort weg")
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_tafel(ui_theme) == null, "Element ohne Tooltip: keine Tafel")
+	# Fokus wird abgegeben.
+	mit.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_tafel(ui_theme) != null, "zurück auf dem Element: Tafel wieder da")
+	mit.release_focus()
+	_check(_fokus_tafel(ui_theme) == null, "Fokus abgegeben: Tafel weg")
+	_check(not mit.focus_exited.is_connected(ui_theme.fokus_tafel_weg)
+		and not mit.tree_exiting.is_connected(ui_theme.fokus_tafel_weg), "keine Verbindung bleibt am Element hängen")
+	# Mausklick räumt die Tafel weg, auch wenn der Fokus bleibt.
+	mit.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_tafel(ui_theme) != null, "Testaufbau: Tafel steht vor dem Mausklick")
+	_mausklick()
+	_check(mit.has_focus() and _fokus_tafel(ui_theme) == null, "Mausklick: Tafel weg, ab da gilt der Maus-Tooltip")
+	# Auch die bewegte Maus zählt als Mausbedienung (wer nur das Inventar per
+	# Taste öffnet und sonst mit der Maus spielt); eine Meldung ohne Weg nicht.
+	_taste()
+	ohne.grab_focus()
+	mit.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	var bewegung := InputEventMouseMotion.new()
+	bewegung.position = Vector2(2, 2)
+	bewegung.global_position = Vector2(2, 2)
+	Input.parse_input_event(bewegung)
+	Input.flush_buffered_events()
+	_check(_fokus_tafel(ui_theme) != null, "Mausmeldung ohne Bewegung: Tafel bleibt")
+	bewegung = bewegung.duplicate()
+	bewegung.relative = Vector2(3, 0)
+	Input.parse_input_event(bewegung)
+	Input.flush_buffered_events()
+	_check(_fokus_tafel(ui_theme) == null, "Maus bewegt: Tafel weg")
+	ohne.grab_focus()
+	mit.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_tafel(ui_theme) == null, "nach der Mausbewegung: Fokuswechsel ohne Taste zeigt keine Tafel")
+	# Fokus kurz da und wieder weg: die verzögerte Tafel kommt nicht nach.
+	_taste()
+	ohne.grab_focus()
+	mit.grab_focus()
+	ohne.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_tafel(ui_theme) == null, "Fokus schon weitergewandert: keine verspätete Tafel")
+
+	# Tooltip = Beschriftung (voller Name für Listenknöpfe): nur, wenn gekürzt.
+	var ganz := Button.new()
+	ganz.text = "Eintrag"
+	ganz.tooltip_text = ganz.text
+	ganz.position = Vector2(400, 420)
+	szene.add_child(ganz)
+	var gekuerzt := Button.new()
+	gekuerzt.text = "Ein sehr langer Eintrag im Lexikon der Gegner"
+	gekuerzt.tooltip_text = gekuerzt.text
+	gekuerzt.clip_text = true
+	gekuerzt.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	gekuerzt.position = Vector2(400, 480)
+	gekuerzt.size = Vector2(120, 32)
+	szene.add_child(gekuerzt)
+	await _bilder(1)
+	ganz.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_tafel(ui_theme) == null, "Tooltip wiederholt nur die ganz lesbare Beschriftung: keine Tafel")
+	gekuerzt.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_tafel_text(ui_theme).replace("\n", " ") == gekuerzt.text, "gekürzte Beschriftung: Tafel zeigt den vollen Text")
+
+	# Langer Tooltip: umbrochen wie der Maus-Tooltip, am Bildrand im Bild.
+	var lang := Button.new()
+	lang.text = "Wirken"
+	lang.tooltip_text = "Entfernt doppelte und unverträgliche Klötze und alles über der Sockelzahl. ".repeat(6).strip_edges()
+	szene.add_child(lang)
+	lang.position = Vector2(bild.size.x - 90.0, bild.size.y - 40.0)
+	await _bilder(1)
+	lang.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	tafel = _fokus_tafel(ui_theme)
+	_check(tafel != null and tafel.size.x <= ui_theme.TOOLTIP_BREITE + 60.0 and _tafel_text(ui_theme).count("\n") >= 3,
+		"langer Tooltip bricht um (%d px breit)" % (int(tafel.size.x) if tafel else -1))
+	if tafel != null:
+		var feld := tafel.get_global_rect()
+		_check(bild.encloses(feld) and not feld.intersects(lang.get_global_rect()),
+			"Element in der Bildecke: Tafel im Bild und neben dem Element (%s)" % feld)
+	# Das Element verschwindet (Neuaufbau einer Liste, Szenenwechsel).
+	lang.queue_free()
+	await _bilder(2)
+	_check(_fokus_tafel(ui_theme) == null, "Element verschwindet: Tafel weg")
+	gekuerzt.grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_fokus_tafel(ui_theme) != null, "Testaufbau: Tafel steht vor dem Szenenwechsel")
+	szene.queue_free()
+	await _bilder(2)
+	_check(_fokus_tafel(ui_theme) == null and root.find_children("*", "CanvasLayer", false, false).filter(
+		func(e: Node) -> bool: return e.has_meta(ui_theme.FOKUS_TAFEL)).is_empty(), "Szene weg: Tafel weg, nichts bleibt unter root")
+
+	# Platzwahl (reine Rechnung): Bild 1280×720, Tafel 300×120.
+	var gr := Vector2(300, 120)
+	var b := Vector2(1280, 720)
+	var bildflaeche := Rect2(Vector2.ZERO, b)
+	var anker := Rect2(1030, 400, 230, 36)  # Knopf der Befehlsspalte am rechten Rand
+	var stelle: Vector2 = ui_theme.tafel_stelle(anker, gr, b)
+	_check(stelle.x + gr.x <= anker.position.x and bildflaeche.encloses(Rect2(stelle, gr)),
+		"Element am rechten Rand: Tafel links daneben (%s)" % stelle)
+	anker = Rect2(40, 690, 1200, 24)  # breite Zeile am unteren Rand
+	stelle = ui_theme.tafel_stelle(anker, gr, b)
+	_check(stelle.y + gr.y <= anker.position.y and bildflaeche.encloses(Rect2(stelle, gr)),
+		"breite Zeile unten: Tafel darüber (%s)" % stelle)
+	# Wunschseite und freizuhaltende Flächen (Gegnerreihe, Befehlsspalte).
+	var reihe := Rect2(100, 100, 1100, 250)
+	var spalte := Rect2(1020, 470, 244, 238)
+	var frei: Array[Rect2] = [reihe, spalte]
+	anker = Rect2(1068, 100, 132, 250)  # Gegner ganz rechts, über der Befehlsspalte
+	stelle = ui_theme.tafel_stelle(anker, Vector2(300, 220), b, SIDE_BOTTOM, frei)
+	var feld_gegner := Rect2(stelle, Vector2(300, 220))
+	_check(stelle.y >= reihe.end.y and not feld_gegner.intersects(reihe) and not feld_gegner.intersects(spalte)
+		and bildflaeche.encloses(feld_gegner), "Gegner rechts außen: Tafel darunter, neben der Befehlsspalte (%s)" % stelle)
+	anker = Rect2(300, 100, 132, 250)
+	stelle = ui_theme.tafel_stelle(anker, Vector2(300, 220), b, SIDE_BOTTOM, frei)
+	_check(is_equal_approx(stelle.x + 150.0, anker.get_center().x) and stelle.y >= reihe.end.y,
+		"Gegner in der Mitte: Tafel mittig darunter (%s)" % stelle)

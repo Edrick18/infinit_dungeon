@@ -20,7 +20,7 @@ const MIN_ABSTAND_MS := 45
 ## Diese Klänge variieren leicht in der Tonhöhe (gegen Monotonie).
 const VARIIERT: Array[StringName] = [&"treffer", &"treffer_fern", &"krit", &"block", &"ui_klick",
 	&"dot", &"pfeil", &"gold", &"feuer", &"eis", &"blitz", &"gift", &"dunkel", &"magie",
-	&"gegner_besiegt", &"schmiede"]
+	&"gegner_besiegt", &"schmiede", &"widerstand", &"ausweichen"]
 
 var enabled := true
 
@@ -97,6 +97,10 @@ const ELEMENT_KLAENGE := {
 static func klang_fuer(e: Dictionary) -> StringName:
 	match StringName(str(e.get("art", ""))):
 		&"waffe":
+			# Hieb ins Leere (KampfEffekte.verfehlte_markieren): kein
+			# Trefferklang, das Ausweichen klingt selbst.
+			if e.get("verfehlt", false):
+				return &""
 			return &"treffer_fern" if e.get("fern", false) else &"treffer"
 		&"magie":
 			return &"magie"
@@ -110,6 +114,10 @@ static func klang_fuer(e: Dictionary) -> StringName:
 			return &"vernichtend" if e.get("vernichtend", false) else &"krit"
 		&"block":
 			return &"block"
+		&"widerstand":
+			return &"widerstand"
+		&"ausweichen":
+			return &"ausweichen"
 		&"dot":
 			return &"dot"
 		&"beschwoerung":
@@ -167,6 +175,12 @@ func generate_all() -> Dictionary:
 		_noise(0.3, 0.45, 0.2)), _ring_ton(740, 0.5, 0.18))])
 	s[&"block"] = _stream([_mix(_mix(_ring_ton(950, 0.28, 0.3), _ring_ton(1430, 0.2, 0.18)),
 		_noise(0.04, 0.3, 0.6))])
+	# Abgewehrte Kontrolle: dumpfes Abprallen mit kurzem, tiefem Nachklang
+	# (kein Metall wie beim Block — hier hält der Wille stand, kein Schild).
+	s[&"widerstand"] = _stream([_mix(_lp(_tone(240, 150, 0.14, Wave.TRIANGLE, 0.4), 0.35),
+		_ring_ton(420, 0.2, 0.14))])
+	# Ausweichen: kurzer Luftzug, der heller wird (der Hieb geht vorbei).
+	s[&"ausweichen"] = _stream([_noise_sweep(0.13, 0.24, 0.25, 0.85)])
 	# --- Kampf: Magie & Elemente ---
 	s[&"zauber"] = _stream([_echo(_tone(320, 980, 0.18, Wave.SINE, 0.35), 0.09, 0.35, 0.35)])
 	s[&"magie"] = _stream([_echo(_mix(_tone(600, 300, 0.15, Wave.SINE, 0.35), _noise(0.06, 0.15, 0.4)),

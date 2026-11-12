@@ -315,6 +315,9 @@ func _build_layout() -> void:
 	_char_bar.add_theme_constant_override("h_separation", 8)
 	_char_bar.add_theme_constant_override("v_separation", 6)
 	b.inhalt.add_child(_char_bar)
+	# Tastatur: Die Tafel mit den Zahlen eines Helden steht unter der Leiste,
+	# nicht über den Nachbarn, zu denen A/D führt.
+	UiTheme.fokus_tafel_platz(_char_bar, SIDE_BOTTOM, [_char_bar])
 	# Darunter, eingerückt, die Reiter (Spieltest: neben Name und Level wirkte
 	# alles wie EIN gemeinsames Inventar). Links eine Tafel des gewählten
 	# Helden mit seinem Namen — Ausrüstung und Werte gehören ihm. Rechts eine
@@ -1335,13 +1338,12 @@ func _make_consumable_row(def: ConsumableDef) -> Control:
 	info.text = "%s ×%d  —  %s" % [def.display_name,
 		GameState.consumable_count(def.id), def.description]
 	info.add_theme_font_size_override("font_size", 12)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	row.add_child(info)
 	var use := Button.new()
 	use.text = Loc.pick("Benutzen (%s)", "Use (%s)") % _selected.display_name
 	var needs_dead := def.effect == Enums.ConsumableEffect.REVIVE
 	use.disabled = not trank_wirkt(def, _selected)  # ohne Bedarf nichts verbrauchen
+	row.add_child(_info_mit_grund(info, _ohne_wirkung(_selected.display_name) if use.disabled else ""))
 	use.pressed.connect(_use_consumable.bind(def))
 	row.add_child(use)
 	return panel
@@ -1442,23 +1444,49 @@ func _make_field_skill_row(caster: Combatant, skill: Skill) -> Control:
 	info.text = "%s: %s (%s)  ·  %d/%d MP" % [caster.display_name,
 		skill.display_name, kosten_text, caster.mp, caster.max_mp]
 	info.add_theme_font_size_override("font_size", 12)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(info)
 	var cast := Button.new()
 	cast.text = Loc.pick("Wirken", "Cast")
 	# Gesperrt ohne Nutzen (alle gesund, nichts zu kurieren) oder ohne Mana —
 	# es wird nie Mana für nichts verbraucht.
 	cast.disabled = not FeldZauber.wirkbar(skill, caster, ziele)
+	var grund := ""
 	if not FeldZauber.nutzen(skill, caster, ziele):
 		var wen := Loc.pick("die Party", "the party")
 		if FeldZauber.nur_wirkender(skill):
 			wen = caster.display_name
 		elif skill.get_form() == Enums.SkillForm.ALLY:
 			wen = _selected.display_name
-		cast.tooltip_text = Loc.pick("Keine Wirkung auf %s", "No effect on %s") % wen
+		grund = _ohne_wirkung(wen)
+	elif cast.disabled:
+		grund = Loc.pick("Zu wenig MP", "Not enough MP")
+	cast.tooltip_text = grund
+	row.add_child(_info_mit_grund(info, grund))
 	cast.pressed.connect(_cast_field_skill.bind(caster, skill))
 	row.add_child(cast)
 	return panel
+
+
+static func _ohne_wirkung(wen: String) -> String:
+	return Loc.pick("Keine Wirkung auf %s", "No effect on %s") % wen
+
+
+## Info-Spalte einer Trank- oder Feldzauber-Zeile. Ist der Knopf der Zeile
+## gesperrt, steht der Grund als Nebenzeile darunter: Ein gesperrter Knopf ist
+## per Tastatur nicht erreichbar, sein Tooltip also nie zu sehen.
+func _info_mit_grund(info: Label, grund: String) -> Control:
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if grund.is_empty():
+		return info
+	var spalte := VBoxContainer.new()
+	spalte.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spalte.add_theme_constant_override("separation", 0)
+	spalte.add_child(info)
+	var zeile := Label.new()
+	zeile.text = grund
+	zeile.add_theme_font_size_override("font_size", 11)
+	zeile.modulate = UiTheme.BLASS
+	spalte.add_child(zeile)
+	return spalte
 
 
 ## Ziele eines Feldzaubers: Verbündeter = der gewählte Held, Aura = die eigene Party.

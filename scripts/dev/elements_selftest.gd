@@ -173,6 +173,10 @@ func _test_ice() -> void:
 	battle.start([caster, attacker], [target])
 
 	# Einfrieren erzwingen (Chance): so oft wirken, bis FROZEN liegt.
+	var zustaende: Array = []
+	battle.effekt.connect(func(d: Dictionary) -> void:
+		if d.get("art") == &"zustand":
+			zustaende.append(d))
 	var frozen := false
 	for i in 20:
 		battle.use_skill(caster, _spell(&"elem_ice"), target)
@@ -180,6 +184,9 @@ func _test_ice() -> void:
 			frozen = true
 			break
 	_check(frozen, "Eis friert das Ziel ein (über mehrere Versuche)")
+	_check(zustaende.size() == 1 and zustaende[0].get("an") == target
+		and int(zustaende[0].get("status", -1)) == Enums.Status.FROZEN,
+		"Einfrieren meldet den Zustand einmal an die Bühne, das bloße Unterkühlen nicht (%d)" % zustaende.size())
 
 	# Physischer Treffer zerschmettert: Bonusschaden + Eis weg.
 	target.hp = target.max_hp
@@ -211,14 +218,22 @@ func _test_lightning() -> void:
 	_check(b_before - target_b.hp < target_a.max_hp - target_a.hp,
 		"Ketten-Sprung macht weniger Schaden als der Haupttreffer")
 
+	var zustaende: Array = []
+	battle.effekt.connect(func(d: Dictionary) -> void:
+		if d.get("art") == &"zustand":
+			zustaende.append(d))
 	var stunned := false
 	for i in 30:
 		target_a.statuses.clear()
+		zustaende.clear()
 		battle.use_skill(caster, _spell(&"elem_lightning"), target_a)
 		if target_a.has_status(Enums.Status.STUN):
 			stunned = true
 			break
 	_check(stunned, "Blitz betäubt gelegentlich (über mehrere Versuche)")
+	_check(zustaende.size() == 1 and zustaende[0].get("an") == target_a
+		and int(zustaende[0].get("status", -1)) == Enums.Status.STUN,
+		"die Betäubung durch den Blitz meldet den Zustand an die Bühne (%d)" % zustaende.size())
 
 
 func _test_holy() -> void:
@@ -250,11 +265,17 @@ func _test_dark() -> void:
 	var caster := _caster(20)
 	var target := _fighter("Ziel", false, 80)
 	battle.start([caster], [target])
+	var flueche: Array = []
+	battle.effekt.connect(func(d: Dictionary) -> void:
+		if d.get("art") == &"zustand" and int(d.get("status", -1)) == Enums.Status.CURSED:
+			flueche.append(d))
 
 	caster.hp = 30
 	battle.use_skill(caster, _spell(&"elem_dark"), target)
 	_check(caster.hp > 30, "Dunkel raubt Leben (+%d HP)" % (caster.hp - 30))
 	_check(target.has_status(Enums.Status.CURSED), "Ziel ist verflucht")
+	_check(flueche.size() == 1 and flueche[0].get("an") == target,
+		"der Fluch meldet sich beim Anlegen an die Bühne (%d)" % flueche.size())
 
 	# Fluch: Ziel nimmt mehr Schaden.
 	target.hp = target.max_hp
@@ -267,6 +288,13 @@ func _test_dark() -> void:
 	var clean_damage := target.max_hp - target.hp
 	_check(cursed_damage > clean_damage,
 		"Verfluchte nehmen mehr Schaden (%d > %d)" % [cursed_damage, clean_damage])
+	# Zwei weitere Dunkeltreffer: der erste verflucht neu, der zweite trifft
+	# einen schon Verfluchten.
+	flueche.clear()
+	target.hp = target.max_hp
+	battle.use_skill(caster, _spell(&"elem_dark"), target)
+	battle.use_skill(caster, _spell(&"elem_dark"), target)
+	_check(flueche.size() == 1, "ein schon Verfluchter meldet den Fluch nicht bei jedem Treffer neu (%d)" % flueche.size())
 
 
 func _test_new_modifiers() -> void:

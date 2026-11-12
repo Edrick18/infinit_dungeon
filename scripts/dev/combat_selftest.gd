@@ -27,6 +27,16 @@ func _init() -> void:
 	_test_spieltest3()
 	_test_spieltest4()
 	_test_spieltest5()
+	_test_widerstand_und_ausweichen()
+
+
+## Die Bühnen-Effekte greifen auf Autoloads zu (Sfx, Settings) und kompilieren
+## im -s-Modus erst nach dem ersten Bild — ihr Test läuft deshalb hier, das
+## Ergebnis aller Tests steht danach fest.
+func _initialize() -> void:
+	await process_frame
+	_test_treffer_schritte()
+	await _test_schrift_rueckmeldung()
 	if failures == 0:
 		print("SELFTEST OK — alle Kampfsystem-Tests bestanden")
 		quit(0)
@@ -740,3 +750,285 @@ func _test_spieltest5() -> void:
 	var tief := EnemyFactory.make_encounter(karte2, RandomNumberGenerator.new(), true, 1)[0].level
 	var boss_ebene := EnemyFactory.make_encounter(karte2, RandomNumberGenerator.new(), true, 2)[0].level
 	_check(tief == boss_ebene, "Boss auf der Boss-Ebene hat das Level der Ebenen seines Abschnitts (%d)" % boss_ebene)
+
+
+## Abgewehrte Kontrolle und Ausweichen melden sich als eigenes Ereignis an die
+## Bühne. Vorher stand beides nur im Log: an der Figur war nicht zu sehen,
+## warum ein Zug nichts bewirkt hat.
+func _test_widerstand_und_ausweichen() -> void:
+	print("Widerstand und Ausweichen als Bühnen-Ereignis:")
+	var battle := _make_battle()
+	var held := _fighter("Held", 9, true)
+	held.mp = 999
+	var boss := _fighter("Boss", 1, false, 5, 60)
+	boss.is_boss = true
+	boss.kontroll_resistenz = 100000.0  # jede Kontrolle scheitert
+	var opfer := _fighter("Opfer", 1, false, 5, 60)
+	battle.start([held], [boss, opfer])
+	var ereignisse: Array = []
+	battle.effekt.connect(func(d: Dictionary) -> void: ereignisse.append(d))
+	var arten := func(art: StringName) -> Array:
+		return ereignisse.filter(func(d: Dictionary) -> bool: return d.get("art") == art)
+	# Sichere Betäubung ohne Waffenbindung (die Technik verlangt sonst eine
+	# stumpfe Waffe und würfelt mit 60 %).
+	var stun: EffectBlock = _block(&"eff_stun").duplicate()
+	stun.chance_percent = 100
+	var ohne_waffe: Array[StringName] = []
+	stun.weapon_families = ohne_waffe
+	var hieb := Skill.new()
+	hieb.display_name = "Betäubungshieb"
+	hieb.blocks = [_block(&"src_weapon"), stun]
+	battle.use_skill(held, hieb, boss)
+	var abgewehrt: Array = arten.call(&"widerstand")
+	_check(abgewehrt.size() == 1 and abgewehrt[0].get("an") == boss and abgewehrt[0].get("von") == held
+		and int(abgewehrt[0].get("status", -1)) == Enums.Status.STUN,
+		"abgewehrte Betäubung: genau ein Ereignis „widerstand“ am Ziel (%d)" % abgewehrt.size())
+	_check(not boss.has_status(Enums.Status.STUN) and arten.call(&"status").is_empty(),
+		"die abgewehrte Betäubung liegt nicht an und meldet keinen Zustand")
+	ereignisse.clear()
+	battle.use_skill(held, hieb, opfer)
+	var angelegt: Array = arten.call(&"status")
+	_check(opfer.has_status(Enums.Status.STUN) and arten.call(&"widerstand").is_empty()
+		and angelegt.size() == 1 and int(angelegt[0].get("status", -1)) == Enums.Status.STUN,
+		"gelungene Betäubung: ein Zustands-Ereignis, kein Widerstand")
+
+	# Flatterhaft: ein ausgewichener Hieb hat keine Schadenszahl — an ihrer
+	# Stelle steht genau ein Ereignis „ausweichen“.
+	var kampf := _make_battle()
+	var schlaeger := _fighter("Schläger", 9, true)
+	var flatter := _fighter("Flatter", 1, false, 5, 400)
+	flatter.eigenheit = &"flatterhaft"
+	kampf.start([schlaeger], [flatter])
+	var folge: Array = []
+	kampf.effekt.connect(func(d: Dictionary) -> void: folge.append(d))
+	var ausgewichen := 0
+	var getroffen := 0
+	var stimmig := true
+	for i in 40:
+		folge.clear()
+		var hp := flatter.hp
+		kampf.basic_attack(schlaeger, flatter)
+		var ausweichen: Array = folge.filter(func(d: Dictionary) -> bool: return d.get("art") == &"ausweichen")
+		var zahlen: Array = folge.filter(func(d: Dictionary) -> bool: return d.get("art") == &"zahl")
+		if flatter.hp == hp:
+			ausgewichen += 1
+			if ausweichen.size() != 1 or not zahlen.is_empty() or ausweichen[0].get("an") != flatter \
+					or ausweichen[0].get("von") != schlaeger:
+				stimmig = false
+			# Reihenfolge für die Bühne: erst der Hieb, dann das Ausweichen.
+			if folge.is_empty() or folge[0].get("art") != &"waffe" or folge[folge.size() - 1].get("art") != &"ausweichen":
+				stimmig = false
+		else:
+			getroffen += 1
+			if not ausweichen.is_empty() or zahlen.size() != 1:
+				stimmig = false
+	_check(ausgewichen > 0 and getroffen > 0 and stimmig,
+		"flatterhaft: jeder ausgewichene Hieb meldet „ausweichen“ statt einer Zahl (%d ausgewichen, %d getroffen)"
+		% [ausgewichen, getroffen])
+
+
+func _schriften(ebene: Control) -> Array:
+	var texte: Array = []
+	for kind in ebene.get_children():
+		if kind is Label:
+			texte.append((kind as Label).text)
+	return texte
+
+
+func _schrift_oben(ebene: Control, text: String) -> float:
+	for kind in ebene.get_children():
+		if kind is Label and (kind as Label).text == text:
+			return (kind as Label).global_position.y
+	return INF
+
+
+func _ebene_leeren(ebene: Control) -> void:
+	for kind in ebene.get_children():
+		ebene.remove_child(kind)
+		kind.free()
+
+
+## Treffer-Schritte der Bühne (KampfEffekte.in_schritte): Reine Schrift
+## (Zustand, Widerstand) bleibt im Schritt ihres Treffers — ein Flächentreffer
+## trifft weiter alle Ziele gleichzeitig, auch wenn jedes dabei einen Zustand
+## bekommt. Ein ausgewichener Hieb zählt wie ein Treffer: Der nächste Hieb auf
+## dasselbe Ziel ist ein eigener Schritt.
+func _test_treffer_schritte() -> void:
+	print("Treffer-Schritte (Bühnen-Effekte):")
+	var ke: GDScript = load("res://scripts/stil3d/kampf_effekte.gd")  # Skript erst zur Laufzeit
+	var dunkel: Array = []
+	var stumpf: Array = []
+	for ziel in [2, 3, 4]:
+		dunkel.append_array([{"art": &"element", "von": 1, "an": ziel, "element": Enums.Element.DARK},
+			{"art": &"zahl", "von": 1, "an": ziel, "wert": 9},
+			{"art": &"zustand", "von": 1, "an": ziel, "status": Enums.Status.CURSED}])
+		stumpf.append_array([{"art": &"waffe", "von": 1, "an": ziel, "fern": false},
+			{"art": &"zahl", "von": 1, "an": ziel, "wert": 9},
+			{"art": &"zustand", "von": 1, "an": ziel, "status": Enums.Status.STUN}])
+	_check(ke.in_schritte(dunkel).size() == 1,
+		"Dunkel-Fläche auf drei Ziele mit Fluch: ein Schritt (%d)" % ke.in_schritte(dunkel).size())
+	_check(ke.in_schritte(stumpf).size() == 1,
+		"stumpfer Flächenhieb mit Wucht-Betäubung: ein Schritt (%d)" % ke.in_schritte(stumpf).size())
+	# Koop-Gast: dieselbe Folge als JSON (Art als Text).
+	var netz: Array = JSON.parse_string(JSON.stringify(dunkel))
+	_check(ke.in_schritte(netz).size() == 1, "dieselbe Dunkel-Fläche beim Gast: ein Schritt (%d)" % ke.in_schritte(netz).size())
+	var einzel: Array = [{"art": &"waffe", "von": 1, "an": 2, "fern": false}, {"art": &"zahl", "von": 1, "an": 2, "wert": 9},
+		{"art": &"zustand", "von": 1, "an": 2, "status": Enums.Status.STUN}]
+	var abgewehrt: Array = [{"art": &"waffe", "von": 1, "an": 2, "fern": false}, {"art": &"zahl", "von": 1, "an": 2, "wert": 9},
+		{"art": &"widerstand", "von": 1, "an": 2, "status": Enums.Status.STUN}]
+	_check(ke.in_schritte(einzel).size() == 1 and ke.in_schritte(abgewehrt).size() == 1,
+		"Einzeltreffer mit Zustand oder Widerstand: ein Schritt (%d, %d)"
+		% [ke.in_schritte(einzel).size(), ke.in_schritte(abgewehrt).size()])
+	# Gegenproben: Mehrfachtreffer bleiben Treffer für Treffer sichtbar.
+	var doppelt: Array = einzel + [{"art": &"waffe", "von": 1, "an": 2, "fern": false},
+		{"art": &"zahl", "von": 1, "an": 2, "wert": 9}]
+	var schritte: Array = ke.in_schritte(doppelt)
+	_check(schritte.size() == 2 and (schritte[0] as Array).size() == 3 and (schritte[1] as Array).size() == 2,
+		"zwei Hiebe auf dasselbe Ziel, Zustand dazwischen: zwei Schritte, die Schrift beim ersten (%d)" % schritte.size())
+	var leiden: Array = [einzel[0], einzel[1], {"art": &"status", "von": 1, "an": 2, "status": Enums.Status.WEAKEN}]
+	_check(ke.in_schritte(leiden).size() == 2,
+		"ein Zustand mit eigenem Einschlag (Ring, Funken) folgt weiter einen Schritt nach dem Treffer (%d)"
+		% ke.in_schritte(leiden).size())
+	var ausgewichen: Array = [{"art": &"waffe", "von": 1, "an": 2, "fern": false}, {"art": &"ausweichen", "von": 1, "an": 2},
+		{"art": &"waffe", "von": 1, "an": 2, "fern": false}, {"art": &"zahl", "von": 1, "an": 2, "wert": 9}]
+	var zweimal: Array = [ausgewichen[0], ausgewichen[1], ausgewichen[0], ausgewichen[1]]
+	_check(ke.in_schritte(ausgewichen).size() == 2 and ke.in_schritte(zweimal).size() == 2,
+		"Doppelhieb, dem das Ziel ausweicht: jeder Hieb ein eigener Schritt (%d, %d)"
+		% [ke.in_schritte(ausgewichen).size(), ke.in_schritte(zweimal).size()])
+
+
+## Schrift an der Figur im Moment des Geschehens: Name eines angelegten
+## Leidens, „widersteht“, „ausgewichen“ — auch beim Koop-Gast, bei dem die
+## Ereignisse mit Text-Art und Netz-IDs ankommen.
+func _test_schrift_rueckmeldung() -> void:
+	print("Schrift-Rückmeldung an der Figur (Bühnen-Effekte):")
+	Loc.set_language("de")
+	var waechter := FehlerWaechter.anmelden()
+	var buehne = load("res://scripts/stil3d/kampf_buehne_3d.gd").new()  # untypisiert: Skript erst zur Laufzeit
+	root.add_child(buehne)
+	buehne.aufbauen()
+	var ui := Control.new()
+	ui.size = Vector2(1280, 720)
+	root.add_child(ui)
+	var platz := Control.new()
+	platz.position = Vector2(600, 300)
+	platz.size = Vector2(100, 100)
+	ui.add_child(platz)
+	buehne.anmelden(2, platz, FigurenBau.truhe(), func() -> bool: return true)
+	var ebene := Control.new()
+	ui.add_child(ebene)
+	var effekte = buehne.effekte
+	effekte.ui = ebene
+	var figur := {"welt": KampfHalle.MITTE, "schluessel": 2}
+	var karte := {"rect": Rect2(100, 500, 140, 160)}
+
+	_check(effekte._hat_popup({"art": &"status", "status": Enums.Status.STUN})
+		and effekte._hat_popup({"art": &"status", "status": Enums.Status.WEAKEN})
+		and effekte._hat_popup({"art": &"status", "status": Enums.Status.SCHWEIGEN})
+		and effekte._hat_popup({"art": &"zustand", "status": Enums.Status.CURSED}),
+		"ein angelegtes Leiden (Betäubt, Geschwächt, Verstummt, Verflucht) bekommt seine Schrift")
+	_check(not effekte._hat_popup({"art": &"status", "status": Enums.Status.ATK_UP})
+		and not effekte._hat_popup({"art": &"status", "status": Enums.Status.CLEANSE})
+		and not effekte._hat_popup({"art": &"status", "status": Enums.Status.PROTECT})
+		and effekte._hat_popup({"art": &"status", "status": Enums.Status.SHIELD, "schild": 12}),
+		"Stärkungen und Reinigung bleiben ohne Namens-Schrift, der Schildwert bleibt")
+	_check(effekte._hat_popup({"art": &"widerstand"}) and effekte._hat_popup({"art": &"ausweichen"}),
+		"Widerstand und Ausweichen bekommen ihre Schrift")
+
+	effekte._einschlag({"art": &"status", "status": Enums.Status.STUN}, figur)
+	effekte._einschlag({"art": &"widerstand", "status": Enums.Status.STUN}, figur)
+	effekte._einschlag({"art": &"ausweichen"}, figur)
+	effekte._einschlag({"art": &"status", "status": Enums.Status.ATK_UP}, figur)
+	_check(_schriften(ebene) == ["Betäubt", "widersteht", "ausgewichen"],
+		"Schrift an der Figur: %s" % str(_schriften(ebene)))
+	_ebene_leeren(ebene)
+	Loc.set_language("en")
+	effekte._einschlag({"art": &"zustand", "status": Enums.Status.CURSED}, figur)
+	effekte._einschlag({"art": &"widerstand"}, figur)
+	effekte._einschlag({"art": &"ausweichen"}, figur)
+	_check(_schriften(ebene) == ["Cursed", "resists", "dodged"], "englisch: %s" % str(_schriften(ebene)))
+	Loc.set_language("de")
+	_ebene_leeren(ebene)
+
+	# Auf einer Party-Karte ist ein reines Schrift-Ereignis nur Schrift (kein
+	# Funkenregen, kein Aufblitzen wie bei einem Treffer).
+	effekte._einschlag({"art": &"zustand", "status": Enums.Status.STUN}, karte)
+	_check(_schriften(ebene) == ["Betäubt"] and ebene.get_child_count() == 1,
+		"Karte: nur die Schrift „Betäubt“ (%d Knoten)" % ebene.get_child_count())
+	_ebene_leeren(ebene)
+
+	# Der Hieb, dem das Ziel ausweicht, trifft nicht: kein Rückstoß.
+	var folge: Array = [
+		{"art": &"waffe", "von": 1, "an": 2, "fern": false}, {"art": &"zahl", "von": 1, "an": 2, "wert": 7},
+		{"art": &"waffe", "von": 1, "an": 2, "fern": false}, {"art": &"ausweichen", "von": 1, "an": 2},
+		{"art": &"waffe", "von": 1, "an": 3, "fern": false},
+	]
+	effekte.verfehlte_markieren(folge)
+	_check(not folge[0].get("verfehlt", false) and folge[2].get("verfehlt", false)
+		and not folge[4].get("verfehlt", false), "nur der ausgewichene Hieb gilt als verfehlt")
+	buehne._eintraege[2]["treffer_t"] = -1.0
+	# Er leuchtet auch nicht auf (Licht-Pool der Effekte).
+	var lichter: Array = effekte._lichter
+	var hell := func() -> int:
+		return lichter.filter(func(licht: OmniLight3D) -> bool: return licht.light_energy > 0.0).size()
+	var dunkel := func() -> void:
+		for licht: OmniLight3D in lichter:
+			licht.light_energy = 0.0
+	dunkel.call()
+	effekte._einschlag(folge[2], figur)
+	_check(float(buehne._eintraege[2]["treffer_t"]) < 0.0, "ein Hieb ins Leere stößt die Figur nicht zurück")
+	_check(not lichter.is_empty() and hell.call() == 0, "ein Hieb ins Leere lässt die Figur nicht aufleuchten (%d Lichter an)" % hell.call())
+	effekte._einschlag(folge[0], figur)
+	_check(float(buehne._eintraege[2]["treffer_t"]) == 0.0, "ein echter Treffer stößt sie weiter zurück")
+	_check(hell.call() == 1, "ein echter Hieb leuchtet auf (%d Lichter an)" % hell.call())
+	dunkel.call()
+	effekte._einschlag({"art": &"waffe", "von": 1, "an": 2, "fern": true}, figur)
+	_check(hell.call() == 1, "ein Treffer aus der Ferne leuchtet auf (%d Lichter an)" % hell.call())
+
+	# Stufen: Schrift aus einem späteren Schritt (ein Zustand mit eigenem
+	# Einschlag) setzt sich über die Popups, die für dieses Ziel schon stehen.
+	var gezeigt := {}
+	var krit_stufe: int = effekte._popup_stufe({"art": &"krit", "an": 2}, {}, gezeigt)
+	var schritt := {}
+	var widerstand_stufe: int = effekte._popup_stufe({"art": &"widerstand", "an": 2}, schritt, gezeigt)
+	var danach: int = effekte._popup_stufe({"art": &"krit", "an": 2}, schritt, gezeigt)
+	_check(krit_stufe == 0 and widerstand_stufe == 1 and danach == 2,
+		"Schrift rückt über das Popup des Treffers davor (%d/%d/%d)" % [krit_stufe, widerstand_stufe, danach])
+	_check(effekte._popup_stufe({"art": &"krit", "an": 2}, {}, gezeigt) == 0
+		and effekte._popup_stufe({"art": &"widerstand", "an": 3}, {}, gezeigt) == 0,
+		"Treffer-Popups späterer Schritte und andere Ziele bleiben auf ihrer Stufe")
+
+	# Koop-Gast: die Ereignisse reisen als JSON (Net) — Art als Text,
+	# Kämpfer als Netz-ID, alle Zahlen als Kommazahl.
+	_ebene_leeren(ebene)
+	var gesendet: Array = [
+		{"art": "block", "von": 1, "an": 2}, {"art": "zahl", "von": 1, "an": 2, "wert": 9},
+		{"art": "widerstand", "von": 1, "an": 2, "status": Enums.Status.STUN},
+		{"art": "waffe", "von": 1, "an": 2, "fern": false}, {"art": "ausweichen", "von": 1, "an": 2},
+		{"art": "status", "von": 1, "an": 2, "status": Enums.Status.WEAKEN},
+		{"art": "zustand", "von": 2, "an": 1, "status": Enums.Status.STUN},
+		{"art": "status", "von": 1, "an": 1, "status": Enums.Status.ATK_UP},
+	]
+	var netz: Array = JSON.parse_string(JSON.stringify(gesendet))
+	var ort_fuer := func(id: Variant) -> Variant:
+		return figur if int(id) == 2 else karte
+	# Die Schrift bleibt stehen, wo sie erscheint (ihr Aufsteigen ruht): Nach
+	# „widersteht“ laufen noch zwei Schritte, gemessen wird die Stelle selbst.
+	ebene.process_mode = Node.PROCESS_MODE_DISABLED
+	await effekte.abspielen(netz, ort_fuer)
+	var texte := _schriften(ebene)
+	_check(texte.has("widersteht") and texte.has("ausgewichen") and texte.has("Geschwächt")
+		and texte.has("Betäubt") and not texte.has("Gestärkt"),
+		"Gast: die neuen Ereignisse kommen als Schrift an (%s)" % str(texte))
+	_check(netz[3].get("verfehlt", false), "Gast: der ausgewichene Hieb ist als verfehlt erkannt")
+	# „widersteht“ steht im Schritt von „Block!“: eine Stufe (30 px) höher
+	# als dieselbe Schrift ohne Popup davor.
+	var oben := _schrift_oben(ebene, "widersteht")
+	_ebene_leeren(ebene)
+	effekte._einschlag({"art": &"widerstand"}, figur)
+	var grund := _schrift_oben(ebene, "widersteht")
+	_check(absf(grund - oben - 30.0) < 1.0,
+		"Gast: „widersteht“ steht eine Stufe über dem Popup des Treffers (%.0f px höher)" % (grund - oben))
+	failures += waechter.fehler_melden()
+	buehne.queue_free()
+	ui.queue_free()

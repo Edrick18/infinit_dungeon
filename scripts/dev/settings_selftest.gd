@@ -23,6 +23,7 @@ func _init() -> void:
 func _initialize() -> void:
 	await process_frame
 	await _test_stick_wiederholt_nicht()
+	await _test_optionen_zeiger_merken()
 	if failures == 0:
 		print("SELFTEST OK — alle Einstellungs-/Feld-Tests bestanden")
 		quit(0)
@@ -184,12 +185,13 @@ func _test_falsch_geformte_datei() -> void:
 		f.keybinds[action] = f.ACTIONS[action]["key"]
 	f.apply_dict({"master_volume": "laut", "music_volume": [0.5], "sfx_volume": null,
 		"window_mode": "vollbild", "vsync": "ja", "fps_limit": [60], "kampf_tempo": {},
-		"bildschirm_wackeln": [], "hintergrund_stumm": null, "save_slot": "drei",
+		"bildschirm_wackeln": [], "hintergrund_stumm": null, "zeiger_merken": "nein", "save_slot": "drei",
 		"language": 5.0, "keybinds": [KEY_F]})
 	_check(is_equal_approx(f.master_volume, 0.8) and is_equal_approx(f.music_volume, 0.7)
 		and is_equal_approx(f.sfx_volume, 0.8), "Lautstärken mit falschem Typ » Standard")
 	_check(int(f.window_mode) == 0 and f.vsync and f.fps_limit == 0 and is_equal_approx(f.kampf_tempo, 1.0)
-		and f.bildschirm_wackeln and not f.hintergrund_stumm, "Anzeige und Spiel mit falschem Typ » Standard")
+		and f.bildschirm_wackeln and not f.hintergrund_stumm and f.zeiger_merken,
+		"Anzeige und Spiel mit falschem Typ » Standard")
 	_check(f.save_slot == 1 and f.language == "", "Slot und Sprache mit falschem Typ » Standard")
 	_check(f.keybinds[&"interact"] == KEY_E and f.keybinds.size() == f.ACTIONS.size(),
 		"Tastenbelegung als Liste » die Standard-Tasten bleiben")
@@ -359,6 +361,33 @@ func _test_field_healing_rules() -> void:
 	_check(FeldZauber.ist_feldzauber(revive, heiler), "Wiederbelebung ist draußen wirkbar")
 
 
+## Optionen » Spiel: Der Schalter „Zeiger merken“ steht da und zeigt den Wert
+## der Einstellungen. Umgeschaltet wird hier nicht: Das schriebe die
+## settings.json.
+func _test_optionen_zeiger_merken() -> void:
+	print("Optionen » Spiel: Schalter „Zeiger merken“:")
+	var einstellungen: Node = root.get_node(^"Settings")
+	var vorher: bool = einstellungen.zeiger_merken
+	for wert in [true, false]:
+		einstellungen.zeiger_merken = wert
+		var szene = load("res://scenes/hub/options.tscn").instantiate()
+		root.add_child(szene)
+		szene._tab = &"spiel"
+		szene._refresh()
+		await process_frame
+		var schalter: CheckButton = null
+		for zeile in szene._inhalt.get_children():
+			if zeile is HBoxContainer and zeile.get_child_count() >= 2 and zeile.get_child(0) is Label \
+					and (zeile.get_child(0) as Label).text == Loc.pick("Zeiger merken", "Remember cursor"):
+				schalter = zeile.get_child(1) as CheckButton
+		_check(schalter != null and schalter.button_pressed == wert,
+			"Zeile vorhanden, Schalter zeigt „%s“" % ("an" if wert else "aus"))
+		szene._tab = &"audio"
+		szene.queue_free()
+		await process_frame
+	einstellungen.zeiger_merken = vorher
+
+
 func _test_neue_einstellungen() -> void:
 	print("Audio/Anzeige/Spiel-Einstellungen:")
 	var settings: Node = _make_settings()
@@ -370,6 +399,7 @@ func _test_neue_einstellungen() -> void:
 	settings.kampf_tempo = 2.0
 	settings.bildschirm_wackeln = false
 	settings.hintergrund_stumm = true
+	settings.zeiger_merken = false
 	var restored: Node = _make_settings()
 	restored.apply_dict(settings.to_dict())
 	_check(is_equal_approx(restored.sfx_volume, 0.25), "Effekte-Lautstärke übersteht den Rundweg")
@@ -377,6 +407,7 @@ func _test_neue_einstellungen() -> void:
 	_check(is_equal_approx(restored.kampf_tempo, 2.0), "Kampftempo übersteht den Rundweg")
 	_check(not restored.bildschirm_wackeln and restored.hintergrund_stumm,
 		"Bildschirmwackeln und Hintergrund-Stumm überstehen den Rundweg")
+	_check(not restored.zeiger_merken, "„Zeiger merken“ (aus) übersteht den Rundweg")
 	# Kaputte Werte aus einer alten/manipulierten Datei fallen auf Standard zurück.
 	restored.apply_dict({"kampf_tempo": 7.5, "fps_limit": 999, "sfx_volume": 4.0})
 	_check(is_equal_approx(restored.kampf_tempo, 1.0) and restored.fps_limit == 0
@@ -386,12 +417,14 @@ func _test_neue_einstellungen() -> void:
 	alt.apply_dict({"master_volume": 0.5})
 	_check(is_equal_approx(alt.sfx_volume, 0.8) and alt.vsync and alt.bildschirm_wackeln
 		and is_equal_approx(alt.kampf_tempo, 1.0), "alte Datei ohne neue Felder » Standardwerte")
+	_check(alt.zeiger_merken, "alte Datei ohne „Zeiger merken“ » an")
 	# Standard wiederherstellen: Hotkeys und Slot bleiben.
 	settings.keybinds[&"interact"] = KEY_F
 	settings.save_slot = 3
 	settings.standard_wiederherstellen(false)
 	_check(is_equal_approx(settings.kampf_tempo, 1.0) and settings.bildschirm_wackeln
 		and is_equal_approx(settings.sfx_volume, 0.8), "Standard wiederherstellen setzt die Werte zurück")
+	_check(settings.zeiger_merken, "Standard wiederherstellen schaltet „Zeiger merken“ wieder an")
 	_check(settings.keybinds[&"interact"] == KEY_F and settings.save_slot == 3,
 		"Standard wiederherstellen lässt Hotkeys und Spielstand-Slot in Ruhe")
 	# Kampftempo wirkt nur im Kampf.

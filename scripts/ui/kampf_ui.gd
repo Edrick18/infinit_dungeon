@@ -59,7 +59,55 @@ static func unterer_bereich(main: VBoxContainer) -> Dictionary:
 	bottom.add_child(spalte)
 	var action_box := spalte.liste
 	action_box.custom_minimum_size = Vector2(240, 0)
-	return {"log": log_label, "party": party_row, "aktionen": action_box}
+	return {"log": log_label, "party": party_row, "aktionen": action_box, "spalte": spalte}
+
+
+## Startfokus eines Befehlsmenüs (Host + Co-op-Gast): der erste vorhandene
+## Knopf der Liste (gemerkte Wahl, erster nutzbarer Knopf, „Zurück“). Ohne ihn
+## fängt das Fokus-Netz den ersten Tastendruck ab, und das Menü wirkt einen
+## Druck lang tot.
+static func start_fokus(kandidaten: Array) -> void:
+	for knopf in kandidaten:
+		if knopf != null:
+			(knopf as Button).grab_focus.call_deferred()
+			_fokus_ins_bild(knopf)
+			return
+
+
+## Die Befehlsspalte scrollt dem Fokus nach — bei einem eben erst eingehängten
+## Knopf aber an die falsche Stelle: Bis zum Bildende stehen die Knöpfe des
+## vorigen Menüs noch darüber. In langen Listen (viele Skills oder Tränke) lag
+## der vorgewählte Knopf danach außerhalb der Spalte. Steht das neue Menü,
+## rückt die Spalte nach: so weit oben wie möglich (Überschrift und Anfang
+## der Liste bleiben zu sehen), der Knopf ganz im Bild.
+static func _fokus_ins_bild(knopf: Button) -> void:
+	var baum := Engine.get_main_loop() as SceneTree
+	for i in 2:
+		await baum.process_frame
+	if not is_instance_valid(knopf) or not knopf.is_inside_tree() or not knopf.has_focus():
+		return
+	var knoten := knopf.get_parent()
+	while knoten != null and not knoten is ScrollContainer:
+		knoten = knoten.get_parent()
+	var spalte := knoten as ScrollContainer
+	if spalte == null:
+		return
+	# Unterkante des Knopfs im Inhalt der Spalte (ohne den Scrollstand).
+	var unterkante := knopf.get_global_rect().end.y - spalte.get_global_rect().position.y + spalte.scroll_vertical
+	spalte.scroll_vertical = maxi(0, ceili(unterkante - spalte.size.y))
+
+
+## Der „Zurück“-Knopf des offenen Befehlsmenüs (Meta „zurueck“) — ihn löst die
+## Abbrechen-Taste aus. Liegt ein Fenster darüber, das die Tastatur bei sich
+## hält (UiTheme.fokus_einsperren, focus_mode NONE), gilt er als nicht
+## erreichbar.
+static func zurueck_knopf(aktionen: Control) -> Button:
+	for kind in aktionen.get_children():
+		var knopf := kind as Button
+		if knopf != null and knopf.has_meta(&"zurueck") and not knopf.is_queued_for_deletion() \
+				and not knopf.disabled and knopf.focus_mode != Control.FOCUS_NONE:
+			return knopf
+	return null
 
 
 ## Höchsthöhe der Befehlsspalte: was über dem unteren Bereich (Kopfzeile,

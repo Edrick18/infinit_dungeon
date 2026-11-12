@@ -37,7 +37,8 @@ func _test_generation() -> void:
 		&"kampf_start", &"treffer", &"zauber", &"heilung", &"sieg", &"niederlage",
 		&"level_up", &"gold", &"truhe", &"trank", &"treppe",
 		&"schrein", &"opferstein", &"mimic", &"schmiede", &"kaufen", &"flucht",
-		&"tod", &"gegner_besiegt", &"wiederbelebung", &"pfeil", &"ausruesten"]
+		&"tod", &"gegner_besiegt", &"wiederbelebung", &"pfeil", &"ausruesten",
+		&"widerstand", &"ausweichen"]
 	var all_known := true
 	for name in wired:
 		if not sounds.has(name):
@@ -105,6 +106,7 @@ func _test_kampf_klaenge() -> void:
 		{"art": &"status", "status": Enums.Status.ATK_UP},
 		{"art": &"status", "status": Enums.Status.WEAKEN},
 		{"art": &"element", "element": Enums.Element.HOLY, "heilt": true},
+		{"art": &"widerstand", "status": Enums.Status.STUN}, {"art": &"ausweichen"},
 	]
 	for element in Enums.Element.values():
 		ereignisse.append({"art": &"element", "element": element})
@@ -122,6 +124,19 @@ func _test_kampf_klaenge() -> void:
 		and sfx_skript.klang_fuer({"art": &"element", "element": Enums.Element.ICE}) == &"eis",
 		"jedes Element hat seinen eigenen Klang")
 	_check(sfx_skript.klang_fuer({"art": &"unbekannt"}) == &"", "unbekannte Ereignisse bleiben still")
+	# Abgewehrte Kontrolle und Ausweichen: vorher stumm (nur eine Logzeile).
+	# Beim Koop-Gast kommt die Art als Text an.
+	_check(sfx_skript.klang_fuer({"art": &"widerstand"}) == &"widerstand"
+		and sfx_skript.klang_fuer({"art": "ausweichen"}) == &"ausweichen",
+		"Widerstand und Ausweichen haben eigene Klänge (auch mit der Art als Text aus dem Netz)")
+	_check(sounds.has(&"ausweichen") and (sounds[&"ausweichen"] as AudioStreamWAV).get_length() < 0.3
+		and sounds.has(&"widerstand") and (sounds[&"widerstand"] as AudioStreamWAV).get_length() < 0.4,
+		"beide Klänge sind kurz (sie begleiten nur die Schrift an der Figur)")
+	_check(sfx_skript.klang_fuer({"art": &"waffe", "verfehlt": true}) == &""
+		and sfx_skript.klang_fuer({"art": &"waffe"}) == &"treffer",
+		"ein Hieb, dem das Ziel ausweicht, klingt nicht nach Treffer")
+	_check(sfx_skript.klang_fuer({"art": &"zustand", "status": Enums.Status.STUN}) == &"",
+		"der Zustand aus einer Element-Signatur bleibt still (das Element klingt schon)")
 
 
 func _test_musik() -> void:

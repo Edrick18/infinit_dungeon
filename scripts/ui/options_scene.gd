@@ -1,7 +1,8 @@
 extends Control
 ## Optionen in vier Tabs: Audio (Gesamt/Musik/Effekte, stumm im Hintergrund),
 ## Anzeige (Fenstermodus, Auflösung, VSync, FPS-Grenze), Spiel (Sprache,
-## Kampftempo, Bildschirmwackeln) und Steuerung (frei belegbare Hotkeys).
+## Kampftempo, Bildschirmwackeln, Zeiger merken) und Steuerung (frei belegbare
+## Hotkeys).
 ## Alles landet in user://settings.json (Settings-Autoload) — getrennt vom
 ## Spielstand.
 
@@ -211,6 +212,12 @@ func _baue_spiel() -> void:
 			"Camera shake on critical hits and boss attacks."),
 		Settings.bildschirm_wackeln, func(an: bool) -> void:
 			Settings.bildschirm_wackeln = an)
+
+	_schalter(Loc.pick("Zeiger merken", "Remember cursor"),
+		Loc.pick("Im Kampf sind je Held der letzte Befehl, der letzte Skill, das letzte Item und das letzte Ziel vorgewählt.",
+			"In battle, each hero's last command, last skill, last item and last target are preselected."),
+		Settings.zeiger_merken, func(an: bool) -> void:
+			Settings.zeiger_merken = an)
 
 
 func _baue_steuerung() -> void:

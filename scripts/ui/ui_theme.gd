@@ -179,6 +179,7 @@ static func _tooltip_haken_setzen() -> void:
 		return
 	baum.node_added.connect(_tooltip_umbrechen)
 	baum.node_added.connect(_knopf_anmelden)
+	baum.root.gui_focus_changed.connect(_fokus_gewechselt)
 	_tooltip_haken = true
 
 
@@ -241,6 +242,209 @@ static func _tooltip_umbrechen(knoten: Node) -> void:
 		return
 	label.text = umbrechen(label.text, label.get_theme_font(&"font"),
 		label.get_theme_font_size(&"font_size"), TOOLTIP_BREITE)
+
+
+## Fokus-Tafel: der Tooltip auch bei Tastaturfokus. Wer mit WASD + E spielt,
+## fährt nie mit der Maus über ein Element — Skill-Details, Trankbeschreibung
+## und Gegner-Infos blieben unsichtbar. Bekommt ein Element mit tooltip_text
+## den Fokus und war die letzte Eingabe eine Taste, erscheint nach kurzer
+## Verzögerung dasselbe Pergament daneben. Es verschwindet, wenn der Fokus
+## weiterwandert, das Element verschwindet (Neuaufbau, Szenenwechsel) oder
+## die Maus bedient wird. Die Tafel ist kein Fenster: eigene Ebene über
+## allem, ohne Knopf, fängt weder Maus noch Fokus. Gearbeitet wird nur beim
+## Fokuswechsel (Viewport.gui_focus_changed), nie je Bild.
+## Meta der Tafel-Ebene: Die KI-Brücke liest Tooltips selbst und lässt sie aus.
+const FOKUS_TAFEL := &"fokus_tafel"
+const FOKUS_TAFEL_VERZUG := 0.3
+## Über Hinweisen (85), Händler-Fenster (88) und Koop-Anfragen (90).
+const FOKUS_TAFEL_EBENE := 95
+const _TAFEL_PLATZ := &"fokus_tafel_platz"
+const _TAFEL_ABSTAND := 10.0
+const _TAFEL_RAND := 8.0
+static var _tastatur := false
+static var _tafel: CanvasLayer = null
+static var _tafel_anker: Control = null
+static var _tafel_lauf := 0
+
+
+## Vom Autoload Fokus für jede Eingabe gerufen: merkt, ob zuletzt eine Taste
+## (Tastatur, Gamepad) oder die Maus bedient wurde. Klick, Mausrad und echte
+## Mausbewegung räumen die Tafel weg — ab da gilt wieder der Maus-Tooltip
+## (auch für alle, die nur Inventar oder Esc per Taste drücken und sonst mit
+## der Maus spielen).
+static func eingabe_merken(event: InputEvent) -> void:
+	var maus := false
+	if event is InputEventMouseButton:
+		maus = event.is_pressed()
+	elif event is InputEventMouseMotion:
+		# Ohne Weg zählt die Meldung nicht (das Fenster schickt sie auch im Stand).
+		maus = (event as InputEventMouseMotion).relative != Vector2.ZERO
+	elif event is InputEventKey or event is InputEventJoypadButton:
+		if event.is_pressed():
+			_tastatur = true
+	elif event is InputEventJoypadMotion and absf((event as InputEventJoypadMotion).axis_value) >= 0.5:
+		_tastatur = true
+	if maus and _tastatur:
+		_tastatur = false
+		fokus_tafel_weg()
+
+
+## Wunschplatz der Fokus-Tafel für alle Elemente unter `bereich`: zuerst an
+## der Seite `seite` (sonst rechts, links, darunter, darüber). Die Elemente
+## in `frei` bleiben unverdeckt, solange irgendein Platz das erlaubt.
+static func fokus_tafel_platz(bereich: Control, seite: Side, frei: Array[Control] = []) -> void:
+	bereich.set_meta(_TAFEL_PLATZ, {"seite": seite, "frei": frei})
+
+
+static func _fokus_gewechselt(element: Control) -> void:
+	fokus_tafel_weg()
+	if not _tastatur or element == null or not element.is_inside_tree():
+		return
+	# Verzögert und über eine schwache Referenz: Wer den Fokus nur durchreicht,
+	# löst nichts aus; tooltip_text wird erst beim Zeigen gelesen (viele
+	# Stellen setzen ihn nach dem Einhängen oder nach dem Fokus). Echte Zeit,
+	# damit das Kampftempo die Tafel nicht verzögert.
+	var lauf := _tafel_lauf
+	var ref: WeakRef = weakref(element)
+	element.get_tree().create_timer(FOKUS_TAFEL_VERZUG, true, false, true).timeout.connect(
+		func() -> void: _fokus_tafel_zeigen(ref, lauf))
+
+
+## Tafel wegräumen (auch eine, die noch auf ihre Verzögerung wartet).
+static func fokus_tafel_weg() -> void:
+	_tafel_lauf += 1
+	if is_instance_valid(_tafel_anker):
+		for sig: Signal in [_tafel_anker.focus_exited, _tafel_anker.tree_exiting]:
+			if sig.is_connected(fokus_tafel_weg):
+				sig.disconnect(fokus_tafel_weg)
+	_tafel_anker = null
+	if is_instance_valid(_tafel):
+		_tafel.visible = false
+		_tafel.queue_free()
+	_tafel = null
+
+
+static func _fokus_tafel_zeigen(ref: WeakRef, lauf: int) -> void:
+	var element := ref.get_ref() as Control
+	if lauf != _tafel_lauf or element == null or not element.is_inside_tree() or not element.has_focus():
+		return
+	var text := _tafel_text(element)
+	if text.is_empty():
+		return
+	_tafel = CanvasLayer.new()
+	_tafel.layer = FOKUS_TAFEL_EBENE
+	_tafel.set_meta(FOKUS_TAFEL, true)
+	var tafel := PanelContainer.new()
+	tafel.theme = get_theme()
+	tafel.add_theme_stylebox_override("panel", get_theme().get_stylebox("panel", "TooltipPanel"))
+	tafel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tafel.add_child(tafel)
+	var label := Label.new()
+	# Tinte auf Pergament; beim Einhängen bricht _tooltip_umbrechen den Text
+	# um wie beim Maus-Tooltip.
+	label.theme_type_variation = &"TooltipLabel"
+	label.text = text
+	tafel.add_child(label)
+	element.get_tree().root.add_child(_tafel)
+	tafel.reset_size()
+	var seite := -1
+	var frei: Array[Rect2] = []
+	var knoten: Node = element
+	while knoten != null:
+		if knoten.has_meta(_TAFEL_PLATZ):
+			var platz: Dictionary = knoten.get_meta(_TAFEL_PLATZ)
+			seite = platz["seite"]
+			for c in platz["frei"]:
+				if is_instance_valid(c) and (c as Control).is_visible_in_tree():
+					frei.append(_bild_rechteck(c))
+			break
+		knoten = knoten.get_parent()
+	tafel.position = tafel_stelle(_bild_rechteck(element), tafel.size, element.get_viewport_rect().size, seite, frei)
+	_tafel_anker = element
+	element.focus_exited.connect(fokus_tafel_weg)
+	element.tree_exiting.connect(fokus_tafel_weg)
+
+
+## Text der Tafel für ein fokussiertes Element ("" = keine Tafel). Wiederholt
+## der Tooltip nur die Beschriftung (voller Name an Listenknöpfen), zeigt die
+## Tafel ihn nur, wenn der Knopf die Beschriftung wirklich kürzt.
+static func _tafel_text(element: Control) -> String:
+	var text := element.tooltip_text.strip_edges()
+	var knopf := element as Button
+	if knopf == null or text != knopf.text.strip_edges():
+		return text
+	if not knopf.clip_text and knopf.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING:
+		return ""
+	var breite := knopf.get_theme_font(&"font").get_string_size(knopf.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		knopf.get_theme_font_size(&"font_size")).x
+	return text if breite > knopf.size.x - knopf.get_theme_stylebox(&"normal").get_minimum_size().x else ""
+
+
+## Rechteck eines Elements im Bild (auch auf einer eigenen Ebene).
+static func _bild_rechteck(element: Control) -> Rect2:
+	var lage := element.get_global_transform_with_canvas()
+	return Rect2(lage.origin, element.size * lage.get_scale())
+
+
+## Stelle der Fokus-Tafel: neben dem Element (rechts, links, darunter,
+## darüber — `seite` zuerst), ganz im Bild und nie über dem Element. Flächen
+## in `frei` bleiben unverdeckt, solange ein Platz das erlaubt. Passt die
+## Tafel nirgends daneben, steht sie ins Bild geklemmt rechts.
+static func tafel_stelle(anker: Rect2, groesse: Vector2, bild: Vector2, seite := -1,
+		frei: Array[Rect2] = []) -> Vector2:
+	var seiten: Array[int] = [SIDE_RIGHT, SIDE_LEFT, SIDE_BOTTOM, SIDE_TOP]
+	if seite in seiten:
+		seiten.erase(seite)
+		seiten.push_front(seite)
+	var flaeche := Rect2(Vector2(_TAFEL_RAND, _TAFEL_RAND), bild - 2.0 * Vector2(_TAFEL_RAND, _TAFEL_RAND))
+	var notfalls := Vector2.INF
+	for s in seiten:
+		var stelle := _tafel_versuch(anker, groesse, flaeche, s, frei)
+		var feld := Rect2(stelle, groesse)
+		if not flaeche.grow(0.5).encloses(feld) or feld.intersects(anker):
+			continue
+		var verdeckt := false
+		for f in frei:
+			verdeckt = verdeckt or feld.intersects(f)
+		if not verdeckt:
+			return stelle
+		if notfalls == Vector2.INF:
+			notfalls = stelle
+	if notfalls != Vector2.INF:
+		return notfalls
+	return _tafel_versuch(anker, groesse, flaeche, SIDE_RIGHT, []).clamp(flaeche.position,
+		(flaeche.end - groesse).max(flaeche.position))
+
+
+## Eine Seite ausprobieren: Die Tafel liegt an der Kante des Elements, längs
+## dazu ins Bild geschoben und — wenn es geht — an den Flächen in `frei` vorbei.
+static func _tafel_versuch(anker: Rect2, groesse: Vector2, flaeche: Rect2, seite: int,
+		frei: Array[Rect2]) -> Vector2:
+	var stelle := Vector2(anker.end.x + _TAFEL_ABSTAND, anker.position.y)
+	var achse := Vector2.AXIS_Y  # längs verschiebbar: neben dem Element die Höhe
+	match seite:
+		SIDE_LEFT:
+			stelle.x = anker.position.x - _TAFEL_ABSTAND - groesse.x
+		SIDE_BOTTOM:
+			stelle = Vector2(anker.get_center().x - groesse.x * 0.5, anker.end.y + _TAFEL_ABSTAND)
+			achse = Vector2.AXIS_X
+		SIDE_TOP:
+			stelle = Vector2(anker.get_center().x - groesse.x * 0.5, anker.position.y - _TAFEL_ABSTAND - groesse.y)
+			achse = Vector2.AXIS_X
+	var von := flaeche.position[achse]
+	var bis := maxf(von, flaeche.end[achse] - groesse[achse])
+	stelle[achse] = clampf(stelle[achse], von, bis)
+	for f in frei:
+		if not Rect2(stelle, groesse).intersects(f):
+			continue
+		var davor := f.position[achse] - _TAFEL_ABSTAND - groesse[achse]
+		var danach := f.end[achse] + _TAFEL_ABSTAND
+		var naeher_davor := absf(davor - stelle[achse]) <= absf(danach - stelle[achse])
+		if davor >= von and (naeher_davor or danach > bis):
+			stelle[achse] = davor
+		elif danach <= bis:
+			stelle[achse] = danach
+	return stelle
 
 
 ## Text an Wortgrenzen so umbrechen, dass keine Zeile breiter als `breite`

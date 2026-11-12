@@ -15,6 +15,9 @@ signal combatant_removed(combatant: Combatant)
 signal element_reaktion(target: Combatant, element: Enums.Element, faktor: float)
 ## Darstellbares Ereignis für die Kampf-Effekte: {"art", "von", "an", …}
 ## art: element/waffe/magie/heilung/status/dot/krit/block (siehe KampfEffekte).
+## Reine Schrift an der Figur: widerstand (abgewehrte Kontrolle), ausweichen,
+## zustand (Kontrolle/Fluch aus einer Element-Signatur oder der Wucht einer
+## stumpfen Waffe — der Treffer selbst hat sein Ereignis schon).
 signal effekt(daten: Dictionary)
 ## Eine Gegner-Eigenheit hat gewirkt (Bestiarium-Entdeckung).
 signal eigenheit_ausgeloest(gegner: Combatant, eigenheit: StringName)
@@ -2230,6 +2233,7 @@ func _effekt_anwenden(actor: Combatant, effect: EffectBlock, target: Combatant, 
 					% [target.display_name, stacks, status_display_name(effect.status)])
 		_:
 			if effect.status in KONTROLL_STATUS and not kontrolle_gelingt(target, 100):
+				_fx(&"widerstand", actor, target, {"status": effect.status})
 				log_line.emit(Loc.pick("%s widersteht!", "%s resists!") % target.display_name)
 				return
 			if effect.status == Enums.Status.PROTECT:
@@ -2337,6 +2341,7 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 			if target.is_alive():
 				if kontrolle_gelingt(target, minf(100.0, ICE_FREEZE_CHANCE * signatur)):
 					target.add_status(Enums.Status.FROZEN, 1, 0)
+					_fx(&"zustand", actor, target, {"status": Enums.Status.FROZEN})
 					log_line.emit(Loc.pick("%s friert ein!", "%s freezes solid!") % target.display_name)
 				else:
 					target.add_status(Enums.Status.SLOW, 2, 30)
@@ -2348,6 +2353,7 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 			log_line.emit(Loc.pick("» %d Blitzschaden an %s.", "» %d lightning damage to %s.") % [dealt, target.display_name])
 			if target.is_alive() and kontrolle_gelingt(target, minf(100.0, LIGHTNING_STUN_CHANCE * signatur)):
 				target.add_status(Enums.Status.STUN, 1, 0)
+				_fx(&"zustand", actor, target, {"status": Enums.Status.STUN})
 				log_line.emit(Loc.pick("%s ist vom Blitz betäubt!", "%s is stunned by the lightning!") % target.display_name)
 			# Kette: springt auf ein weiteres lebendes Ziel über (der Überschuss
 			# fürs Überschlagen bleibt der des Hauptziels).
@@ -2386,6 +2392,9 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 				log_line.emit(Loc.pick("%s raubt %d HP.", "%s drains %d HP.") % [actor.display_name, healed])
 			if target.is_alive():
 				var fluch := roundi(CURSE_POTENCY * signatur)
+				# Jeder Dunkeltreffer erneuert den Fluch; gemeldet wird nur das Anlegen.
+				if not target.has_status(Enums.Status.CURSED):
+					_fx(&"zustand", actor, target, {"status": Enums.Status.CURSED})
 				target.add_status(Enums.Status.CURSED, CURSE_TURNS, fluch)
 				log_line.emit(Loc.pick("%s ist verflucht (+%d%% erlittener Schaden).", "%s is cursed (+%d%% damage taken).")
 					% [target.display_name, fluch])
@@ -2565,6 +2574,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 	if stumpf and target.is_alive() and not target.has_status(Enums.Status.STUN) \
 			and kontrolle_gelingt(target, attacker.betaeubungs_chance()):
 		target.add_status(Enums.Status.STUN, 1, 0)
+		_fx(&"zustand", attacker, target, {"status": Enums.Status.STUN})
 		log_line.emit(Loc.pick("%s ist von der Wucht benommen!", "%s is dazed by the blow!") % target.display_name)
 	if target.mercy_just:
 		target.mercy_just = false
@@ -2901,6 +2911,7 @@ func _eigenheit_vorher(attacker: Combatant, target: Combatant, axis: Enums.Damag
 		&"flatterhaft":
 			if physisch and not attacker.fernkampf() and not _kontext.get("flaeche", false) \
 					and rng.randi_range(1, 100) <= Eigenheiten.FLATTERHAFT_CHANCE:
+				_fx(&"ausweichen", attacker, target)
 				_eigenheit_melden(target, Loc.pick("%s flattert dem Hieb davon!", "%s flutters away from the blow!")
 					% target.display_name)
 				return 0.0
