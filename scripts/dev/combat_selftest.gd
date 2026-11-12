@@ -28,6 +28,7 @@ func _init() -> void:
 	_test_spieltest4()
 	_test_spieltest5()
 	_test_widerstand_und_ausweichen()
+	_test_verteidigen_ereignis()
 
 
 ## Die Bühnen-Effekte greifen auf Autoloads zu (Sfx, Settings) und kompilieren
@@ -828,6 +829,28 @@ func _test_widerstand_und_ausweichen() -> void:
 		% [ausgewichen, getroffen])
 
 
+## Verteidigen meldet sich an der Bühne: genau ein Zustands-Ereignis am
+## Verteidiger selbst. Vorher gab es nur den Status und eine Logzeile — der
+## Befehl blieb an der Figur stumm.
+func _test_verteidigen_ereignis() -> void:
+	print("Verteidigen als Bühnen-Ereignis:")
+	var battle := _make_battle()
+	var held := _fighter("Held", 9, true)
+	var gegner := _fighter("Gegner", 1, false, 5, 60)
+	battle.start([held], [gegner])
+	var ereignisse: Array = []
+	battle.effekt.connect(func(d: Dictionary) -> void: ereignisse.append(d))
+	battle.defend(held)
+	_check(held.has_status(Enums.Status.GUARD) and ereignisse.size() == 1
+		and ereignisse[0].get("art") == &"status" and int(ereignisse[0].get("status", -1)) == Enums.Status.GUARD
+		and ereignisse[0].get("von") == held and ereignisse[0].get("an") == held,
+		"Verteidigen: genau ein Ereignis „status“ (Verteidigt) am Verteidiger selbst (%d)" % ereignisse.size())
+	ereignisse.clear()
+	battle.is_over = true
+	battle.defend(held)
+	_check(ereignisse.is_empty(), "nach dem Kampfende meldet Verteidigen nichts mehr")
+
+
 func _schriften(ebene: Control) -> Array:
 	var texte: Array = []
 	for kind in ebene.get_children():
@@ -1046,6 +1069,21 @@ func _test_schrift_rueckmeldung() -> void:
 	effekte._einschlag({"art": &"zustand", "status": Enums.Status.STUN}, karte)
 	_check(_schriften(ebene) == ["Betäubt"] and ebene.get_child_count() == 1,
 		"Karte: nur die Schrift „Betäubt“ (%d Knoten)" % ebene.get_child_count())
+	_ebene_leeren(ebene)
+
+	# Verteidigen auf einer Party-Karte: ein Schild blendet auf und die Karte
+	# leuchtet — kein Funkenregen wie bei einem Treffer, keine Schrift.
+	effekte._einschlag({"art": &"status", "status": Enums.Status.GUARD}, karte)
+	var schilde: Array = ebene.get_children().filter(func(k: Node) -> bool:
+		return k.get_child_count() > 0 and k.get_child(0) is Polygon2D)
+	var funken: Array = ebene.get_children().filter(func(k: Node) -> bool: return k is CPUParticles2D)
+	_check(schilde.size() == 1 and funken.is_empty() and _schriften(ebene).is_empty()
+		and not effekte._hat_popup({"art": &"status", "status": Enums.Status.GUARD}),
+		"Verteidigen auf der Karte: ein Schild-Zeichen, keine Funken, keine Schrift (%d Knoten)" % ebene.get_child_count())
+	_ebene_leeren(ebene)
+	effekte._einschlag({"art": &"status", "status": Enums.Status.ATK_UP}, karte)
+	_check(ebene.get_children().filter(func(k: Node) -> bool: return k is CPUParticles2D).size() == 1,
+		"andere Zustände auf der Karte behalten ihre Funken")
 	_ebene_leeren(ebene)
 
 	# Der Hieb, dem das Ziel ausweicht, trifft nicht: kein Rückstoß.

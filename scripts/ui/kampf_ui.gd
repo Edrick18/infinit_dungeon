@@ -501,8 +501,20 @@ static func boss_tod_abwarten(buehne: KampfBuehne3D, fenster: Control) -> void:
 		await baum.process_frame
 
 
-## Großes, ausblendendes Banner in der Bildmitte (Erstschlag/Hinterhalt).
-static func banner(eltern: Control, text: String, farbe: Color) -> void:
+## Verzug des Banner-Klangs, wenn im selben Bild schon ein anderer Klang
+## beginnt (Kampfbeginn).
+const BANNER_KLANG_NACH := 0.3
+
+
+## Großes, ausblendendes Banner in der Bildmitte (Erstschlag/Hinterhalt,
+## Eigenheit entdeckt, Phase). `klang` erklingt mit dem Banner, `klang_nach`
+## Sekunden später.
+static func banner(eltern: Control, text: String, farbe: Color, klang := &"", klang_nach := 0.0) -> void:
+	if klang != &"":
+		if klang_nach > 0.0 and eltern.is_inside_tree():
+			eltern.get_tree().create_timer(klang_nach).timeout.connect(Sfx.play.bind(klang))
+		else:
+			Sfx.play(klang)
 	var label := Label.new()
 	label.text = text
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

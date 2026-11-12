@@ -67,9 +67,22 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     Kampf je Biom (kampf = Wald, kampf_hoehle, kampf_ruinen, kampf_krypta; `Music.kampf_track`),
     boss_ebene (Gang zum Boss), boss, sieg (Fanfare + Schleife), niederlage. Nach dem Bosssieg läuft
     auf der Boss-Ebene der Sieg-Track weiter (`Music.ebenen_track`). Noch nicht gerenderte Varianten
-    spielen bis dahin ihren Grund-Track (`Music.ERSATZ`).
-  - Effekte in `autoload/sfx.gd` (~50 Klänge, Bus „Effekte“, Tonhöhen-Variation, Drosselung 45 ms);
+    spielen bis dahin ihren Grund-Track (`Music.ERSATZ`). Erkundungsstücke (`Music.FORTSETZEN`:
+    menu, stadt, Biome, boss_ebene) setzen nach einer Unterbrechung an der Stelle fort, an der sie
+    ausgeblendet wurden; Kampf, Boss, Sieg und Niederlage beginnen immer von vorn.
+  - Effekte in `autoload/sfx.gd` (~60 Klänge, Bus „Effekte“, Tonhöhen-Variation, Drosselung 45 ms);
     jedes Kampf-Ereignis hat seinen Klang (`Sfx.klang_fuer`). WAV-Export: `scripts/dev/musik_export.gd`.
+    Der Sound-Selbsttest gleicht alle im Spielcode gespielten Klangnamen mit dem Katalog ab (jeder
+    gespielte Name existiert, jeder Katalogname wird gespielt).
+  - Atmo in `autoload/atmo.gd` (Autoload `Atmo`, Bus „Effekte“): leise, im Code erzeugte Schleifen
+    (4–9 s, fester Zufall, nahtlos geschlossen, im Hintergrund-Thread gerendert), rund 22 dB unter der
+    Musik. Stadt: Lagerfeuer und Brunnen, Lautstärke nach Abstand des Helden (`Atmo.abstand`).
+    Dungeon je Biom (`Atmo.biom_schicht`): Wald = Wind im Laub, Höhle = Tropfen mit Nachhall,
+    Ruinen = hohler Wind, Krypta = tiefes Grollen (gruft), Höllenschlund = Glut und Lava (glut).
+    Eine Szene meldet sich mit `Atmo.ort(self, …)` an; verlässt sie den Baum, blendet die Atmo in
+    0,5 s aus (Echtzeit). Im Kampf und in Menüs schweigt sie.
+  - Schritte: sehr leise, im Takt des Lauf-Hopsers (`Atmo.schritt_takt`, Landung = Schritt; `schritt`
+    auf Stein/Pflaster, `schritt_weich` auf Waldboden), nur für den eigenen Helden.
 - **Optionen:** Tabs Audio (Gesamt/Musik/Effekte, stumm im Hintergrund), Anzeige (Fenstermodus,
   Auflösung, VSync, FPS-Grenze), Spiel (Sprache DE/EN, Kampftempo 1–3× über `Engine.time_scale`
   nur im Kampf, Bildschirmwackeln, Zeiger merken: im Kampf sind je Held der letzte Befehl, der

@@ -53,7 +53,8 @@ static var _blitz_shader: Shader
 var _kamera: Camera3D
 ## Schlüssel » {"ph": Control, "fig": Node3D, "basis": Vector3, "lebt": Callable,
 ##             "tot": float, "phase": float, "teile": Array (Meshes ohne Hüllen),
-##             "blitz_mat", "blitz_tween", "stopp", "quetsch"}
+##             "blitz_mat", "blitz_tween", "stopp", "quetsch",
+##             "status" (Körperzeichen), "kopf"/"kopf_spalten"/"kopfreihe" (Kopfzeichen)}
 var _eintraege: Dictionary = {}
 var _fackeln: Array[Node3D] = []
 var _zeit := 0.0
@@ -149,6 +150,15 @@ func _vorwaermen() -> void:
 		probe.position = ort
 		_proben.append(probe)
 	_proben[0].material_overlay = blitz_mat
+	# Kopfzeichen: eigener Shader ohne Tiefentest — die Probe läge sichtbar über
+	# dem Boden, deshalb kleiner als ein Bildpunkt.
+	var zeichen := MeshInstance3D.new()
+	zeichen.mesh = zeichen_mesh(Enums.Status.GUARD)
+	zeichen.material_override = _zeichen_material()
+	add_child(zeichen)
+	zeichen.position = ort
+	zeichen.scale = Vector3.ONE * 0.001
+	_proben.append(zeichen)
 	_proben.append_array(effekte.vorwaermen(ort))
 	# Boss-Spot und Randlicht ebenso kurz gezählt (Energie 0 zählt nicht, s.
 	# vorwaermen).
@@ -196,7 +206,7 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 			vorher.append((mi as MeshInstance3D).material_overlay)
 	_eintraege[schluessel] = {"ph": platzhalter, "fig": figur, "hoehe": hoehe, "schatten": schatten,
 		"basis": figur.scale, "koerper": koerper, "breite_faktor": 1.0, "platz_glatt": -1.0, "lebt": lebt, "tot": 0.0,
-		"rueck": 0.0, "status": {},
+		"rueck": 0.0, "status": {}, "kopf": [] as Array[int], "kopf_spalten": 1, "kopfreihe": null,
 		"phase": float(absi(hash(str(schluessel))) % 628) / 100.0, "teile": teile, "overlay": vorher,
 		"blitz_mat": null, "blitz_tween": null, "stopp": 0.0, "quetsch": QUETSCH_DAUER,
 		"aktion": -1.0, "treffer_t": -1.0, "phase_t": -1.0, "puls_alt": 1.0}
@@ -204,7 +214,7 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 
 func abmelden(schluessel: Variant) -> void:
 	if _eintraege.has(schluessel):
-		for teil in ["fig", "schatten"]:
+		for teil in ["fig", "schatten", "kopfreihe"]:
 			var knoten: Variant = _eintraege[schluessel][teil]
 			if is_instance_valid(knoten):
 				(knoten as Node).queue_free()
@@ -407,12 +417,92 @@ func ruck(staerke := 1.0) -> void:
 
 
 # --- Status-Anzeige an den Figuren ------------------------------------------------
-# Solange ein Zustand wirkt, sieht man ihn: Flammen (Brand), Blasen (Gift),
-# Tropfen (Blutung), Eispanzer (gefroren), Sterne (betäubt), Blase (Schild/
-# Schutzwall), Ringe am Boden (gestärkt, gewappnet, verlangsamt), Zeichen über
-# dem Kopf (markiert, verflucht). Teile hängen an der Figur (wachsen mit).
+# Solange eine Figur einen Zustand trägt, sieht man ihn (STIL-3D.md 7f) — in
+# zwei Arten. Körperzeichen hängen an der Figur und wachsen mit ihr: Flammen
+# (Brand), Blasen (Gift), Tropfen (Blutung), aufsteigende Funken
+# (Regeneration), Eispanzer (gefroren), Sterne (betäubt), Blase (Schild).
+# Kopfzeichen sind kleine Formen in der Statusfarbe, die als Reihe über dem
+# Scheitel stehen — im Bild immer gleich groß, ob Ratte oder Boss. Betäubung,
+# Brand, Gift, Blutung und Regeneration tragen beides: Ihre Sterne, Funken und
+# Tropfen sind fein und verschwinden hinter breiten Hüten oder der Kopfreihe.
+# Gezeigt wird nur, was die Figur trägt, nie eine Absicht.
 
-## Setzt die sichtbaren Zustände einer Figur (Liste von Enums.Status).
+## Körperzeichen: Teile an der Figur (_status_knoten).
+const KOERPER_ZEICHEN: Array[Enums.Status] = [Enums.Status.STUN, Enums.Status.BURN,
+	Enums.Status.POISON_DOT, Enums.Status.BLEED, Enums.Status.REGEN, Enums.Status.FROZEN,
+	Enums.Status.SHIELD]
+## Kopfzeichen in der Reihenfolge, in der sie über der Figur stehen (Leiden,
+## Haltungen, Stärkungen) — derselbe Zustand steht so immer an derselben Stelle.
+const KOPF_ZEICHEN: Array[Enums.Status] = [Enums.Status.STUN, Enums.Status.BURN, Enums.Status.POISON_DOT,
+	Enums.Status.BLEED, Enums.Status.SCHWEIGEN, Enums.Status.EXHAUSTED,
+	Enums.Status.MARKED, Enums.Status.CURSED, Enums.Status.WEAKEN, Enums.Status.ARMOR_BREAK,
+	Enums.Status.MAGIE_BRUCH, Enums.Status.ELEMENT_SCHWAECHE, Enums.Status.SLOW,
+	Enums.Status.GUARD, Enums.Status.PROTECT, Enums.Status.DECKUNG, Enums.Status.EISERNE_ABWEHR,
+	Enums.Status.PROVOKATION, Enums.Status.REGEN, Enums.Status.MANA_REGEN,
+	Enums.Status.ATK_UP, Enums.Status.DEF_UP, Enums.Status.MAGIE_SCHUTZ,
+	Enums.Status.ELEMENT_SCHUTZ, Enums.Status.EILE, Enums.Status.FOCUS, Enums.Status.FIRST_STRIKE,
+	Enums.Status.COUNTER, Enums.Status.THORNS, Enums.Status.ZORN, Enums.Status.ZAUBERSPIEGEL]
+## Kein Dauerzeichen: Diese Einträge aus Enums.Status wirken beim Anwenden
+## sofort (Lebensraub, Reinigen, Wiederbeleben, Entzaubern, Lebensgabe, Innere
+## Ruhe, Manaraub) und hängen nie an einer Figur.
+const OHNE_ZEICHEN: Array[Enums.Status] = [Enums.Status.LIFESTEAL, Enums.Status.CLEANSE,
+	Enums.Status.REVIVE, Enums.Status.ENTZAUBERN, Enums.Status.LEBENSGABE,
+	Enums.Status.INNERE_RUHE, Enums.Status.MANARAUB]
+
+## Kopfzeichen im Bild (Bildpunkte): Kantenlänge eines Zeichens, kleinste
+## Größe bei vielen Zeichen, Teilung (Abstand der Mitten in Zeichengrößen) und
+## Luft zu Scheitel, Zugleiste und Bildrand.
+const KOPF_PX := 36.0
+const KOPF_PX_MIN := 15.0
+const KOPF_TEILUNG := 1.1
+const KOPF_LUFT := 4.0
+## Der Scheitel wird leicht übermessen: Hüte und Hörner ragen zur Kamera und
+## stehen im Bild höher als der gemessene Umriss.
+const KOPF_SCHEITEL := 1.05
+## So viele Zeichen stehen höchstens in einer Reihe (sie werden dafür
+## kleiner), mehr verteilen sich auf zwei Reihen.
+const KOPF_JE_REIHE := 8
+## Platz der Reihe, wenn der Platzhalter keine Höchstbreite trägt (KampfUi
+## setzt &"max_breite" in der Gegnerreihe): seine Breite plus diese Zugabe.
+const KOPF_ZUGABE := 40.0
+
+## Kopfzeichen sind aus Grundformen im Einheitsquadrat gebaut (Kantenlänge 1 =
+## ein Zeichen) und zu einem Mesh je Zustand verschmolzen: dunkle Kontur um
+## jedes Teil, darüber die Flächen. Ohne Tiefentest gezeichnet — sie liegen
+## über Figur und Effekten, die Reihenfolge im Mesh ersetzt die Tiefe.
+const ZEICHEN_RAND := 0.065
+const ZEICHEN_WARN := Color("ff7a70")
+const ZEICHEN_AUFHELLUNG := 0.3
+## Töne eines Teils: Statusfarbe, deren heller Ton, dunkel (Augen, Fugen —
+## ohne Kontur), Warnrot (Strich durch die Sprechblase).
+const TON_FARBE := 0
+const TON_HELL := 1
+const TON_DUNKEL := 2
+const TON_WARN := 3
+const ZEICHEN_CODE := """
+shader_type spatial;
+render_mode unshaded, cull_back, shadows_disabled, depth_draw_never, depth_test_disabled;
+void fragment() {
+	// Festes Licht von oben: Kugeln bleiben als Körper lesbar.
+	ALBEDO = COLOR.rgb * (1.0 + 0.14 * NORMAL.y);
+	ALPHA = COLOR.a;
+}
+"""
+
+## Ein Mesh je Zustand und ein Material für alle Kopfzeichen — einmal gebaut,
+## von allen Figuren und Kämpfen geteilt.
+static var _zeichen_meshes: Dictionary = {}
+static var _zeichen_mat: ShaderMaterial
+
+
+## Hat dieser Zustand ein Dauerzeichen an der Figur (Körper- oder Kopfzeichen)?
+static func hat_zeichen(id: int) -> bool:
+	return id in KOERPER_ZEICHEN or id in KOPF_ZEICHEN
+
+
+## Setzt die sichtbaren Zustände einer Figur (Liste von Enums.Status). Gebaut
+## wird nur, was sich geändert hat: ein neues Körperzeichen, eine andere
+## Kopfreihe. Bleiben die Zustände gleich, bleibt jeder Knoten, wie er ist.
 func status_setzen(schluessel: Variant, ids: Array) -> void:
 	if not _eintraege.has(schluessel):
 		return
@@ -426,16 +516,442 @@ func status_setzen(schluessel: Variant, ids: Array) -> void:
 			(aktiv[id] as Node3D).queue_free()
 			aktiv.erase(id)
 	for id in gewuenscht:
-		if not aktiv.has(id):
+		if id in KOERPER_ZEICHEN and not aktiv.has(id):
 			# Teile hängen an der Figur: Höhe in IHREN Maßstab umrechnen (große
 			# Figuren tragen schon eine Eigen-Skalierung).
 			var basis: Vector3 = e["basis"]
 			var knoten := _status_knoten(id, float(e["hoehe"]) / maxf(0.01, basis.y))
-			if knoten != null:
-				(e["fig"] as Node3D).add_child(knoten)
-				aktiv[id] = knoten
+			(e["fig"] as Node3D).add_child(knoten)
+			aktiv[id] = knoten
+	var kopf: Array[int] = []
+	for id in KOPF_ZEICHEN:
+		if gewuenscht.has(int(id)):
+			kopf.append(int(id))
+	if kopf != e["kopf"]:
+		_kopfreihe_bauen(e, kopf)
 
 
+## Kopfreihe einer Figur neu ordnen: Zeichen, die bleiben, behalten ihren
+## Knoten und rücken nur an ihren Platz; ein neues springt kurz auf. Die Reihe
+## ist ein eigener Knoten der Bühne (wie der Kontaktschatten) — _kopfreihe_stellen
+## setzt sie jedes Bild über den Scheitel.
+func _kopfreihe_bauen(e: Dictionary, kopf: Array[int]) -> void:
+	var reihe: Node3D = e["kopfreihe"]
+	if reihe == null:
+		reihe = Node3D.new()
+		reihe.visible = false
+		add_child(reihe)
+		e["kopfreihe"] = reihe
+	var alt := {}
+	for kind in reihe.get_children():
+		var art := int(kind.get_meta("art"))
+		if art in kopf:
+			alt[art] = kind
+		else:
+			reihe.remove_child(kind)
+			kind.queue_free()
+	var spalten := kopf.size() if kopf.size() <= KOPF_JE_REIHE else ceili(kopf.size() / 2.0)
+	for i in kopf.size():
+		var zeichen: MeshInstance3D = alt.get(kopf[i])
+		if zeichen == null:
+			zeichen = MeshInstance3D.new()
+			zeichen.mesh = zeichen_mesh(kopf[i])
+			zeichen.material_override = _zeichen_material()
+			zeichen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			zeichen.set_meta("art", kopf[i])
+			reihe.add_child(zeichen)
+			zeichen.scale = Vector3.ONE * 0.3
+			zeichen.create_tween().tween_property(zeichen, "scale", Vector3.ONE, 0.22) \
+				.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		# Zweite Reihe über der ersten, jede Reihe für sich mittig.
+		@warning_ignore("integer_division")
+		var zeile := i / spalten
+		var in_zeile := mini(spalten, kopf.size() - zeile * spalten)
+		zeichen.position = Vector3(((i % spalten) - (in_zeile - 1) * 0.5) * KOPF_TEILUNG,
+			(zeile + 0.5) * KOPF_TEILUNG, 0.0)
+	e["kopf"] = kopf
+	e["kopf_spalten"] = maxi(1, spalten)
+
+
+## Kopfreihe über den Scheitel der Figur stellen. Gerechnet wird im Bild: Die
+## Zeichen sind immer gleich groß (bei vielen kleiner, damit die Reihe auf den
+## Platz der Figur passt), bleiben unter der Zugleiste und im Bild und stehen
+## dann an der Stelle der Welt, die genau dort erscheint. Je Bild nur diese
+## eine Umrechnung — gebaut wird allein in status_setzen.
+func _kopfreihe_stellen(e: Dictionary, figur: Node3D, ph: Control, skala: float) -> void:
+	var reihe: Node3D = e["kopfreihe"]
+	if reihe == null:
+		return
+	var anzahl: int = (e["kopf"] as Array).size()
+	reihe.visible = figur.visible and anzahl > 0
+	if not reihe.visible:
+		return
+	var bild := get_viewport().get_visible_rect().size
+	var scheitel := figur.position + Vector3(0, float(e["hoehe"]) * KOPF_SCHEITEL * skala, 0)
+	var punkt := _kamera.unproject_position(scheitel)
+	var spalten := int(e["kopf_spalten"])
+	var platz := float(ph.get_meta(&"max_breite", ph.size.x + KOPF_ZUGABE))
+	var px := clampf((platz - 2.0 * KOPF_LUFT) / (spalten * KOPF_TEILUNG), KOPF_PX_MIN, KOPF_PX)
+	var halb := spalten * px * KOPF_TEILUNG * 0.5
+	var hoch := ceili(float(anzahl) / spalten) * px * KOPF_TEILUNG
+	# Die Reihe folgt dem Kopf, bleibt aber in der Spalte ihres Platzes — so
+	# überlappt sie nie die Reihe des Nachbarn (Figuren am Rand neigen sich im
+	# Bild nach außen, große Köpfe ragen über den Platz).
+	var mitte := (ph.get_global_transform() * (ph.size * 0.5)).x
+	var spiel := maxf(0.0, platz * 0.5 - KOPF_LUFT - halb)
+	var x := clampf(punkt.x, mitte - spiel, mitte + spiel)
+	x = clampf(x, halb + KOPF_LUFT, maxf(halb + KOPF_LUFT, bild.x - halb - KOPF_LUFT))
+	# Oben begrenzt der Bildrand — unter der Zugleiste deren Felder (die
+	# Oberfläche liegt über der Bühne und würde die Zeichen verdecken).
+	var oben := _deckel_unterkante(x - halb, x + halb) + KOPF_LUFT
+	var unterkante := maxf(punkt.y - KOPF_LUFT, oben + hoch)
+	var blick := _kamera.global_transform.basis
+	var tiefe := (scheitel - _kamera.global_position).dot(-blick.z)
+	var welt_pro_px := 2.0 * tiefe * tan(deg_to_rad(FOV * 0.5)) / bild.y
+	reihe.global_transform = Transform3D(blick.scaled(Vector3.ONE * px * welt_pro_px),
+		_kamera.project_position(Vector2(x, unterkante), tiefe))
+
+
+## Bildrechteck der Kopfreihe einer Figur (ohne Fläche = keine zu sehen) —
+## für Tests und Prüfwerkzeuge.
+func kopfreihe_bild(schluessel: Variant) -> Rect2:
+	if not _eintraege.has(schluessel):
+		return Rect2()
+	var e: Dictionary = _eintraege[schluessel]
+	var reihe: Node3D = e["kopfreihe"]
+	if reihe == null or not reihe.visible:
+		return Rect2()
+	var unten := _kamera.unproject_position(reihe.global_position)
+	var px := unten.distance_to(_kamera.unproject_position(reihe.global_transform * Vector3.RIGHT))
+	var spalten := int(e["kopf_spalten"])
+	var breite := spalten * px * KOPF_TEILUNG
+	var hoch := ceili(float((e["kopf"] as Array).size()) / spalten) * px * KOPF_TEILUNG
+	return Rect2(unten.x - breite * 0.5, unten.y - hoch, breite, hoch)
+
+
+## Unterkante dessen, was vom Deckel (Zugleiste) über dem Bildstreifen
+## links–rechts steht: nur die Felder, die ihn wirklich überdecken (0 = nichts).
+func _deckel_unterkante(links: float, rechts: float) -> float:
+	if deckel == null or not is_instance_valid(deckel):
+		return 0.0
+	var felder: Array[Node] = deckel.get_children()
+	if felder.is_empty():
+		felder = [deckel]
+	var unten := 0.0
+	for knoten in felder:
+		var feld := knoten as Control
+		if feld == null or feld.is_queued_for_deletion() or not feld.is_visible_in_tree():
+			continue
+		var r := feld.get_global_rect()
+		if rechts > r.position.x and links < r.end.x:
+			unten = maxf(unten, r.end.y)
+	return unten
+
+
+static func _zeichen_material() -> ShaderMaterial:
+	if _zeichen_mat == null:
+		var shader := Shader.new()
+		shader.code = ZEICHEN_CODE
+		_zeichen_mat = ShaderMaterial.new()
+		_zeichen_mat.shader = shader
+		_zeichen_mat.render_priority = 1  # nach den Effekten: Funken verdecken kein Zeichen
+	return _zeichen_mat
+
+
+## Das Mesh eines Kopfzeichens (einmal gebaut, dann geteilt): je Ebene erst
+## alle Konturen, dann die Flächen in Listenfolge. Farben stehen an den Ecken.
+static func zeichen_mesh(id: int) -> ArrayMesh:
+	if _zeichen_meshes.has(id):
+		return _zeichen_meshes[id]
+	var farbe: Color = KampfEffekte.STATUS_FARBEN.get(id, KampfEffekte.MAGIE_FARBE)
+	# Aufgehellt: Die Halle zeichnet mit filmischer Tonwertkurve, die mittlere
+	# Töne abdunkelt — die Statusfarbe soll im Bild als sie selbst ankommen.
+	var toene: Array[Color] = [farbe.lerp(Color.WHITE, ZEICHEN_AUFHELLUNG), farbe.lerp(Color.WHITE, 0.8),
+		Stil3D.KONTUR, ZEICHEN_WARN]
+	var teile := zeichen_teile(id)
+	var daten := {"ecken": PackedVector3Array(), "normalen": PackedVector3Array(),
+		"farben": PackedColorArray(), "index": PackedInt32Array()}
+	for ebene in 2:
+		for teil: Array in teile:
+			if int(teil[7]) == ebene and int(teil[6]) != TON_DUNKEL:
+				_teil_dazu(daten, teil, Stil3D.KONTUR, ZEICHEN_RAND)
+		for teil: Array in teile:
+			if int(teil[7]) == ebene:
+				_teil_dazu(daten, teil, toene[int(teil[6])], 0.0)
+	var felder := []
+	felder.resize(Mesh.ARRAY_MAX)
+	felder[Mesh.ARRAY_VERTEX] = daten["ecken"]
+	felder[Mesh.ARRAY_NORMAL] = daten["normalen"]
+	felder[Mesh.ARRAY_COLOR] = daten["farben"]
+	felder[Mesh.ARRAY_INDEX] = daten["index"]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+	_zeichen_meshes[id] = mesh
+	return mesh
+
+
+## Hängt eine Grundform an die Mesh-Daten: flach in die Bildebene gelegt (die
+## Normalen bleiben, damit eine Kugel rund wirkt), um `rand` nach außen
+## vergrößert (Kontur), gedreht und verschoben.
+static func _teil_dazu(daten: Dictionary, teil: Array, farbe: Color, rand: float) -> void:
+	var form: StringName = teil[0]
+	var a := float(teil[3])
+	var b := float(teil[4])
+	var mesh: PrimitiveMesh
+	var vor := Basis.IDENTITY  # dreht die Form zur Kamera (Ring)
+	var mitte := Vector2.ZERO  # um diesen Punkt wächst die Kontur
+	var wuchs := Vector2.ONE
+	match form:
+		&"box":
+			mesh = Stil3D.box(a, b, 0.1)
+			wuchs = Vector2((a + 2.0 * rand) / a, (b + 2.0 * rand) / b)
+		&"kreis":
+			mesh = Stil3D.kugel(a, -1.0, 14)
+			wuchs = Vector2.ONE * ((a + rand) / a)
+		&"ring":
+			var torus := TorusMesh.new()
+			torus.inner_radius = a - b - rand
+			torus.outer_radius = a + rand
+			torus.rings = 20
+			torus.ring_segments = 6
+			mesh = torus
+			vor = Basis(Vector3.RIGHT, PI * 0.5)
+		_:
+			# Dreieck (Spitze oben; _l/_r: rechter Winkel links/rechts unten).
+			# Die Kontur wächst um den Inkreis-Mittelpunkt — überall gleich breit.
+			var prisma := Stil3D.prisma(a, b, 0.1)
+			var spitze := 0.5 if form == &"dreieck" else (0.0 if form == &"dreieck_l" else 1.0)
+			prisma.left_to_right = spitze
+			mesh = prisma
+			var ecken: Array[Vector2] = [Vector2(-a * 0.5, -b * 0.5), Vector2(a * 0.5, -b * 0.5),
+				Vector2((spitze - 0.5) * a, b * 0.5)]
+			var seiten: Array[float] = [ecken[1].distance_to(ecken[2]), ecken[2].distance_to(ecken[0]), a]
+			var umfang := seiten[0] + seiten[1] + seiten[2]
+			mitte = (ecken[0] * seiten[0] + ecken[1] * seiten[1] + ecken[2] * seiten[2]) / umfang
+			var inkreis := a * b / umfang
+			wuchs = Vector2.ONE * ((inkreis + rand) / inkreis)
+	var felder := mesh.get_mesh_arrays()
+	var ecken_roh: PackedVector3Array = felder[Mesh.ARRAY_VERTEX]
+	var normalen_roh: PackedVector3Array = felder[Mesh.ARRAY_NORMAL]
+	var index_roh: PackedInt32Array = felder[Mesh.ARRAY_INDEX]
+	var lage := Basis(Vector3.BACK, deg_to_rad(float(teil[5])))
+	var ort := Vector3(float(teil[1]), float(teil[2]), 0.0)
+	var ecken: PackedVector3Array = daten["ecken"]
+	var normalen: PackedVector3Array = daten["normalen"]
+	var farben: PackedColorArray = daten["farben"]
+	var index: PackedInt32Array = daten["index"]
+	var start := ecken.size()
+	var linear := farbe.srgb_to_linear()
+	for i in ecken_roh.size():
+		var p := vor * ecken_roh[i]
+		if rand > 0.0 and form != &"ring":
+			p.x = mitte.x + (p.x - mitte.x) * wuchs.x
+			p.y = mitte.y + (p.y - mitte.y) * wuchs.y
+		p.z = 0.0
+		ecken.append(lage * p + ort)
+		normalen.append(lage * (vor * normalen_roh[i]))
+		farben.append(linear)
+	# Nur was zur Kamera zeigt (Ecken im Uhrzeigersinn): Rückseiten und die
+	# flachgedrückten Seitenflächen fallen weg.
+	for i in range(0, index_roh.size(), 3):
+		var p0 := ecken[start + index_roh[i]]
+		var p1 := ecken[start + index_roh[i + 1]]
+		var p2 := ecken[start + index_roh[i + 2]]
+		if (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x) < -0.0000001:
+			index.append(start + index_roh[i])
+			index.append(start + index_roh[i + 1])
+			index.append(start + index_roh[i + 2])
+	daten["ecken"] = ecken
+	daten["normalen"] = normalen
+	daten["farben"] = farben
+	daten["index"] = index
+
+
+## Ein Teil eines Kopfzeichens: Form (&"box" Breite a × Höhe b · &"kreis"
+## Radius a · &"dreieck"/&"dreieck_l"/&"dreieck_r" Breite a × Höhe b · &"ring"
+## Außenradius a, Stärke b), Mitte x/y, Drehung in Grad (gegen den Uhrzeiger),
+## Ton, Ebene (1 = liegt mit eigener Kontur über Ebene 0).
+static func _t(form: StringName, x: float, y: float, a: float, b: float, grad := 0.0,
+		ton := TON_FARBE, ebene := 0) -> Array:
+	return [form, x, y, a, b, grad, ton, ebene]
+
+
+## Teile als Gruppe um ihren Ursprung drehen, skalieren und verschieben.
+static func _gruppe(teile: Array, dx: float, dy: float, grad := 0.0, skala := 1.0) -> Array:
+	var aus: Array = []
+	for teil: Array in teile:
+		var p := Vector2(teil[1], teil[2]).rotated(deg_to_rad(grad)) * skala
+		aus.append([teil[0], p.x + dx, p.y + dy, float(teil[3]) * skala, float(teil[4]) * skala,
+			float(teil[5]) + grad, teil[6], teil[7]])
+	return aus
+
+
+## Symbol mit Pfeil rechts daneben: hoch = Stärkung, runter = Schwächung.
+static func _mit_pfeil(symbol: Array, hoch: bool) -> Array:
+	var pfeil := [_t(&"dreieck", 0.0, 0.11, 0.38, 0.28, 0.0, TON_HELL),
+		_t(&"box", 0.0, -0.13, 0.15, 0.24, 0.0, TON_HELL)]
+	return _gruppe(symbol, -0.17, 0.0, 0.0, 0.88) \
+		+ _gruppe(pfeil, 0.3, 0.2 if hoch else -0.2, 0.0 if hoch else 180.0)
+
+
+static func _schwert() -> Array:
+	return [_t(&"box", 0.0, 0.1, 0.16, 0.5), _t(&"dreieck", 0.0, 0.43, 0.16, 0.16),
+		_t(&"box", 0.0, -0.36, 0.11, 0.26), _t(&"box", 0.0, -0.2, 0.44, 0.11, 0.0, TON_HELL)]
+
+
+static func _schild() -> Array:
+	return [_t(&"box", 0.0, 0.2, 0.64, 0.38), _t(&"dreieck", 0.0, -0.2, 0.64, 0.46, 180.0),
+		_t(&"kreis", 0.0, 0.1, 0.1, 0.0, 0.0, TON_HELL)]
+
+
+static func _hut() -> Array:
+	return [_t(&"dreieck", 0.0, 0.12, 0.5, 0.64), _t(&"box", 0.0, -0.26, 0.86, 0.14),
+		_t(&"box", 0.0, -0.13, 0.4, 0.09, 0.0, TON_HELL)]
+
+
+static func _kristall() -> Array:
+	return [_t(&"dreieck", 0.0, 0.22, 0.56, 0.36), _t(&"dreieck", 0.0, -0.18, 0.56, 0.46, 180.0),
+		_t(&"dreieck", -0.08, 0.2, 0.2, 0.2, 0.0, TON_HELL)]
+
+
+static func _tropfen() -> Array:
+	return [_t(&"kreis", 0.0, -0.12, 0.2, 0.0), _t(&"dreieck", 0.0, 0.14, 0.35, 0.36)]
+
+
+## Die Teile des Kopfzeichens eines Zustands — jedes mit eigenem Umriss, damit
+## es auch klein von den anderen zu unterscheiden ist:
+## Stärkung/Schwächung eines Werts = Symbol + Pfeil (Schwert Angriff, Schild
+## Rüstung, Hut Magie, Kristall Element); der Rest steht für sich.
+static func zeichen_teile(id: int) -> Array:
+	match id:
+		Enums.Status.ATK_UP:
+			return _mit_pfeil(_schwert(), true)
+		Enums.Status.WEAKEN:
+			return _mit_pfeil(_schwert(), false)
+		Enums.Status.DEF_UP:
+			return _mit_pfeil(_schild(), true)
+		Enums.Status.ARMOR_BREAK:
+			# Gesprungenes Schild: zwei Hälften, gegeneinander versetzt, dazwischen
+			# der Riss.
+			var links := [_t(&"box", -0.17, 0.2, 0.3, 0.38), _t(&"dreieck_l", -0.17, -0.2, 0.3, 0.46, 180.0)]
+			var rechts := [_t(&"box", 0.17, 0.2, 0.3, 0.38), _t(&"dreieck_r", 0.17, -0.2, 0.3, 0.46, 180.0)]
+			var riss := [_t(&"box", 0.03, 0.27, 0.07, 0.26, -24.0, TON_DUNKEL),
+				_t(&"box", 0.02, 0.07, 0.07, 0.26, 28.0, TON_DUNKEL),
+				_t(&"box", 0.03, -0.14, 0.07, 0.26, -22.0, TON_DUNKEL)]
+			return _mit_pfeil(_gruppe(links, -0.04, 0.05, 5.0) + _gruppe(rechts, 0.05, -0.05, -5.0) + riss, false)
+		Enums.Status.MAGIE_SCHUTZ:
+			return _mit_pfeil(_hut(), true)
+		Enums.Status.MAGIE_BRUCH:
+			return _mit_pfeil(_hut(), false)
+		Enums.Status.ELEMENT_SCHUTZ:
+			return _mit_pfeil(_kristall(), true)
+		Enums.Status.ELEMENT_SCHWAECHE:
+			return _mit_pfeil(_kristall(), false)
+		Enums.Status.EILE:
+			# Vorlauf: zwei Pfeilspitzen nach rechts.
+			return [_t(&"dreieck", -0.2, 0.0, 0.64, 0.42, -90.0), _t(&"dreieck", 0.21, 0.0, 0.64, 0.42, -90.0)]
+		Enums.Status.SLOW:
+			# Sanduhr.
+			return [_t(&"dreieck", 0.0, 0.19, 0.54, 0.4, 180.0), _t(&"dreieck", 0.0, -0.19, 0.54, 0.4),
+				_t(&"box", 0.0, 0.42, 0.7, 0.11, 0.0, TON_HELL), _t(&"box", 0.0, -0.42, 0.7, 0.11, 0.0, TON_HELL)]
+		Enums.Status.SCHWEIGEN:
+			# Durchgestrichene Sprechblase.
+			return [_t(&"box", 0.0, 0.12, 0.86, 0.54, 0.0, TON_HELL),
+				_t(&"dreieck_l", -0.16, -0.24, 0.26, 0.24, 180.0, TON_HELL),
+				_t(&"box", 0.0, 0.03, 1.02, 0.13, 38.0, TON_WARN, 1)]
+		Enums.Status.EXHAUSTED:
+			# Zwei Schweißtropfen.
+			return _gruppe(_tropfen(), -0.15, -0.1, 14.0, 1.2) + _gruppe(_tropfen(), 0.28, 0.2, -16.0, 0.7)
+		Enums.Status.BURN:
+			# Flamme mit drei Zungen und hellem Kern.
+			return [_t(&"dreieck", -0.23, 0.02, 0.27, 0.44, 24.0), _t(&"dreieck", 0.23, 0.02, 0.27, 0.44, -24.0),
+				_t(&"dreieck", 0.0, 0.2, 0.38, 0.62), _t(&"kreis", 0.0, -0.2, 0.31, 0.0),
+				_t(&"dreieck", 0.0, -0.04, 0.2, 0.32, 0.0, TON_HELL), _t(&"kreis", 0.0, -0.24, 0.15, 0.0, 0.0, TON_HELL)]
+		Enums.Status.POISON_DOT:
+			# Giftblasen.
+			return [_t(&"kreis", -0.15, -0.18, 0.27, 0.0), _t(&"kreis", 0.24, 0.04, 0.19, 0.0),
+				_t(&"kreis", -0.04, 0.32, 0.13, 0.0), _t(&"kreis", -0.23, -0.1, 0.07, 0.0, 0.0, TON_HELL),
+				_t(&"kreis", 0.19, 0.1, 0.05, 0.0, 0.0, TON_HELL)]
+		Enums.Status.BLEED:
+			# Ein großer Blutstropfen.
+			return _gruppe(_tropfen(), 0.0, 0.0, 0.0, 1.6) + [_t(&"kreis", -0.12, -0.24, 0.07, 0.0, 0.0, TON_HELL)]
+		Enums.Status.REGEN:
+			# Heilkreuz.
+			return [_t(&"box", 0.0, 0.0, 0.32, 0.88), _t(&"box", 0.0, 0.0, 0.88, 0.32),
+				_t(&"box", 0.0, 0.0, 0.1, 0.56, 0.0, TON_HELL), _t(&"box", 0.0, 0.0, 0.56, 0.1, 0.0, TON_HELL)]
+		Enums.Status.MANA_REGEN:
+			# Zwei Wellen (Mana-Fluss).
+			var welle := [_t(&"box", -0.3, 0.0, 0.3, 0.13, 32.0), _t(&"box", -0.1, 0.0, 0.3, 0.13, -32.0),
+				_t(&"box", 0.1, 0.0, 0.3, 0.13, 32.0), _t(&"box", 0.3, 0.0, 0.3, 0.13, -32.0)]
+			return _gruppe(welle, 0.0, 0.2) + _gruppe(welle, 0.0, -0.2)
+		Enums.Status.FOCUS:
+			# Zwei vierzackige Funken (groß und klein).
+			var funke := [_t(&"dreieck", 0.0, 0.26, 0.27, 0.5), _t(&"dreieck", 0.0, -0.26, 0.27, 0.5, 180.0),
+				_t(&"dreieck", 0.21, 0.0, 0.27, 0.42, -90.0), _t(&"dreieck", -0.21, 0.0, 0.27, 0.42, 90.0),
+				_t(&"kreis", 0.0, 0.0, 0.1, 0.0, 0.0, TON_HELL)]
+			return _gruppe(funke, -0.1, -0.08, 0.0, 0.84) + _gruppe(funke, 0.32, 0.3, 0.0, 0.4)
+		Enums.Status.STUN:
+			# Fünfzackiger Stern (wie die kreisenden Sterne am Kopf).
+			var stern: Array = []
+			for k in 5:
+				stern += _gruppe([_t(&"dreieck", 0.0, 0.3, 0.32, 0.38)], 0.0, 0.0, 72.0 * k)
+			stern.append(_t(&"kreis", 0.0, 0.0, 0.16, 0.0, 0.0, TON_HELL))
+			return stern
+		Enums.Status.MARKED:
+			# Fadenkreuz.
+			return [_t(&"ring", 0.0, 0.0, 0.36, 0.1), _t(&"box", 0.0, 0.4, 0.1, 0.22),
+				_t(&"box", 0.0, -0.4, 0.1, 0.22), _t(&"box", 0.4, 0.0, 0.22, 0.1),
+				_t(&"box", -0.4, 0.0, 0.22, 0.1), _t(&"kreis", 0.0, 0.0, 0.09, 0.0)]
+		Enums.Status.CURSED:
+			# Schädel.
+			return [_t(&"kreis", 0.0, 0.1, 0.37, 0.0), _t(&"box", 0.0, -0.27, 0.38, 0.26),
+				_t(&"kreis", -0.15, 0.08, 0.1, 0.0, 0.0, TON_DUNKEL), _t(&"kreis", 0.15, 0.08, 0.1, 0.0, 0.0, TON_DUNKEL),
+				_t(&"box", -0.07, -0.31, 0.045, 0.17, 0.0, TON_DUNKEL), _t(&"box", 0.07, -0.31, 0.045, 0.17, 0.0, TON_DUNKEL)]
+		Enums.Status.COUNTER:
+			# Gekreuzte Klingen.
+			return _gruppe(_schwert(), 0.0, 0.0, 42.0, 0.96) + _gruppe(_schwert(), 0.0, 0.0, -42.0, 0.96)
+		Enums.Status.THORNS:
+			# Umkehrpfeil: Schaden geht zurück.
+			return [_t(&"box", -0.22, -0.08, 0.16, 0.72), _t(&"box", 0.0, 0.33, 0.6, 0.16),
+				_t(&"box", 0.22, 0.14, 0.16, 0.3), _t(&"dreieck", 0.22, -0.2, 0.46, 0.36, 180.0)]
+		Enums.Status.FIRST_STRIKE:
+			# Blitz.
+			return [_t(&"box", 0.02, 0.25, 0.21, 0.56, -30.0), _t(&"box", 0.0, 0.02, 0.46, 0.15),
+				_t(&"dreieck", 0.05, -0.25, 0.27, 0.56, 150.0)]
+		Enums.Status.ZORN:
+			# Gehörntes Gesicht mit Zornfalte.
+			return [_t(&"dreieck", -0.25, 0.3, 0.22, 0.38, 20.0), _t(&"dreieck", 0.25, 0.3, 0.22, 0.38, -20.0),
+				_t(&"kreis", 0.0, -0.09, 0.37, 0.0),
+				_t(&"box", -0.15, 0.0, 0.27, 0.085, -22.0, TON_DUNKEL), _t(&"box", 0.15, 0.0, 0.27, 0.085, 22.0, TON_DUNKEL),
+				_t(&"box", 0.0, -0.25, 0.27, 0.075, 0.0, TON_DUNKEL)]
+		Enums.Status.ZAUBERSPIEGEL:
+			# Handspiegel.
+			return [_t(&"box", 0.0, -0.34, 0.15, 0.32), _t(&"kreis", 0.0, 0.13, 0.36, 0.0),
+				_t(&"kreis", 0.0, 0.13, 0.25, 0.0, 0.0, TON_HELL), _t(&"box", -0.02, 0.15, 0.3, 0.08, 45.0)]
+		Enums.Status.PROVOKATION:
+			# Wimpel.
+			return [_t(&"box", -0.27, 0.0, 0.11, 0.98), _t(&"dreieck", 0.08, 0.23, 0.46, 0.6, -90.0)]
+		Enums.Status.PROTECT:
+			# Zinnenmauer (Schutzwall).
+			return [_t(&"box", 0.0, -0.17, 0.9, 0.42), _t(&"box", -0.33, 0.17, 0.23, 0.28),
+				_t(&"box", 0.0, 0.17, 0.23, 0.28), _t(&"box", 0.33, 0.17, 0.23, 0.28),
+				_t(&"box", 0.0, -0.17, 0.9, 0.04, 0.0, TON_DUNKEL)]
+		Enums.Status.DECKUNG:
+			# Dach über einer Gestalt (gedeckt).
+			return [_t(&"box", -0.2, 0.2, 0.6, 0.14, 35.0), _t(&"box", 0.2, 0.2, 0.6, 0.14, -35.0),
+				_t(&"kreis", 0.0, -0.22, 0.18, 0.0, 0.0, TON_HELL)]
+		Enums.Status.EISERNE_ABWEHR:
+			# Turmschild mit Eisenbändern.
+			return [_t(&"box", 0.0, 0.0, 0.62, 0.9), _t(&"box", 0.0, 0.22, 0.62, 0.1, 0.0, TON_HELL),
+				_t(&"box", 0.0, -0.22, 0.62, 0.1, 0.0, TON_HELL), _t(&"kreis", 0.0, 0.0, 0.085, 0.0, 0.0, TON_HELL)]
+		Enums.Status.GUARD:
+			# Rundschild (Verteidigen).
+			return [_t(&"kreis", 0.0, 0.0, 0.44, 0.0, 0.0, TON_HELL), _t(&"kreis", 0.0, 0.0, 0.33, 0.0),
+				_t(&"kreis", 0.0, 0.0, 0.12, 0.0, 0.0, TON_HELL)]
+	return []
+
+
+## Körperzeichen eines Zustands (nur KOERPER_ZEICHEN): hängt an der Figur.
 func _status_knoten(id: int, hoehe: float) -> Node3D:
 	var n := Node3D.new()
 	n.set_meta("art", id)
@@ -464,27 +980,10 @@ func _status_knoten(id: int, hoehe: float) -> Node3D:
 				_vfx_teil(n, Stil3D.kugel(0.06), Color("ffe45a"),
 					Vector3(cos(w) * 0.28, hoehe * 0.9, sin(w) * 0.28))
 			n.set_meta("kreisen", true)
-		Enums.Status.SHIELD, Enums.Status.PROTECT:
+		Enums.Status.SHIELD:
 			var blase := _vfx_teil(n, Stil3D.kugel(maxf(0.55, hoehe * 0.6)),
-				Color(0.5, 0.75, 1.0, 0.3 if id == Enums.Status.SHIELD else 0.18), Vector3(0, hoehe * 0.5, 0))
+				Color(0.5, 0.75, 1.0, 0.3), Vector3(0, hoehe * 0.5, 0))
 			blase.set_meta("pulsieren", true)
-		Enums.Status.ATK_UP, Enums.Status.DEF_UP, Enums.Status.SLOW:
-			var farbe: Color = {Enums.Status.ATK_UP: Color("ff9a3a"), Enums.Status.DEF_UP: Color("9fb0d0"),
-				Enums.Status.SLOW: Color("6f7fd0")}[id]
-			var torus := TorusMesh.new()
-			torus.inner_radius = 0.42
-			torus.outer_radius = 0.48
-			var ring := _vfx_teil(n, torus, farbe, Vector3(0, 0.04 + 0.03 * (id % 3), 0))
-			ring.set_meta("pulsieren", true)
-		Enums.Status.MARKED, Enums.Status.CURSED:
-			var zeichen := _vfx_teil(n, Stil3D.prisma(0.18, 0.22, 0.05),
-				Color("ff5a5a") if id == Enums.Status.MARKED else Color("a066f0"),
-				Vector3(0, hoehe + 0.05, 0))
-			zeichen.rotation.x = PI
-			zeichen.set_meta("drehen", true)
-		_:
-			n.free()
-			return null
 	return n
 
 
@@ -536,8 +1035,6 @@ func _status_beleben(e: Dictionary, _skala: float) -> void:
 					kind.scale = Vector3(1.0, 0.8 + 0.35 * absf(sin(_zeit * 9.0 + f * 2.1)), 1.0)
 				elif kind.get_meta("pulsieren", false):
 					kind.scale = Vector3.ONE * (1.0 + 0.06 * sin(_zeit * 4.0))
-				elif kind.get_meta("drehen", false):
-					kind.rotation.y = _zeit * 2.0
 
 
 ## Kurzer Kamerastoß (Krits, schwere Treffer).
@@ -608,6 +1105,8 @@ func _process(delta: float) -> void:
 		if grund.is_empty():
 			figur.visible = false
 			(e["schatten"] as Node3D).visible = false
+			if e["kopfreihe"] != null:
+				(e["kopfreihe"] as Node3D).visible = false
 			continue
 		var boden: Vector3 = grund[0]
 		var skala: float = grund[1]
@@ -666,6 +1165,7 @@ func _process(delta: float) -> void:
 		figur.rotation = Vector3(wurzel.x,
 			atan2(kamera_pos.x - boden.x, kamera_pos.z - boden.z) + drehung + (1.0 - rest) * 6.0,
 			-ph.rotation * 1.4 + wurzel.z)
+		_kopfreihe_stellen(e, figur, ph, skala * rest)
 	var wackeln := Vector2.ZERO
 	if _stoss > 0.0:
 		_stoss = maxf(0.0, _stoss - delta)

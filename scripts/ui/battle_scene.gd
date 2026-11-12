@@ -223,10 +223,13 @@ func _ready() -> void:
 		Sonderregeln.polaritaet_anwenden(_regel_karte(), gegner)
 	if battle.has_boss():
 		_boss_auftritt()
+	# Die Banner klingen kurz nach dem Kampfbeginn (kampf_start läuft noch).
 	if battle.ueberraschung == Battle.ERSTSCHLAG:
-		KampfUi.banner(self, Loc.pick("Erstschlag!", "Preemptive strike!"), UiTheme.GOLD)
+		KampfUi.banner(self, Loc.pick("Erstschlag!", "Preemptive strike!"), UiTheme.GOLD,
+			&"bestaetigen", KampfUi.BANNER_KLANG_NACH)
 	elif battle.ueberraschung == Battle.HINTERHALT:
-		KampfUi.banner(self, Loc.pick("Hinterhalt!", "Ambush!"), UiTheme.ACCENT)
+		KampfUi.banner(self, Loc.pick("Hinterhalt!", "Ambush!"), UiTheme.ACCENT,
+			&"hinterhalt", KampfUi.BANNER_KLANG_NACH)
 	_begin_command_phase()
 
 	# Onboarding: die Kommandophase beim allerersten Kampf erklären.
@@ -2372,7 +2375,7 @@ func _on_eigenheit(gegner: Combatant, eigenheit: StringName) -> void:
 	if not GameState.entdecke_eigenheit(String(gegner.archetype_id)):
 		return
 	KampfUi.banner(self, Loc.pick("Eigenheit entdeckt: %s", "Trait discovered: %s")
-		% Eigenheiten.name_von(eigenheit), UiTheme.GOLD)
+		% Eigenheiten.name_von(eigenheit), UiTheme.GOLD, &"seltener_fund")
 	for c in _panels:
 		if not c.is_player and c.archetype_id == gegner.archetype_id:
 			_panels[c]["root"].tooltip_text = _enemy_tooltip(c)
@@ -2514,9 +2517,11 @@ func _pulse_sprite(combatant: Combatant) -> void:
 	tween.tween_property(sprite, "scale", Vector2.ONE, 0.14)
 
 
-## Kurzes Wackeln (Rotation statt Position — containersicher) bei Treffern.
+## Kurzes Wackeln (Rotation statt Position — containersicher) bei Treffern:
+## Die 3D-Figur taumelt mit ihrem Platzhalter, das Porträt auf der Karte
+## wackelt. Wie der Kamerastoß nur mit Settings.bildschirm_wackeln.
 func _shake_sprite(combatant: Combatant) -> void:
-	if not _panels.has(combatant):
+	if not _panels.has(combatant) or not Settings.bildschirm_wackeln:
 		return
 	var sprite: Control = _panels[combatant]["sprite"]
 	var tween := create_tween()

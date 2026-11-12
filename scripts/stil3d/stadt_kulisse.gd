@@ -549,7 +549,9 @@ func _process(delta: float) -> void:
 		var laeuft := schritt.length() > 0.0005
 		if laeuft:
 			_held.rotation.y = lerp_angle(_held.rotation.y, atan2(schritt.x, schritt.y), minf(1.0, delta * 14.0))
+		var hopser_vorher := _hopser
 		_hopser = WeltBau.naechster_hopser(_hopser, laeuft, delta)
+		Atmo.schritt_takt(hopser_vorher, _hopser)
 		_held.position = Vector3(held_pos.x, absf(sin(_hopser * PI)) * WeltBau.HOPSER_HOEHE, held_pos.y)
 		if _held.has_meta("glieder"):  # Figuren 2.0: Gehen bzw. Idle der Glieder
 			var wurzel := Gliederpuppe.beleben(_held, _zeit, -1.0, -1.0, laeuft)

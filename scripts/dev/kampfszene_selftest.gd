@@ -41,6 +41,7 @@ func _initialize() -> void:
 	await _test_schild_und_zugleiste(gs)
 	await _test_gast_boss_tod()
 	await _test_boss_sieg(gs)
+	await _test_statuszeichen(gs)
 	failures += waechter.fehler_melden()
 	_ende()
 
@@ -382,6 +383,261 @@ func _test_boss_saeule() -> void:
 		"Säulenfuß vom Boden an, dicht hinter dem Boss (%.2f > Rumpf %.2f)" % [weg.length(), halb])
 	boss.free()
 	welt.free()
+
+
+## Dauerzeichen der Zustände an den Figuren (STIL-3D.md 7f): Jeder Zustand aus
+## Enums.Status hat ein Zeichen oder steht begründet in der Ausnahmeliste; die
+## Zeichen werden nur bei Änderung gebaut, die Kopfreihe steht über dem
+## Scheitel, bleibt unter der Zugleiste und kommt beim Koop-Gast aus dem
+## Netz-Stand. Dazu die vorher stummen Befehle (Verteidigen, Banner-Klang) und
+## der Schalter Bildschirm-Wackeln für Helden-Karten und Gegner-Platzhalter.
+func _test_statuszeichen(gs: Node) -> void:
+	print("Kampfbühne: Dauerzeichen für jeden Zustand:")
+	var skript = load("res://scripts/stil3d/kampf_buehne_3d.gd")  # untypisiert: Skript erst zur Laufzeit
+	var farben: Dictionary = load("res://scripts/stil3d/kampf_effekte.gd").get_script_constant_map()["STATUS_FARBEN"]
+	var kopf: Array = skript.KOPF_ZEICHEN
+	var namen: Array = Enums.Status.keys()
+	var ausnahmen: Array = []
+	for id in skript.OHNE_ZEICHEN:
+		ausnahmen.append(int(id))
+	var offen: Array = []
+	for id: int in Enums.Status.values():
+		if bool(skript.hat_zeichen(id)) == (id in ausnahmen):
+			offen.append(namen[id])
+	_check(offen.is_empty(), "jeder Zustand hat ein Zeichen oder steht in der Ausnahmeliste (offen: %s)" % str(offen))
+	# Ohne Zeichen bleiben nur die Schein-Status, die beim Anwenden sofort
+	# wirken und nie an einer Figur hängen (Enums.Status: „Kein echter Status“,
+	# dazu der Lebensraub).
+	var schein: Array = [int(Enums.Status.LIFESTEAL), int(Enums.Status.CLEANSE), int(Enums.Status.REVIVE),
+		int(Enums.Status.ENTZAUBERN), int(Enums.Status.LEBENSGABE), int(Enums.Status.INNERE_RUHE),
+		int(Enums.Status.MANARAUB)]
+	ausnahmen.sort()
+	schein.sort()
+	_check(ausnahmen == schein, "ohne Zeichen: nur die sieben Schein-Status (%d)" % ausnahmen.size())
+	var leer: Array = []
+	var gleich: Array = []
+	for i in kopf.size():
+		var teile: Array = skript.zeichen_teile(kopf[i])
+		if teile.is_empty() or not farben.has(kopf[i]):
+			leer.append(namen[kopf[i]])
+		for k in range(i + 1, kopf.size()):
+			if teile == skript.zeichen_teile(kopf[k]):
+				gleich.append("%s=%s" % [namen[kopf[i]], namen[kopf[k]]])
+	_check(leer.is_empty() and gleich.is_empty(),
+		"jedes der %d Kopfzeichen hat eine eigene Form und eine Statusfarbe (ohne: %s, gleich: %s)"
+		% [kopf.size(), str(leer), str(gleich)])
+	var mesh: ArrayMesh = skript.zeichen_mesh(Enums.Status.WEAKEN)
+	_check(mesh == skript.zeichen_mesh(Enums.Status.WEAKEN) and mesh.get_surface_count() == 1
+		and mesh.get_faces().size() > 0, "ein Mesh je Kopfzeichen, einmal gebaut (eine Fläche)")
+	var dreiecke := 0
+	for id in kopf:
+		@warning_ignore("integer_division")
+		dreiecke = maxi(dreiecke, (skript.zeichen_mesh(id) as ArrayMesh).get_faces().size() / 3)
+	_check(dreiecke > 0 and dreiecke <= 1000, "ein Kopfzeichen hat höchstens 1000 Dreiecke (größtes: %d)" % dreiecke)
+
+	var buehne = skript.new()
+	root.add_child(buehne)
+	buehne.aufbauen()
+	var ui := Control.new()
+	ui.size = Vector2(1280, 720)
+	root.add_child(ui)
+	var platz := Control.new()
+	platz.position = Vector2(560, 300)
+	platz.size = Vector2(120, 120)
+	ui.add_child(platz)
+	buehne.anmelden(&"z", platz, FigurenBau.truhe(), func() -> bool: return true)
+	buehne._process(0.016)
+	var e: Dictionary = buehne._eintraege[&"z"]
+	_check(e["kopfreihe"] == null and (e["status"] as Dictionary).is_empty(), "ohne Zustand trägt die Figur kein Zeichen")
+	buehne.status_setzen(&"z", [Enums.Status.WEAKEN, Enums.Status.BURN, Enums.Status.CLEANSE])
+	var reihe: Node3D = e["kopfreihe"]
+	var kinder: Array = reihe.get_children()
+	_check(str(e["kopf"]) == str([int(Enums.Status.BURN), int(Enums.Status.WEAKEN)])
+		and (e["status"] as Dictionary).keys() == [int(Enums.Status.BURN)],
+		"Geschwächt + Brand + Reinigen: Kopfzeichen in fester Reihenfolge, Flammen am Körper, Reinigen ohne (%s)" % str(e["kopf"]))
+	var brand: Node = e["status"][int(Enums.Status.BURN)]
+	var figur_teile: Array = (e["fig"] as Node).get_children()
+	buehne.status_setzen(&"z", [Enums.Status.BURN, Enums.Status.WEAKEN])
+	buehne.status_setzen(&"z", [Enums.Status.WEAKEN, Enums.Status.BURN, Enums.Status.REVIVE])
+	_check(reihe.get_children() == kinder and e["kopfreihe"] == reihe and e["status"][int(Enums.Status.BURN)] == brand
+		and (e["fig"] as Node).get_children() == figur_teile,
+		"gleiche Zustände erneut gesetzt: kein Zeichen wird neu gebaut")
+	_check((kinder[0] as MeshInstance3D).mesh == skript.zeichen_mesh(Enums.Status.BURN)
+		and (kinder[0] as MeshInstance3D).material_override == (kinder[1] as MeshInstance3D).material_override,
+		"Kopfzeichen teilen sich Mesh (je Zustand) und Material")
+	buehne.status_setzen(&"z", [Enums.Status.BURN, Enums.Status.SLOW])
+	var danach: Array = reihe.get_children()
+	_check(danach.size() == 2 and danach.has(kinder[0]) and not danach.has(kinder[1])
+		and str(e["kopf"]) == str([int(Enums.Status.BURN), int(Enums.Status.SLOW)]),
+		"Änderung: das bleibende Zeichen behält seinen Knoten, nur das neue wird gebaut")
+
+	# Lage und Größe im Bild.
+	buehne._process(0.016)
+	var kam: Camera3D = buehne._kamera
+	var figur: Node3D = e["fig"]
+	var skala := figur.scale.y / (e["basis"] as Vector3).y
+	var scheitel := kam.unproject_position(figur.position + Vector3(0, float(e["hoehe"]) * skala, 0))
+	var unten := kam.unproject_position(reihe.global_position)
+	var px := func() -> float:
+		return kam.unproject_position(reihe.global_transform * Vector3(1, 0, 0)).distance_to(
+			kam.unproject_position(reihe.global_position))
+	var teilung := float(skript.KOPF_TEILUNG)
+	_check(reihe.visible and unten.y <= scheitel.y and scheitel.y - unten.y < 30.0 and absf(unten.x - scheitel.x) < 2.0,
+		"die Kopfreihe steht dicht über dem Scheitel (%.0f px darüber)" % (scheitel.y - unten.y))
+	var gross: float = px.call()
+	_check(absf(gross - float(skript.KOPF_PX)) < 1.0, "wenige Zeichen: volle Größe (%.1f px)" % gross)
+	var sieben: Array = [Enums.Status.BURN, Enums.Status.POISON_DOT, Enums.Status.BLEED, Enums.Status.SCHWEIGEN,
+		Enums.Status.MARKED, Enums.Status.CURSED, Enums.Status.WEAKEN]
+	buehne.status_setzen(&"z", sieben)
+	buehne._process(0.016)
+	var klein: float = px.call()
+	var zeilen := func() -> int:
+		var hoehen := {}
+		for kind: Node3D in reihe.get_children():
+			hoehen[snappedf(kind.position.y, 0.01)] = true
+		return hoehen.size()
+	_check(reihe.get_child_count() == 7 and zeilen.call() == 1 and klein < gross
+		and klein >= float(skript.KOPF_PX_MIN) and 7.0 * klein * teilung <= platz.size.x + float(skript.KOPF_ZUGABE),
+		"sieben Zeichen: eine Reihe, kleiner, so breit wie der Platz der Figur (%.1f px)" % klein)
+	buehne.status_setzen(&"z", sieben + [Enums.Status.ARMOR_BREAK, Enums.Status.SLOW])
+	_check(reihe.get_child_count() == 9 and zeilen.call() == 2, "neun Zeichen: zwei Reihen")
+	# Zugleiste: Ein Feld direkt über der Figur drängt die Reihe nach unten, ein
+	# Feld daneben nicht.
+	var leiste := Control.new()
+	leiste.size = Vector2(1280, 20)
+	ui.add_child(leiste)
+	var feld := Control.new()
+	feld.position = Vector2(500, 0)
+	feld.size = Vector2(240, scheitel.y + 6.0)
+	leiste.add_child(feld)
+	buehne.deckel = leiste
+	buehne.status_setzen(&"z", [Enums.Status.BURN])
+	buehne._process(0.016)
+	unten = kam.unproject_position(reihe.global_position)
+	_check(unten.y - float(px.call()) * teilung >= feld.get_global_rect().end.y,
+		"unter einem Feld der Zugleiste weicht die Reihe nach unten aus (Oberkante %.0f, Feld bis %.0f)"
+		% [unten.y - float(px.call()) * teilung, feld.get_global_rect().end.y])
+	feld.position.x = 900.0
+	buehne._process(0.016)
+	_check(kam.unproject_position(reihe.global_position).y <= scheitel.y, "ein Feld daneben stört nicht")
+	buehne.deckel = null
+
+	print("Schalter Bildschirm-Wackeln: Helden-Karten und Gegner-Platzhalter:")
+	var einstellungen: Node = root.get_node(^"Settings")
+	var wackeln_vorher: bool = einstellungen.bildschirm_wackeln
+	var ausschlag := func(knoten: Array) -> float:
+		var groesster := 0.0
+		var ende := Time.get_ticks_msec() + 90
+		while Time.get_ticks_msec() < ende:
+			await process_frame
+			for k: Control in knoten:
+				groesster = maxf(groesster, absf(k.rotation))
+		return groesster
+	var karte := Control.new()
+	karte.size = Vector2(200, 100)
+	ui.add_child(karte)
+	einstellungen.bildschirm_wackeln = false
+	buehne.effekte._karte_wackeln(karte)
+	var karte_aus: float = await ausschlag.call([karte])
+	einstellungen.bildschirm_wackeln = true
+	buehne.effekte._karte_wackeln(karte)
+	var karte_an: float = await ausschlag.call([karte])
+	_check(karte_aus == 0.0 and karte_an > 0.0,
+		"Helden-Karte schüttelt nur mit Bildschirm-Wackeln (aus %.3f, an %.3f)" % [karte_aus, karte_an])
+	buehne.status_setzen(&"z", [])
+	buehne._process(0.016)
+	_check(not reihe.visible and reihe.get_child_count() == 0, "ohne Zustand ist die Kopfreihe leer und unsichtbar")
+	buehne.abmelden(&"z")
+	_check(reihe.is_queued_for_deletion(), "abgemeldet: die Kopfreihe geht mit der Figur")
+	buehne.queue_free()
+	ui.queue_free()
+	await _bilder(2)
+
+	print("Kampfszene: Banner-Klang, Verteidigen, Wackeln der Platzhalter:")
+	var sfx: Node = root.get_node(^"Sfx")
+	var kui = load("res://scripts/ui/kampf_ui.gd")  # untypisiert: Skript erst zur Laufzeit
+	var party: Array[Combatant] = TestContent.make_party()
+	_auffrischen(party)
+	gs.party = party
+	gs.current_run = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var gegner: Array[Combatant] = []
+	for i in 2:
+		gegner.append(EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 1, rng))
+	gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": gegner, "ueberraschung": Battle.ERSTSCHLAG}
+	sfx._zuletzt.erase(&"bestaetigen")
+	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await process_frame
+	_check(not sfx._zuletzt.has(&"bestaetigen"), "Erstschlag: der Banner-Klang lässt dem Kampfbeginn den Vortritt")
+	await create_timer(float(kui.BANNER_KLANG_NACH) + 0.3).timeout
+	_check(sfx._zuletzt.has(&"bestaetigen"), "Erstschlag: das Banner erklingt (heller Zweiklang)")
+	sfx._zuletzt.erase(&"hinterhalt")
+	kui.banner(szene, "Test", Color.WHITE, &"hinterhalt")
+	_check(sfx.hat(&"hinterhalt") and sfx._zuletzt.has(&"hinterhalt"), "Banner mit Klang: der dumpfe Schlag spielt mit dem Banner")
+	var wissen_vorher: Array = gs.eigenheit_wissen.duplicate()
+	gs.eigenheit_wissen.erase(String(gegner[0].archetype_id))
+	sfx._zuletzt.erase(&"seltener_fund")
+	szene._on_eigenheit(gegner[0], &"flatterhaft")
+	_check(sfx._zuletzt.has(&"seltener_fund"), "Eigenheit entdeckt: Banner mit Entdeckungs-Ton")
+	gs.eigenheit_wissen.assign(wissen_vorher)
+
+	# Verteidigen: genau ein Ereignis, das nicht wie eine Schwächung klingt; an
+	# einer 3D-Figur steht dazu das Kopfzeichen.
+	var ereignisse: Array = []
+	szene.battle.effekt.connect(func(d: Dictionary) -> void: ereignisse.append(d))
+	szene._execute_plan(party[0])
+	var klang: StringName = sfx.klang_fuer(ereignisse[0]) if ereignisse.size() == 1 else &""
+	_check(ereignisse.size() == 1 and int(ereignisse[0].get("status", -1)) == Enums.Status.GUARD
+		and klang != &"" and klang != &"debuff" and sfx.hat(klang),
+		"Verteidigen meldet genau ein Ereignis mit eigenem Klang (%d Ereignisse, Klang „%s“)" % [ereignisse.size(), klang])
+	gegner[0].add_status(Enums.Status.GUARD, 1, 50)
+	szene._refresh_all()
+	_check(not szene._buehne.hat(party[0]) and (szene._panels[party[0]]["status"] as Label).text.contains(
+		Battle.status_display_name(Enums.Status.GUARD)),
+		"Helden stehen als Karte: ihr Zustand bleibt Text auf der Karte")
+	_check(str(szene._buehne._eintraege[gegner[0]]["kopf"]) == str([int(Enums.Status.GUARD)]),
+		"ein verteidigender Gegner trägt das Schild-Zeichen über dem Kopf")
+
+	var platzhalter: Control = szene._panels[gegner[0]]["sprite"]
+	var portraet: Control = szene._panels[party[0]]["sprite"]
+	einstellungen.bildschirm_wackeln = false
+	szene._shake_sprite(gegner[0])
+	szene._shake_sprite(party[0])
+	var szene_aus: float = await ausschlag.call([platzhalter, portraet])
+	einstellungen.bildschirm_wackeln = true
+	szene._shake_sprite(gegner[0])
+	var szene_an: float = await ausschlag.call([platzhalter])
+	_check(szene_aus == 0.0 and szene_an > 0.0,
+		"Gegner-Platzhalter und Porträt wackeln nur mit Bildschirm-Wackeln (aus %.3f, an %.3f)" % [szene_aus, szene_an])
+	einstellungen.bildschirm_wackeln = wackeln_vorher
+	szene.queue_free()
+	gs.pending_battle = {}
+	await _bilder(2)
+
+	print("Co-op-Kampfansicht: Zeichen aus dem Netz-Stand:")
+	var gast = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(gast)
+	await _bilder(3)
+	gast._my_name = "Gastheld"
+	# Wie über das Netz: JSON macht aus allen Zahlen Kommazahlen.
+	var stand := func(lebt: bool) -> Dictionary:
+		return JSON.parse_string(JSON.stringify({"round": 1, "order": [], "active": -1, "units": [
+			{"id": 0, "side": "p", "name": "Gastheld", "hp": 50, "maxhp": 50, "mp": 9, "maxmp": 9, "alive": true,
+				"sid": [Enums.Status.GUARD]},
+			{"id": 1, "side": "e", "name": "Wolf", "hp": 20 if lebt else 0, "maxhp": 20, "alive": lebt, "arch": "wolf",
+				"sid": [Enums.Status.WEAKEN, Enums.Status.BURN]}]}))
+	gast._apply_state(stand.call(true))
+	var gast_buehne = gast._buehne
+	_check(gast_buehne.hat(1) and not gast_buehne.hat(0)
+		and str(gast_buehne._eintraege[1]["kopf"]) == str([int(Enums.Status.BURN), int(Enums.Status.WEAKEN)])
+		and (gast_buehne._eintraege[1]["status"] as Dictionary).has(int(Enums.Status.BURN)),
+		"Gast: der Gegner trägt die Zeichen aus dem Zustand des Hosts")
+	gast._apply_state(stand.call(false))
+	_check((gast_buehne._eintraege[1]["kopf"] as Array).is_empty(), "Gast: ein gefallener Gegner trägt keine Zeichen mehr")
+	gast.queue_free()
+	await _bilder(2)
 
 
 ## Echte Kampfszene: drei Gegner verlassen den Kampf über alle Wege, die

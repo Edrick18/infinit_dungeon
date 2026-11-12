@@ -199,8 +199,8 @@ func _baue_spiel() -> void:
 	_zeile(Loc.pick("Kampftempo", "Battle speed"), tempo)
 
 	_schalter(Loc.pick("Bildschirmwackeln", "Screen shake"),
-		Loc.pick("Kamerastoß bei kritischen Treffern und Boss-Angriffen.",
-			"Camera shake on critical hits and boss attacks."),
+		Loc.pick("Kamerastoß bei kritischen Treffern und Boss-Angriffen, Taumeln getroffener Gegner und Schütteln der Helden-Karten.",
+			"Camera shake on critical hits and boss attacks, staggering of enemies that are hit and shaking of the hero cards."),
 		Settings.bildschirm_wackeln, func(an: bool) -> void:
 			Settings.bildschirm_wackeln = an)
 

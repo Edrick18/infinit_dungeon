@@ -14,6 +14,9 @@ extends Node
 ## &"boss_ebene"|&"boss"|&"sieg"|&"niederlage").
 ## Kampf je Biom: Music.kampf_track(biome) · Dungeon-Ebene: Music.ebenen_track().
 ## Derselbe Track läuft über Szenenwechsel einfach weiter (Autoload).
+## Erkundungsstücke (FORTSETZEN) setzen nach einer Unterbrechung dort fort,
+## wo sie ausgeblendet wurden; Kampf, Boss, Sieg und Niederlage beginnen
+## immer von vorn.
 
 const MIX_RATE := 22050
 const FADE_TIME := 0.9
@@ -21,6 +24,10 @@ const SILENT_DB := -50.0
 const BUS := &"Musik"
 const HALL_RUECKLAUF := 0.78
 const HALL_DAEMPFUNG := 0.45
+## Stücke, die man lange und mit vielen Unterbrechungen hört: Nach jedem
+## Kampf wieder bei Takt 1 zu beginnen hieße, ihre B-Teile kaum je zu hören.
+const FORTSETZEN: Array[StringName] = [&"menu", &"stadt", &"wald", &"hoehle", &"ruinen",
+	&"krypta", &"hoelle", &"boss_ebene"]
 
 ## Modi als Halbtonschritte ab Grundton.
 const MODI := {
@@ -135,6 +142,12 @@ var _fade_b: Tween
 var _abbrechen := false
 ## Für diesen Track läuft gerade sein Ersatz (ERSATZ), weil er noch rendert.
 var _ersatz_fuer: StringName = &""
+## Gemerkte Stelle je Stück (Sekunden) — unter dem Namen des Stücks, das
+## wirklich lief (bei einem Ersatz also dessen Name).
+var _positionen: Dictionary = {}
+## Welches Stück jeder der beiden Player gerade spielt.
+var _spielt_a: StringName = &""
+var _spielt_b: StringName = &""
 ## Beim Rendern: Sample, an dem der Loop neu beginnt (ein Intro davor wird
 ## beim Überlauf am Ende übersprungen).
 var _loop_anfang := 0
@@ -181,24 +194,53 @@ func play(track: StringName, fade := FADE_TIME) -> void:
 		var ersatz: StringName = ERSATZ.get(track, &"")
 		if _tracks.has(ersatz):
 			_ersatz_fuer = track
-			_starten(_tracks[ersatz], fade)
+			_starten(ersatz, fade)
 			return
 		_fade_out(_aktiver_player(), fade)
 		return
-	_starten(_tracks[track], fade)
+	_starten(track, fade)
 
 
-func _starten(stream: AudioStreamWAV, fade: float) -> void:
+## `name` = das Stück, das wirklich erklingt (Schlüssel in _tracks).
+func _starten(name: StringName, fade: float) -> void:
 	var incoming := _player_b if _use_a else _player_a
 	var outgoing := _player_a if _use_a else _player_b
 	_use_a = not _use_a
-	incoming.stream = stream
+	# Blendet der einlaufende Player selbst noch aus (schnelle Rückkehr), zählt
+	# seine jetzige Stelle: play() überschreibt sie gleich.
+	_position_merken(incoming)
+	incoming.stream = _tracks[name]
 	incoming.volume_db = SILENT_DB
-	incoming.play()
+	incoming.play(start_position(name))
+	if incoming == _player_a:
+		_spielt_a = name
+	else:
+		_spielt_b = name
 	_tween_setzen(incoming, create_tween())
 	_tween_von(incoming).tween_property(incoming, "volume_db", 0.0, fade) \
 		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	_fade_out(outgoing, fade)
+
+
+## Startstelle eines Stücks in Sekunden: Erkundungsstücke an der gemerkten
+## Stelle (auf die Länge begrenzt), alle anderen bei 0. Stücke mit Vorspann
+## (loop_begin > 0, die Fanfare) setzen nie fort — sonst fiele er weg.
+func start_position(name: StringName) -> float:
+	var stream: AudioStreamWAV = _tracks.get(name)
+	if stream == null or name not in FORTSETZEN or stream.loop_begin > 0:
+		return 0.0
+	var laenge := stream.get_length()
+	if laenge <= 0.0:
+		return 0.0
+	return fposmod(float(_positionen.get(name, 0.0)), laenge)
+
+
+## Stelle des Stücks merken, das `player` gerade spielt (vor dem Ausblenden
+## bzw. bevor er ein neues Stück bekommt).
+func _position_merken(player: AudioStreamPlayer) -> void:
+	var name := _spielt_a if player == _player_a else _spielt_b
+	if player.playing and name != &"":
+		_positionen[name] = player.get_playback_position()
 
 
 func stop() -> void:
@@ -271,6 +313,9 @@ func _tween_von(player: AudioStreamPlayer) -> Tween:
 func _fade_out(player: AudioStreamPlayer, fade := FADE_TIME) -> void:
 	if not player.playing:
 		return
+	# Die Stelle vom Beginn des Ausblendens: beim Fortsetzen erklingt der
+	# ausgeblendete Rest noch einmal in voller Lautstärke.
+	_position_merken(player)
 	_tween_setzen(player, create_tween())
 	var tween := _tween_von(player)
 	tween.tween_property(player, "volume_db", SILENT_DB, fade)

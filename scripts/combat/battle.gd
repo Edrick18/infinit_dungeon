@@ -692,6 +692,8 @@ func defend(actor: Combatant) -> void:
 	if is_over:
 		return
 	actor.add_status(Enums.Status.GUARD, 1, 50)
+	# Rückmeldung an der Figur (Schild-Zeichen, Klang) — sonst blieb der Befehl stumm.
+	_fx(&"status", actor, actor, {"status": Enums.Status.GUARD})
 	log_line.emit(Loc.pick("%s geht in Verteidigungshaltung.", "%s takes a defensive stance.") % actor.display_name)
 
 

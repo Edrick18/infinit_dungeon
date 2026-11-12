@@ -24,6 +24,7 @@ Fokus="*res://autoload/fokus.gd"
 GameState="*res://autoload/game_state.gd"
 Sfx="*res://autoload/sfx.gd"
 Music="*res://autoload/music.gd"
+Atmo="*res://autoload/atmo.gd"
 Net="*res://autoload/net.gd"
 Blende="*res://autoload/blende.gd"
 

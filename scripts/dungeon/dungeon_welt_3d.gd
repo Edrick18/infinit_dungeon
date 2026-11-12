@@ -644,7 +644,9 @@ func aktualisieren(delta: float, szene: Node) -> void:
 	var schritt := spieler - _letzte_spielerpos
 	if schritt.length() > 0.002:
 		held.rotation.y = lerp_angle(held.rotation.y, atan2(schritt.x, schritt.z), minf(1.0, delta * 14.0))
+	var hopser_vorher := _hopser
 	_hopser = WeltBau.naechster_hopser(_hopser, schritt.length() > 0.002, delta)
+	Atmo.schritt_takt(hopser_vorher, _hopser)
 	held.set_meta("hopser", absf(sin(_hopser * PI)) * WeltBau.HOPSER_HOEHE)
 	_letzte_spielerpos = spieler
 

@@ -31,6 +31,8 @@ const ZIELE := {
 	&"haendler": "res://scenes/hub/shop_scene.tscn",
 	&"schmiede": "res://scenes/hub/smith.tscn",
 }
+## Gebäude mit Tür (der Händler hat einen offenen Stand).
+const TUEREN: Array[StringName] = [&"taverne", &"schmiede"]
 const TEMPO := 3.6        ## Welt-Einheiten pro Sekunde
 const HALB := 0.3         ## halbe Breite des Helden (Kollision)
 const LAUF_RADIUS := 7.2  ## so weit vom Platzmittelpunkt darf er laufen
@@ -82,6 +84,8 @@ func _ready() -> void:
 	rueck_pos = null
 	held_pos = _kulisse.held_pos
 	_nah_pruefen()
+	Atmo.ort(self, {})
+	_atmo_nachstellen()
 	# Co-op: Ankunft sofort melden (auch im Stand), Mitspieler gleich zeigen.
 	Net.praesenz_erneuern()
 	_koop_praesenz(0.0)
@@ -276,8 +280,16 @@ func laufen(dir: Vector2, delta: float) -> void:
 			held_pos.y += schritt.y
 		if held_pos.distance_squared_to(vorher) < 0.0000001:
 			_klick_ziel = null  # festgelaufen
+		else:
+			_atmo_nachstellen()
 	_kulisse.held_pos = held_pos
 	_nah_pruefen()
+
+
+## Lagerfeuer und Brunnen klingen so laut, wie der Held ihnen nah ist.
+func _atmo_nachstellen() -> void:
+	Atmo.abstand(&"lagerfeuer", held_pos.distance_to(StadtKulisse.ORTE[&"lagerfeuer"]["pos"]))
+	Atmo.abstand(&"brunnen", held_pos.distance_to(StadtKulisse.BRUNNEN))
 
 
 ## Darf der Held hier stehen? Platzrand, Brunnen und feste Orte.
@@ -443,6 +455,14 @@ func _wechseln(pfad: String, von: StringName) -> void:
 		_koop_praesenz(0.0, String(von))
 	herkunft = von
 	GameState.ui_return_scene = ""
+	# Tür und Portal klingen selbst. Aus einem Fenster heraus klickt schon
+	# der Knopf; ohne Fenster (E vor dem Ort) wäre der Wechsel sonst stumm.
+	if pfad == DUNGEON_SCENE:
+		Sfx.play(&"treppe")
+	elif von in TUEREN:
+		Sfx.play(&"tuer")
+	elif not eigenes_fenster_offen():
+		Sfx.play(&"menue")
 	Blende.zu(pfad, Blende.Art.ORT if pfad == DUNGEON_SCENE else Blende.Art.MENUE)
 
 
@@ -494,6 +514,7 @@ const FENSTER_ANKER_LINKS := 0.5
 func wahl_zeigen(titel: String, optionen: Array, zeilen: Array[String] = []) -> VBoxContainer:
 	fenster_schliessen()
 	_klick_ziel = null
+	Sfx.play(&"menue")
 	var fenster := Bildschirm.fenster(_fenster_lage)
 	_fenster = fenster["mitte"]
 	# Die Kamera hält den Helden in der Bildmitte: das Fenster steht mittig in

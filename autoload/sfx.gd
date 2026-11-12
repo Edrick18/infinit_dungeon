@@ -5,6 +5,7 @@ extends Node
 ## Tiefpass und Echo und werden als AudioStreamWAV gecached.
 ##
 ## Nutzung: Sfx.play(&"treffer") — unbekannte Namen sind bewusst still.
+## Sieg und Niederlage klingen als Musik (Music.play), nicht hier.
 ## Alle Buttons im Spiel bekommen automatisch einen Klick-Sound (node_added).
 ## Eigener Bus "Effekte" (Lautstärke in den Optionen), an den Master geroutet.
 
@@ -20,7 +21,10 @@ const MIN_ABSTAND_MS := 45
 ## Diese Klänge variieren leicht in der Tonhöhe (gegen Monotonie).
 const VARIIERT: Array[StringName] = [&"treffer", &"treffer_fern", &"krit", &"block", &"ui_klick",
 	&"dot", &"pfeil", &"gold", &"feuer", &"eis", &"blitz", &"gift", &"dunkel", &"magie",
-	&"gegner_besiegt", &"schmiede", &"widerstand", &"ausweichen"]
+	&"gegner_besiegt", &"schmiede", &"widerstand", &"ausweichen", &"schritt", &"schritt_weich"]
+## Schritte liegen weit unter jedem anderen Klang (Spitze etwa 13 dB unter dem
+## Knopf-Klick): man hört sie über Minuten, sie dürfen nie auffallen.
+const SCHRITT_DB := -10.0
 
 var enabled := true
 
@@ -61,6 +65,12 @@ func play(name: StringName, lautstaerke_db := 0.0) -> void:
 
 func hat(name: StringName) -> bool:
 	return _sounds.has(name)
+
+
+## Ein Schritt des Helden (Takt: Atmo.schritt_takt). Waldboden klingt weicher
+## als Stein und Pflaster.
+func schritt(weicher_boden := false) -> void:
+	play(&"schritt_weich" if weicher_boden else &"schritt", SCHRITT_DB)
 
 
 ## Drosselung: true = darf jetzt spielen (und merkt sich den Zeitpunkt).
@@ -126,6 +136,9 @@ static func klang_fuer(e: Dictionary) -> StringName:
 			var status := int(e.get("status", -1))
 			if status == Enums.Status.PROTECT:
 				return &"schutzwall"
+			# Verteidigen ist eine eigene Schutzhaltung, keine Schwächung.
+			if status == Enums.Status.GUARD:
+				return &"verteidigen"
 			return &"buff" if status in GUTE_STATUS else &"debuff"
 		&"aufladung":
 			return &"aufladung"
@@ -162,9 +175,15 @@ func generate_all() -> Dictionary:
 		_tone(1760, 1760, 0.12, Wave.TRIANGLE, 0.35)]), 0.07, 0.3, 0.3)])
 	s[&"ausruesten"] = _stream([_mix(_noise(0.08, 0.3, 0.25), _tone(320, 240, 0.12, Wave.TRIANGLE, 0.3))])
 	s[&"menue"] = _stream([_noise_sweep(0.16, 0.25, 0.1, 0.5)])
+	# Tür eines Gebäudes: dumpfer Holzschlag, danach ein kurzes Knarren.
+	s[&"tuer"] = _stream([_mix(_lp(_tone(140, 85, 0.1, Wave.SQUARE, 0.26), 0.25),
+		_cat([_stille(0.05), _lp(_tremolo(_tone(210, 290, 0.16, Wave.PULSE, 0.1, 0.2), 38.0), 0.4)]))])
 	# --- Kampf: Waffen ---
 	s[&"kampf_start"] = _stream([_mix(_noise_sweep(0.35, 0.3, 0.6, 0.08),
 		_tone(220, 70, 0.4, Wave.SQUARE, 0.25))])
+	# Hinterhalt: dumpfer Schlag aus dem Nichts (tiefer Körper, kaum Höhen).
+	s[&"hinterhalt"] = _stream([_mix(_tone(120, 45, 0.28, Wave.SINE, 0.6),
+		_lp(_noise(0.09, 0.4, 0.3), 0.25))])
 	s[&"treffer"] = _stream([_mix(_lp(_tone(170, 60, 0.11, Wave.SQUARE, 0.4), 0.3),
 		_noise(0.07, 0.35, 0.35))])
 	s[&"treffer_fern"] = _stream([_mix(_tone(420, 140, 0.08, Wave.TRIANGLE, 0.4), _noise(0.05, 0.25, 0.5))])
@@ -204,6 +223,9 @@ func generate_all() -> Dictionary:
 	s[&"debuff"] = _stream([_lp(_cat([_tone(415, 415, 0.06, Wave.PULSE, 0.24, 0.25),
 		_tone(349, 349, 0.06, Wave.PULSE, 0.24, 0.25), _tone(277, 220, 0.14, Wave.PULSE, 0.24, 0.25)]), 0.4)])
 	s[&"schutzwall"] = _stream([_mix(_tone(160, 160, 0.4, Wave.TRIANGLE, 0.3), _ring_ton(640, 0.35, 0.18))])
+	# Verteidigen: der kleine Bruder des Schutzwalls — halb so lang und leiser,
+	# weil die Aktion in jedem Zug vorkommen kann.
+	s[&"verteidigen"] = _stream([_mix(_tone(180, 150, 0.2, Wave.TRIANGLE, 0.24), _ring_ton(520, 0.18, 0.12))])
 	s[&"beschwoerung"] = _stream([_echo(_mix(_noise_sweep(0.3, 0.2, 0.1, 0.7),
 		_tone(220, 660, 0.35, Wave.SINE, 0.3)), 0.1, 0.35, 0.35)])
 	s[&"tod"] = _stream([_mix(_tone(330, 90, 0.45, Wave.TRIANGLE, 0.35), _lp(_noise(0.12, 0.3, 0.2), 0.3))])
@@ -230,13 +252,6 @@ func generate_all() -> Dictionary:
 		_lp(_noise(0.7, 0.5, 0.18), 0.4)), _cat([_stille(0.25), _mix(_ring_ton(660, 0.8, 0.2),
 		_tone(440, 1320, 0.7, Wave.SINE, 0.14))])), 0.12, 0.4, 0.3)])
 	s[&"flucht"] = _stream([_noise_sweep(0.3, 0.25, 0.2, 0.6)])
-	s[&"sieg"] = _stream([_echo(_cat([_tone(392, 392, 0.09, Wave.PULSE, 0.26, 0.25),
-		_tone(523, 523, 0.09, Wave.PULSE, 0.26, 0.25), _tone(659, 659, 0.09, Wave.PULSE, 0.26, 0.25),
-		_tone(784, 784, 0.18, Wave.PULSE, 0.26, 0.25), _stille(0.04),
-		_akkord([523, 659, 784, 1047], 0.6, Wave.PULSE, 0.13)]), 0.12, 0.3, 0.3)])
-	s[&"niederlage"] = _stream([_echo(_lp(_cat([_tone(392, 392, 0.2, Wave.TRIANGLE, 0.32),
-		_tone(349, 349, 0.2, Wave.TRIANGLE, 0.32), _tone(311, 311, 0.2, Wave.TRIANGLE, 0.32),
-		_tone(262, 196, 0.55, Wave.TRIANGLE, 0.32)]), 0.5), 0.14, 0.35, 0.3)])
 	s[&"level_up"] = _stream([_echo(_cat([_tone(523, 523, 0.06, Wave.PULSE, 0.24, 0.125),
 		_tone(659, 659, 0.06, Wave.PULSE, 0.24, 0.125), _tone(784, 784, 0.06, Wave.PULSE, 0.24, 0.125),
 		_tone(1047, 1047, 0.06, Wave.PULSE, 0.24, 0.125), _akkord([784, 1047, 1319], 0.35, Wave.SINE, 0.16)]),
@@ -263,6 +278,16 @@ func generate_all() -> Dictionary:
 		_tone(880, 880, 0.11, Wave.PULSE, 0.26, 0.25)]), 0.6)])
 	# Der Gegner gibt die Verfolgung auf: ein leiser, abfallender Ton.
 	s[&"entwarnung"] = _stream([_lp(_tone(520, 330, 0.22, Wave.TRIANGLE, 0.2), 0.45)])
+	# Rastlager nach dem Boss: weicher Luftzug und eine leise, offene Quinte —
+	# ruhig, denn darunter läuft schon die Sieg-Musik.
+	s[&"rastlager"] = _stream([_mix(_noise_sweep(0.3, 0.12, 0.05, 0.3),
+		_echo(_akkord([262, 392], 0.5, Wave.SINE, 0.1), 0.12, 0.35, 0.35))])
+	# Schritte: kurzer, dumpfer Tritt auf Stein bzw. ein weicheres Rascheln
+	# auf Waldboden. Gespielt über schritt() mit SCHRITT_DB.
+	s[&"schritt"] = _stream([_mix(_lp(_noise(0.04, 0.13, 0.6), 0.6),
+		_lp(_tone(150, 90, 0.05, Wave.SINE, 0.12), 0.5))])
+	s[&"schritt_weich"] = _stream([_mix(_lp(_noise(0.075, 0.2, 0.12), 0.2),
+		_lp(_tone(110, 70, 0.05, Wave.SINE, 0.1), 0.5))])
 	return s
 
 

@@ -140,6 +140,9 @@ func _ready() -> void:
 	# aus dem Kampf einfach weiter (gleicher Track = keine neue Fanfare).
 	Music.play(Music.ebenen_track(card.biome, map.has_boss,
 		bool(GameState.current_run.get("boss_defeated", false))))
+	# Luft des Bioms, leise unter der Musik; sie blendet aus, sobald diese
+	# Szene geht (Kampf, Menü). Auf Waldboden klingen die Schritte weicher.
+	Atmo.ort(self, {Atmo.biom_schicht(card.biome): 1.0}, card.biome == Enums.Biome.FOREST)
 
 	var saved: Vector2 = GameState.current_run["player_pos"]
 	player_pos = saved if saved != Vector2.ZERO else DungeonMap.cell_center_px(map.spawn)
@@ -1370,6 +1373,7 @@ func _stufe() -> int:
 ## (GameState.boss_besiegt).
 func _show_completion() -> void:
 	_entering_battle = true  # Steuerung einfrieren
+	Sfx.play(&"rastlager")
 	# Fenster der Bildschirm-Vorlage (wie die Kampf-Ergebnisse).
 	var fenster := Bildschirm.fenster(_hud_layer)
 	var center: CenterContainer = fenster["mitte"]

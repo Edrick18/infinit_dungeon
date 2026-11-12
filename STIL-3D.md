@@ -892,22 +892,64 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
 - **Helden** sind Karten in der UI → ihre Effekte sind 2D (weiche Lichtpunkte +
   Farbblitz über der Karte), sonst lägen sie hinter der UI. Nahkampf hinterlässt
   Krallenspuren, Treffer schütteln die Karte (Rotation, containersicher).
+  Verteidigen blendet kurz ein Schild über der Karte auf. Das Schütteln der
+  Karten und das Taumeln getroffener Gegner hängen wie der Kamerastoß am
+  Schalter „Bildschirmwackeln“.
 - **Wucht:** kurzes farbiges Aufleuchten am Ziel aus einem **Licht-Pool von zwei
   OmniLights** (das gerade schwächste springt um — Licht-Budget 7c), auf das weiche
   Toon-Licht abgestimmt (Energie ×0.55 × Ausgleich, flacher Abfall, Reichweite 3.6;
   vorher ×0.22 ohne Ausgleich — mit weicher Abschwächung kaum noch zu sehen),
   Rückstoß + Squash der Figur, Hit-Stop und Kamera-Ruck bei Krit/Volltreffer (7c),
   Bodenwelle bei Krit und Schwäche, Mündungsblitz beim Werfer, Rauchwolke beim Tod.
-- **Dauerzustände an den Figuren** (`KampfBuehne3D.status_setzen`): Brand =
-  flackernde Flammen, Gift/Blutung/Regeneration = Partikel, Gefroren = Eispanzer,
-  Betäubt = kreisende Sterne am Kopf, Schild/Schutzwall = Blase, Gestärkt/Gewappnet/
-  Verlangsamt = Bodenring, Markiert/Verflucht = Zeichen über dem Kopf. Höhen in den
-  Maßstab der Figur umrechnen (große Figuren haben Eigen-Skalierung).
+- **Dauerzustände an den Figuren** (`KampfBuehne3D.status_setzen`): Jeder Zustand,
+  den eine Figur trägt, hat ein Zeichen — nie eine Absicht. Zwei Arten:
+  - **Körperzeichen** (`KOERPER_ZEICHEN`) hängen an der Figur und wachsen mit ihr:
+    Brand = flackernde Flammen, Gift/Blutung/Regeneration = Partikel, Gefroren =
+    Eispanzer, Betäubt = kreisende Sterne am Kopf, Schild = Blase. Höhen in den
+    Maßstab der Figur umrechnen (große Figuren haben Eigen-Skalierung).
+  - **Kopfzeichen** (`KOPF_ZEICHEN`, `zeichen_teile`): kleine Formen aus Box, Kugel,
+    Dreieck und Ring in der Statusfarbe (`KampfEffekte.STATUS_FARBEN`), dunkle
+    Kontur, heller zweiter Ton. Sie stehen als Reihe über dem Scheitel, in fester
+    Reihenfolge (Leiden, Haltungen, Stärkungen) und im Bild immer gleich groß
+    (36 px, egal ob Ratte oder Boss). Mit mehr Zeichen werden sie kleiner, damit
+    die Reihe auf den Platz der Figur passt (bis 15 px), ab neun stehen sie in
+    zwei Reihen. Die Reihe bleibt unter den Feldern der Zugleiste und im Bild.
+  - **Zeichensprache:** Stärkung/Schwächung eines Werts = Symbol + Pfeil hoch/
+    runter (Schwert = Angriff: Gestärkt/Geschwächt · Schild = Rüstung: Gewappnet ·
+    Hut = Magie: Magieschild/Magiebruch · Kristall = Element: Elementschutz/
+    Elementschwäche). Für sich stehen: Stern (Betäubt), Flamme (Brand), Blasen
+    (Gift), Tropfen (Blutung), durchgestrichene Sprechblase (Verstummt), zwei
+    Schweißtropfen (Erschöpft), Fadenkreuz (Markiert), Schädel (Verflucht),
+    gesprungenes Schild + Pfeil runter (Rüstungsriss), Sanduhr (Verlangsamt),
+    Rundschild (Verteidigt), Zinnenmauer (Beschützer), Dach über Gestalt
+    (Gedeckt), Turmschild mit Bändern (Eiserne Abwehr), Wimpel (Provoziert),
+    Heilkreuz (Regeneration), zwei Wellen (Mana-Fluss), Doppelpfeil (Eile), zwei
+    Funken (Konzentriert), Blitz (Erstschlag), gekreuzte Klingen (Konter-Haltung),
+    Umkehrpfeil (Vergeltung), gehörntes Gesicht (Zorn), Handspiegel
+    (Zauberspiegel). Betäubung, Brand, Gift, Blutung und Regeneration tragen
+    Körper- UND Kopfzeichen (ihre Sterne und Partikel sind fein und verschwinden
+    hinter breiten Hüten).
+  - **Ohne Zeichen** (`OHNE_ZEICHEN`): Lebensraub, Reinigung, Wiederbelebung,
+    Entzaubern, Lebensgabe, Innere Ruhe, Manaraub — sie wirken beim Anwenden
+    sofort und hängen nie an einer Figur. Ein neuer Eintrag in `Enums.Status`
+    braucht ein Zeichen oder einen Platz in dieser Liste (kampfszene_selftest).
+  - **Technik:** je Zustand EIN verschmolzenes Mesh (Farben an den Ecken, erst
+    Konturen, dann Flächen), ein Material für alle, ohne Tiefentest (liegt über
+    Figur und Effekten; die Reihenfolge im Mesh ersetzt die Tiefe) — einmal
+    gebaut und von allen Figuren geteilt, beim Kampfstart vorgewärmt. Gebaut
+    wird nur bei Zustandsänderung; je Bild rechnet die Bühne allein die Lage
+    der Reihe (Bild » Welt). Die Farben sind um 30 % aufgehellt, weil die
+    filmische Tonwertkurve der Halle mittlere Töne abdunkelt.
+  - **Helden** sind Karten: ihr Zustand steht dort als Text. Der Koop-Gast
+    bekommt die Zustände der Gegner mit dem Netz-Stand (`sid`) und zeigt
+    dieselben Zeichen.
 - **Popups** gestapelt über dem Ziel: „SEHR EFFEKTIV!" (gold), „kaum Wirkung …"
   (grau), „KRITISCH!" (orange, plus Kamera-Ruck), „Block!". Schadenszahlen größer,
   mit Kontur und kurzem Aufploppen.
 - Dev: `dungeon_shot.tscn -- --szene=res://scenes/battle/battle_scene.tscn --stufe=7
-  --fxtest [--fxzeit=0.3]` (Standbild mitten im Effekt) · `--auto` spielt echte Runden.
+  --fxtest [--fxzeit=0.3]` (Standbild mitten im Effekt) · `--auto` spielt echte Runden ·
+  `zeichen_shot.tscn -- --muster` (Musterbogen aller Zustandszeichen mit Namen) bzw.
+  `--feinde=wolf,troll --zustaende=WEAKEN+SLOW,STUN+MARKED` (Kampf mit Zuständen).
 
 ## 7g. Figuren 2.0 / Gliederpuppe (`scripts/stil3d/gliederpuppe.gd`)
 Gerüst für die neu gestalteten Monster und Helden (Paket 4). Beispielfigur

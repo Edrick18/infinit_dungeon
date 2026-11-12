@@ -53,6 +53,9 @@ const STATUS_FARBEN := {
 	Enums.Status.EISERNE_ABWEHR: Color("9fb0d0"), Enums.Status.ZORN: Color("ff6a2a"),
 	Enums.Status.SCHWEIGEN: Color("8f8fa8"), Enums.Status.EILE: Color("7fe0ff"),
 	Enums.Status.ZAUBERSPIEGEL: Color("d0b8ff"), Enums.Status.FROZEN: Color("7fe8ff"),
+	Enums.Status.GUARD: Color("8fa6c8"), Enums.Status.FOCUS: Color("ffe9a0"),
+	Enums.Status.EXHAUSTED: Color("a9b6cc"), Enums.Status.BURN: Color("ff8a2a"),
+	Enums.Status.POISON_DOT: Color("8fe04a"), Enums.Status.BLEED: BLUT_FARBE,
 }
 ## Abgewehrtes: Block, Widerstand gegen Kontrolle, Ausweichen.
 const ABWEHR_FARBE := Color("9fc0ff")
@@ -477,7 +480,8 @@ func _punkt(ort: Variant) -> Variant:
 
 # --- Einschläge ------------------------------------------------------------------
 
-## Schadensarten, die das Ziel zurückstoßen und die Karte wackeln lassen.
+## Schadensarten, die das Ziel zurückstoßen und die Karte wackeln lassen
+## (das Wackeln nur mit Settings.bildschirm_wackeln).
 const SCHADEN_ARTEN: Array[StringName] = [&"element", &"waffe", &"magie", &"krit"]
 
 
@@ -936,7 +940,10 @@ func _karten_effekt(ort: Dictionary, e: Dictionary, farbe: Color, stufe := 0) ->
 		var karte: Control = ort.get("karte")
 		if karte != null and is_instance_valid(karte):
 			_karte_wackeln(karte, 1.6 if art == &"krit" else 1.0)
-	_karten_funken(rect, farbe, e.get("art") == &"heilung")
+	if art == &"status" and int(e.get("status", -1)) == Enums.Status.GUARD:
+		_karten_schild(rect, farbe)
+	else:
+		_karten_funken(rect, farbe, art == &"heilung")
 	karten_blitz(rect, farbe)
 	_popup(e, schrift_punkt)
 
@@ -968,6 +975,32 @@ func _karten_funken(rect: Rect2, farbe: Color, steigt: bool, unter: Node = null)
 	p.global_position = rect.get_center()
 	p.emitting = true
 	get_tree().create_timer(p.lifetime + 0.2).timeout.connect(p.queue_free)
+
+
+## Verteidigen: ein Rundschild blendet kurz über der Karte auf und verblasst —
+## dieselbe Form wie das Kopfzeichen, das eine 3D-Figur dafür trägt
+## (KampfBuehne3D.zeichen_teile).
+func _karten_schild(rect: Rect2, farbe: Color) -> void:
+	var groesse := minf(rect.size.y * 0.6, 60.0)
+	var kreis := PackedVector2Array()
+	for i in 24:
+		kreis.append(Vector2.from_angle(TAU * i / 24.0) * 0.5)
+	var hell := farbe.lerp(Color.WHITE, 0.7)
+	var schild := Node2D.new()
+	for lage: Array in [[1.12, Color(Stil3D.KONTUR, 0.9)], [1.0, hell], [0.76, farbe], [0.28, hell]]:
+		var flaeche := Polygon2D.new()
+		flaeche.polygon = kreis
+		flaeche.scale = Vector2.ONE * groesse * float(lage[0])
+		flaeche.color = lage[1]
+		schild.add_child(flaeche)
+	_auf_ebene(schild, 41, null)
+	schild.global_position = rect.get_center()
+	schild.scale = Vector2.ONE * 0.5
+	var tween := schild.create_tween()
+	tween.tween_property(schild, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_interval(0.2)
+	tween.tween_property(schild, "modulate:a", 0.0, 0.3)
+	tween.tween_callback(schild.queue_free)
 
 
 ## Kurzes farbiges Aufleuchten über einer Party-Karte (Treffer, Heilung,
@@ -1032,7 +1065,10 @@ func _krallen(rect: Rect2) -> void:
 
 
 ## Karte kurz schütteln (Rotation — Container setzen die Position zurück).
+## Wie der Kamerastoß nur mit Settings.bildschirm_wackeln.
 func _karte_wackeln(karte: Control, staerke := 1.0) -> void:
+	if not Settings.bildschirm_wackeln:
+		return
 	karte.pivot_offset = karte.size * 0.5
 	var tween := karte.create_tween()
 	for winkel in [3.0, -3.0, 2.0, -1.0, 0.0]:

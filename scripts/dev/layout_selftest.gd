@@ -465,6 +465,9 @@ func _test_kampf_figuren(gs: Node) -> void:
 			_check(boss_r.size.y > hoch * 1.08 and boss_r.get_area() > flaeche * 1.15,
 				"%s: Boss bleibt die größte Figur (Höhe %.0f vs. %.0f px, Fläche %.0f vs. %.0f px²)"
 				% [name, boss_r.size.y, hoch, boss_r.get_area(), flaeche])
+		var zeichen := await _kopfreihen_frei(szene, feinde)
+		_check(zeichen.is_empty(), "%s: Kopfzeichen im Bild, frei von Schild, Nachbarreihe und Zugleiste %s"
+			% [name, zeichen])
 		szene.queue_free()
 		await _bilder(2)
 	# Ring/Siegel/Orbit zählen nicht zur Körperbreite: Schleimgott (Orbit und
@@ -511,6 +514,43 @@ func _schilder_frei(szene: Node, feinde: Array[Combatant]) -> Array[String]:
 			verstoesse.append("#%d ragt hinaus %s" % [i, r])
 		if i > 0 and r.intersects(vorher):
 			verstoesse.append("#%d überlappt #%d" % [i, i - 1])
+		vorher = r
+	return verstoesse
+
+
+## Kopfzeichen der Zustände (KampfBuehne3D, fünf je Gegner): jede Reihe ganz
+## im Bild, über dem Schild ihres Gegners, neben der Reihe des Nachbarn und
+## nicht hinter einem Feld der Zugleiste. Liefert die Verstöße (leer = frei).
+func _kopfreihen_frei(szene: Node, feinde: Array[Combatant]) -> Array[String]:
+	for f in feinde:
+		for zustand in [Enums.Status.MARKED, Enums.Status.CURSED, Enums.Status.WEAKEN,
+				Enums.Status.ARMOR_BREAK, Enums.Status.SLOW]:
+			f.add_status(zustand, 3, 5)
+	szene._refresh_all()
+	await _bilder(3)
+	var verstoesse: Array[String] = []
+	var bild := root.get_visible_rect().grow(1.0)
+	var felder: Array[Rect2] = []
+	for feld in szene._turn_bar.get_children():
+		if feld is Control and not feld.is_queued_for_deletion() and (feld as Control).is_visible_in_tree():
+			felder.append((feld as Control).get_global_rect())
+	var vorher := Rect2()
+	for i in feinde.size():
+		var r: Rect2 = szene._buehne.kopfreihe_bild(feinde[i])
+		if not r.has_area():
+			verstoesse.append("#%d ohne Reihe" % i)
+			continue
+		if not bild.encloses(r):
+			verstoesse.append("#%d ragt hinaus %s" % [i, r])
+		var tafel := (szene._panels[feinde[i]].get("schild", {}) as Dictionary).get("root") as Control
+		if tafel != null and r.end.y > tafel.get_global_rect().position.y:
+			verstoesse.append("#%d liegt auf dem Schild" % i)
+		if i > 0 and r.intersects(vorher):
+			verstoesse.append("#%d überlappt #%d" % [i, i - 1])
+		for feld in felder:
+			if r.intersects(feld):
+				verstoesse.append("#%d hinter der Zugleiste" % i)
+				break
 		vorher = r
 	return verstoesse
 
