@@ -397,33 +397,126 @@ func _test_kartenlager(gs: Node) -> void:
 	await _bilder(1)
 
 
+## Texte aller sichtbaren Labels unter `wurzel`, in Baum-Reihenfolge.
+func _label_texte(wurzel: Node) -> Array[String]:
+	var texte: Array[String] = []
+	for knoten in wurzel.find_children("*", "Label", true, false):
+		if (knoten as Label).is_visible_in_tree():
+			texte.append((knoten as Label).text)
+	return texte
+
+
 func _test_rastlager(gs: Node) -> void:
 	print("Rastlager nach dem Boss:")
+	var pz = load("res://scripts/ui/party_zustand.gd")
 	var karte := DungeonCard.new()
 	karte.seed = 4242
 	karte.tier = 8
 	gs.first_time("dungeon")  # Onboarding-Hinweis nicht ins Bild
 	var karten: Array[DungeonCard] = [karte]
 	gs.cards = karten
+	var party_vorher: Array[Combatant] = gs.party
+	gs.party = TestContent.make_party()
 	gs.start_run(karte, 5)
 	gs.current_run["boss_defeated"] = true
+	gs.boss_besiegt(karte, 5)  # wie der Kampf beim Bosssieg: sichert den Fortschritt
+	# Die Party kommt verwundet aus dem Bosskampf: einer fast tot und
+	# vergiftet, einer mit halbem Mana, einer gefallen.
+	var held: Combatant = gs.party[0]
+	held.hp = 1
+	held.add_status(Enums.Status.POISON_DOT, -1, 3)
+	gs.party[1].mp = gs.party[1].max_mp / 2
+	gs.party[2].hp = 0
+	var zeilen: Array[String] = pz.zeilen(gs.party)
 	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
 	root.add_child(szene)
 	await _bilder(3)
 	_check(szene._abschluss != null, "nach dem Boss öffnet das Rastlager")
+	var weiter: Button = null
 	if szene._abschluss != null:
-		var weiter := _knopf_mit(szene._abschluss, [Loc.pick("Weiter hinab", "Descend further")])
+		weiter = _knopf_mit(szene._abschluss, [Loc.pick("Weiter hinab", "Descend further")])
 		var zurueck := _knopf_mit(szene._abschluss, [Loc.pick("Zurück in die Stadt", "Back to town")])
 		_check(weiter != null and zurueck != null, "Wahl: weiter hinab oder zurück in die Stadt")
 		_check(weiter != null and weiter.text.contains("7"), "„Weiter hinab“ nennt Ebene 7")
 		_check(root.gui_get_focus_owner() == weiter, "Fokus liegt auf „Weiter hinab“")
-	# „Weiter hinab“ ohne Szenenwechsel nachstellen: Heilung + nächste Ebene.
-	var held: Combatant = gs.party[0] if not gs.party.is_empty() else null
-	if held != null:
-		held.hp = 1
-	gs.heal_party()
-	gs.ebene_wechseln(6)
-	_check(held == null or held.hp == held.max_hp, "volle Heilung")
-	_check(int(gs.current_run["floor"]) == 6 and not gs.current_run["boss_defeated"], "nächste Ebene, Boss-Status zurückgesetzt")
-	szene.queue_free()
+		# Zustand der Party über den Knöpfen, Knöpfe nennen die Folge für die Heilung.
+		var texte := _label_texte(szene._abschluss)
+		_check(zeilen.size() == 4 and zeilen.all(func(z: String) -> bool: return z in texte),
+			"Party-Zustand im Fenster: %s" % [zeilen])
+		_check(zeilen[0].contains("1/%d HP" % held.max_hp) and zeilen[0].contains("×3")
+			and zeilen[2].contains(Loc.pick("gefallen", "fallen")), "Zeilen nennen HP, Gift und Gefallene")
+		if weiter != null and zurueck != null:
+			var zeile_unten := 0.0
+			for knoten in szene._abschluss.find_children("*", "Label", true, false):
+				if (knoten as Label).text in zeilen:
+					zeile_unten = maxf(zeile_unten, (knoten as Label).get_global_rect().end.y)
+			_check(zeile_unten > 0.0 and zeile_unten <= weiter.get_global_rect().position.y,
+				"die Zeilen stehen über den Knöpfen")
+			_check(weiter.text == Loc.pick("Weiter hinab (Ebene 7) — ohne Heilung", "Descend further (floor 7) — no healing"),
+				"„Weiter hinab“ sagt: ohne Heilung („%s“)" % weiter.text)
+			_check(zurueck.text == Loc.pick("Zurück in die Stadt — Party wird geheilt, Einstieg ab Ebene 7",
+				"Back to town — party is healed, entry from floor 7"),
+				"„Zurück in die Stadt“ sagt: Heilung und Einstieg („%s“)" % zurueck.text)
+			_check(weiter.get_global_rect().position.x < zurueck.get_global_rect().position.x
+				and root.get_visible_rect().encloses(weiter.get_global_rect())
+				and root.get_visible_rect().encloses(zurueck.get_global_rect()),
+				"Reihenfolge bleibt (weiter links), beide Knöpfe im Bild")
+	# Der echte Knopf: nächste Ebene, die Wunden bleiben (das Rastlager heilt
+	# nicht). Die Szene lädt sich dabei selbst neu — dafür muss sie die
+	# aktuelle Szene des Baums sein.
+	if weiter != null:
+		current_scene = szene
+		weiter.pressed.emit()
+		await _bilder(4)
+		_check(int(gs.current_run["floor"]) == 6 and not gs.current_run["boss_defeated"],
+			"nächste Ebene, Boss-Status zurückgesetzt")
+		_check(held.hp == 1 and not held.get_status(Enums.Status.POISON_DOT).is_empty() and gs.party[1].mp == gs.party[1].max_mp / 2
+			and not gs.party[2].is_alive(), "„Weiter hinab“ heilt nicht: HP, MP, Gift und Gefallene bleiben")
+		_check(current_scene != null and current_scene != szene and current_scene.get("_abschluss") == null
+			and int(current_scene.get("floor_index")) == 6, "die Szene der nächsten Ebene läuft, ohne Rastlager")
+		if current_scene != null:
+			current_scene.queue_free()
+	else:
+		szene.queue_free()
 	await _bilder(2)
+
+	# Karte mit tieferem Fortschritt, von Ebene 1 an neu gespielt: Der Boss
+	# der Ebene 3 senkt den Fortschritt nicht, das Kartenlager bietet weiter
+	# „Ab Ebene 10“ — das nennen Zeile und Knopf.
+	var tiefe := DungeonCard.new()
+	tiefe.seed = 4343
+	tiefe.tier = 8
+	tiefe.fortschritt_ebene = 9
+	gs.cards.append(tiefe)
+	gs.start_run(tiefe, 2)
+	gs.current_run["boss_defeated"] = true
+	gs.boss_besiegt(tiefe, 2)
+	var oben: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(oben)
+	await _bilder(3)
+	_check(tiefe.fortschritt_ebene == 9 and oben._abschluss != null, "Boss über dem gesicherten Fortschritt: Fortschritt bleibt")
+	if oben._abschluss != null:
+		var heim_tief := _knopf_mit(oben._abschluss, [Loc.pick("Zurück in die Stadt", "Back to town")])
+		_check(heim_tief != null and heim_tief.text == Loc.pick("Zurück in die Stadt — Party wird geheilt, Einstieg ab Ebene 10",
+			"Back to town — party is healed, entry from floor 10"),
+			"Knopf nennt den Einstieg des Kartenlagers („%s“)" % (heim_tief.text if heim_tief != null else ""))
+		var stand_zeile := Loc.pick("Boss der Ebene 3 besiegt. Fortschritt gesichert: Einstieg ab Ebene 10.",
+			"Boss of floor 3 defeated. Progress saved: you can start from floor 10.")
+		_check(stand_zeile in _label_texte(oben._abschluss), "Zeile „Fortschritt gesichert“ nennt dieselbe Ebene")
+	oben.queue_free()
+	await _bilder(2)
+
+	# Streifzug-Karten merken keinen Fortschritt: kein Einstieg im Knopftext.
+	var streifzug := CardFactory.make_streifzug_card(5)
+	gs.start_run(streifzug, 2)
+	gs.current_run["boss_defeated"] = true
+	var ohne: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(ohne)
+	await _bilder(3)
+	var heim: Button = _knopf_mit(ohne._abschluss, [Loc.pick("Zurück in die Stadt", "Back to town")]) \
+		if ohne._abschluss != null else null
+	_check(heim != null and heim.text == Loc.pick("Zurück in die Stadt — Party wird geheilt", "Back to town — party is healed"),
+		"Karte ohne Lagereintrag: nur die Heilung im Knopf („%s“)" % (heim.text if heim != null else ""))
+	ohne.queue_free()
+	await _bilder(2)
+	gs.party = party_vorher

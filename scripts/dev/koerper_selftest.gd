@@ -210,9 +210,9 @@ func _test_eiserne_abwehr() -> void:
 		"−75 %% physischer Schaden (%d statt %d)" % [gemindert, ohne_schild_ruestung])
 
 
-## Fund kampf-1: Deckung und Eiserne Abwehr stehen wie der Schutzwall ab
-## Rundenbeginn, wenn sie für die Runde geplant sind — sonst zahlt ein
-## Schildträger, der nach den Gegnern zieht, MP und Zug für nichts.
+## Deckung und Eiserne Abwehr stehen wie der Schutzwall ab Rundenbeginn,
+## wenn sie für die Runde geplant sind — sonst zahlt ein Schildträger, der
+## nach den Gegnern zieht, MP und Zug für nichts.
 func _test_rundenschutz_geplant() -> void:
 	print("Deckung / Eiserne Abwehr: geplant ab Rundenbeginn:")
 	var deckung := _skill([&"src_koerper", &"form_ally", &"tech_deckung"])

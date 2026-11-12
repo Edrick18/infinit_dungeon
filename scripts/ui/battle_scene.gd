@@ -1481,13 +1481,21 @@ func _on_battle_ended(victory: bool) -> void:
 			_finalize_reward()
 			get_tree().change_scene_to_file(DUNGEON_SCENE))
 	else:
-		# Wipe: zurück zum Hub, die Karte bleibt erhalten (siehe Design) —
-		# nur der laufende Besuch (besiegte Gegner etc.) geht verloren.
-		back.text = Loc.pick("Zurück zum Hub", "Back to hub")
-		GameState.kampf_abschluss = GameState.clear_run  # Fenster-X: Niederlage bleibt
+		# Wipe: zurück in die Stadt, die Karte bleibt erhalten (siehe Design) —
+		# nur der laufende Besuch (besiegte Gegner etc.) geht verloren. Der
+		# Bildschirm sagt das, solange der Lauf samt Bilanz noch besteht.
+		for zeile in GameState.niederlage_zeilen():
+			var zeile_label := Label.new()
+			zeile_label.text = zeile
+			zeile_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			zeile_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			box.add_child(zeile_label)
+		back.text = Loc.pick("Zurück in die Stadt", "Back to town")
+		var lauf_ende := GameState.clear_run.bind(GameState.AUSGANG_NIEDERLAGE)
+		GameState.kampf_abschluss = lauf_ende  # Fenster-X: Niederlage bleibt
 		back.pressed.connect(func() -> void:
 			GameState.kampf_abschluss = Callable()
-			GameState.clear_run()
+			lauf_ende.call()
 			get_tree().change_scene_to_file(MAIN_SCENE))
 
 	# Seiten zusammensetzen: nur gefüllte kommen in die Reihenfolge;

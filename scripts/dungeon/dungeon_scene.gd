@@ -301,9 +301,23 @@ func _process(delta: float) -> void:
 		"regel": Sonderregeln.name_von(card),
 		"tresor": "" if _tresor.is_empty() else (Loc.pick("Tresor: Schlüssel da", "Vault: key found")
 			if hat_schluessel() else Loc.pick("Tresor: Schlüssel fehlt", "Vault: key missing")),
+		"segen": _segen_text(),
 	}, GameState.party)
 	if _minimap != null:
 		_minimap.aktualisieren()
+
+
+## Chip für den Schrein-Segen, der auf den nächsten Kampf wartet (leer:
+## keiner). Der Kampf verbraucht ihn beim Start — beim Host. Ein Koop-Gast
+## erfährt davon nichts, sein eigener Eintrag bliebe für den ganzen Lauf
+## stehen: bei ihm kein Chip (die Meldung am Schrein bekommt er weiter).
+func _segen_text() -> String:
+	if GameState.coop_guest_run:
+		return ""
+	var segen: StringName = GameState.current_run.get("blessing", &"")
+	if segen == &"":
+		return ""
+	return Loc.pick("Segen: %s", "Blessing: %s") % DungeonGenerator.segen_wirkung(segen)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1346,9 +1360,10 @@ func _stufe() -> int:
 
 # --- Rastlager (nach jedem Boss) -----------------------------------------------------
 
-## Nach dem Boss: Bilanz, Belohnungskarte und die Wahl „Weiter hinab“ (ohne
-## Heilung, nächste Ebene) oder „Zurück in die Stadt“. Der Fortschritt der
-## Karte ist schon beim Bosssieg gesichert (GameState.boss_besiegt).
+## Nach dem Boss: Bilanz, Belohnungskarte, Zustand der Party und die Wahl
+## „Weiter hinab“ (ohne Heilung, nächste Ebene) oder „Zurück in die Stadt“
+## (heilt). Der Fortschritt der Karte ist schon beim Bosssieg gesichert
+## (GameState.boss_besiegt).
 func _show_completion() -> void:
 	_entering_battle = true  # Steuerung einfrieren
 	# Fenster der Bildschirm-Vorlage (wie die Kampf-Ergebnisse).
@@ -1362,10 +1377,15 @@ func _show_completion() -> void:
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Rastlager", "Rest camp")))
 	var stand := Label.new()
 	stand.text = Loc.pick("Boss der Ebene %d besiegt.", "Boss of floor %d defeated.") % (floor_index + 1)
-	# Nur Lagerkarten merken sich den Fortschritt (der Streifzug nicht).
-	if GameState.lager_karte(card) != null:
+	# Nur Lagerkarten merken sich den Fortschritt (der Streifzug nicht). Er
+	# sinkt nie: Wer eine Karte von oben neu spielt, steigt weiter an ihrer
+	# tiefsten gesicherten Stelle ein — die nennt auch das Kartenlager.
+	var im_lager := GameState.lager_karte(card)
+	var einstieg := im_lager.fortschritt_ebene if im_lager != null else 0
+	var merkt_fortschritt := einstieg > 0
+	if merkt_fortschritt:
 		stand.text += Loc.pick(" Fortschritt gesichert: Einstieg ab Ebene %d.",
-			" Progress saved: you can start from floor %d.") % (floor_index + 2)
+			" Progress saved: you can start from floor %d.") % (einstieg + 1)
 	stand.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(stand)
 
@@ -1400,6 +1420,17 @@ func _show_completion() -> void:
 			lost.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(lost)
 
+	# Zustand der Party direkt über der Wahl: „Weiter hinab“ heilt nicht, die
+	# Party geht so in die nächste Ebene, wie sie hier steht.
+	var zustand := VBoxContainer.new()
+	zustand.add_theme_constant_override("separation", 4)
+	box.add_child(zustand)
+	for zeile in PartyZustand.zeilen(GameState.party):
+		var party_label := Label.new()
+		party_label.text = zeile
+		party_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		zustand.add_child(party_label)
+
 	var knoepfe := HBoxContainer.new()
 	knoepfe.alignment = BoxContainer.ALIGNMENT_CENTER
 	knoepfe.add_theme_constant_override("separation", 12)
@@ -1408,11 +1439,14 @@ func _show_completion() -> void:
 	var weiter: Button = null
 	if not Net.is_online() and not GameState.coop_guest_run:
 		weiter = Button.new()
-		weiter.text = Loc.pick("Weiter hinab (Ebene %d)", "Descend further (floor %d)") % (floor_index + 2)
+		weiter.text = Loc.pick("Weiter hinab (Ebene %d) — ohne Heilung",
+			"Descend further (floor %d) — no healing") % (floor_index + 2)
 		weiter.pressed.connect(_weiter_hinab)
 		knoepfe.add_child(weiter)
 	var back := Button.new()
-	back.text = Loc.pick("Zurück in die Stadt", "Back to town")
+	back.text = Loc.pick("Zurück in die Stadt — Party wird geheilt", "Back to town — party is healed")
+	if merkt_fortschritt:
+		back.text += Loc.pick(", Einstieg ab Ebene %d", ", entry from floor %d") % (einstieg + 1)
 	back.pressed.connect(func() -> void:
 		GameState.clear_run()
 		get_tree().change_scene_to_file(MAIN_SCENE))
@@ -1486,7 +1520,11 @@ func hinweis_offen() -> bool:
 
 
 ## Brand, Gift und Blutung ticken beim LAUFEN weiter (im Stehen nicht), alle
-## DOT_TAKT Sekunden — nie tödlich (Battle.feld_tick, Lutz 2026-11-09).
+## DOT_TAKT Sekunden — nie tödlich (Battle.feld_tick, Lutz 2026-11-09). Der
+## Schaden steht als Zahl an der Party-Karte (DungeonHud.schaden_zeigen),
+## nicht in der Meldungszeile: dort verdrängte er alle zwei Sekunden die
+## Meldungen von Truhen und Ereignissen. Die KI-Brücke liest keine Karten
+## und bekommt die Zeile weiter gemeldet.
 const DOT_TAKT := 2.0
 var _dot_zeit := 0.0
 
@@ -1501,16 +1539,22 @@ func _dots_beim_laufen(delta: float) -> void:
 		var schaden := Battle.feld_tick(held)
 		if schaden > 0:
 			teile.append("%s −%d" % [held.display_name, schaden])
+			_hud.schaden_zeigen(held, schaden)
 	if not teile.is_empty():
-		_show_message(Loc.pick("Brand/Gift/Blutung: %s", "Burn/poison/bleed: %s") % ", ".join(teile))
+		_ki_melden(Loc.pick("Brand/Gift/Blutung: %s", "Burn/poison/bleed: %s") % ", ".join(teile))
+
+
+## KI-Brücke (nur mit Startschalter --ki vorhanden): Zeile fürs KI-Log.
+func _ki_melden(text: String) -> void:
+	var ki := get_node_or_null(^"/root/KiBruecke")
+	if ki != null:
+		ki.melden(text)
 
 
 ## `icons`: Icon-Zeile über dem Text (siehe DungeonHud.meldung_zeigen).
 func _show_message(text: String, icons: Array = []) -> void:
 	_hud.meldung_zeigen(text, icons)
-	var ki := get_node_or_null(^"/root/KiBruecke")
-	if ki != null:
-		ki.melden(text)
+	_ki_melden(text)
 	var timer := get_tree().create_timer(2.5)
 	timer.timeout.connect(func() -> void:
 		if is_instance_valid(_hud) and _hud.meldung() == text:

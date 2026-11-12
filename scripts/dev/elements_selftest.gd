@@ -89,9 +89,9 @@ func _test_burn_stacks() -> void:
 		"Stacks nach Tick halbiert")
 
 
-## Fund kampf-2: Konzentrieren, Stärken und Markiert wirken nur auf direkte
-## Treffer, nicht auf Brand-/Gift-Stacks — dann darf ein reiner Stack-Zauber
-## die Konzentration auch nicht verbrauchen.
+## Konzentrieren, Stärken und Markiert wirken nur auf direkte Treffer, nicht
+## auf Brand-/Gift-Stacks — dann darf ein reiner Stack-Zauber die
+## Konzentration auch nicht verbrauchen.
 func _test_fokus_und_stacks() -> void:
 	print("Konzentrieren und Brand-/Gift-Stacks:")
 	var battle := _battle()

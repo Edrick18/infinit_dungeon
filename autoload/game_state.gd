@@ -209,6 +209,11 @@ var language := "de":
 ## einem neuen Dungeon-Run zurückgesetzt, nicht nach jedem Kampf.
 var current_run: Dictionary = {}
 
+## Der zuletzt beendete eigene Lauf (leer = noch keiner), gespeichert. Das
+## Stadt-Portal zeigt ihn: Niederlage und vorzeitiges Ende verwerfen den Lauf
+## samt Bilanz, bevor der Spieler sie gesehen hat. Format wie lauf_stand().
+var letzter_lauf: Dictionary = {}
+
 ## Übergabe an die Kampfszene: {"enemy_id": int, "is_boss": bool,
 ## "enemies": Array[Combatant]}. Leer = normaler Testkampf aus dem Menü.
 var pending_battle: Dictionary = {}
@@ -377,6 +382,7 @@ func reset_to_new_game() -> void:
 	hints_seen.clear()
 	current_run = {}
 	eigener_run = {}
+	letzter_lauf = {}
 	pending_battle = {}
 	coop_guest_run = false
 	_provision_fresh_start()
@@ -844,6 +850,110 @@ static func bilanz_zeilen(bilanz: Dictionary, spielzeit: float) -> Array[String]
 	return zeilen
 
 
+# --- Stand eines Laufs (Niederlage, Stadt-Portal, letzter Lauf) ------------------
+
+## Wie ein Lauf endete: nach einem Bosssieg zurück in die Stadt, durch eine
+## Niederlage, oder vorher (am Portal beendet, durch eine andere Karte ersetzt).
+const AUSGANG_SIEG := "sieg"
+const AUSGANG_NIEDERLAGE := "niederlage"
+const AUSGANG_ABBRUCH := "abbruch"
+
+
+## Momentaufnahme des laufenden eigenen Laufs: {"karte": Namensdaten der
+## Karte, "stufe", "ebene" (erreichte Ebene, ab 1), "ausgang" (AUSGANG_*, leer
+## = läuft noch), "bilanz", "ende_s" (Spielzeit der Aufnahme)}. Leer ohne
+## Lauf und als Co-op-Gast — dessen Lauf gehört der Welt des Hosts.
+func lauf_stand(ausgang := "") -> Dictionary:
+	var karte: Variant = current_run.get("card")
+	if coop_guest_run or not karte is DungeonCard:
+		return {}
+	var card: DungeonCard = karte
+	return {
+		# Namens-Bausteine statt des fertigen Texts: der Name folgt der Sprache.
+		"karte": {"display_name": card.display_name, "biome": card.biome,
+			"name_teile": card.name_teile.duplicate(), "name_key": card.name_key},
+		"stufe": card.tier,
+		"ebene": int(current_run.get("floor", 0)) + 1,
+		"ausgang": ausgang,
+		"bilanz": (current_run.get("bilanz", {}) as Dictionary).duplicate(true),
+		"ende_s": spielzeit_s,
+	}
+
+
+## „Alter Forst (Stufe 3)“ zu einem Lauf-Stand.
+static func lauf_name(lauf: Dictionary) -> String:
+	var namen: Dictionary = lauf.get("karte", {})
+	return Loc.pick("%s (Stufe %d)", "%s (tier %d)") % [DungeonCard.from_dict(namen).display_name,
+		int(lauf.get("stufe", 1))]
+
+
+static func ausgang_text(ausgang: String) -> String:
+	match ausgang:
+		AUSGANG_SIEG:
+			return Loc.pick("Boss besiegt", "boss defeated")
+		AUSGANG_NIEDERLAGE:
+			return Loc.pick("Niederlage", "defeat")
+		AUSGANG_ABBRUCH:
+			return Loc.pick("beendet", "ended")
+	return ""
+
+
+## Sachliche Zeilen zu einem Lauf-Stand (leer ohne Stand): Karte mit Stufe,
+## erreichte Ebene — bei einem beendeten Lauf mit Ausgang —, dann die Bilanz.
+## Die Dauer zählt bis zur Aufnahme, nicht bis jetzt.
+static func lauf_zeilen(lauf: Dictionary) -> Array[String]:
+	var zeilen: Array[String] = []
+	if lauf.is_empty():
+		return zeilen
+	zeilen.append(lauf_name(lauf))
+	var erreicht := Loc.pick("Erreicht: Ebene %d", "Reached: floor %d") % int(lauf.get("ebene", 1))
+	var ausgang := ausgang_text(String(lauf.get("ausgang", "")))
+	if not ausgang.is_empty():
+		erreicht += "  ·  " + ausgang
+	zeilen.append(erreicht)
+	zeilen.append_array(bilanz_zeilen(lauf.get("bilanz", {}), float(lauf.get("ende_s", 0.0))))
+	return zeilen
+
+
+## Was das Ende des laufenden Laufs bedeutet (Niederlage, „Lauf beenden“ am
+## Portal): was bleibt, wo die Karte wieder beginnt, dass das Ende heilt.
+## Nur eine Lagerkarte bleibt und merkt sich den Fortschritt: Die Karte eines
+## Streifzugs wird nie gespeichert, die eines Co-op-Hosts liegt nicht im
+## eigenen Lager, und eine Lagerkarte kann während des Laufs gelöscht sein.
+func lauf_ende_zeilen() -> Array[String]:
+	var karte: Variant = current_run.get("card")
+	var im_lager: DungeonCard = lager_karte(karte) if karte is DungeonCard and not coop_guest_run else null
+	var zeilen: Array[String] = []
+	if im_lager != null:
+		zeilen.append(Loc.pick("Der Lauf endet. XP, Beute und die Karte bleiben.",
+			"The run ends. XP, loot and the map are kept."))
+		if im_lager.fortschritt_ebene > 0:
+			zeilen.append(Loc.pick("Wiedereinstieg ab Ebene %d.", "Re-entry from floor %d.")
+				% (im_lager.fortschritt_ebene + 1))
+	else:
+		zeilen.append(Loc.pick("Der Lauf endet. XP und Beute bleiben.", "The run ends. XP and loot are kept."))
+	zeilen.append(Loc.pick("Die Party wird geheilt.", "The party is healed."))
+	return zeilen
+
+
+## Zeilen des Niederlage-Bildschirms (vor clear_run aufrufen): was das Ende
+## bedeutet, danach Stand und Bilanz des Laufs.
+func niederlage_zeilen() -> Array[String]:
+	var zeilen := lauf_ende_zeilen()
+	zeilen.append_array(lauf_zeilen(lauf_stand()))
+	return zeilen
+
+
+## Hält den endenden eigenen Lauf als letzter_lauf fest. Ohne Angabe zählt,
+## ob der Boss der Ebene besiegt ist (Rastlager » Stadt) oder nicht.
+func _lauf_merken(ausgang := "") -> void:
+	if ausgang.is_empty():
+		ausgang = AUSGANG_SIEG if current_run.get("boss_defeated", false) else AUSGANG_ABBRUCH
+	var stand := lauf_stand(ausgang)
+	if not stand.is_empty():
+		letzter_lauf = stand
+
+
 ## Endlose Ebenen (2026-11-09): Läufe mit dieser Version kennen die neue
 ## Ebenen-Zählung (jede dritte Ebene Boss); ältere werden beim Laden beendet.
 const EBENEN_VERSION := 2
@@ -851,7 +961,9 @@ const EBENEN_VERSION := 2
 
 ## ab_ebene: Einstieg (0 = Ebene 1, sonst der gesicherte Fortschritt der Karte).
 func start_run(card: DungeonCard, ab_ebene := 0) -> void:
-	# Das Hub heilt: Jeder Run startet mit frischer Party (HP und MP voll).
+	# Läuft noch ein Dungeon, verwirft ihn die neue Karte: als letzten Lauf merken.
+	_lauf_merken()
+	# Der Start eines Laufs heilt: frische Party (HP und MP voll).
 	heal_party()
 	# Aufträge zählen ab dem ersten Lauf mit, auch ohne Händlerbesuch davor.
 	ensure_orders()
@@ -873,7 +985,11 @@ func start_run(card: DungeonCard, ab_ebene := 0) -> void:
 		net.notify_map_opened()
 
 
-func clear_run() -> void:
+## Beendet den Lauf (Rastlager » Stadt, Niederlage, „Lauf beenden“ am Portal)
+## und heilt die Party. ausgang: AUSGANG_NIEDERLAGE nach einem Wipe, sonst leer
+## (siehe _lauf_merken).
+func clear_run(ausgang := "") -> void:
+	_lauf_merken(ausgang)
 	var karte: Variant = current_run.get("card")
 	if karte is DungeonCard:
 		karte.tiefen_regel = &""  # gehört nur zum laufenden Besuch
@@ -883,7 +999,8 @@ func clear_run() -> void:
 	pending_battle = {}
 	coop_guest_run = false
 	coop_battle = {}
-	# Zurück im Hub: volle Heilung für HP und MP.
+	# Der Lauf ist zu Ende: volle Heilung für HP und MP. (Esc aus dem Dungeon
+	# beendet ihn nicht — dann bleibt die Party, wie sie ist.)
 	heal_party()
 	var net := _net()
 	if net != null:
@@ -1237,6 +1354,10 @@ func to_save_dict() -> Dictionary:
 	var zu_speichern: Dictionary = eigener_run if coop_guest_run else current_run
 	if not zu_speichern.is_empty():
 		data["current_run"] = _run_to_dict(zu_speichern)
+	if not letzter_lauf.is_empty():
+		var lauf := letzter_lauf.duplicate(true)
+		lauf["bilanz"] = _bilanz_to_dict(lauf.get("bilanz", {}))
+		data["letzter_lauf"] = lauf
 	return data
 
 
@@ -1332,7 +1453,24 @@ func apply_save_dict(data: Dictionary) -> void:
 	# Ebenen-Zählung hat sich geändert); Karten und Helden bleiben.
 	if data.has("current_run") and int(data["current_run"].get("ebenen_version", 1)) >= EBENEN_VERSION:
 		current_run = _run_from_dict(data["current_run"])
+	letzter_lauf = _letzter_lauf_from_dict(data.get("letzter_lauf"))
 	pending_battle = {}
+
+
+## Letzter Lauf aus dem Spielstand; Stände ohne den Schlüssel: keiner.
+func _letzter_lauf_from_dict(data: Variant) -> Dictionary:
+	if not data is Dictionary or (data as Dictionary).is_empty():
+		return {}
+	var namen: Variant = data.get("karte")
+	var bilanz: Variant = data.get("bilanz")
+	return {
+		"karte": (namen as Dictionary).duplicate(true) if namen is Dictionary else {},
+		"stufe": int(data.get("stufe", 1)),
+		"ebene": int(data.get("ebene", 1)),
+		"ausgang": String(data.get("ausgang", "")),
+		"bilanz": _bilanz_from_dict(bilanz, true) if bilanz is Dictionary and not (bilanz as Dictionary).is_empty() else {},
+		"ende_s": float(data.get("ende_s", 0.0)),
+	}
 
 
 func _run_to_dict(run: Dictionary) -> Dictionary:
@@ -1371,13 +1509,35 @@ func _run_to_dict(run: Dictionary) -> Dictionary:
 	if run.has("haendler_genutzt"):
 		out["haendler_genutzt"] = (run["haendler_genutzt"] as Dictionary).duplicate(true)
 	if run.has("bilanz"):
-		var bilanz: Dictionary = (run["bilanz"] as Dictionary).duplicate(true)
-		var items := {}
-		for rarity in bilanz.get("items", {}):
-			items[str(rarity)] = int(bilanz["items"][rarity])
-		bilanz["items"] = items
-		out["bilanz"] = bilanz
+		out["bilanz"] = _bilanz_to_dict(run["bilanz"])
 	return out
+
+
+## Bilanz fürs Speichern: die Seltenheiten der Items als Text-Schlüssel (JSON).
+## Eine leere Bilanz (Lauf aus einem alten Stand) bleibt leer.
+static func _bilanz_to_dict(bilanz: Dictionary) -> Dictionary:
+	if bilanz.is_empty():
+		return {}
+	var out := bilanz.duplicate(true)
+	var items := {}
+	for rarity in bilanz.get("items", {}):
+		items[str(rarity)] = int(bilanz["items"][rarity])
+	out["items"] = items
+	return out
+
+
+## Bilanz aus dem Spielstand. vorhanden = false: der Lauf stammt aus einem
+## älteren Stand ohne Bilanz und bekommt eine Teil-Bilanz ab jetzt.
+func _bilanz_from_dict(gespeichert: Dictionary, vorhanden: bool) -> Dictionary:
+	var bilanz := neue_bilanz(not vorhanden)
+	for schluessel in ["gold", "xp", "medaillen", "materialien", "kaempfe", "level_auf"]:
+		bilanz[schluessel] = int(gespeichert.get(schluessel, 0))
+	bilanz["start_s"] = float(gespeichert.get("start_s", spielzeit_s))
+	bilanz["teilweise"] = bool(gespeichert.get("teilweise", bilanz["teilweise"]))
+	var items_in: Dictionary = gespeichert.get("items", {})
+	for rarity_str in items_in:
+		bilanz["items"][int(rarity_str)] = int(items_in[rarity_str])
+	return bilanz
 
 
 func _run_from_dict(data: Dictionary) -> Dictionary:
@@ -1424,15 +1584,5 @@ func _run_from_dict(data: Dictionary) -> Dictionary:
 			genutzt[str(schluessel)] = (data["haendler_genutzt"][schluessel] as Array).map(
 				func(e: Variant) -> int: return int(e))
 		run["haendler_genutzt"] = genutzt
-	# Bilanz; ein Lauf aus einem älteren Stand bekommt eine Teil-Bilanz ab jetzt.
-	var gespeichert: Dictionary = data.get("bilanz", {})
-	var bilanz := neue_bilanz(not data.has("bilanz"))
-	for schluessel in ["gold", "xp", "medaillen", "materialien", "kaempfe", "level_auf"]:
-		bilanz[schluessel] = int(gespeichert.get(schluessel, 0))
-	bilanz["start_s"] = float(gespeichert.get("start_s", spielzeit_s))
-	bilanz["teilweise"] = bool(gespeichert.get("teilweise", bilanz["teilweise"]))
-	var items_in: Dictionary = gespeichert.get("items", {})
-	for rarity_str in items_in:
-		bilanz["items"][int(rarity_str)] = int(items_in[rarity_str])
-	run["bilanz"] = bilanz
+	run["bilanz"] = _bilanz_from_dict(data.get("bilanz", {}), data.has("bilanz"))
 	return run

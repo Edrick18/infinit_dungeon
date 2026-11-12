@@ -34,6 +34,7 @@ func _initialize() -> void:
 		await _test_wunschkarte_lager_voll(gs)
 		await _test_stufe_lager_voll(gs)
 		await _test_traenke_ergebnis(gs)
+		await _test_heldenleiste_zustand(gs)
 		await _test_fokus_nach_kauf(gs)
 		await _test_bedienung_pruefung(gs)
 		await _test_kartenlager(gs)
@@ -652,6 +653,223 @@ func _test_traenke_ergebnis(gs: Node) -> void:
 		% [ruhe_knopf.tooltip_text if ruhe_knopf else "-"])
 	szene.queue_free()
 	await _bilder(2)
+	gs.consumables.clear()
+	gs.consumables.merge(traenke_vorher)
+
+
+## Was ein Knopf der Heldenleiste zeigt — gelesen aus dem Knopf selbst, nicht
+## aus dem Helden: "hp"/"mp" als [Wert, Maximum] der Balken (HP zuerst),
+## "marken" (Texte der Leiden) und "gefallen".
+func _knopf_zustand(knopf: Button, pz: Variant) -> Dictionary:
+	var zustand := {"hp": [-1, -1], "mp": [-1, -1], "marken": [], "gefallen": false}
+	var balken := knopf.find_children("*", "ProgressBar", true, false)
+	if balken.size() == 2:
+		zustand["hp"] = [roundi(balken[0].value), roundi(balken[0].max_value)]
+		zustand["mp"] = [roundi(balken[1].value), roundi(balken[1].max_value)]
+	for reihe in knopf.find_children("*", "HFlowContainer", true, false):
+		if (reihe as Control).is_visible_in_tree():
+			zustand["marken"].append_array(pz.marken_texte(reihe))
+	for label in knopf.find_children("*", "Label", true, false):
+		if (label as Label).is_visible_in_tree() and (label as Label).text == pz.gefallen_text():
+			zustand["gefallen"] = true
+	return zustand
+
+
+## Die Anzeige im Heldenknopf liegt ganz im Knopf und unter Bild und Name,
+## nimmt weder Maus noch Fokus an (der Knopf bleibt der Knopf). Leer = in
+## Ordnung, sonst der erste Verstoß.
+func _knopf_anzeige_fehler(knopf: Button) -> String:
+	var rahmen := knopf.get_global_rect().grow(0.5)
+	var stil := knopf.get_theme_stylebox("disabled" if knopf.disabled else "normal")
+	var inhalt_unten := knopf.get_global_rect().end.y - stil.get_margin(SIDE_BOTTOM)
+	var balken := 0
+	for knoten in knopf.find_children("*", "Control", true, false):
+		var c := knoten as Control
+		if c.mouse_filter != Control.MOUSE_FILTER_IGNORE or c.focus_mode != Control.FOCUS_NONE:
+			return "%s nimmt Maus oder Fokus an" % c.get_class()
+		if not c.is_visible_in_tree():
+			continue
+		if not rahmen.encloses(c.get_global_rect()):
+			return "%s ragt aus dem Knopf %s" % [c.get_class(), c.get_global_rect()]
+		if c is ProgressBar:
+			balken += 1
+			if c.get_global_rect().position.y < inhalt_unten - 0.5:
+				return "Balken liegt auf Bild oder Name"
+			if c.size.x < 40.0:
+				return "Balken nur %d px breit" % roundi(c.size.x)
+	return "" if balken == 2 else "%d statt 2 Balken" % balken
+
+
+## Zeile eines Tranks im Reiter Tränke: ihr „Benutzen“-Knopf.
+func _trank_knopf(szene: Node, id: StringName) -> Button:
+	var titel := ConsumableLibrary.get_def(id).display_name + " ×"
+	for zeile in szene._inventory_list.get_children():
+		if zeile.is_queued_for_deletion():
+			continue
+		for label in zeile.find_children("*", "Label", true, false):
+			if (label as Label).text.begins_with(titel):
+				return _knopf_mit(zeile, ["Benutzen", "Use ("])
+	return null
+
+
+## Heldenleiste: jeder Knopf zeigt den Zustand seines Helden (HP- und
+## MP-Balken, Leiden mit Stacks, „gefallen“) — Tränke und Feldzauber wirken auf
+## den dort gewählten Helden. Die Anzeige stimmt sofort nach dem Wirken; die
+## Knöpfe bleiben Knöpfe mit demselben Text, Fokus und Auswahl ändern sich
+## dadurch nicht; Gast-Helden stehen nicht in der Leiste.
+func _test_heldenleiste_zustand(gs: Node) -> void:
+	print("Inventar: Heldenleiste zeigt HP, MP, Leiden und Gefallene:")
+	var pz = load("res://scripts/ui/party_zustand.gd")  # untypisiert: hängt an Autoloads
+	gs.party = TestContent.make_party()
+	gs.beute_warteliste.clear()
+	gs.inventory.clear()
+	gs.current_run = {}
+	gs.ui_return_scene = ""
+	var traenke_vorher: Dictionary = gs.consumables.duplicate()
+	gs.consumables.clear()
+	for id in [&"heiltrank", &"gegengift", &"belebungselixier"]:
+		gs.add_consumable(id, 1)
+	# Verwundet und vergiftet (viele HP: kein Trank heilt ihn voll), gefallen
+	# (ihr Brand zählt erst wieder, wenn sie steht), gesund, Gast.
+	var wund: Combatant = gs.party[0]
+	wund.stats.vitality = 400
+	wund.recompute_derived()
+	wund.hp = roundi(wund.max_hp * 0.25)
+	wund.mp = 1
+	wund.add_status(Enums.Status.POISON_DOT, -1, 3)
+	wund.add_status(Enums.Status.BLEED, -1, 2)
+	var gefallen: Combatant = gs.party[1]
+	gefallen.add_status(Enums.Status.BURN, -1, 5)
+	gefallen.hp = 0
+	var heiler: Combatant = gs.party[2]
+	heiler.level = 30
+	heiler.peak_level = 30
+	heiler.recompute_derived()
+	heiler.hp = heiler.max_hp
+	heiler.mp = heiler.max_mp
+	var heilung := Skill.new()
+	heilung.display_name = "Probeheilung"
+	heilung.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(&"form_ally"),
+		BlockLibrary.get_block(&"elem_holy")] as Array[SkillBlock]
+	var skills: Array[Skill] = [heilung]
+	heiler.skills = skills
+	var gast: Combatant = gs.party[3]
+	gast.set_meta(&"guest_peer", 1)
+	gast.hp = 1
+	var eigene: Array[Combatant] = [wund, gefallen, heiler]
+
+	var szene = load("res://scenes/inventory/inventory_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	var leiste: Control = szene._char_bar
+	var knoepfe_ok := leiste.get_child_count() == eigene.size()
+	for i in eigene.size():
+		var knopf: Button = leiste.get_child(i) as Button if i < leiste.get_child_count() else null
+		knoepfe_ok = knoepfe_ok and knopf != null \
+			and knopf.text == "%s (Lv. %d)" % [eigene[i].display_name, eigene[i].level]
+	_check(knoepfe_ok, "ein Knopf je eigenem Helden, Text „Name (Lv. N)“ wie bisher, kein Gast")
+	if not knoepfe_ok:
+		szene.queue_free()
+		await _bilder(2)
+		gast.remove_meta(&"guest_peer")
+		gs.consumables.clear()
+		gs.consumables.merge(traenke_vorher)
+		return
+	for i in eigene.size():
+		var held := eigene[i]
+		var z := _knopf_zustand(leiste.get_child(i), pz)
+		_check(z["hp"] == [held.hp, held.max_hp] and z["mp"] == [held.mp, held.max_mp],
+			"%s: Balken zeigen %d/%d HP und %d/%d MP (%s, %s)" % [held.display_name, held.hp, held.max_hp,
+			held.mp, held.max_mp, z["hp"], z["mp"]])
+		var fehler := _knopf_anzeige_fehler(leiste.get_child(i))
+		_check(fehler.is_empty(), "%s: Anzeige im Knopf, unter Bild und Name, ohne Maus und Fokus (%s)"
+			% [held.display_name, fehler])
+		_check((leiste.get_child(i) as Button).tooltip_text == pz.zeile(held),
+			"%s: Tooltip nennt die Zahlen (%s)" % [held.display_name, (leiste.get_child(i) as Button).tooltip_text])
+	var z_wund := _knopf_zustand(leiste.get_child(0), pz)
+	_check(z_wund["marken"] == ["Gi ×3", "Bl ×2"] and not z_wund["gefallen"],
+		"Leiden mit Kürzel und Stacks (%s)" % [z_wund["marken"]])
+	var z_gefallen := _knopf_zustand(leiste.get_child(1), pz)
+	_check(z_gefallen["gefallen"] and z_gefallen["marken"].is_empty(),
+		"Gefallene ist gekennzeichnet, ihre Leiden ruhen (%s)" % [z_gefallen["marken"]])
+	var z_gesund := _knopf_zustand(leiste.get_child(2), pz)
+	_check(not z_gesund["gefallen"] and z_gesund["marken"].is_empty(), "gesunder Held: weder Marke noch „gefallen“")
+	# Namen der Leiden und „gefallen“ folgen der Sprache.
+	gs.language = "en"
+	szene._refresh()
+	await _bilder(2)
+	_check(_knopf_zustand(leiste.get_child(0), pz)["marken"] == ["Po ×3", "Bl ×2"]
+		and _knopf_zustand(leiste.get_child(1), pz)["gefallen"], "englisch: „Po ×3“, „fallen“")
+	gs.language = "de"
+	szene._refresh()
+	await _bilder(2)
+
+	# Auswahl wie ohne Anzeige: Drücken wählt den Helden, nur sein Knopf ist der aktive.
+	for i in [2, 0]:
+		(leiste.get_child(i) as Button).pressed.emit()
+		await _bilder(2)
+		var aktive: Array[int] = []
+		for k in leiste.get_child_count():
+			if (leiste.get_child(k) as Button).disabled:
+				aktive.append(k)
+		_check(szene._selected == eigene[i] and aktive == [i] and leiste.get_child_count() == eigene.size(),
+			"Held %d gedrückt: gewählt, sein Knopf ist der aktive %s" % [i + 1, aktive])
+	# Fokus wie ohne Anzeige: liegt er auf einem Heldenknopf, bleibt er beim
+	# Neuaufbau der Leiste an derselben Stelle.
+	(leiste.get_child(2) as Button).grab_focus()
+	await _bilder(1)
+	szene._refresh()
+	await _bilder(2)
+	var fokus := root.get_viewport().gui_get_focus_owner()
+	_check(leiste.get_child_count() == eigene.size() and fokus != null and fokus == leiste.get_child(2),
+		"Fokus auf dem dritten Helden bleibt nach dem Neuaufbau dort")
+
+	# Trank und Feldzauber auf den gewählten Helden: der Knopf zeigt sofort den neuen Stand.
+	szene._tab_buttons[&"traenke"].pressed.emit()
+	await _bilder(2)
+	var hp_vorher := wund.hp
+	var trank := _trank_knopf(szene, &"heiltrank")
+	_check(trank != null and not trank.disabled, "Heiltrank für den Verwundeten bedienbar")
+	if trank != null:
+		trank.pressed.emit()
+		await _bilder(2)
+	_check(wund.hp > hp_vorher and _knopf_zustand(leiste.get_child(0), pz)["hp"] == [wund.hp, wund.max_hp],
+		"nach dem Heiltrank zeigt der HP-Balken %d/%d" % [wund.hp, wund.max_hp])
+	trank = _trank_knopf(szene, &"gegengift")
+	if trank != null:
+		trank.pressed.emit()
+		await _bilder(2)
+	_check(not wund.has_status(Enums.Status.POISON_DOT)
+		and _knopf_zustand(leiste.get_child(0), pz)["marken"] == ["Bl ×2"],
+		"nach dem Gegengift bleibt nur die Blutung (%s)" % [_knopf_zustand(leiste.get_child(0), pz)["marken"]])
+	hp_vorher = wund.hp
+	var wirken := _knopf_mit(szene._inventory_list, ["Wirken", "Cast"])
+	_check(wirken != null and not wirken.disabled, "Feldzauber „Wirken“ bedienbar")
+	if wirken != null:
+		wirken.pressed.emit()
+		await _bilder(2)
+	_check(wund.hp > hp_vorher and heiler.mp < heiler.max_mp
+		and _knopf_zustand(leiste.get_child(0), pz)["hp"] == [wund.hp, wund.max_hp]
+		and _knopf_zustand(leiste.get_child(2), pz)["mp"] == [heiler.mp, heiler.max_mp],
+		"nach dem Feldzauber: HP-Balken des Ziels %d/%d, MP-Balken des Wirkenden %d/%d"
+		% [wund.hp, wund.max_hp, heiler.mp, heiler.max_mp])
+	_check(szene._selected == wund and szene._tab == &"traenke", "Auswahl und Reiter unverändert")
+	# Belebung: „gefallen“ verschwindet, der Brand der Heldin zählt wieder.
+	(leiste.get_child(1) as Button).pressed.emit()
+	await _bilder(2)
+	trank = _trank_knopf(szene, &"belebungselixier")
+	_check(szene._selected == gefallen and trank != null and not trank.disabled, "Belebungselixier für die Gefallene bedienbar")
+	if trank != null:
+		trank.pressed.emit()
+		await _bilder(2)
+	z_gefallen = _knopf_zustand(leiste.get_child(1), pz)
+	_check(gefallen.is_alive() and not z_gefallen["gefallen"] and z_gefallen["marken"] == ["Br ×5"]
+		and z_gefallen["hp"] == [gefallen.hp, gefallen.max_hp],
+		"nach der Belebung: nicht mehr „gefallen“, %d/%d HP, Brand sichtbar (%s)"
+		% [gefallen.hp, gefallen.max_hp, z_gefallen["marken"]])
+	szene.queue_free()
+	await _bilder(2)
+	gast.remove_meta(&"guest_peer")
 	gs.consumables.clear()
 	gs.consumables.merge(traenke_vorher)
 

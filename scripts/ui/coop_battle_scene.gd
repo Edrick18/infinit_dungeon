@@ -307,6 +307,16 @@ func _on_battle_ended(data: Dictionary) -> void:
 	elif victory:
 		titel = Loc.pick("Sieg!", "Victory!")
 	box.add_child(Bildschirm.fenster_titel(titel))
+	# Niederlage als Gast: Die Karte gehört dem Host, sein einziger Weg führt in
+	# die Stadt und schließt sie. Die Pakete früherer Siege liegen schon im
+	# eigenen Spielstand.
+	if not victory and not fled:
+		var bleibt := Label.new()
+		bleibt.text = Loc.pick("Der Besuch endet, wenn der Host in die Stadt zurückkehrt. XP und Beute bleiben.",
+			"The visit ends when the host returns to town. XP and loot are kept.")
+		bleibt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		bleibt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(bleibt)
 
 	# Beute-Übersicht: das Paket, das der Host für DEINEN Helden geschnürt
 	# hat — es liegt bereits im eigenen Spielstand.

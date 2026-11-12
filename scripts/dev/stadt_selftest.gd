@@ -241,10 +241,22 @@ func _test_rundgang() -> void:
 	_check(load("res://scripts/ui/stadt_scene.gd").herkunft == &"", "Herkunft nach dem Betreten wieder leer")
 
 
-## Portal: ohne Dungeon direkt ins Kartenlager, mit Dungeon erst die Wahl.
+## Texte aller sichtbaren Zeilen (Labels) eines Fensters.
+func _zeilen(wurzel: Node) -> Array[String]:
+	var texte: Array[String] = []
+	for l in wurzel.find_children("*", "Label", true, false):
+		if (l as Label).is_visible_in_tree():
+			texte.append((l as Label).text)
+	return texte
+
+
+## Portal: ohne Dungeon direkt ins Kartenlager, mit Dungeon erst die Wahl
+## (fortsetzen, Kartenlager, Lauf beenden) samt Party-Zustand; nach einem
+## beendeten Lauf stehen dort die Zeilen des letzten Laufs.
 func _test_portal(gs: Node) -> void:
 	print("Portal:")
 	gs.clear_run()
+	gs.letzter_lauf = {}
 	change_scene_to_file(STADT)
 	await _bilder(4)
 	_vor_ort_e(current_scene, &"portal")
@@ -263,8 +275,21 @@ func _test_portal(gs: Node) -> void:
 		"Kartenlager » Zurück: Held steht am Portal")
 	if stadt == null or stadt.scene_file_path != STADT:
 		return
-	# Mit laufendem Dungeon: Wahl „fortsetzen“ oder Kartenlager.
+	# Mit laufendem Dungeon: Wahl „fortsetzen“, Kartenlager oder „Lauf beenden“.
+	# Esc aus dem Dungeon heilt nicht: ein Held ist verwundet, einer gefallen.
+	var pz = load("res://scripts/ui/party_zustand.gd")
+	if gs.party.size() < 2:
+		gs.recruit("Zweite Probe", load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()[0])
+	_check(gs.party.size() >= 2, "zwei Helden für den Party-Zustand")
+	if gs.party.size() < 2:
+		return
 	gs.start_run(CardFactory.make_starter_card())
+	gs.current_run["floor"] = 1
+	gs.bilanz_add("xp", 40)
+	var wunder: Combatant = gs.party[0]
+	var gefallener: Combatant = gs.party[1]
+	wunder.hp = maxi(1, wunder.max_hp / 2)
+	gefallener.hp = 0
 	_vor_ort_e(stadt, &"portal")
 	await _bilder(2)
 	_check(stadt.fenster_offen(), "mit Dungeon: Wahlfenster statt Szenenwechsel")
@@ -272,9 +297,25 @@ func _test_portal(gs: Node) -> void:
 		return
 	var fortsetzen := _knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon"))
 	var lager := _knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage"))
-	_check(fortsetzen != null and lager != null and _knopf(stadt._fenster, Loc.pick("Zurück", "Back")) != null,
-		"Wahl: Dungeon fortsetzen, Kartenlager, Zurück")
+	var beenden := _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run"))
+	_check(fortsetzen != null and lager != null and beenden != null
+		and _knopf(stadt._fenster, Loc.pick("Zurück", "Back")) != null,
+		"Wahl: Dungeon fortsetzen, Kartenlager, Lauf beenden, Zurück")
 	_check(stadt.get_viewport().gui_get_focus_owner() == fortsetzen, "Fokus auf „Dungeon fortsetzen“")
+	if beenden == null:
+		return
+	var texte := _zeilen(stadt._fenster)
+	_check(not pz.zeile(gefallener).contains("HP") and texte.has(pz.zeile(wunder)) and texte.has(pz.zeile(gefallener)),
+		"Fenster zeigt den Party-Zustand: „%s“ und „%s“" % [pz.zeile(wunder), pz.zeile(gefallener)])
+	_check("\n".join(texte).contains(Loc.pick("Fortsetzen heilt nicht", "Resuming does not heal")),
+		"Fenster sagt, dass Fortsetzen nicht heilt")
+	var zeilen_ueber_knoepfen := true
+	for l in fortsetzen.get_parent().get_children():
+		if l is Label and l.get_index() > fortsetzen.get_index():
+			zeilen_ueber_knoepfen = false
+	_check(zeilen_ueber_knoepfen, "alle Zeilen stehen über den Knöpfen")
+	_check(not stadt._info.text.contains("HP"), "die Kopftafel bleibt beim Stand (kein Party-Zustand)")
+	_check(_held_frei(stadt), "Portal-Fenster verdeckt den Helden nicht")
 	# Fenster hält den Helden an und schluckt E.
 	var vorher: Vector2 = stadt.held_pos
 	stadt._process(0.5)
@@ -283,12 +324,104 @@ func _test_portal(gs: Node) -> void:
 	stadt._esc()
 	await _bilder(1)
 	_check(not stadt.fenster_offen(), "Esc schließt das Wahlfenster")
+	# Engster Fall: vier Helden mit allen drei Leiden — das Fenster bleibt im
+	# Bild und neben dem Helden.
+	var eigene: Variant = gs.party
+	var volle: Array[Combatant] = TestContent.make_party()
+	for held: Combatant in volle:
+		for status in Combatant.BLEIBENDE_DOTS:
+			held.add_status(status, -1, 12)
+	gs.party = volle
+	_vor_ort_e(stadt, &"portal")
+	await _bilder(3)
+	var tafel := _tafel(stadt)
+	# Maß ist die Grundhöhe des Spiels (720): das Testfenster kann höher sein.
+	var bild_hoehe := minf(stadt.get_viewport().get_visible_rect().size.y,
+		float(ProjectSettings.get_setting("display/window/size/viewport_height")))
+	_check(volle.size() == 4 and _zeilen(stadt._fenster).has(pz.zeile(volle[3])),
+		"vier Helden mit Leiden: jede Zeile steht da („%s“)" % pz.zeile(volle[3]))
+	_check(tafel != null and tafel.get_global_rect().position.y >= 0.0 and tafel.size.y <= bild_hoehe,
+		"das Fenster passt ins Bild (%d von %d px hoch)" % [tafel.size.y if tafel != null else -1, bild_hoehe])
+	_check(_held_frei(stadt), "und verdeckt den Helden nicht")
+	stadt._esc()
+	await _bilder(1)
+	gs.party = eigene
 	_vor_ort_e(stadt, &"portal")
 	await _bilder(2)
 	_knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage")).pressed.emit()
 	await _bilder(4)
 	_check(current_scene != null and current_scene.scene_file_path == KARTENLAGER, "Wahl „Kartenlager“ öffnet es")
+	if current_scene == null or current_scene.scene_file_path != KARTENLAGER:
+		return
+
+	# „Lauf beenden“: erst die Bilanz, dann beendet der Knopf den Lauf (clear_run heilt).
+	_knopf(current_scene, "‹ ").pressed.emit()
+	await _bilder(6)
+	stadt = current_scene
+	_check(stadt != null and stadt.scene_file_path == STADT and not gs.current_run.is_empty()
+		and wunder.hp < wunder.max_hp and not gefallener.is_alive(),
+		"zurück in der Stadt: Lauf läuft weiter, die Wunden sind geblieben")
+	if stadt == null or stadt.scene_file_path != STADT:
+		return
+	_vor_ort_e(stadt, &"portal")
+	await _bilder(2)
+	_knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run")).pressed.emit()
+	await _bilder(2)
+	_check(stadt.fenster_offen() and not gs.current_run.is_empty(), "„Lauf beenden“ zeigt erst die Bilanz, der Lauf läuft noch")
+	if not stadt.fenster_offen():
+		return
+	texte = _zeilen(stadt._fenster)
+	var bilanz_zeilen: Array[String] = gs.lauf_zeilen(gs.lauf_stand())
+	var fehlend: Array[String] = []
+	for zeile in bilanz_zeilen:
+		if not texte.has(zeile):
+			fehlend.append(zeile)
+	_check(bilanz_zeilen.size() >= 5 and fehlend.is_empty() and "\n".join(texte).contains("+40 XP")
+		and texte.has(Loc.pick("Erreicht: Ebene %d", "Reached: floor %d") % 2),
+		"Bilanz-Fenster: Karte, erreichte Ebene 2, Bilanz mit +40 XP — fehlend: %s" % [fehlend])
+	_check(texte.has(Loc.pick("Die Party wird geheilt.", "The party is healed.")),
+		"Bilanz-Fenster sagt, dass das Beenden heilt")
+	_check(_knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon")) == null
+		and _knopf(stadt._fenster, Loc.pick("Zurück", "Back")) != null, "Bilanz-Fenster: nur bestätigen oder zurück")
+	var bestaetigen := _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run"))
+	_check(bestaetigen != null and stadt.get_viewport().gui_get_focus_owner() == bestaetigen,
+		"Bilanz-Fenster: „Lauf beenden“ hat den Fokus (WASD + E)")
+	if bestaetigen == null:
+		return
+	bestaetigen.pressed.emit()
+	await _bilder(2)
+	_check(gs.current_run.is_empty() and wunder.hp == wunder.max_hp and gefallener.is_alive(),
+		"Bestätigen beendet den Lauf über clear_run: Party geheilt")
+	_check(String(gs.letzter_lauf.get("ausgang", "")) == "abbruch" and int(gs.letzter_lauf.get("ebene", 0)) == 2,
+		"der beendete Lauf ist als letzter Lauf gemerkt")
+	# Ohne laufenden Dungeon: die Zeilen des letzten Laufs über dem Kartenlager-Knopf.
+	_check(stadt.fenster_offen(), "danach zeigt das Portal-Fenster den letzten Lauf")
+	if not stadt.fenster_offen():
+		return
+	texte = _zeilen(stadt._fenster)
+	var letzter: Array[String] = gs.lauf_zeilen(gs.letzter_lauf)
+	fehlend = []
+	for zeile in letzter.slice(1):
+		if not texte.has(zeile):
+			fehlend.append(zeile)
+	_check(fehlend.is_empty() and "\n".join(texte).contains(Loc.pick("Letzter Lauf: ", "Last run: ") + letzter[0])
+		and "\n".join(texte).contains("+40 XP"), "letzter Lauf mit Karte, Ebene, Ausgang und Bilanz — fehlend: %s" % [fehlend])
+	lager = _knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage"))
+	_check(lager != null and _knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon")) == null
+		and _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run")) == null
+		and stadt.get_viewport().gui_get_focus_owner() == lager, "ohne Dungeon: nur Kartenlager (Fokus) und Zurück")
+	stadt._esc()
+	await _bilder(1)
+	_vor_ort_e(stadt, &"portal")
+	await _bilder(2)
+	_check(stadt.fenster_offen() and _zeilen(stadt._fenster).has(letzter[1]), "E am Portal zeigt den letzten Lauf erneut")
+	if not stadt.fenster_offen():
+		return
+	_knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage")).pressed.emit()
+	await _bilder(4)
+	_check(current_scene != null and current_scene.scene_file_path == KARTENLAGER, "von dort öffnet „Kartenlager“ das Lager")
 	gs.clear_run()
+	gs.letzter_lauf = {}
 
 
 ## Lagerfeuer: Wahl Werkstatt / Ausrüstung, zurück steht der Held am Feuer.
@@ -324,12 +457,18 @@ func _test_lagerfeuer() -> void:
 			"%s » Zurück: Held steht am Lagerfeuer" % paar[1].get_file())
 
 
-## Der Held (Kopf bis Füße auf dem Bildschirm) liegt außerhalb der Fenstertafel.
-func _held_frei(stadt: Node) -> bool:
+## Die Tafel des offenen Fensters (oder null).
+func _tafel(stadt: Node) -> Control:
 	var tafel: Control = null
 	for kind in stadt._fenster.get_children():
 		if kind is PanelContainer:
 			tafel = kind
+	return tafel
+
+
+## Der Held (Kopf bis Füße auf dem Bildschirm) liegt außerhalb der Fenstertafel.
+func _held_frei(stadt: Node) -> bool:
+	var tafel := _tafel(stadt)
 	if tafel == null:
 		return false
 	var rahmen: Rect2 = tafel.get_global_rect()

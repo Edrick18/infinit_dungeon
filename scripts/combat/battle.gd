@@ -1883,8 +1883,9 @@ func basic_attack(actor: Combatant, target: Combatant) -> void:
 
 
 ## Ein Waffentreffer mit allen Waffen-Besonderheiten (Angriff UND Skills):
-## Dolch doppelt (je 60 %), Axt ×2 (danach erschöpft), Armbrust ignoriert
-## halbe Rüstung und trifft einen zweiten Gegner, Bogen mit 2 Pfeilen.
+## Dolch doppelt (je 60 %), Axt ×2 (danach erschöpft), Armbrust durchschlägt
+## Rüstung (Feld der Waffe + Combatant.ARMBRUST_DURCHSCHLAG) und trifft einen
+## zweiten Gegner, Bogen mit 2 Pfeilen.
 ## Gibt den verursachten Schaden am Ziel zurück.
 func _waffen_treffer(actor: Combatant, target: Combatant, raw: float, pierce: float,
 		ohne_erschoepfung: bool) -> int:

@@ -462,6 +462,13 @@ func _test_fenster_x_nach_kampf() -> void:
 		"entschiedener Kampf: Abschluss (Belohnung bzw. Lauf beenden) läuft genau einmal")
 	gs.vor_kampf_beenden()
 	_check(aufgerufen[0] == 1, "danach gilt wieder der normale Weg (kein zweiter Abschluss)")
+	# Niederlage steht, Fenster zu: der Lauf endet als Niederlage und bleibt als letzter Lauf stehen.
+	gs.start_run(CardFactory.make_starter_card())
+	gs.current_run["floor"] = 2
+	gs.kampf_abschluss = gs.clear_run.bind(gs.AUSGANG_NIEDERLAGE)
+	gs.vor_kampf_beenden()
+	_check(gs.current_run.is_empty() and String(gs.letzter_lauf.get("ausgang", "")) == "niederlage"
+		and int(gs.letzter_lauf.get("ebene", 0)) == 3, "Fenster-X nach der Niederlage: letzter Lauf gemerkt (Ebene 3)")
 	gs.free()
 
 

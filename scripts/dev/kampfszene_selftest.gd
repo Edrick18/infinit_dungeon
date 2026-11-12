@@ -29,6 +29,7 @@ func _initialize() -> void:
 	await _test_buehne_gliederpuppe()
 	_test_boss_saeule()
 	await _test_kampfszene(gs)
+	await _test_gast_niederlage()
 	await _test_sonderregeln_menue(gs)
 	failures += waechter.fehler_melden()
 	_ende()
@@ -412,18 +413,82 @@ func _test_kampfszene(gs: Node) -> void:
 
 	print("Kampfszene: Ergebnisfenster aus der Bildschirm-Vorlage:")
 	var bildschirm = load("res://scripts/ui/bildschirm.gd")
+	# Niederlage in einem Lauf mit gesichertem Fortschritt und etwas Bilanz.
+	var lauf_karte := CardFactory.make_starter_card()
+	lauf_karte.fortschritt_ebene = 3
+	gs.cards.append(lauf_karte)
+	gs.current_run = {"card": lauf_karte, "floor": 4, "defeated": [], "boss_defeated": false,
+		"bilanz": gs.neue_bilanz()}
+	gs.bilanz_add("kaempfe", 2)
+	gs.bilanz_add("xp", 70)
 	szene._on_battle_ended(false)
 	await _bilder(2)
 	var fokus := root.gui_get_focus_owner()
-	_check(fokus is Button and (fokus as Button).text == Loc.pick("Zurück zum Hub", "Back to hub"),
-		"Niederlage: Fokus auf dem Zurück-Knopf")
+	_check(fokus is Button and (fokus as Button).text == Loc.pick("Zurück in die Stadt", "Back to town"),
+		"Niederlage: Fokus auf „Zurück in die Stadt“")
 	var fenster_da := false
+	var fenster_texte: Array[String] = []
 	for tafel in szene.find_children("*", "PanelContainer", true, false):
 		if (tafel as Control).custom_minimum_size.x == bildschirm.FENSTER_BREITE and tafel.get_parent() is CenterContainer:
 			fenster_da = fenster_da or tafel.is_ancestor_of(fokus)
+			for label in tafel.find_children("*", "Label", true, false):
+				if (label as Label).is_visible_in_tree():
+					fenster_texte.append((label as Label).text)
 	_check(fenster_da, "Ergebnis sitzt in Bildschirm.fenster")
+	var erwartet: Array[String] = gs.niederlage_zeilen()
+	var fehlend: Array[String] = []
+	for zeile in erwartet:
+		if not fenster_texte.has(zeile):
+			fehlend.append(zeile)
+	_check(erwartet.size() >= 7 and fehlend.is_empty(),
+		"Niederlage zeigt alle Zeilen (was bleibt, Wiedereinstieg, Heilung, Lauf-Bilanz) — fehlend: %s" % [fehlend])
+	_check(fenster_texte.has(Loc.pick("Wiedereinstieg ab Ebene %d.", "Re-entry from floor %d.") % 4)
+		and fenster_texte.has(Loc.pick("Die Party wird geheilt.", "The party is healed."))
+		and "\n".join(fenster_texte).contains("+70 XP"), "darunter Wiedereinstieg ab Ebene 4, Heilung und +70 XP")
+	# Der Abschluss (Knopf oder Fenster-X) beendet den Lauf als Niederlage.
+	_check(gs.kampf_abschluss.is_valid(), "Niederlage: Abschluss ist vorgemerkt")
+	gs.vor_kampf_beenden()
+	_check(gs.current_run.is_empty() and String(gs.letzter_lauf.get("ausgang", "")) == "niederlage"
+		and int(gs.letzter_lauf.get("ebene", 0)) == 5, "Abschluss: Lauf beendet, als Niederlage auf Ebene 5 gemerkt")
+	gs.cards.erase(lauf_karte)
+	gs.letzter_lauf = {}
 	szene.queue_free()
 	gs.pending_battle = {}
+	await _bilder(2)
+
+
+## Co-op-Gast: Auch sein Niederlage-Bildschirm sagt, was Sache ist — die
+## Karte gehört dem Host, XP und Beute liegen schon im eigenen Spielstand.
+func _test_gast_niederlage() -> void:
+	print("Co-op-Kampfansicht: Niederlage-Bildschirm des Gasts:")
+	var szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._on_battle_ended({"victory": false})
+	await _bilder(2)
+	var texte: Array[String] = []
+	for label in szene._result_overlay.find_children("*", "Label", true, false):
+		texte.append((label as Label).text)
+	_check(texte.has(Loc.pick("Niederlage …", "Defeat …")) and "\n".join(texte).contains(
+		Loc.pick("XP und Beute bleiben.", "XP and loot are kept.")),
+		"Niederlage nennt, dass XP und Beute bleiben %s" % [texte])
+	var fokus := root.gui_get_focus_owner()
+	_check(fokus is Button and (fokus as Button).text == Loc.pick("Zurück in den Dungeon", "Back to the dungeon")
+		and szene._result_overlay.is_ancestor_of(fokus), "Fokus auf „Zurück in den Dungeon“")
+	szene.queue_free()
+	await _bilder(2)
+	# Sieg und Flucht bleiben ohne diese Zeile.
+	szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._on_battle_ended({"victory": false, "fled": true})
+	await _bilder(1)
+	texte = []
+	for label in szene._result_overlay.find_children("*", "Label", true, false):
+		texte.append((label as Label).text)
+	_check(not "\n".join(texte).contains(Loc.pick("XP und Beute bleiben.", "XP and loot are kept.")),
+		"nach einer Flucht steht die Zeile nicht da")
+	szene.queue_free()
 	await _bilder(2)
 
 

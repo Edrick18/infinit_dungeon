@@ -1,18 +1,28 @@
 class_name DungeonHud
 extends Control
 ## HUD des Dungeons im STIL-3D-Look: oben links Kartentitel mit Wert-Chips,
-## unten links die Party als Mini-Karten (Porträt + HP-Balken mit Zahl),
-## unten rechts die Tasten, oben mittig Meldungen. Die Minimap hängt die
-## Dungeon-Szene selbst oben rechts ein.
+## unten links die Party als Mini-Karten (Porträt, Name mit Level, HP- und
+## MP-Balken mit Zahl, Marken für Brand/Gift/Blutung), unten rechts die
+## Tasten, oben mittig Meldungen. Die Minimap hängt die Dungeon-Szene selbst
+## oben rechts ein.
 
 const CHIP_FARBE := Color(UiTheme.TEXT, 0.07)
 ## Minimap-Rand zum Bildrand + Luft zur Meldung (meldung_zeigen).
 const MELDUNG_ABSTAND := 24.0
 
+## Schaden durch Brand/Gift/Blutung beim Laufen: so lange steht die Zahl an
+## der Party-Karte, dann blendet sie aus — zusammen kürzer als der Takt der
+## Ticks (DOT_TAKT der Dungeon-Szene), jede Zahl ist weg, bevor die nächste kommt.
+const SCHADEN_STEHT := 0.9
+const SCHADEN_BLENDET := 0.6
+
 var _titel: Label
+var _kopf: PanelContainer      ## Tafel oben links (Titel + Chips)
 var _chips := {}       ## Schlüssel » Label
+var _chip_reihe: HFlowContainer
 var _party_leiste: HBoxContainer
-var _karten := {}      ## Combatant » {"root", "hp"}
+var _tasten: HBoxContainer     ## Tastenhinweise unten rechts
+var _karten := {}      ## Combatant » Karte (Schlüssel siehe _party_karte)
 var _studio: PortraitStudio
 var _meldung: Label
 var _meldung_tafel: PanelContainer
@@ -31,23 +41,27 @@ func _init() -> void:
 	add_child(_studio)
 
 	# Oben links: Titel + Chips
-	var oben := _tafel()
-	oben.position = Vector2(10, 8)
-	add_child(oben)
+	_kopf = _tafel()
+	_kopf.position = Vector2(10, 8)
+	add_child(_kopf)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	oben.add_child(box)
+	_kopf.add_child(box)
 	_titel = Label.new()
 	_titel.add_theme_font_size_override("font_size", 18)
 	_titel.add_theme_color_override("font_color", UiTheme.GOLD)
 	box.add_child(_titel)
-	var chips := HBoxContainer.new()
-	chips.add_theme_constant_override("separation", 6)
-	chips.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(chips)
-	for schluessel in ["stufe", "ebene", "gegner", "gold", "regel", "tresor"]:
-		chips.add_child(_chip(schluessel))
+	_chip_reihe = HFlowContainer.new()
+	_chip_reihe.add_theme_constant_override("h_separation", 6)
+	# Zeilen eng: auch mit umgebrochenen Chips endet die Tafel über der
+	# Meldung in der Bildmitte (deren offset_top weiter unten).
+	_chip_reihe.add_theme_constant_override("v_separation", 2)
+	_chip_reihe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_chip_reihe)
+	for schluessel in ["stufe", "ebene", "gegner", "gold", "regel", "tresor", "segen"]:
+		_chip_reihe.add_child(_chip(schluessel))
+	resized.connect(_chips_einpassen)
 
 	# Unten links: Party-Karten (wachsen nach oben)
 	_party_leiste = HBoxContainer.new()
@@ -58,22 +72,22 @@ func _init() -> void:
 	add_child(_party_leiste)
 
 	# Unten rechts: Tasten
-	var tasten := HBoxContainer.new()
-	tasten.add_theme_constant_override("separation", 6)
-	tasten.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tasten.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	tasten.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	tasten.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	add_child(tasten)
+	_tasten = HBoxContainer.new()
+	_tasten.add_theme_constant_override("separation", 6)
+	_tasten.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tasten.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_tasten.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_tasten.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	add_child(_tasten)
 	for paar in [[Settings.key_name(&"open_inventory"), Loc.pick("Inventar & Tränke", "Inventory & potions")],
 			[Settings.key_name(&"open_workshop"), Loc.pick("Werkstatt", "Workshop")],
 			["Esc", Loc.pick("Verlassen", "Leave")], [Loc.pick("Mausrad", "Wheel"), "Zoom"]]:
-		tasten.add_child(_taste(paar[0]))
+		_tasten.add_child(_taste(paar[0]))
 		var text := Label.new()
 		text.text = paar[1] + "   "
 		text.add_theme_font_size_override("font_size", 12)
 		text.modulate = UiTheme.HALB
-		tasten.add_child(text)
+		_tasten.add_child(text)
 
 	# Oben mittig: Meldungen (nur sichtbar, wenn es etwas zu sagen gibt)
 	var mitte := CenterContainer.new()
@@ -102,13 +116,19 @@ func _init() -> void:
 	meldung_box.add_child(_meldung)
 
 
-## Einmal pro Bild: Titel, Werte und Party-HP spiegeln.
+## Einmal pro Bild: Titel, Werte und Zustand der Party spiegeln. Balken und
+## Sichtbarkeit setzen sich nur bei neuem Wert; Marken und Level-Text werden
+## nur bei Änderung neu gebaut.
 func aktualisieren(titel: String, werte: Dictionary, party: Array) -> void:
 	_titel.text = titel
+	var chips_neu := false
 	for schluessel in werte:
-		if _chips.has(schluessel):
+		if _chips.has(schluessel) and _chips[schluessel].text != werte[schluessel]:
 			_chips[schluessel].text = werte[schluessel]
 			_chips[schluessel].get_parent().visible = not String(werte[schluessel]).is_empty()
+			chips_neu = true
+	if chips_neu:
+		_chips_einpassen()
 	for held in _karten.keys():
 		if held not in party:
 			_karten[held]["root"].queue_free()
@@ -117,9 +137,60 @@ func aktualisieren(titel: String, werte: Dictionary, party: Array) -> void:
 		if not _karten.has(held):
 			_karten[held] = _party_karte(held)
 		var karte: Dictionary = _karten[held]
-		karte["hp"].max_value = held.max_hp
-		karte["hp"].value = held.hp
+		PartyZustand.balken_spiegeln(karte["hp"], karte["mp"], held)
+		PartyZustand.marken_setzen(karte["marken"], held)
+		if karte["stufe_wert"] != held.level:
+			karte["stufe_wert"] = held.level
+			karte["stufe"].text = PartyZustand.stufe_text(held)
+		karte["punkte"].visible = PartyZustand.offene_punkte(held) > 0
 		karte["root"].modulate = Color.WHITE if held.is_alive() else UiTheme.INAKTIV
+
+
+## Schaden, den Brand, Gift oder Blutung einem Helden beim Laufen zufügen:
+## kurze Zahl über seinem Porträt. Die Meldungszeile bleibt dabei frei — der
+## Tick kommt alle paar Sekunden und verdrängte dort Truhen und Ereignisse.
+func schaden_zeigen(held: Combatant, schaden: int) -> void:
+	if schaden <= 0 or not _karten.has(held) or not is_inside_tree():
+		return
+	var karte: Dictionary = _karten[held]
+	var zahl: Label = karte["schaden"]
+	var laeuft: Tween = karte["tween"]
+	if laeuft != null and laeuft.is_valid():
+		laeuft.kill()
+	zahl.text = "−%d" % schaden
+	zahl.modulate.a = 1.0
+	zahl.visible = true
+	var tween := zahl.create_tween()
+	tween.tween_interval(SCHADEN_STEHT)
+	tween.tween_property(zahl, ^"modulate:a", 0.0, SCHADEN_BLENDET)
+	tween.tween_callback(zahl.hide)
+	karte["tween"] = tween
+
+
+## Gerade gezeigte Schadenszahl an der Karte des Helden, sonst leer
+## (Dev/Selbsttest).
+func schaden_text(held: Combatant) -> String:
+	if not _karten.has(held):
+		return ""
+	var zahl: Label = _karten[held]["schaden"]
+	return zahl.text if zahl.visible else ""
+
+
+## Die Chip-Zeile ist so breit wie ihre Chips, höchstens bis vor die Minimap
+## oben rechts. Was nicht mehr passt (mehrere Sonderregeln, Tresor und Segen
+## zugleich), bricht in eine zweite Zeile um, statt unter die Minimap zu
+## laufen. Eine Flow-Zeile kennt ihre Wunschbreite nicht selbst — sie wird
+## hier gesetzt, nur wenn sich ein Chip oder die Bildgröße ändert.
+func _chips_einpassen() -> void:
+	var abstand := _chip_reihe.get_theme_constant(&"h_separation")
+	var breite := 0.0
+	for chip: Control in _chip_reihe.get_children():
+		if chip.visible:
+			breite += chip.get_combined_minimum_size().x + (abstand if breite > 0.0 else 0)
+	if size.x > 0.0:
+		var rand := _kopf.get_theme_stylebox(&"panel").get_minimum_size().x
+		breite = minf(breite, size.x - _kopf.position.x - rand - Minimap.MAX_GROESSE - MELDUNG_ABSTAND)
+	_chip_reihe.custom_minimum_size.x = maxf(breite, 0.0)
 
 
 ## `icons`: Einträge {"symbol": &"gold"|&"medaille"|&"schatzkarte"},
@@ -185,6 +256,10 @@ func _icons_setzen() -> void:
 		_studio.bauen_verzoegern = false
 
 
+## Karte eines Helden: "root" (Tafel), "name", "stufe" (Label „L12“) mit
+## "stufe_wert" (gezeigtes Level), "punkte" (Zeichen für unverteilte Status-
+## oder Skillpunkte), "hp", "mp", "marken" (Brand/Gift/Blutung,
+## PartyZustand.marken), "schaden" (Zahl über dem Porträt) mit "tween".
 func _party_karte(held: Combatant) -> Dictionary:
 	var tafel := _tafel()
 	tafel.custom_minimum_size = Vector2(176, 0)
@@ -200,20 +275,53 @@ func _party_karte(held: Combatant) -> Dictionary:
 	bild.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bild.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	reihe.add_child(bild)
+	var schaden := Label.new()
+	schaden.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	schaden.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	schaden.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	schaden.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	schaden.add_theme_font_size_override("font_size", 15)
+	schaden.add_theme_color_override("font_color", KampfUi.HP_KRITISCH.lightened(0.25))
+	schaden.add_theme_constant_override("outline_size", 4)
+	schaden.add_theme_color_override("font_outline_color", UiTheme.KERBE)
+	schaden.visible = false
+	bild.add_child(schaden)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 3)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	reihe.add_child(box)
+	# Kopfzeile: der Name kürzt sich, Level und Punkte-Zeichen bleiben ganz.
+	var kopf := HBoxContainer.new()
+	kopf.add_theme_constant_override("separation", 4)
+	kopf.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(kopf)
 	var name_label := Label.new()
 	name_label.text = held.display_name
 	name_label.add_theme_font_size_override("font_size", 13)
 	name_label.clip_text = true
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS  # gekürzt = „…“
-	box.add_child(name_label)
-	var hp := KampfUi.balken(14, KampfUi.HP_GUT, true)
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kopf.add_child(name_label)
+	var stufe := Label.new()
+	stufe.add_theme_font_size_override("font_size", 12)
+	stufe.modulate = UiTheme.HALB
+	kopf.add_child(stufe)
+	var punkte := Label.new()
+	punkte.text = "+"
+	punkte.add_theme_font_size_override("font_size", 13)
+	punkte.add_theme_color_override("font_color", UiTheme.GOLD)
+	punkte.visible = false
+	kopf.add_child(punkte)
+	var hp := PartyZustand.hp_balken()
 	box.add_child(hp)
-	return {"root": tafel, "hp": hp}
+	var mp := PartyZustand.mp_balken()
+	box.add_child(mp)
+	var marken := PartyZustand.marken()
+	box.add_child(marken)
+	return {"root": tafel, "name": name_label, "stufe": stufe, "stufe_wert": -1, "punkte": punkte,
+		"hp": hp, "mp": mp, "marken": marken, "schaden": schaden, "tween": null}
 
 
 func _tafel() -> PanelContainer:
@@ -227,9 +335,11 @@ func _tafel() -> PanelContainer:
 	return tafel
 
 
+## Chip ohne Text: unsichtbar, bis aktualisieren() ihm einen Wert gibt.
 func _chip(schluessel: String) -> Control:
 	var chip := PanelContainer.new()
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	chip.visible = false
 	var stil := StyleBoxFlat.new()
 	stil.bg_color = CHIP_FARBE
 	stil.set_corner_radius_all(9)

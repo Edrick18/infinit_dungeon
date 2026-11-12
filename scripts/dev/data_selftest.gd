@@ -19,6 +19,12 @@ func _init() -> void:
 	_test_skillnamen_sprache()
 	_test_texte_englisch()
 	Loc.set_language("de")
+
+
+## Die Werkstatt hängt an Autoloads: erst nach dem ersten Bild laden.
+func _initialize() -> void:
+	await process_frame
+	_test_dauer_stapelnder_effekte()
 	if failures == 0:
 		print("SELFTEST OK — alle Datenmodell-Tests bestanden")
 		quit(0)
@@ -33,6 +39,28 @@ func _check(condition: bool, label: String) -> void:
 	else:
 		failures += 1
 		printerr("  FEHLER: " + label)
+
+
+## Effekt-Klötze ohne Rundenzahl: Gift und Blutung bleiben bis zur Kur, der
+## Brand halbiert sich je Zug und erlischt von selbst — „bis zur Kur“ wäre
+## für ihn falsch. Wortlaut wie im Test-Protokoll der Werkstatt.
+func _test_dauer_stapelnder_effekte() -> void:
+	print("Werkstatt: Dauer stapelnder Effekt-Klötze:")
+	var werkstatt: GDScript = load("res://scripts/ui/skill_workshop.gd")
+	_check(werkstatt != null, "Werkstatt-Skript lädt")
+	if werkstatt == null:
+		return
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var kur := Loc.pick("bis zur Kur", "until cured")
+		var brand: String = werkstatt._block_description(BlockLibrary.get_block(&"tech_brandbolzen"))
+		_check(not brand.contains(kur) and brand.contains(Loc.pick("halbiert sich je Zug", "halves every turn")),
+			"%s: Brandbolzen ohne „%s“, mit Halbierung je Zug (%s)" % [sprache, kur, brand.replace("\n", " | ")])
+		for id in [&"tech_giftklinge", &"tech_blutung"]:
+			var text: String = werkstatt._block_description(BlockLibrary.get_block(id))
+			_check(text.contains(Loc.pick("Dauer: bis zur Kur", "Duration: until cured")),
+				"%s: %s bleibt bei „%s“" % [sprache, id, kur])
+	Loc.set_language("de")
 
 
 func _test_stat_block() -> void:
@@ -394,6 +422,21 @@ func _test_lexicon() -> void:
 			and fokus_text.contains(Loc.pick("direktem Treffer", "direct hit"))
 			and fokus_text.contains(Loc.pick("Brand", "burn")),
 			"%s: Lexikon „Konzentrieren“ nennt direkte Treffer und die Brand-/Gift-Ausnahme" % sprache)
+
+	# Beschwörungs-HP: Sockel × Wachstumskurve + Willenskraft × Faktor (wie
+	# Battle._summon). Der alte Satz „15 + Willenskraft×5“ ließ die Kurve aus.
+	for sprache in ["de", "en"]:
+		Loc.language = sprache
+		var summon_text := ""
+		for eintrag in LexiconLibrary.entries(&"kampf"):
+			if eintrag["title"] == Loc.pick("Beschwörungen", "Summons"):
+				summon_text = String(eintrag["body"])
+		_check(not summon_text.is_empty()
+			and not summon_text.contains(Loc.pick("15 + Willenskraft", "15 + spirit"))
+			and summon_text.contains("15 × %s^" % Loc.zahl(Scaling.GROWTH_PER_LEVEL, 2))
+			and summon_text.contains(Loc.pick("Willenskraft × %d", "spirit × %d") % Battle.SUMMON_HP_PER_SPIRIT),
+			"%s: Lexikon „Beschwörungen“ nennt Sockel × Wachstum je Level + Willenskraft × %d"
+			% [sprache, Battle.SUMMON_HP_PER_SPIRIT])
 
 	Loc.language = "de"
 	var de_title: String = LexiconLibrary.entries(&"kampf")[0]["title"]

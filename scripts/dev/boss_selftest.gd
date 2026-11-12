@@ -572,9 +572,9 @@ func _schutz_kampf() -> Dictionary:
 		"tank": tank, "magier": magier, "boss": boss, "wall": wall}
 
 
-## Fund kampf-1 (Gegenprüfung): Vorab gestellter Schutz darf nicht gratis
-## wirken. Ohne Aussicht auf den Zug wird er gar nicht erst gestellt; fällt
-## der Zug doch aus oder scheitert der Skill, fällt der Schutz wieder weg.
+## Vorab gestellter Schutz darf nicht gratis wirken. Ohne Aussicht auf den
+## Zug wird er gar nicht erst gestellt; fällt der Zug doch aus oder scheitert
+## der Skill, fällt der Schutz wieder weg.
 func _test_rundenschutz_ausfall() -> void:
 	print("Rundenschutz: kein Schutz ohne Kosten:")
 	var k := _schutz_kampf()

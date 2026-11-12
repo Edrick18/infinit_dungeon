@@ -5,7 +5,8 @@ extends SceneTree
 ## der Bildschirm-Vorlage (UI-Layout-Pass). Grafik-Paket 5: Holz-/Messing-
 ## Theme aus EINER Farbquelle (Stil3D.PAL), eigene Fokus-Rolle, nahtlose
 ## 9-Slice-Texturen, neue Icons (Tränke, Materialien, Biome, Körper-Quelle),
-## gedrosselte Menü-Kulisse mit Filmic.
+## gedrosselte Menü-Kulisse mit Filmic. Party-Zustand außerhalb des Kampfs
+## (PartyZustand): Textzeile, bleibende Leiden, Marken, MP-Balken.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/oberflaeche_selftest.gd
 ##
 ## Minimap, KampfUi, Bildschirm und UiTheme hängen (über andere Skripte) an
@@ -52,6 +53,7 @@ func _initialize() -> void:
 	await _test_icon_pass()
 	_test_kulisse()
 	await _test_reste_paket5()
+	await _test_party_zustand()
 	failures += waechter.fehler_melden()
 	_ende()
 
@@ -777,6 +779,17 @@ func _test_reste_paket5() -> void:
 	ab.pressed = true
 	liste._gui_input(ab)
 	_check(liste.scroll_vertical > 0, "S scrollt die fokussierte Liste")
+	# Stick: ein Ausschlag scrollt einen Schritt, auch wenn er als mehrere
+	# Achsen-Ereignisse im selben Bild ankommt (Settings.richtung_gedrueckt).
+	# Zugestellt über das Fenster, wie vom Gamepad.
+	var vor_stick: int = liste.scroll_vertical
+	for wert in [0.6, 1.0]:
+		Input.parse_input_event(_stick_y(wert))
+	Input.flush_buffered_events()
+	_check(liste.scroll_vertical - vor_stick == liste.SCHRITT,
+		"Stick nach unten, zwei Achsen-Ereignisse im selben Bild: ein Schritt (%d px)" % (liste.scroll_vertical - vor_stick))
+	Input.parse_input_event(_stick_y(0.0))  # Stick wieder in Ruhe
+	Input.flush_buffered_events()
 	szene.queue_free()
 	await _bilder(1)
 	var szene2 := Control.new()
@@ -842,4 +855,194 @@ func _test_reste_paket5() -> void:
 	_check(not normal.text.contains("\n"), "normale Labels bleiben unberührt")
 	tip.queue_free()
 	normal.queue_free()
+	await _bilder(1)
+
+
+## Achsen-Ereignis des linken Sticks, hoch/runter (ui_up/ui_down).
+func _stick_y(wert: float) -> InputEventJoypadMotion:
+	var ev := InputEventJoypadMotion.new()
+	ev.axis = JOY_AXIS_LEFT_Y
+	ev.axis_value = wert
+	return ev
+
+
+## Texte der Marken eines Marken-Controls, mit Komma verbunden.
+func _marken_text(pz: Variant, marken: Control) -> String:
+	return ", ".join(pz.marken_texte(marken))
+
+
+## Party-Zustand außerhalb des Kampfs: EIN Baustein für Dungeon-HUD, Inventar-
+## Heldenleiste, Portal-Fenster und Rastlager. Seit HP, MP und
+## Brand/Gift/Blutung über den Kampf hinaus bleiben, müssen alle Bildschirme
+## dasselbe zeigen — mit den Namen und Farben des Kampfs.
+func _test_party_zustand() -> void:
+	print("PartyZustand: Textzeile, bleibende Leiden, Marken und MP-Balken:")
+	var pz = load("res://scripts/ui/party_zustand.gd")
+	_check(pz != null, "Baustein scripts/ui/party_zustand.gd lädt")
+	if pz == null:
+		return
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var effekte = load("res://scripts/stil3d/kampf_effekte.gd")
+	var party: Array[Combatant] = TestContent.make_party()
+	var held: Combatant = party[0]
+	held.level = 12
+	held.max_hp = 60
+	held.hp = 45
+	held.max_mp = 20
+	held.mp = 12
+	held.stat_points = 0
+	held.skill_points = 0
+	Loc.set_language("de")
+
+	# Textzeile: Name, Level, HP, MP — Leiden nur, wenn welche da sind.
+	_check(pz.zeile(held) == "Aldric L12 · 45/60 HP · 12/20 MP", "gesunder Held: „%s“" % pz.zeile(held))
+	held.add_status(Enums.Status.ATK_UP, 3, 20)
+	_check(pz.leiden(held).is_empty() and pz.zeile(held) == "Aldric L12 · 45/60 HP · 12/20 MP",
+		"Stärkung endet mit dem Kampf und steht nicht in der Zeile")
+	held.add_status(Enums.Status.POISON_DOT, -1, 3)
+	_check(pz.zeile(held) == "Aldric L12 · 45/60 HP · 12/20 MP · Gift ×3", "vergiftet: „%s“" % pz.zeile(held))
+	held.add_status(Enums.Status.BURN, -1, 2)
+	_check(pz.zeile(held) == "Aldric L12 · 45/60 HP · 12/20 MP · Brand ×2, Gift ×3",
+		"mehrere Leiden in fester Reihenfolge (Brand, Gift, Blutung), egal was zuerst kam")
+	var liste: Array = pz.leiden(held)
+	_check(liste.size() == 2 and liste[0]["status"] == Enums.Status.BURN and liste[0]["stacks"] == 2
+		and liste[1]["status"] == Enums.Status.POISON_DOT and liste[1]["stacks"] == 3,
+		"Leiden-Liste: Status und Stacks")
+	_check(liste[1]["text"] == Battle.status_label(held.get_status(Enums.Status.POISON_DOT))
+		and liste[1]["name"] == Battle.status_display_name(Enums.Status.POISON_DOT)
+		and liste[1]["kurz"] == "Gi ×3" and liste[1]["kuerzel"] == "Gi"
+		and liste[1]["farbe"] == pz.farbe(Enums.Status.POISON_DOT),
+		"Leiden-Liste: Name und Stack-Zahl wie im Kampf (Battle.status_label), dazu Kürzel und Farbe")
+	# Der Kampf hängt am Träger den gedeckelten Schaden an (3 % von 60 HP = 2):
+	# „/Zug“ passt außerhalb des Kampfs nicht, die Liste nennt nur die Stacks.
+	var im_kampf := Battle.status_label(held.get_status(Enums.Status.POISON_DOT), held)
+	_check(im_kampf == "Gift ×3 (2/Zug)" and liste[1]["text"] == "Gift ×3",
+		"im Kampf „%s“, außerhalb ohne den Schaden je Zug („%s“)" % [im_kampf, liste[1]["text"]])
+	_check(pz.leiden_text(held) == "Brand ×2, Gift ×3" and pz.leiden_text(held, true) == "Br ×2, Gi ×3",
+		"Leiden als Text, lang und als Kürzel")
+	Loc.set_language("en")
+	_check(pz.zeile(held) == "Aldric L12 · 45/60 HP · 12/20 MP · Burn ×2, Poison ×3",
+		"englisch: „%s“" % pz.zeile(held))
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var kuerzel := {}
+		for status in Combatant.BLEIBENDE_DOTS:
+			kuerzel[pz.kuerzel(status)] = true
+		_check(kuerzel.size() == Combatant.BLEIBENDE_DOTS.size(),
+			"Kürzel eindeutig (%s): %s" % [sprache, ", ".join(kuerzel.keys())])
+	Loc.set_language("de")
+
+	# Farben: aus der Palette, je Leiden eine eigene, dieselben wie die Funken im Kampf.
+	var palette: Array = Stil3D.PAL.values() + Stil3D.ELEMENT_FARBEN.values()
+	var farben := {}
+	var in_palette := true
+	for status in Combatant.BLEIBENDE_DOTS:
+		var farbe: Color = pz.farbe(status)
+		farben[farbe] = true
+		in_palette = in_palette and farbe in palette
+	_check(in_palette and farben.size() == Combatant.BLEIBENDE_DOTS.size(), "je Leiden eine eigene Palettenfarbe")
+	_check(pz.farbe(Enums.Status.BURN) == effekte.ELEMENT_FARBEN[Enums.Element.FIRE]
+		and pz.farbe(Enums.Status.POISON_DOT) == effekte.ELEMENT_FARBEN[Enums.Element.POISON]
+		and pz.farbe(Enums.Status.BLEED) == effekte.BLUT_FARBE, "Leiden-Farben = Farben der Kampf-Effekte")
+
+	# Offene Punkte: eigener Text, in der Zeile nur auf Wunsch.
+	_check(pz.offene_punkte(held) == 0 and pz.punkte_text(held) == "", "keine offenen Punkte: leerer Text")
+	held.stat_points = 3
+	held.skill_points = 1
+	_check(pz.offene_punkte(held) == 4 and pz.punkte_text(held) == "frei: 3 Statuspunkte, 1 Skillpunkt",
+		"offene Punkte: „%s“" % pz.punkte_text(held))
+	_check(pz.zeile(held, true) == pz.zeile(held) + " · frei: 3 Statuspunkte, 1 Skillpunkt"
+		and not pz.zeile(held).contains("Statuspunkt"), "Punkte stehen nur auf Wunsch in der Zeile")
+
+	# Mehrere Helden, auch Koop-Gäste; Gefallene sachlich benannt.
+	party[1].set_meta(&"guest_peer", 7)
+	var gemischt: Array = [held, party[1]]
+	var zeilen: Array = pz.zeilen(party)
+	_check(zeilen.size() == 4 and zeilen[0] == pz.zeile(held) and zeilen[1] == pz.zeile(party[1])
+		and String(zeilen[1]).begins_with("Mira L") and pz.zeilen(gemischt).size() == 2
+		and pz.zeilen(party, true)[0] == pz.zeile(held, true), "Zeilen für die ganze Party, Gast-Held eingeschlossen")
+	held.hp = 0
+	_check(pz.zeile(held) == "Aldric L12 · gefallen" and pz.gefallen_text() == "gefallen" and pz.leiden(held).is_empty(),
+		"Gefallener: „%s“, ohne Leiden" % pz.zeile(held))
+	Loc.set_language("en")
+	_check(pz.zeile(held) == "Aldric L12 · fallen" and pz.gefallen_text() == "fallen",
+		"Gefallener englisch: „%s“" % pz.zeile(held))
+	Loc.set_language("de")
+	held.hp = 45
+
+	# Marken: Kürzel + Stack-Zahl in der Farbe des Leidens, nur bei Änderung neu.
+	held.statuses.clear()
+	var marken: Control = pz.marken()
+	root.add_child(marken)
+	_check(not pz.marken_setzen(marken, held) and not marken.visible and marken.get_child_count() == 0
+		and pz.marken_aufbauten(marken) == 0, "gesund: keine Marke, nichts gebaut, Reihe unsichtbar")
+	held.add_status(Enums.Status.POISON_DOT, -1, 3)
+	_check(pz.marken_setzen(marken, held) and marken.visible and _marken_text(pz, marken) == "Gi ×3",
+		"Gift ×3: eine Marke „%s“" % _marken_text(pz, marken))
+	var erste: Node = marken.get_child(0)
+	var neu := 0
+	for i in 10:
+		if pz.marken_setzen(marken, held):
+			neu += 1
+	_check(neu == 0 and pz.marken_aufbauten(marken) == 1 and marken.get_child(0) == erste,
+		"10 Bilder ohne Änderung: kein Neuaufbau")
+	held.add_status(Enums.Status.POISON_DOT, -1, 2)
+	held.add_status(Enums.Status.BLEED, -1, 4)
+	_check(pz.marken_setzen(marken, held) and _marken_text(pz, marken) == "Gi ×5, Bl ×4"
+		and pz.marken_aufbauten(marken) == 2, "mehr Stacks und neues Leiden: einmal neu, „%s“" % _marken_text(pz, marken))
+	var rahmen := (marken.get_child(0) as Control).get_theme_stylebox("panel") as StyleBoxFlat
+	_check(rahmen != null and rahmen.border_color == pz.farbe(Enums.Status.POISON_DOT)
+		and marken.mouse_filter == Control.MOUSE_FILTER_IGNORE, "Marke in der Farbe des Leidens, klick-durchlässig")
+	# Beim Laufen halbiert sich der Brand (Battle.feld_tick): die Marke folgt.
+	held.statuses.clear()
+	held.add_status(Enums.Status.BURN, -1, 3)
+	pz.marken_setzen(marken, held)
+	Battle.feld_tick(held)
+	_check(pz.marken_setzen(marken, held) and _marken_text(pz, marken) == "Br ×1", "Brand nach einem Lauf-Tick: „%s“" % _marken_text(pz, marken))
+	Battle.feld_tick(held)
+	_check(pz.marken_setzen(marken, held) and marken.get_child_count() == 0 and not marken.visible,
+		"Brand erloschen: Marke weg, Reihe unsichtbar")
+	held.add_status(Enums.Status.POISON_DOT, -1, 3)
+	pz.marken_setzen(marken, held)
+	held.hp = 0
+	_check(pz.marken_setzen(marken, held) and marken.get_child_count() == 0 and not marken.visible, "Gefallener: keine Marken")
+	held.hp = 45
+	var lang: Control = pz.marken(false)
+	root.add_child(lang)
+	pz.marken_setzen(lang, held)
+	_check(_marken_text(pz, lang) == "Gift ×3", "lange Marken: „%s“" % _marken_text(pz, lang))
+	Loc.set_language("en")
+	_check(pz.marken_setzen(lang, held) and _marken_text(pz, lang) == "Poison ×3", "Sprachwechsel baut die Marken neu")
+	Loc.set_language("de")
+	marken.queue_free()
+	lang.queue_free()
+
+	# Balken: MP in der Kampf-Farbe, schmaler als HP; Werte aus dem Helden.
+	var hp: ProgressBar = pz.hp_balken()
+	var mp: ProgressBar = pz.mp_balken()
+	var kampf_balken: ProgressBar = kampf_ui.balken(14, kampf_ui.HP_GUT, true)
+	root.add_child(hp)
+	root.add_child(mp)
+	held.mp = 12
+	pz.balken_spiegeln(hp, mp, held)
+	await _bilder(1)
+	_check(mp.get_script() == kampf_balken.get_script() and hp.get_script() == kampf_balken.get_script(),
+		"HP- und MP-Balken sind der Balken des Kampfs")
+	_check((mp.get_theme_stylebox("fill") as StyleBoxFlat).bg_color == kampf_ui.MP_FARBE
+		and mp.custom_minimum_size.y < hp.custom_minimum_size.y, "MP-Balken: Mana-Farbe, schmaler als der HP-Balken")
+	var zahl := mp.get_child(0) as Label
+	_check(is_equal_approx(mp.value, 12.0) and is_equal_approx(mp.max_value, 20.0) and is_equal_approx(hp.value, 45.0)
+		and is_equal_approx(hp.max_value, 60.0) and zahl != null and zahl.visible and zahl.text == "12/20",
+		"Balken spiegeln HP 45/60 und MP 12/20, Zahl sichtbar")
+	held.hp = 10
+	pz.balken_spiegeln(hp, null, held)
+	_check((hp.get_theme_stylebox("fill") as StyleBoxFlat).bg_color == kampf_ui.HP_KRITISCH
+		and is_equal_approx(mp.value, 12.0), "HP unter 25 %: Rot wie im Kampf; ohne MP-Balken bleibt der unberührt")
+	var klein: ProgressBar = pz.mp_balken(4, false)
+	_check(is_equal_approx(klein.custom_minimum_size.y, 4.0) and not (klein.get_child(0) as Label).visible,
+		"kleiner MP-Balken ohne Zahl (Heldenleiste)")
+	klein.free()
+	kampf_balken.free()
+	hp.queue_free()
+	mp.queue_free()
 	await _bilder(1)

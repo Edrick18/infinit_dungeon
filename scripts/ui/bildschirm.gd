@@ -179,7 +179,8 @@ static func liste_einbauen(seite: VBoxContainer, ab_index := 1, abstand := 8) ->
 ## fokussierte Elemente darin scrollen ins Bild (follow_focus). Läuft sie
 ## über, ist sie selbst per Tastatur erreichbar: W/S (ui_up/ui_down)
 ## scrollen, am Ende wandert der Fokus wie gewohnt weiter; Fokusring wie bei
-## Knöpfen. Mausrad scrollt immer. Ohne fokussierbaren Inhalt (Credits)
+## Knöpfen. Gehaltene Tasten wiederholen, der Stick scrollt einen Schritt je
+## Ausschlag (Settings.richtung_gedrueckt). Mausrad scrollt immer. Ohne fokussierbaren Inhalt (Credits)
 ## bemerkt sie den Überlauf selbst am Scrollbalken.
 class TastenScroll:
 	extends ScrollContainer
@@ -219,9 +220,9 @@ class TastenScroll:
 		if not has_focus():
 			return
 		var schritt := 0
-		if event.is_action_pressed(&"ui_down", true):
+		if Settings.richtung_gedrueckt(event, &"ui_down"):
 			schritt = SCHRITT
-		elif event.is_action_pressed(&"ui_up", true):
+		elif Settings.richtung_gedrueckt(event, &"ui_up"):
 			schritt = -SCHRITT
 		if schritt == 0:
 			return

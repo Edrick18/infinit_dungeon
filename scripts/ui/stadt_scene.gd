@@ -6,7 +6,8 @@ extends Control
 ## schlichtes Namensschild, wo er ist — E (bzw. Klick aufs Schild) öffnet,
 ## was dahinter liegt:
 ##   Taverne, Händler, Schmiede — ihre Menüs;
-##   Portal — das Kartenlager (läuft ein Dungeon: erst die Wahl „fortsetzen“);
+##   Portal — das Kartenlager (läuft ein Dungeon: erst die Wahl „fortsetzen“
+##     oder „Lauf beenden“ mit dem Zustand der Party; sonst der letzte Lauf);
 ##   Lagerfeuer — die Wahl Skill-Werkstatt oder Ausrüstung & Inventar.
 ## Esc öffnet das Stadt-Menü (Lexikon, Speichern, Hauptmenü). Zurück aus
 ## einem Menü steht der Held vor dem Ort, aus dem er kam (zurueck(), bzw.
@@ -327,19 +328,65 @@ func _betreten(id: StringName) -> void:
 			_wechseln(ZIELE[id], id)
 
 
-## Portal: Kartenlager — läuft schon ein Dungeon, zuerst die Wahl.
+## Portal: Kartenlager — läuft schon ein Dungeon, zuerst die Wahl (fortsetzen,
+## Kartenlager, Lauf beenden) mit dem Zustand der Party. Ohne Dungeon steht
+## dort der letzte Lauf; gab es noch keinen, geht es direkt ins Kartenlager.
 func _portal() -> void:
 	if Net.is_guest():
 		_gast_portal()
 		return
+	var lager := [Loc.pick("Kartenlager (%d/%d)", "Map storage (%d/%d)") % [GameState.cards.size(),
+		GameState.card_capacity], _wechseln.bind(CARDS_SCENE, &"portal")]
+	var zeilen := portal_zeilen()
 	if GameState.current_run.is_empty() or GameState.coop_guest_run:
-		_wechseln(CARDS_SCENE, &"portal")
+		if zeilen.is_empty():
+			_wechseln(CARDS_SCENE, &"portal")
+		else:
+			wahl_zeigen(ort_name(&"portal"), [lager], zeilen)
 		return
 	wahl_zeigen(ort_name(&"portal"), [
 		[Loc.pick("Dungeon fortsetzen", "Resume dungeon"), _wechseln.bind(DUNGEON_SCENE, &"portal")],
-		[Loc.pick("Kartenlager (%d/%d)", "Map storage (%d/%d)") % [GameState.cards.size(),
-			GameState.card_capacity], _wechseln.bind(CARDS_SCENE, &"portal")],
-	])
+		lager,
+		[Loc.pick("Lauf beenden", "End run"), _lauf_beenden_zeigen],
+	], zeilen)
+
+
+## Zeilen des Portal-Fensters. Läuft ein Dungeon: welcher, dass Fortsetzen
+## nicht heilt, und der Zustand jedes Helden — nur hier weicht er in der Stadt
+## vom vollen Stand ab (Esc aus dem Dungeon heilt nicht). Sonst der letzte
+## Lauf mit Ausgang und Bilanz (leer, wenn es noch keinen gab).
+static func portal_zeilen() -> Array[String]:
+	var zeilen: Array[String] = []
+	var lauf := GameState.lauf_stand()
+	if lauf.is_empty():
+		zeilen = GameState.lauf_zeilen(GameState.letzter_lauf)
+		if not zeilen.is_empty():
+			zeilen[0] = Loc.pick("Letzter Lauf: %s", "Last run: %s") % zeilen[0]
+		return zeilen
+	zeilen.append(Loc.pick("Laufender Dungeon: %s  ·  Ebene %d", "Dungeon in progress: %s  ·  floor %d")
+		% [GameState.lauf_name(lauf), int(lauf["ebene"])])
+	zeilen.append(Loc.pick("Fortsetzen heilt nicht: HP, MP und Leiden bleiben.",
+		"Resuming does not heal: HP, MP and ailments remain."))
+	zeilen.append_array(PartyZustand.zeilen(GameState.party))
+	return zeilen
+
+
+## „Lauf beenden“ am Portal: erst Stand und Bilanz des Laufs und was das Ende
+## bedeutet, dann beendet derselbe Knopf ihn.
+func _lauf_beenden_zeigen() -> void:
+	var zeilen := GameState.lauf_zeilen(GameState.lauf_stand())
+	zeilen.append_array(GameState.lauf_ende_zeilen())
+	wahl_zeigen(Loc.pick("Lauf beenden", "End run"), [
+		[Loc.pick("Lauf beenden", "End run"), _lauf_beenden],
+	], zeilen)
+
+
+## Derselbe Weg wie „Zurück in die Stadt“ im Rastlager: clear_run heilt und
+## merkt den Lauf; danach zeigt das Portal ihn als letzten Lauf.
+func _lauf_beenden() -> void:
+	GameState.clear_run()
+	GameState.autosave()
+	_portal()
 
 
 ## Co-op: eigene Position melden (Net drosselt) und die Mitspieler auf dem

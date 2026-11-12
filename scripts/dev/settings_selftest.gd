@@ -16,6 +16,13 @@ func _init() -> void:
 	_test_belegung_und_sprache()
 	_test_falsch_geformte_datei()
 	_test_field_healing_rules()
+
+
+## Der Stick-Test braucht die Autoloads (StatAllocator) und laufende Bilder —
+## beides gibt es erst nach _init.
+func _initialize() -> void:
+	await process_frame
+	await _test_stick_wiederholt_nicht()
 	if failures == 0:
 		print("SELFTEST OK — alle Einstellungs-/Feld-Tests bestanden")
 		quit(0)
@@ -192,6 +199,20 @@ func _test_falsch_geformte_datei() -> void:
 		and f.keybinds[&"open_inventory"] == KEY_I and f.keybinds[&"open_workshop"] == KEY_J
 		and not f.keybinds.has(&"unbekannt"), "einzelne kaputte Tasten » Standard, gültige kommen an")
 	f.free()
+	# Bruchteil zwischen 0 und 1: als Zahl größer 0, als Tastencode aber 0
+	# (keine Taste) — die Aktion wäre nicht mehr auslösbar.
+	var b: Node = _make_settings()
+	for action in b.ACTIONS:
+		b.keybinds[action] = b.ACTIONS[action]["key"]
+	b.apply_dict({"keybinds": {"interact": 0.5, "move_up": 0.99, "open_inventory": -3,
+		"open_workshop": float(KEY_J)}})
+	_check(b.keybinds[&"interact"] == KEY_E and b.keybinds[&"move_up"] == KEY_W
+		and b.keybinds[&"open_inventory"] == KEY_I,
+		"Tastenwert unter 1 (0.5, 0.99, −3) » die Standard-Taste bleibt (%s, %s)"
+		% [b.keybinds[&"interact"], b.keybinds[&"move_up"]])
+	_check(b.keybinds[&"open_workshop"] is int and b.keybinds[&"open_workshop"] == KEY_J,
+		"ganze Zahl als Kommazahl (JSON) kommt als Taste an")
+	b.free()
 
 	# Über die echte Datei: Werte nach der kaputten Stelle kommen an.
 	var pfad := TEST_SETTINGS_PATH
@@ -212,6 +233,100 @@ func _test_falsch_geformte_datei() -> void:
 	DirAccess.remove_absolute(pfad)
 	DirAccess.remove_absolute(pfad + ".bak")
 	_check(waechter.fehler_melden() == 0, "kein Skript-/Engine-Fehler bei falsch geformten Dateien")
+
+
+func _stick(wert: float) -> InputEventJoypadMotion:
+	var ev := InputEventJoypadMotion.new()
+	ev.axis = JOY_AXIS_LEFT_X
+	ev.axis_value = wert
+	return ev
+
+
+## Ein Achsen-Ereignis, wie es vom Gamepad kommt: erst die Engine (Zustand
+## der Aktionen), dann der Handler der Attribut-Zeile.
+func _stick_auf_zeile(alloc: Variant, wert: float) -> void:
+	var ev := _stick(wert)
+	Input.parse_input_event(ev)
+	Input.flush_buffered_events()
+	alloc._zeilen_taste(ev, &"strength")
+
+
+## Der Stick steht an ui_left/ui_right (apply_keybinds lässt ihn dort). Ein
+## gehaltener Stick schickt bei jeder kleinen Bewegung ein Achsen-Ereignis,
+## und jedes gilt als „gedrückt“: Ohne Bremse verteilte ein Ausschlag gleich
+## mehrere Punkte. Tasten wiederholen weiter über ihr Echo.
+func _test_stick_wiederholt_nicht() -> void:
+	print("Stick auf einer Attribut-Zeile:")
+	InputMap.load_from_project_settings()
+	var settings: Node = _make_settings()
+	for action in settings.ACTIONS:
+		settings.keybinds[action] = settings.ACTIONS[action]["key"]
+	settings.apply_keybinds()
+	settings.free()
+	_check(_stick(1.0).is_action_pressed(&"ui_right", true) and _stick(-1.0).is_action_pressed(&"ui_left", true),
+		"Stick links/rechts gilt als ui_left/ui_right")
+	var held := Combatant.create("Held", StatBlock.new(), true)
+	held.stat_points = 9
+	var skript: GDScript = load("res://scripts/ui/stat_allocator.gd")
+	var alloc = skript.create(held)  # untypisiert: StatAllocator braucht Autoloads
+	alloc.speichern = false
+	var geplant := func() -> int: return int(alloc._pending.get(&"strength", 0))
+	_stick_auf_zeile(alloc, 1.0)
+	_check(geplant.call() == 1, "Ausschlag nach rechts: ein Punkt (%d)" % geplant.call())
+	for wert in [0.95, 0.9, 1.0]:
+		await process_frame
+		_stick_auf_zeile(alloc, wert)
+	_check(geplant.call() == 1,
+		"gehaltener Stick, drei weitere Achsen-Ereignisse: weiter ein Punkt (%d)" % geplant.call())
+	await process_frame
+	_stick_auf_zeile(alloc, 0.0)
+	await process_frame
+	_stick_auf_zeile(alloc, 1.0)
+	_check(geplant.call() == 2, "losgelassen und neu ausgelenkt: zweiter Punkt (%d)" % geplant.call())
+	await process_frame
+	_stick_auf_zeile(alloc, 0.0)
+	await process_frame
+	_stick_auf_zeile(alloc, -1.0)
+	_check(geplant.call() == 1, "Ausschlag nach links nimmt einen Punkt weg (%d)" % geplant.call())
+	await process_frame
+	_stick_auf_zeile(alloc, 0.0)
+	# Ein Gamepad meldet öfter, als das Spiel Bilder zeigt: ein schneller
+	# Ausschlag kommt als mehrere Achsenwerte im selben Bild an. Nur der
+	# erste davon zählt.
+	await process_frame
+	_stick_auf_zeile(alloc, 0.6)
+	_stick_auf_zeile(alloc, 1.0)
+	_check(geplant.call() == 2, "zwei Achsen-Ereignisse im selben Bild: ein Punkt (%d)" % geplant.call())
+	await process_frame
+	_stick_auf_zeile(alloc, 0.0)
+	await process_frame
+	_stick_auf_zeile(alloc, -0.6)
+	_stick_auf_zeile(alloc, -1.0)
+	_check(geplant.call() == 1, "ebenso nach links: ein Punkt weg (%d)" % geplant.call())
+	await process_frame
+	_stick_auf_zeile(alloc, 0.0)
+	# Tastatur unverändert: die gehaltene Taste wiederholt über ihr Echo.
+	for echo in [false, true, true]:
+		var taste := InputEventKey.new()
+		taste.physical_keycode = KEY_RIGHT
+		taste.pressed = true
+		taste.echo = echo
+		alloc._zeilen_taste(taste, &"strength")
+	_check(geplant.call() == 4, "gehaltene Taste: Druck und zwei Wiederholungen zählen (%d)" % geplant.call())
+	# Der echte Weg des Ereignisses: Engine » Fenster » gui_input der
+	# fokussierten Zeile (ohne den Handler selbst zu rufen).
+	root.add_child(alloc)
+	(alloc._rows[&"strength"]["label"] as Button).grab_focus()
+	await process_frame
+	for wert in [0.6, 1.0]:
+		Input.parse_input_event(_stick(wert))
+	Input.flush_buffered_events()
+	_check(geplant.call() == 5,
+		"über das Fenster zugestellt, zwei Ereignisse im selben Bild: ein Punkt (%d)" % geplant.call())
+	await process_frame
+	Input.parse_input_event(_stick(0.0))
+	Input.flush_buffered_events()
+	alloc.free()
 
 
 func _test_field_healing_rules() -> void:

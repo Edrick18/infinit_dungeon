@@ -227,12 +227,13 @@ func _refresh() -> void:
 
 
 ## A/D (ui_left/ui_right) auf einer Attribut-Zeile: Punkt weg/dazu —
-## gehaltene Taste wiederholt über die Tasten-Wiederholung.
+## gehaltene Taste wiederholt über die Tasten-Wiederholung, der Stick gibt
+## je Ausschlag einen Punkt (Settings.richtung_gedrueckt).
 func _zeilen_taste(event: InputEvent, stat: StringName) -> void:
-	if event.is_action_pressed(&"ui_right", true):
+	if Settings.richtung_gedrueckt(event, &"ui_right"):
 		_nudge(stat, 1)
 		accept_event()
-	elif event.is_action_pressed(&"ui_left", true):
+	elif Settings.richtung_gedrueckt(event, &"ui_left"):
 		_nudge(stat, -1)
 		accept_event()
 

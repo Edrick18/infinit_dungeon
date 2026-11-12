@@ -528,6 +528,15 @@ func _test_supportive(skill: Skill) -> void:
 				_append_test("    " + line)
 
 
+## Wie ein stapelnder Zustand endet — EIN Wortlaut für Test-Protokoll und
+## Klotz-Beschreibung. Der Brand halbiert seine Stacks nach jedem Tick und
+## erlischt von selbst; Gift und Blutung bleiben.
+static func _stapel_ende(status: Enums.Status) -> String:
+	if status == Enums.Status.BURN:
+		return Loc.pick("halbiert sich je Zug", "halves every turn")
+	return Loc.pick("bis zur Kur", "until cured")
+
+
 func _append_status_list(target: Combatant, prefix: String) -> void:
 	if target.statuses.is_empty():
 		return
@@ -536,9 +545,7 @@ func _append_status_list(target: Combatant, prefix: String) -> void:
 		# Brand, Gift und Blutung haben keine Rundenzahl (turns = −1, hier
 		# stand „für -1 Runden“): Stacks wie im Kampf, dazu wie sie enden.
 		if entry["status"] in Combatant.STACKING_STATUSES:
-			var ende := Loc.pick("halbiert sich je Zug", "halves every turn") \
-				if entry["status"] == Enums.Status.BURN else Loc.pick("bis zur Kur", "until cured")
-			parts.append("%s (%s)" % [Battle.status_label(entry), ende])
+			parts.append("%s (%s)" % [Battle.status_label(entry), _stapel_ende(entry["status"])])
 			continue
 		var text := Battle.status_display_name(entry["status"])
 		if entry["potency"] > 0:
@@ -1593,7 +1600,11 @@ static func _block_description(block: SkillBlock) -> String:
 			effect_terms.append(Loc.pick("%d Runde" if block.duration_turns == 1 else "%d Runden",
 				"%d round" if block.duration_turns == 1 else "%d rounds") % block.duration_turns)
 		elif block.duration_turns < 0:
-			effect_terms.append(Loc.pick("Dauer: bis zur Kur", "Duration: until cured"))
+			# Ohne Rundenzahl: Gift und Blutung bleiben, der Brand erlischt von
+			# selbst — „Dauer: bis zur Kur“ wäre für ihn falsch.
+			var ende := _stapel_ende(block.status)
+			effect_terms.append(ende if block.status == Enums.Status.BURN
+				else Loc.pick("Dauer: %s", "Duration: %s") % ende)
 		if not effect_terms.is_empty():
 			lines.append(" · ".join(effect_terms))
 	elif block is ModifierBlock:

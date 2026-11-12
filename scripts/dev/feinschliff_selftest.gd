@@ -4,7 +4,10 @@ extends SceneTree
 ## unverändert (Prüfsumme über alle Kombinationen), Namen hängen nur an IDs
 ## (Sprachwechsel bei schon erzeugten Items), gesperrte Knöpfe sind nicht
 ## per Tastatur erreichbar (zentral über UiTheme, auch im Taschen-voll-
-## Fenster), Icons in der Dungeon-Meldung und in der Neu-würfeln-Liste.
+## Fenster), Icons in der Dungeon-Meldung und in der Neu-würfeln-Liste,
+## Party-Zustand im Dungeon (Party-Karte mit MP, Level, Leiden, offenen
+## Punkten; Segen-Chip; Schaden beim Laufen an der Karte statt in der
+## Meldungszeile).
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/feinschliff_selftest.gd
 ##
 ## Szenen greifen auf Autoloads zu: sie werden erst nach dem ersten Bild per
@@ -37,6 +40,8 @@ func _initialize() -> void:
 		await _test_gesperrte_knoepfe()
 		await _test_taschen_fenster(gs)
 		await _test_meldung_icons()
+		await _test_party_karten()
+		await _test_laufschaden(gs)
 		await _test_schmiede_icons(gs)
 		_test_quelltext()
 	Loc.set_language(sprache_vorher)
@@ -325,6 +330,170 @@ func _test_meldung_icons() -> void:
 	_check(hud.meldung_icons() == 0, "leere Meldung räumt die Icons ab")
 	hud.queue_free()
 	await _bilder(2)
+
+
+# --- Party-Zustand im Dungeon ----------------------------------------------------------
+
+## Party-Karte des Dungeon-HUDs: MP-Balken, Level, Marken für Brand, Gift und
+## Blutung mit Stack-Zahl, Zeichen für offene Punkte, Chip für den Segen.
+## aktualisieren() läuft jedes Bild — Marken werden nur bei Änderung gebaut.
+func _test_party_karten() -> void:
+	print("Dungeon-HUD: Party-Karte zeigt MP, Level, Leiden und offene Punkte:")
+	var pz = load("res://scripts/ui/party_zustand.gd")
+	var hud: Control = load("res://scripts/ui/dungeon_hud.gd").new()
+	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(hud)
+	var party: Array[Combatant] = TestContent.make_party()
+	var held: Combatant = party[0]
+	held.level = 12
+	held.max_hp = 60
+	held.hp = 45
+	held.max_mp = 20
+	held.mp = 10
+	held.stat_points = 0
+	held.skill_points = 0
+	hud.aktualisieren("Probe", {"segen": ""}, party)
+	await _bilder(2)
+	var karte: Dictionary = hud._karten.get(held, {})
+	var teile := ["hp", "mp", "marken", "stufe", "punkte"]
+	_check(teile.all(func(t: String) -> bool: return karte.has(t)), "Karte hat HP, MP, Marken, Level und Punkte-Zeichen")
+	if not teile.all(func(t: String) -> bool: return karte.has(t)):
+		hud.queue_free()
+		await _bilder(1)
+		return
+	var mp: Range = karte["mp"]
+	var marken: Control = karte["marken"]
+	var stufe: Label = karte["stufe"]
+	var punkte: Label = karte["punkte"]
+	_check(mp.is_visible_in_tree() and is_equal_approx(mp.max_value, 20.0) and is_equal_approx(mp.value, 10.0),
+		"MP-Balken zeigt 10/20")
+	_check(is_equal_approx(karte["hp"].value, 45.0), "HP-Balken zeigt 45/60")
+	_check(stufe.is_visible_in_tree() and stufe.text == "L12", "Level neben dem Namen („%s“)" % stufe.text)
+	_check(not marken.is_visible_in_tree() and not punkte.is_visible_in_tree(),
+		"gesund und ohne offene Punkte: keine Marke, kein Zeichen")
+	held.add_status(Enums.Status.POISON_DOT, -1, 3)
+	held.add_status(Enums.Status.BLEED, -1, 2)
+	held.mp = 4
+	held.skill_points = 1
+	hud.aktualisieren("Probe", {}, party)
+	await _bilder(1)
+	_check(marken.is_visible_in_tree() and pz.marken_texte(marken) == ["Gi ×3", "Bl ×2"],
+		"Marken mit Stack-Zahl: %s" % [pz.marken_texte(marken)])
+	_check(is_equal_approx(mp.value, 4.0), "MP-Balken folgt (4/20)")
+	_check(punkte.is_visible_in_tree() and punkte.text == "+", "offener Skillpunkt: Zeichen „+“")
+	var aufbauten: int = pz.marken_aufbauten(marken)
+	for i in 5:
+		hud.aktualisieren("Probe", {}, party)
+	_check(pz.marken_aufbauten(marken) == aufbauten, "fünf Bilder ohne Änderung: Marken nicht neu gebaut")
+	held.add_status(Enums.Status.POISON_DOT, -1, 2)
+	held.level = 13
+	held.skill_points = 0
+	hud.aktualisieren("Probe", {}, party)
+	_check(pz.marken_texte(marken) == ["Gi ×5", "Bl ×2"] and pz.marken_aufbauten(marken) == aufbauten + 1,
+		"mehr Gift: Marken einmal neu (%s)" % [pz.marken_texte(marken)])
+	_check(stufe.text == "L13" and not punkte.visible, "Aufstieg und verteilte Punkte kommen an")
+	held.hp = 0
+	hud.aktualisieren("Probe", {}, party)
+	_check(not marken.visible and karte["root"].modulate == load("res://scripts/ui/ui_theme.gd").INAKTIV,
+		"gefallen: Karte grau, keine Marken")
+	held.hp = 30
+
+	# Segen: eigener Chip, nur solange einer auf der Party liegt.
+	var chip: Label = hud._chips.get("segen")
+	_check(chip != null and not chip.is_visible_in_tree(), "ohne Segen kein Chip")
+	if chip != null:
+		hud.aktualisieren("Probe", {"segen": "Segen: Angriff +25%"}, party)
+		_check(chip.is_visible_in_tree() and chip.text == "Segen: Angriff +25%", "Segen steht als Chip im Kopf")
+
+	# Schaden beim Laufen: Zahl an der Karte des Helden, die Meldung bleibt.
+	hud.meldung_zeigen("Seltene Truhe: +40 Gold!")
+	hud.schaden_zeigen(held, 7)
+	_check(hud.schaden_text(held) == "−7" and hud.schaden_text(party[1]) == "",
+		"Zahl nur an der Karte des betroffenen Helden („%s“)" % hud.schaden_text(held))
+	_check(hud.meldung() == "Seltene Truhe: +40 Gold!", "die Meldungszeile bleibt stehen")
+	await create_timer(hud.SCHADEN_STEHT + hud.SCHADEN_BLENDET + 0.3).timeout
+	_check(hud.schaden_text(held) == "", "die Zahl verschwindet von selbst")
+	hud.queue_free()
+	await _bilder(2)
+
+
+## Ersatz für die KI-Brücke (kein Autoload, im Spiel nur mit --ki): merkt
+## sich, was die Dungeon-Szene meldet.
+func _ki_ersatz() -> Node:
+	var skript := GDScript.new()
+	skript.source_code = "\n".join(["extends Node", "var aktiv := false", "var zeilen: Array[String] = []",
+		"func melden(text: String) -> void:", "\tzeilen.append(text)",
+		"func autopilot_richtung(_szene: Node) -> Vector2:", "\treturn Vector2.ZERO",
+		"func denkpause() -> bool:", "\treturn false", "func autopilot_stoppen() -> void:", "\tpass", ""])
+	skript.reload()
+	var knoten := Node.new()
+	knoten.set_script(skript)
+	knoten.name = "KiBruecke"
+	return knoten
+
+
+## Echte Dungeon-Szene: der Tick von Brand/Gift/Blutung beim Laufen schreibt
+## nicht mehr in die Meldungszeile (dort stehen Truhen und Ereignisse),
+## sondern an die Party-Karte; die KI-Brücke bekommt die Zeile weiter.
+func _test_laufschaden(gs: Node) -> void:
+	print("Dungeon: Schaden beim Laufen steht an der Party-Karte, der Segen als Chip:")
+	var card := DungeonCard.new()
+	card.seed = 777
+	card.tier = 8
+	gs.first_time("dungeon")  # Onboarding-Hinweis nicht ins Bild
+	var run_vorher: Dictionary = gs.current_run
+	var party_vorher: Array[Combatant] = gs.party
+	gs.party = TestContent.make_party()
+	gs.start_run(card)
+	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(szene)
+	szene._enemies.clear()
+	szene._gegner_max = 0  # kein Kampf, kein Nachschub
+	await _bilder(3)
+	var held: Combatant = gs.party[0]
+	var gesund: Combatant = gs.party[1]
+	held.add_status(Enums.Status.POISON_DOT, -1, 5)
+	var hp_vorher := held.hp
+	var ki := _ki_ersatz()
+	root.add_child(ki)
+	szene._show_message("Seltene Truhe: +40 Gold!")
+	szene._dots_beim_laufen(szene.DOT_TAKT + 0.1)
+	root.remove_child(ki)
+	var schaden := hp_vorher - held.hp
+	_check(schaden > 0, "Gift tickt beim Laufen (−%d)" % schaden)
+	_check(szene._hud.meldung() == "Seltene Truhe: +40 Gold!",
+		"die Truhen-Meldung bleibt stehen („%s“)" % szene._hud.meldung())
+	_check(szene._hud.has_method(&"schaden_text") and szene._hud.schaden_text(held) == "−%d" % schaden
+		and szene._hud.schaden_text(gesund) == "", "der Schaden steht an der Karte des Vergifteten")
+	var zeilen: Array = ki.zeilen
+	_check(zeilen.size() == 2 and zeilen[0] == "Seltene Truhe: +40 Gold!"
+		and zeilen[1].contains("%s −%d" % [held.display_name, schaden]),
+		"die KI-Brücke bekommt Truhe und Schaden gemeldet %s" % [zeilen])
+	ki.free()
+
+	var chip: Label = szene._hud._chips.get("segen")
+	_check(chip != null and not chip.is_visible_in_tree(), "ohne Schrein-Segen kein Chip")
+	gs.current_run["blessing"] = &"segen_schutz"
+	await _bilder(2)
+	_check(chip != null and chip.is_visible_in_tree()
+		and chip.text.contains(DungeonGenerator.segen_wirkung(&"segen_schutz")),
+		"Schutzschrein genutzt: Chip nennt die Wirkung („%s“)" % (chip.text if chip != null else ""))
+	gs.current_run.erase("blessing")
+	await _bilder(2)
+	_check(chip != null and not chip.is_visible_in_tree(), "Segen verbraucht: Chip weg")
+	# Koop-Gast: Den Segen verbraucht der Kampf beim Host, der eigene Lauf
+	# erfährt davon nichts. In einem Zug geprüft — über Bilder hinweg würde
+	# die Szene den Gast ohne Verbindung aus dem Lauf werfen.
+	gs.current_run["blessing"] = &"segen_kraft"
+	gs.coop_guest_run = true
+	var als_gast: String = szene._segen_text()
+	gs.coop_guest_run = false
+	gs.current_run.erase("blessing")
+	_check(als_gast == "", "Koop-Gast: kein Segen-Chip aus dem eigenen Lauf („%s“)" % als_gast)
+	szene.queue_free()
+	await _bilder(2)  # erst weg, dann den Lauf zurücksetzen
+	gs.current_run = run_vorher
+	gs.party = party_vorher
 
 
 func _test_schmiede_icons(gs: Node) -> void:

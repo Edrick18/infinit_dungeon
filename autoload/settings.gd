@@ -221,6 +221,17 @@ func apply_keybinds() -> void:
 	_accept_spiegeln()
 
 
+## Für eigene Handler der ui_*-Richtungen (Punkte verteilen, Liste scrollen).
+## Tasten wiederholen beim Halten über ihr Echo. Der Stick dagegen meldet
+## jede kleine Bewegung jenseits der Totzone als „gedrückt“, und das oft
+## mehrmals im selben Bild — er zählt deshalb nur mit dem einen Ereignis,
+## das die Totzone verlässt.
+static func richtung_gedrueckt(event: InputEvent, action: StringName) -> bool:
+	if event is InputEventJoypadMotion:
+		return Input.is_action_just_pressed_by_event(action, event)
+	return event.is_action_pressed(action, true)
+
+
 ## Die Interagieren-Taste (Standard E) bestätigt zusätzlich in allen Menüs
 ## (ui_accept) — Enter und Leertaste bleiben.
 var _accept_spiegel: InputEventKey
@@ -352,7 +363,8 @@ func apply_dict(data: Dictionary) -> void:
 		for action_str in belegung:
 			var action := StringName(str(action_str))
 			var taste: Variant = belegung[action_str]
-			if ACTIONS.has(action) and (taste is float or taste is int) and taste > 0:
+			# Erst zur ganzen Zahl: 0.5 ist größer 0, als Tastencode aber 0 (keine Taste).
+			if ACTIONS.has(action) and (taste is float or taste is int) and int(taste) > 0:
 				keybinds[action] = int(taste)
 
 

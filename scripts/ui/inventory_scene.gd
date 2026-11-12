@@ -1,9 +1,9 @@
 extends Control
 ## Ausrüstung & Inventar (Lutz 2026-10-14): Reiter Ausrüstung | Werte |
-## Tränke & Feldzauber | Materialien. Oben die Heldenleiste, darunter
-## eingerückt die Reiter: Ausrüstung und Werte in der Tafel des gewählten
-## Helden, Tränke und Materialien in der Tafel „Gruppe“ (gemeinsamer Vorrat,
-## wie Taschen und Gold).
+## Tränke & Feldzauber | Materialien. Oben die Heldenleiste (je Held HP- und
+## MP-Balken, Leiden, „gefallen“), darunter eingerückt die Reiter: Ausrüstung
+## und Werte in der Tafel des gewählten Helden, Tränke und Materialien in der
+## Tafel „Gruppe“ (gemeinsamer Vorrat, wie Taschen und Gold).
 ## Ausrüstung: links die Figur mit den Ausrüstungs-Slots, rechts die Taschen
 ## als Raster aus Icons (wächst mit der Anzahl). Ein Klick auf einen Slot
 ## zeigt nur, was dort hineinpasst. Fährt die Maus über einen Gegenstand,
@@ -18,6 +18,12 @@ extends Control
 const MAIN_SCENE := "res://scenes/main.tscn"
 const KACHEL := 64
 const ALLE := -1
+## Zustandsstreifen im Heldenknopf: so hoch wie eine Leiden-Marke und immer
+## gleich hoch — die Seite springt nicht, wenn ein Leiden kommt oder geht, und
+## bei 720 px zählt jede Zeile. Die Balken bleiben auch neben drei Marken lesbar.
+const STREIFEN_HOEHE := 16
+const STREIFEN_ABSTAND := 2
+const STREIFEN_BALKEN_BREITE := 56
 
 ## Slot-Anordnung um die Figur: [Slot, Spalte, Zeile].
 const PUPPE := [
@@ -37,6 +43,8 @@ var _wechsel_warnung: Variant = null
 var _gold_label: Label
 var _vergleich_label: Label
 var _char_bar: HFlowContainer
+## Knopf-Stil des Themes » Kopie mit Platz für den Zustandsstreifen.
+var _held_stile: Dictionary = {}
 ## Name des gewählten Helden vor seinen Reitern (Ausrüstung, Werte).
 var _held_titel: Label
 var _studio: PortraitStudio
@@ -540,6 +548,7 @@ func _refresh() -> void:
 				_auswahl = null
 			_refresh())
 		_char_bar.add_child(button)
+		_zustand_zeigen(button, member)
 		button.focus_neighbor_bottom = button.get_path_to(reiter_ziel)
 		if eigene.find(member) == fokus_held:
 			button.grab_focus.call_deferred()
@@ -555,6 +564,74 @@ func _refresh() -> void:
 			_refresh_traenke()
 		&"material":
 			_refresh_material()
+
+
+## Zustand des Helden in seinem Knopf der Heldenleiste: unter Bild und Name
+## ein Streifen mit HP- und MP-Balken, daneben die Leiden (Kürzel und Stacks)
+## oder „gefallen“; die genauen Zahlen stehen im Tooltip. Tränke und
+## Feldzauber wirken auf den hier gewählten Helden — wer was braucht, steht so
+## vor dem Wirken da. Der Knopf muss im Baum hängen (Stile und Maße kommen aus
+## dem Theme). Alles im Streifen lässt Maus und Fokus durch: der Knopf bleibt
+## der Knopf.
+func _zustand_zeigen(button: Button, held: Combatant) -> void:
+	button.tooltip_text = PartyZustand.zeile(held)
+	# Platz schaffen: dieselben Knopf-Stile, unten um den Streifen höher — Bild
+	# und Name rücken nach oben, statt vom Streifen überdeckt zu werden.
+	for zustand in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		button.add_theme_stylebox_override(zustand, _stil_mit_streifen(button.get_theme_stylebox(zustand)))
+	var rand := button.get_theme_stylebox("normal")
+	var streifen := HBoxContainer.new()
+	streifen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	streifen.add_theme_constant_override("separation", 6)
+	button.add_child(streifen)
+	streifen.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	streifen.offset_left = rand.get_margin(SIDE_LEFT)
+	streifen.offset_right = -rand.get_margin(SIDE_RIGHT)
+	streifen.offset_bottom = STREIFEN_HOEHE + STREIFEN_ABSTAND - rand.get_margin(SIDE_BOTTOM)
+	streifen.offset_top = streifen.offset_bottom - STREIFEN_HOEHE
+
+	var balken := VBoxContainer.new()
+	balken.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	balken.alignment = BoxContainer.ALIGNMENT_CENTER
+	balken.add_theme_constant_override("separation", 2)
+	balken.custom_minimum_size.x = STREIFEN_BALKEN_BREITE
+	balken.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	streifen.add_child(balken)
+	var hp := PartyZustand.hp_balken(6, false)
+	var mp := PartyZustand.mp_balken(4, false)
+	for leiste: ProgressBar in [hp, mp]:
+		leiste.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		balken.add_child(leiste)
+	PartyZustand.balken_spiegeln(hp, mp, held)
+
+	var marken := PartyZustand.marken()
+	marken.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	streifen.add_child(marken)
+	PartyZustand.marken_setzen(marken, held)
+	# Die Marken-Reihe bräche neben den Balken auf ihre schmalste Breite um
+	# (drei Zeilen): die Breite einer Zeile fordern.
+	var breite := 0.0
+	for marke: Control in marken.get_children():
+		breite += marke.get_combined_minimum_size().x
+	marken.custom_minimum_size.x = breite \
+		+ marken.get_theme_constant("h_separation") * maxi(0, marken.get_child_count() - 1)
+	if not held.is_alive():
+		var gefallen := KampfUi.chip(PartyZustand.gefallen_text(), KampfUi.HP_KRITISCH)
+		gefallen.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		streifen.add_child(gefallen)
+	# Kurzer Name, mehrere Leiden: der Knopf wird so breit wie sein Streifen.
+	button.custom_minimum_size.x = streifen.get_combined_minimum_size().x \
+		+ rand.get_margin(SIDE_LEFT) + rand.get_margin(SIDE_RIGHT)
+
+
+## Knopf-Stil mit Platz für den Zustandsstreifen unter dem Inhalt — je Stil
+## des Themes eine Kopie, die sich alle Heldenknöpfe teilen.
+func _stil_mit_streifen(stil: StyleBox) -> StyleBox:
+	if not _held_stile.has(stil):
+		var kopie := stil.duplicate() as StyleBox
+		kopie.content_margin_bottom = stil.get_margin(SIDE_BOTTOM) + STREIFEN_HOEHE + STREIFEN_ABSTAND
+		_held_stile[stil] = kopie
+	return _held_stile[stil]
 
 
 ## Kopfzeile: Taschen-Stand und wartende Beute (Taschenlimit).

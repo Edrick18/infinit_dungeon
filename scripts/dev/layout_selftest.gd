@@ -14,6 +14,11 @@ extends SceneTree
 ##  • Sieg mit 8-facher Beute, Aufstiegen, langen Bank-Namen: Fenster im Bild,
 ##    Punkte-Knöpfe UNTER der Liste (W vom ersten Knopf erreicht die Liste).
 ##  • Inventar mit 24-Zeichen-Namen; Dungeon-Meldung neben der Minimap.
+##  • Dungeon-HUD: 4 Party-Karten (lange Namen, Koop-Gast) mit MP, Level,
+##    allen Leiden und Punkte-Zeichen, dazu alle Chips samt Segen — nichts
+##    überdeckt Tastenhinweise oder Minimap (DE + EN).
+##  • Rastlager: Party-Zeilen (lange Namen, alle Leiden) und die
+##    beschrifteten Knöpfe im Bild (DE + EN).
 ##  • Scroll-Listen aller Hub-Bildschirme folgen dem Tastatur-Fokus.
 ##  • Item-Icons (Icon-Pass 2): Beute-Zeilen im Sieg-Fenster, wartende Teile
 ##    bei „Taschen voll“, Händler-Ausrüstung, Schmiede „Kann werden“ und die
@@ -51,6 +56,8 @@ func _initialize() -> void:
 	await _test_kampf_und_sieg(gs)
 	await _test_inventar()
 	await _test_meldung()
+	await _test_dungeon_hud(gs)
+	await _test_rastlager(gs)
 	await _test_kampf_figuren(gs)
 	await _test_follow_focus()
 	await _test_haendler_schmiede_icons()
@@ -563,6 +570,174 @@ func _test_meldung() -> void:
 		"kurze Meldung bleibt einzeilig und schmal")
 	hud.queue_free()
 	await _bilder(1)
+
+
+## Party-Karten unten links wachsen mit MP-Balken und Leiden-Marken in die
+## Höhe, der Kopf oben links mit dem Segen-Chip in die Breite: beides bleibt
+## neben Tastenhinweisen (unten rechts) und Minimap (oben rechts).
+func _test_dungeon_hud(gs: Node) -> void:
+	print("Dungeon-HUD: 4 Party-Karten mit allen Leiden, alle Chips samt Segen:")
+	var pz = load("res://scripts/ui/party_zustand.gd")
+	var minimap = load("res://scripts/ui/minimap.gd")
+	var party: Array[Combatant] = gs.party
+	_check(party.size() == HeroLibrary.MAX_PARTY_SIZE, "volle Party (%d)" % party.size())
+	var stufen: Array[int] = []
+	for held in party:
+		stufen.append(held.level)
+		held.level = 100
+		held.stat_points = 3
+		held.mp = held.max_mp / 2
+		for status in Combatant.BLEIBENDE_DOTS:
+			held.add_status(status, -1, 12)
+	party[3].set_meta(&"guest_peer", 2)  # Koop-Gast: dieselbe Karte
+	var regeln: Array = Array(Sonderregeln.ALLE).map(func(r: StringName) -> String: return Sonderregeln.regel_name(r))
+	regeln.sort_custom(func(a: String, b: String) -> bool: return a.length() > b.length())
+	var bild := root.get_visible_rect()
+	var minimap_rect := Rect2(bild.size.x - minimap.MAX_GROESSE - 12.0, 12.0, minimap.MAX_GROESSE, minimap.MAX_GROESSE)
+	var sprache_vorher := Loc.language
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var hud = load("res://scripts/ui/dungeon_hud.gd").new()
+		hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		root.add_child(hud)
+		var werte := {
+			"stufe": Loc.pick("Stufe %d", "Tier %d") % 100,
+			"ebene": DungeonGenerator.ebenen_text(299, true),
+			"gegner": Loc.pick("Gegner %d", "Enemies %d") % 99,
+			"gold": "Gold %d" % 9999999,
+			"regel": " · ".join(regeln.slice(0, 3)),
+			"tresor": Loc.pick("Tresor: Schlüssel fehlt", "Vault: key missing"),
+			"segen": Loc.pick("Segen: %s", "Blessing: %s") % DungeonGenerator.segen_wirkung(&"segen_schutz"),
+		}
+		for i in 4:
+			hud.aktualisieren("Legendäre Kristallhöhle der Stürme", werte, party)
+			await _bilder(1)
+		for held in party:
+			hud.schaden_zeigen(held, 888)
+		await _bilder(2)
+		var raus := _ausserhalb(hud)
+		_check(raus.is_empty(), "%s: alle Texte des HUDs im Bild %s" % [sprache, raus.slice(0, 4)])
+		var leiste: Rect2 = hud._party_leiste.get_global_rect()
+		var tasten: Rect2 = hud._tasten.get_global_rect()
+		var kopf: Rect2 = hud._kopf.get_global_rect()
+		_check(hud._karten.size() == 4 and bild.encloses(leiste), "%s: vier Karten im Bild (%s)" % [sprache, leiste])
+		_check(not leiste.grow(4.0).intersects(tasten),
+			"%s: Party-Karten enden vor den Tastenhinweisen (%s | %s)" % [sprache, leiste, tasten])
+		_check(not leiste.intersects(minimap_rect) and not leiste.intersects(kopf),
+			"%s: Party-Karten unter Minimap und Kopf (%s)" % [sprache, leiste])
+		_check(bild.encloses(kopf) and not kopf.grow(4.0).intersects(minimap_rect),
+			"%s: Kopf mit allen Chips endet vor der Minimap (%s)" % [sprache, kopf])
+		hud.meldung_zeigen("Legendäre Truhe: +123456 Gold!  Flammende leichte Handschuhe der Schattenabwehr!"
+			+ "  (Taschen voll, wartet)  +1 Mini-Medaille!  +2 Seelenkristall!")
+		await _bilder(2)
+		_check(not kopf.intersects((hud._meldung_tafel as Control).get_global_rect()),
+			"%s: Kopf mit umgebrochenen Chips bleibt über der Meldung (%s | %s)" % [
+			sprache, kopf, (hud._meldung_tafel as Control).get_global_rect()])
+		hud.meldung_zeigen("")
+		# Der Normalfall bleibt eine Zeile, so breit wie die Chips.
+		var kurz := werte.duplicate()
+		kurz["regel"] = ""
+		kurz["tresor"] = ""
+		kurz["segen"] = ""
+		hud.aktualisieren("Legendäre Kristallhöhle der Stürme", kurz, party)
+		await _bilder(2)
+		var zeilen := {}
+		for knoten in hud._chip_reihe.get_children():
+			if (knoten as Control).visible:
+				zeilen[(knoten as Control).position.y] = true
+		_check(zeilen.size() == 1 and hud._kopf.size.x < kopf.size.x,
+			"%s: vier Chips stehen in einer Zeile, der Kopf ist nur so breit wie nötig (%d px)" % [sprache, hud._kopf.size.x])
+		hud.aktualisieren("Legendäre Kristallhöhle der Stürme", werte, party)
+		await _bilder(2)
+		var chip: Label = hud._chips["segen"]
+		_check(chip.is_visible_in_tree() and kopf.encloses(chip.get_global_rect()), "%s: Segen-Chip im Kopf" % sprache)
+		var innen := true
+		var marken_da := true
+		var namen_breite := INF
+		for held in party:
+			var karte: Dictionary = hud._karten[held]
+			var rahmen: Rect2 = (karte["root"] as Control).get_global_rect()
+			for teil in ["hp", "mp", "marken", "stufe", "punkte", "name", "schaden"]:
+				var c: Control = karte[teil]
+				innen = innen and c.is_visible_in_tree() and rahmen.encloses(c.get_global_rect())
+			marken_da = marken_da and pz.marken_texte(karte["marken"]).size() == Combatant.BLEIBENDE_DOTS.size()
+			namen_breite = minf(namen_breite, (karte["name"] as Control).size.x)
+		_check(innen, "%s: MP, Level, Marken, Zeichen und Schadenszahl liegen in ihrer Karte" % sprache)
+		_check(marken_da, "%s: jede Karte zeigt alle drei Leiden" % sprache)
+		_check(namen_breite >= 60.0, "%s: neben Level und Zeichen bleibt Platz für den Namen (%d px)" % [sprache, namen_breite])
+		hud.queue_free()
+		await _bilder(1)
+	Loc.set_language(sprache_vorher)
+	party[3].remove_meta(&"guest_peer")
+	for i in party.size():
+		party[i].level = stufen[i]
+		party[i].stat_points = 0
+		party[i].mp = party[i].max_mp
+		party[i].statuses.clear()
+
+
+## Rastlager nach einem tiefen Boss: vier Party-Zeilen mit langen Namen,
+## dreistelligen Werten und allen Leiden, darunter beide Knöpfe mit ihrem
+## Zusatz zur Heilung — das Fenster wird breit, bleibt aber im Bild.
+func _test_rastlager(gs: Node) -> void:
+	print("Rastlager: Party-Zeilen mit langen Namen und allen Leiden, beschriftete Knöpfe:")
+	var karte := CardFactory.make_starter_card()  # Lagerkarte: der Knopf nennt den Einstieg
+	var karten_vorher: Array[DungeonCard] = gs.cards
+	var run_vorher: Dictionary = gs.current_run
+	var karten: Array[DungeonCard] = [karte]
+	gs.cards = karten
+	var party: Array[Combatant] = gs.party
+	var stufen: Array[int] = []
+	for held in party:
+		stufen.append(held.level)
+	var sprache_vorher := Loc.language
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		gs.start_run(karte, 299)  # Ebene 300: Boss-Ebene, dreistellig im Knopf
+		gs.current_run["boss_defeated"] = true
+		gs.boss_besiegt(karte, 299)  # wie der Kampf: Fortschritt gesichert, der Knopf nennt ihn
+		# Das höchste Fenster: Belohnungskarte mit Affixen, Kartenlager voll.
+		var belohnung := CardFactory.make_starter_card()
+		var affixe: Array[StringName] = [&"schatz", &"gefaehrlich"]
+		belohnung.card_affix_ids = affixe
+		gs.current_run["reward"] = belohnung
+		gs.current_run["reward_added"] = false
+		for held in party:
+			held.level = 100
+			for status in Combatant.BLEIBENDE_DOTS:
+				held.add_status(status, -1, 12)
+		var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(4)
+		_check(szene._abschluss != null, "%s: Rastlager offen" % sprache)
+		if szene._abschluss != null:
+			var raus := _ausserhalb(szene._abschluss)
+			var zeilen := 0
+			var knoepfe := 0
+			var belohnung_zeilen := 0
+			var nennt_einstieg := false
+			for knoten in szene._abschluss.find_children("*", "Control", true, false):
+				if knoten is Label and (knoten as Label).text.begins_with(party[0].display_name.left(10)):
+					zeilen += 1
+				elif knoten is Label and ((knoten as Label).text.contains(belohnung.display_name)
+						or (knoten as Label).text.begins_with("★")
+						or (knoten as Label).text.begins_with(Loc.pick("Kartenlager voll", "Map storage full"))):
+					belohnung_zeilen += 1
+				elif knoten is Button:
+					knoepfe += 1
+					nennt_einstieg = nennt_einstieg or (knoten as Button).text.contains("301")
+			_check(zeilen == party.size() and knoepfe == 2 and raus.is_empty(),
+				"%s: %d Party-Zeilen und %d Knöpfe im Bild %s" % [sprache, zeilen, knoepfe, raus.slice(0, 4)])
+			_check(belohnung_zeilen == 3 and nennt_einstieg,
+				"%s: mit Belohnung, Affixen und „Kartenlager voll“ (%d Zeilen), Knopf nennt Ebene 301" % [sprache, belohnung_zeilen])
+		szene.queue_free()
+		await _bilder(2)
+	Loc.set_language(sprache_vorher)
+	for i in party.size():
+		party[i].level = stufen[i]
+		party[i].statuses.clear()
+	gs.current_run = run_vorher
+	gs.cards = karten_vorher
 
 
 func _test_follow_focus() -> void:

@@ -34,7 +34,9 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
 - Kein Permadeath.
 - Keine Heilung nach dem Kampf (2026-11-09): HP/MP bleiben, Gefallene bleiben gefallen bis
   zur Wiederbelebung; Brand/Gift/Blutung bleiben und ticken beim Laufen im Dungeon (alle 2 s,
-  nie tödlich). Voll heilen nur Stadt und Level-Up; Schreine 40 %; das Rastlager heilt nicht.
+  nie tödlich). Voll geheilt wird nur beim Start und beim Ende eines Laufs (`start_run`/`clear_run`:
+  Rückkehr aus dem Rastlager, Niederlage, „Lauf beenden“ am Portal) und beim Level-Up. Esc aus dem
+  Dungeon und „Dungeon fortsetzen“ heilen nicht. Schreine 40 %; das Rastlager heilt nicht.
 - Spieltexte nur sachlich: Klötze, Lexikon, Banner sagen, was etwas tut — keine Warnungen, keine Tipps.
 
 ---
@@ -190,7 +192,10 @@ Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch
   Party; wird man von hinten erwischt, nur die Gegner. Mimics immer Hinterhalt.
 - **Überlegenheit:** Party ≥ 8 Level über Karte → normale Gegner fliehen; Berühren = Sofortsieg mit
   halber XP und halbem Gold, ohne Items.
-- **Niederlage:** zurück in den Hub, die Karte bleibt erhalten.
+- **Niederlage:** zurück in die Stadt; XP, Beute und die Karte bleiben, nur der Besuch endet. Der
+  Bildschirm sagt das in sachlichen Zeilen (was bleibt, „Wiedereinstieg ab Ebene N“ bei gesichertem
+  Fortschritt, dass die Party geheilt wird) und zeigt erreichte Ebene und Lauf-Bilanz; Knopf „Zurück in die
+  Stadt“. Der Gast im Co-op liest, dass der Besuch mit der Rückkehr des Hosts endet.
 
 ### Schaden & Verteidigung
 - Achsen: physisch (Stich/Schnitt/Stumpf von der Waffe), magisch (Zauber ohne Element),
@@ -367,7 +372,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Affixe wirken in Prozent.
 - **Tränke:** % der Max-HP/MP oder ein Festwert, je nachdem was höher ist. Keine Trank-Drops —
   Tränke kommen vom Händler/Alchemisten. Pro Leiden ein Kur-Trank, Allheilmittel aus allen fünf.
-  16 Verbrauchsgüter. Der Hub heilt immer voll.
+  16 Verbrauchsgüter. Start und Ende eines Laufs heilen voll (nicht Esc und „Dungeon fortsetzen“).
 - **Werkstoffe:** Erz/Leder/Kristall in 5 Stufen (Eisen, Stahl, Mithril, Adamant, Sternen), Drop-
   Stufe nach Kartenstufe (ab 1/8/18/32/50); Kräuter; Runen (Boss, 25 %) garantieren beim Schmieden
   Selten/Episch/Legendär.
@@ -413,6 +418,12 @@ Ecke Co-op, Spielstände, Speichern, Optionen.
   sind `Bildschirm.fenster` mit `fenster_titel`. Fokus startet im Fenster und bleibt darin.
 - **Stadt** (ein Ort, drei Tabs): Taverne (Helden anlegen, Bank, Training gegen Gold), Händler &
   Alchemist, Schmiede.
+- **Portal-Fenster:** Läuft ein Dungeon, nennt es Karte und Ebene, den Satz „Fortsetzen heilt nicht“
+  und je Held eine Zeile (`PartyZustand.zeile`: Level, HP, MP, Leiden, gefallen); Knöpfe „Dungeon
+  fortsetzen“ (Fokus), Kartenlager, „Lauf beenden“ (zeigt Stand und Bilanz, dann `clear_run`). Ohne
+  Dungeon zeigt es den letzten Lauf (`GameState.letzter_lauf`, gespeichert: Karte, Stufe, erreichte
+  Ebene, Ausgang Boss besiegt/Niederlage/beendet, Bilanz); gab es noch keinen, geht es direkt ins
+  Kartenlager. Die Kopftafel der Stadt zeigt keinen Party-Zustand.
 - **Werkstatt** (Skill-Bau) und **Training** (Waffen-Bäume, Meisterschaft, Wiedergeburt).
 - **Lexikon** (32 Einträge) mit Bestiarium (Fortschritt X/33, Element-Wissen) und Chronik (nur Zahlen,
   keine Belohnung: Dungeons, Bosse, höchste Kartenstufe, Kämpfe, Gegner, gefallene Helden,

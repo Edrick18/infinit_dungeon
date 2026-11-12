@@ -94,10 +94,10 @@ func _test_summon_appears() -> void:
 		"GameState-Party-Array bleibt unangetastet (Battle nutzt Kopien)")
 
 
-## Funde builds-2/kampf-8: Der Geist des Beschwörers ist schon welt-skaliert
-## (Spieler über stat(), Gegner über die Factory) — die Weltkurve darf in den
-## Beschwörungs-HP nur einmal stecken. Auf Level 1 (Faktor 1) fällt das nicht
-## auf, darum hier Level 60 (Freischaltung) und 100.
+## Der Geist des Beschwörers ist schon welt-skaliert (Spieler über stat(),
+## Gegner über die Factory) — die Weltkurve darf in den Beschwörungs-HP nur
+## einmal stecken. Auf Level 1 (Faktor 1) fällt das nicht auf, darum hier
+## Level 60 (Freischaltung) und 100.
 func _test_summon_hohes_level() -> void:
 	print("Beschwörungs-HP auf hohem Level (Weltkurve nur einmal):")
 	for level in [60, 100]:

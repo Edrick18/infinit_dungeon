@@ -7,7 +7,9 @@ extends SceneTree
 ##    in der Tafel des gewählten Helden (mit seinem Namen), Tränke und
 ##    Materialien in der Tafel „Gruppe“. Mit 4 Helden mit langen Namen
 ##    (deutsch und englisch, 1280×720) liegt alles im Bild; W/S wechselt
-##    zwischen Heldenleiste und Reitern.
+##    zwischen Heldenleiste und Reitern. Die Heldenknöpfe zeigen den Zustand
+##    (HP-/MP-Balken, Leiden, „gefallen“): auch mit drei Leiden je Held
+##    bleibt die Leiste eine Zeile und die Ausrüstungsseite behält ihren Platz.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/ausruestung_ansicht_selftest.gd
 ##
 ## Szenen und UI-Skripte hängen an Autoloads: erst nach dem ersten Bild per
@@ -132,7 +134,9 @@ func _test_vorschau() -> void:
 	await _bilder(2)
 
 
-## 4 Helden mit langen Namen, alle Tränke, ein paar Materialien.
+## 4 Helden mit langen Namen, alle Tränke, ein paar Materialien. Für die
+## Heldenleiste der breiteste Zustand: alle drei Leiden mit zweistelligen
+## Stacks, dazu eine Gefallene und ein Gesunder.
 func _party(gs: Node) -> void:
 	gs.party.clear()
 	gs.reserve.clear()
@@ -141,6 +145,11 @@ func _party(gs: Node) -> void:
 		gs.recruit(NAMEN[i], kits[i % kits.size()])
 	for held: Combatant in gs.party:
 		held.level = 60
+	for i in [0, 2]:
+		for status in Combatant.BLEIBENDE_DOTS:
+			gs.party[i].add_status(status, -1, 12 if i == 0 else 99)
+	gs.party[0].hp = maxi(1, roundi(gs.party[0].max_hp / 3.0))
+	gs.party[1].hp = 0
 	for def in ConsumableLibrary.all_defs():
 		gs.add_consumable(def.id, 99)
 
@@ -176,6 +185,29 @@ func _test_inventar(gs: Node, sprache: String) -> void:
 	_check(bild.encloses(reiter), "Reiter-Zeile im Bild (%s)" % reiter)
 	var raus := _ausserhalb(szene)
 	_check(raus.is_empty(), "Heldenleiste, Reiter, Raster und Knöpfe im Bild %s" % [raus.slice(0, 4)])
+	# Zustand im Heldenknopf: Balken und Marken liegen im Knopf, die Leiste
+	# bleibt eine Zeile, und die Ausrüstungsseite (bei 720 px zählt jede Zeile)
+	# passt weiter in ihren Platz.
+	var knoepfe: Array = szene._char_bar.get_children()
+	var eine_zeile: bool = knoepfe.size() == NAMEN.size()
+	var im_knopf := true
+	var marken := 0
+	for k in knoepfe:
+		var knopf := k as Button
+		eine_zeile = eine_zeile and is_equal_approx(knopf.position.y, (knoepfe[0] as Control).position.y)
+		im_knopf = im_knopf and knopf.find_children("*", "ProgressBar", true, false).size() == 2
+		for teil in knopf.find_children("*", "Control", true, false):
+			var c := teil as Control
+			if c.is_visible_in_tree() and not knopf.get_global_rect().grow(0.5).encloses(c.get_global_rect()):
+				im_knopf = false
+			if c is PanelContainer and c.is_visible_in_tree():
+				marken += 1
+	_check(eine_zeile, "4 Helden mit langen Namen und Leiden stehen in einer Zeile (Leiste %s)" % leiste)
+	_check(im_knopf and marken == 7, "HP-/MP-Balken und %d Marken (3 + 3 Leiden, „gefallen“) liegen in ihren Knöpfen" % marken)
+	var seite: Control = szene._seiten[&"ausruestung"]
+	var platz: Rect2 = (seite.get_parent() as Control).get_global_rect()
+	_check(platz.grow(1.0).encloses(seite.get_global_rect()) and bild.encloses(platz),
+		"Ausrüstungsseite passt in ihren Platz unter den Reitern (%s in %s)" % [seite.get_global_rect(), platz])
 
 	# Heldenwechsel: der Name der Tafel folgt.
 	var zweiter: Button = szene._char_bar.get_child(1)
