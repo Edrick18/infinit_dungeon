@@ -1549,11 +1549,23 @@ func _on_battle_ended(victory: bool) -> void:
 			if not member.is_summon:
 				helden_im_kampf.append(member)
 		var is_boss_kampf: bool = _dungeon_context["is_boss"]
-		var xp_total := LootGenerator.xp_fuer(real_foes, is_boss_kampf, run_affixes)
+		# Serie des Laufs: Bonus auf XP und Beute dieses Kampfs (im Co-op ruht sie).
+		var serie := GameState.serie()
+		var serien_faktor := DungeonGenerator.serien_faktor(serie)
+		if serie > 0:
+			var serien_label := Label.new()
+			serien_label.text = DungeonGenerator.serien_zeile(serie)
+			serien_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			serien_label.add_theme_color_override("font_color", UiTheme.INFO)
+			box.add_child(serien_label)
+		# Ob dieser Boss für die Serie zählt, entscheidet das Level VOR den Sieg-XP.
+		if is_boss_kampf:
+			GameState.serien_boss_merken(helden_im_kampf)
+		var xp_total := LootGenerator.xp_fuer(real_foes, is_boss_kampf, run_affixes, -1, serien_faktor)
 		# Nachzügler-Bonus: der niedrigste Held bekommt die Hälfte (VOR dem
 		# Level-Up berechnen — sonst verschiebt der erste Aufstieg die Verteilung).
 		var xp_je_held := LootGenerator.xp_fuer_helden(real_foes, is_boss_kampf, run_affixes,
-			helden_im_kampf)
+			helden_im_kampf, serien_faktor)
 		var xp_label := Label.new()
 		# Überschrift = tatsächlich verteilte XP (mit Level-Faktor je Held),
 		# nicht die Kampf-XP davor (Spieltest 2026-10-22: +532 bei 4 × 122).
@@ -1631,7 +1643,8 @@ func _on_battle_ended(victory: bool) -> void:
 			luck_sum += member.stat(&"luck")
 		var loot := LootGenerator.roll_battle_loot(
 			real_foes, tier, _dungeon_context["is_boss"], rng,
-			luck_sum / maxi(1, _fighting_party.size()), GameState.current_run["card"].legendary)
+			luck_sum / maxi(1, _fighting_party.size()), GameState.current_run["card"].legendary,
+			serien_faktor)
 		if &"reich" in run_affixes:
 			loot["gold"] = roundi(loot["gold"] * 1.6)
 		GameState.gold += loot["gold"]
@@ -1923,15 +1936,26 @@ func _beute_icons_setzen() -> void:
 
 ## Boss besiegt: ZWEI Belohnungskarten zur Wahl — die Stufe rollt gewichtet
 ## −2..+5 um die abgeschlossene Karte, im Schnitt geht es also bergauf.
-## „Weiter“ ohne Wahl nimmt automatisch die höhere Stufe.
+## „Weiter“ ohne Wahl nimmt automatisch die höhere Stufe. Mit Serie fällt je
+## Stufe die schlechteste Kartenstufe weg, gerechnet ab der Gegnerstufe der
+## besiegten Boss-Ebene (CardFactory.belohnung_stufen).
 var _reward_choices: Array[DungeonCard] = []
 
 
 func _offer_reward_choice(box: VBoxContainer) -> void:
 	var run_card: DungeonCard = GameState.current_run["card"]
-	_reward_choices = [CardFactory.make_reward(run_card),
-		CardFactory.make_reward(run_card)]
+	var serie := GameState.serie()
+	var erreicht := DungeonGenerator.gegner_stufe(run_card, int(GameState.current_run.get("floor", 0)))
+	_reward_choices = [CardFactory.make_reward(run_card, serie, erreicht),
+		CardFactory.make_reward(run_card, serie, erreicht)]
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Belohnungskarte wählen", "Choose a reward map")))
+	if serie > 0:
+		var serien_label := Label.new()
+		serien_label.text = Loc.pick("Serie %d: Belohnungskarten ab Stufe %d", "Streak %d: reward maps from tier %d") \
+			% [serie, CardFactory.belohnung_ab_stufe(run_card, serie, erreicht)]
+		serien_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		serien_label.add_theme_color_override("font_color", UiTheme.INFO)
+		box.add_child(serien_label)
 	# Lagerstand vorher sichtbar, nur als Zahl (keine Warnung): bei vollem
 	# Lager verfällt die gewählte Karte (Design, siehe GameState.add_card).
 	var lager := Label.new()

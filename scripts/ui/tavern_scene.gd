@@ -16,6 +16,12 @@ var _studio: PortraitStudio  ## 3D-Porträts der Helden
 ## Held, dessen Farbwahl nach dem Neuaufbau den Fokus zurückbekommt.
 var _farb_fokus: Combatant = null
 var _zurueck_knopf: Button
+## Training mit Wiedergeburts-Aufpreis kauft erst der zweite Druck auf
+## denselben Knopf: der Held, dessen Knopf gerade nachfragt. _refresh nimmt
+## die Frage in _frage_jetzt mit und leert sie — jeder weitere Neuaufbau
+## (andere Aktion) verwirft sie.
+var _training_frage: Combatant = null
+var _frage_jetzt: Combatant = null
 
 
 func _ready() -> void:
@@ -102,6 +108,8 @@ func _column(columns: HBoxContainer, title_text: String, separation: int, anteil
 
 func _refresh() -> void:
 	UiTheme.fokus_retten(self)  # Neuaufbau: Tastatur-Fokus bleibt an seinem Platz
+	_frage_jetzt = _training_frage
+	_training_frage = null
 	for box in [_party_box, _reserve_box, _recruit_box]:
 		for child in box.get_children():
 			child.queue_free()
@@ -175,13 +183,30 @@ func _member_row(member: Combatant, in_party: bool) -> Control:
 		var ziel := GameState.bank_ziel_level()
 		if member.level < ziel:
 			var kosten := GameState.training_kosten(member)
+			# Der Aufpreis steht sichtbar in der Zeile (Tooltips sieht man per
+			# Tastatur nicht), der Knopf fragt vor dem Kauf einmal nach.
+			var aufpreis := GameState.training_hat_aufpreis(member)
+			if aufpreis:
+				var aufpreis_label := Label.new()
+				aufpreis_label.text = GameState.training_aufpreis_zeile(member)
+				aufpreis_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				aufpreis_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+				aufpreis_label.modulate = UiTheme.INFO
+				info.add_child(aufpreis_label)
+				info.move_child(aufpreis_label, label.get_index() + 1)
 			var trainieren := Button.new()
-			trainieren.text = Loc.pick("Training » Lv %d\n%d Gold", "Train » lv %d\n%d gold") % [ziel, kosten]
+			trainieren.text = GameState.training_knopf_text(ziel, kosten, member == _frage_jetzt)
 			trainieren.disabled = GameState.gold < kosten
 			trainieren.tooltip_text = Loc.pick(
-				"Holt den Helden auf 5 Level unter den Schwächsten der Party — mit allen Status- und Skillpunkten.",
-				"Brings the hero up to 5 levels below the party's weakest — with all stat and skill points.")
+				"Holt den Helden auf 5 Level unter den Schwächsten der Party — mit allen Status- und Skillpunkten. Nach einer Wiedergeburt kostet jedes Level unter %d je Wiedergeburt das %d-Fache, Level ab %d kosten den Grundpreis.",
+				"Brings the hero up to 5 levels below the party's weakest — with all stat and skill points. After a rebirth, each level below %d costs %d times as much per rebirth; levels from %d on cost the base price.") \
+				% [Combatant.REBIRTH_LEVEL, GameState.TRAINING_WIEDERGEBURT_FAKTOR, Combatant.REBIRTH_LEVEL]
 			trainieren.pressed.connect(func() -> void:
+				if aufpreis and member != _frage_jetzt:
+					_training_frage = member
+					Sfx.play(&"menue")
+					_refresh()
+					return
 				if GameState.bank_trainieren(member):
 					GameState.save_game()
 					Sfx.play(&"level_up")

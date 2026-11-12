@@ -26,7 +26,7 @@ Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 | E | Interagieren (Schreine, Opferstein); in Menüs bestätigen (auch Enter und Leertaste) |
 | I | Inventar öffnen (im Dungeon) |
 | K | Skill-Werkstatt öffnen (im Dungeon) |
-| Esc | Zurück; im Dungeon: Dungeon verlassen |
+| Esc | Zurück; im Dungeon: Dungeon verlassen (nach Rückfrage, der Lauf endet) |
 
 Die Tasten für Bewegen, Interagieren, Inventar und Werkstatt lassen sich unter Optionen » Steuerung neu belegen. Menüs sind auch mit der Maus bedienbar. Die Sprache stellt man unter Optionen » Spiel um.
 
@@ -100,7 +100,7 @@ A solo hobby project, made with Godot Engine 4.7.
 | E | Interact (shrines, sacrifice stone); confirm in menus (also Enter and Space) |
 | I | Open the inventory (in the dungeon) |
 | K | Open the skill workshop (in the dungeon) |
-| Esc | Back; in the dungeon: leave the dungeon |
+| Esc | Back; in the dungeon: leave the dungeon (after a confirmation, the run ends) |
 
 The keys for moving, interacting, inventory and workshop can be rebound under Options » Controls. Menus also work with the mouse. The language is switched under Options » Game.
 

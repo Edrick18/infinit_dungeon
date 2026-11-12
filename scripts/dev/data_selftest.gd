@@ -203,7 +203,62 @@ func _test_zahl_und_anzahl() -> void:
 	_check(Loc.zahl(1.5) == "1.5" and Loc.zahl(1.15, 2) == "1.15", "EN: Punkt (1.5 / 1.15)")
 	_check(Loc.anzahl(1, "Punkt", "Punkte", "point", "points") == "1 point"
 		and Loc.anzahl(0, "Punkt", "Punkte", "point", "points") == "0 points", "EN: 1 point / 0 points")
+	# Ganze Zahlen mit Tausendertrennung (Trainingspreise nach einer Wiedergeburt).
+	_check(Loc.ganzzahl(17252250) == "17,252,250" and Loc.ganzzahl(1000) == "1,000" and Loc.ganzzahl(-1500) == "-1,500",
+		"EN: Komma als Tausendertrennung (17,252,250)")
 	Loc.set_language("de")
+	_check(Loc.ganzzahl(0) == "0" and Loc.ganzzahl(999) == "999" and Loc.ganzzahl(1000) == "1.000"
+		and Loc.ganzzahl(17252250) == "17.252.250" and Loc.ganzzahl(-1500) == "-1.500"
+		and Loc.ganzzahl(1725225000000000) == "1.725.225.000.000.000", "DE: Punkt als Tausendertrennung (17.252.250)")
+	_test_lexikon_lauf_und_training()
+
+
+## Lexikon gegen die Regeln zu Lauf, Serie und Tavernen-Training: Die Zahlen
+## kommen aus den Konstanten, und die zurückgebauten Portal-Knöpfe stehen
+## nirgends mehr.
+func _test_lexikon_lauf_und_training() -> void:
+	print("Lexikon: Verlassen, Serie, Training nach Wiedergeburt:")
+	var gs_skript: GDScript = load("res://autoload/game_state.gd")
+	var faktor: int = gs_skript.TRAINING_WIEDERGEBURT_FAKTOR
+	var alt: Array[String] = []
+	var wiedergeburt := {"b_de": "", "b_en": ""}
+	var ebenen := {"b_de": "", "b_en": ""}
+	var level := {"b_de": "", "b_en": ""}
+	for entry in LexiconLibrary.all_entries():
+		for sprache in ["b_de", "b_en"]:
+			var text := String(entry[sprache])
+			for wort in ["Dungeon fortsetzen", "Resume dungeon", "Lauf beenden", "End run", "Fortschritt bleibt", "progress is kept"]:
+				if text.contains(wort):
+					alt.append("%s: %s" % [entry["t_de"], wort])
+			if String(entry["t_de"]).begins_with("Wiedergeburt"):
+				wiedergeburt[sprache] = text
+			if text.contains("[b]Serie:[/b]") or text.contains("[b]Streak:[/b]"):
+				ebenen[sprache] = text
+			if text.contains("Nachzügler-Bonus:") or text.contains("Catch-up bonus:"):
+				level[sprache] = text
+	_check(alt.is_empty(), "kein Eintrag nennt „Dungeon fortsetzen“ oder „Lauf beenden“ %s" % [alt])
+	_check(String(wiedergeburt["b_de"]).contains("×%d" % faktor) and String(wiedergeburt["b_en"]).contains("×%d" % faktor)
+		and String(wiedergeburt["b_de"]).contains("unter %d" % Combatant.REBIRTH_LEVEL)
+		and String(wiedergeburt["b_en"]).contains("below %d" % Combatant.REBIRTH_LEVEL)
+		and String(wiedergeburt["b_de"]).contains("×1.000.000.000") and String(wiedergeburt["b_en"]).contains("×1,000,000,000")
+		and gs_skript.training_aufpreis(99) == 1000000000,
+		"„Wiedergeburt“ nennt Faktor ×%d, die Grenze %d und den Deckel" % [faktor, Combatant.REBIRTH_LEVEL])
+	_check(String(level["b_de"]).contains("unter %d je Wiedergeburt das Zehnfache" % Combatant.REBIRTH_LEVEL)
+		and String(level["b_en"]).contains("ten times as much per rebirth for each level below %d" % Combatant.REBIRTH_LEVEL)
+		and faktor == 10, "„Level, XP & Party“ nennt den Aufpreis des Trainings")
+	_check(not String(level["b_de"]).contains("heilen nicht") and not String(level["b_en"]).contains("do not heal")
+		and String(level["b_de"]).contains("Dungeon verlassen") and String(level["b_en"]).contains("leaving the dungeon"),
+		"Heilregel: Start und Ende eines Laufs (auch Verlassen) und Level-Up")
+	var prozent := roundi(DungeonGenerator.SERIE_SCHRITT * 100)
+	var deckel := prozent * DungeonGenerator.SERIE_DECKEL
+	_check(String(ebenen["b_de"]).contains("+%d %% XP und Beute" % prozent)
+		and String(ebenen["b_de"]).contains("höchstens +%d %% ab Serie %d" % [deckel, DungeonGenerator.SERIE_DECKEL])
+		and String(ebenen["b_de"]).contains("%d oder mehr Level" % DungeonGenerator.UEBERLEGEN_AB)
+		and String(ebenen["b_en"]).contains("+%d%% XP and loot" % prozent)
+		and String(ebenen["b_en"]).contains("at most +%d%% from streak %d" % [deckel, DungeonGenerator.SERIE_DECKEL])
+		and String(ebenen["b_en"]).contains("%d or more levels" % DungeonGenerator.UEBERLEGEN_AB),
+		"„Serie“ nennt +%d %% je Stufe, Deckel +%d %% ab Serie %d und die Grenze %d Level"
+		% [prozent, deckel, DungeonGenerator.SERIE_DECKEL, DungeonGenerator.UEBERLEGEN_AB])
 
 
 func _test_kartennamen_sprache() -> void:

@@ -58,6 +58,8 @@ func _initialize() -> void:
 	await _test_meldung()
 	await _test_dungeon_hud(gs)
 	await _test_rastlager(gs)
+	await _test_verlassen_fenster(gs)
+	await _test_taverne_training(gs)
 	await _test_kampf_figuren(gs)
 	await _test_follow_focus()
 	await _test_haendler_schmiede_icons()
@@ -774,6 +776,7 @@ func _test_dungeon_hud(gs: Node) -> void:
 		var werte := {
 			"stufe": Loc.pick("Stufe %d", "Tier %d") % 100,
 			"ebene": DungeonGenerator.ebenen_text(299, true),
+			"serie": DungeonGenerator.serien_chip(112),
 			"gegner": Loc.pick("Gegner %d", "Enemies %d") % 99,
 			"gold": "Gold %d" % 9999999,
 			"regel": " · ".join(regeln.slice(0, 3)),
@@ -807,6 +810,7 @@ func _test_dungeon_hud(gs: Node) -> void:
 		hud.meldung_zeigen("")
 		# Der Normalfall bleibt eine Zeile, so breit wie die Chips.
 		var kurz := werte.duplicate()
+		kurz["serie"] = ""
 		kurz["regel"] = ""
 		kurz["tresor"] = ""
 		kurz["segen"] = ""
@@ -822,6 +826,10 @@ func _test_dungeon_hud(gs: Node) -> void:
 		await _bilder(2)
 		var chip: Label = hud._chips["segen"]
 		_check(chip.is_visible_in_tree() and kopf.encloses(chip.get_global_rect()), "%s: Segen-Chip im Kopf" % sprache)
+		var serien_chip: Label = hud._chips["serie"]
+		_check(serien_chip.is_visible_in_tree() and kopf.encloses(serien_chip.get_global_rect())
+			and serien_chip.text == DungeonGenerator.serien_chip(112),
+			"%s: Serien-Chip im Kopf („%s“)" % [sprache, serien_chip.text])
 		var innen := true
 		var marken_da := true
 		var namen_breite := INF
@@ -873,6 +881,10 @@ func _test_rastlager(gs: Node) -> void:
 		belohnung.card_affix_ids = affixe
 		gs.current_run["reward"] = belohnung
 		gs.current_run["reward_added"] = false
+		# Dazu die längsten Zeilen zur Serie: Der Boss zählt nicht, und die
+		# Rückkehr nennt das Ende einer dreistelligen Serie.
+		gs.current_run["serie"] = 112
+		gs.current_run["boss_zaehlt"] = false
 		for held in party:
 			held.level = 100
 			for status in Combatant.BLEIBENDE_DOTS:
@@ -901,6 +913,18 @@ func _test_rastlager(gs: Node) -> void:
 				"%s: %d Party-Zeilen und %d Knöpfe im Bild %s" % [sprache, zeilen, knoepfe, raus.slice(0, 4)])
 			_check(belohnung_zeilen == 3 and nennt_einstieg,
 				"%s: mit Belohnung, Affixen und „Kartenlager voll“ (%d Zeilen), Knopf nennt Ebene 301" % [sprache, belohnung_zeilen])
+			var serien_zeilen: Array[String] = szene.rastlager_serie_zeilen()
+			var knopf_oben := INF
+			for knoten in szene._abschluss.find_children("*", "Button", true, false):
+				knopf_oben = minf(knopf_oben, (knoten as Button).get_global_rect().position.y)
+			var serie_da := 0
+			for knoten in szene._abschluss.find_children("*", "Label", true, false):
+				var label := knoten as Label
+				if label.text in serien_zeilen and label.get_global_rect().end.y <= knopf_oben \
+						and root.get_visible_rect().encloses(label.get_global_rect()):
+					serie_da += 1
+			_check(serien_zeilen.size() == 2 and serie_da == 2 and serien_zeilen[0].contains("112") and serien_zeilen[1].contains("112"),
+				"%s: zwei Zeilen zur Serie über den Knöpfen und im Bild („%s“)" % [sprache, serien_zeilen[0]])
 		szene.queue_free()
 		await _bilder(2)
 	Loc.set_language(sprache_vorher)
@@ -909,6 +933,172 @@ func _test_rastlager(gs: Node) -> void:
 		party[i].statuses.clear()
 	gs.current_run = run_vorher
 	gs.cards = karten_vorher
+
+
+## Rückfrage „Dungeon verlassen?“ (Esc) mit allen Zeilen: Karte bleibt,
+## Wiedereinstieg, Ende einer dreistelligen Serie, Heilung — beide Knöpfe im
+## Bild, der Vorfokus auf „Zurück“.
+func _test_verlassen_fenster(gs: Node) -> void:
+	print("Dungeon verlassen: Rückfrage mit Serie und Wiedereinstieg:")
+	var karte := CardFactory.make_starter_card()
+	karte.fortschritt_ebene = 299
+	var karten_vorher: Array[DungeonCard] = gs.cards
+	var run_vorher: Dictionary = gs.current_run
+	var karten: Array[DungeonCard] = [karte]
+	gs.cards = karten
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	var sprache_vorher := Loc.language
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		gs.start_run(karte, 300)
+		gs.current_run["serie"] = 112
+		var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(4)
+		szene._unhandled_input(esc)
+		await _bilder(3)
+		_check(szene.verlassen_offen(), "%s: Esc öffnet die Rückfrage" % sprache)
+		if szene.verlassen_offen():
+			var fenster: Control = szene._verlassen_fenster
+			var raus := _ausserhalb(fenster)
+			var texte: Array[String] = []
+			for label in fenster.find_children("*", "Label", true, false):
+				texte.append((label as Label).text)
+			var knoepfe: Array = fenster.find_children("*", "Button", true, false)
+			var fehlend: Array[String] = []
+			for zeile: String in gs.lauf_ende_zeilen():
+				if zeile not in texte:
+					fehlend.append(zeile)
+			_check(gs.lauf_ende_zeilen().size() == 4 and fehlend.is_empty() and raus.is_empty(),
+				"%s: vier Zeilen (Karte bleibt, Wiedereinstieg, Serie endet, Heilung) im Bild %s %s" % [sprache, fehlend, raus.slice(0, 3)])
+			_check(knoepfe.size() == 2 and root.gui_get_focus_owner() == knoepfe[0]
+				and (knoepfe[0] as Button).text == Loc.pick("Zurück (Esc)", "Back (Esc)")
+				and (knoepfe[1] as Button).text == Loc.pick("Dungeon verlassen", "Leave the dungeon"),
+				"%s: zwei Knöpfe, der Vorfokus liegt auf „Zurück“" % sprache)
+			# Der Fokus bleibt im Fenster: Dahinter ist nichts mit der Tastatur erreichbar.
+			var dahinter := 0
+			for knoten in szene.find_children("*", "BaseButton", true, false):
+				var c := knoten as Control
+				if not fenster.is_ancestor_of(c) and c.is_visible_in_tree() and c.focus_mode != Control.FOCUS_NONE:
+					dahinter += 1
+			_check(dahinter == 0 and (knoepfe[1] as Control).focus_mode != Control.FOCUS_NONE,
+				"%s: beide Knöpfe mit der Tastatur erreichbar, nichts dahinter (%d)" % [sprache, dahinter])
+		szene.queue_free()
+		await _bilder(2)
+	Loc.set_language(sprache_vorher)
+	gs.current_run = run_vorher
+	gs.cards = karten_vorher
+
+
+## Taverne: Trainingspreis nach Wiedergeburten. Der Aufpreis steht als Zeile
+## am Helden, der Preis mit Tausendertrennung; auch der Deckelpreis (neun
+## Wiedergeburten, 22 Ziffern mit Trennern) bleibt in der Spalte. Ein Preis
+## mit Aufpreis kauft erst beim zweiten Druck auf denselben Knopf.
+func _test_taverne_training(gs: Node) -> void:
+	print("Taverne: Training mit Wiedergeburts-Aufpreis:")
+	var party: Array[Combatant] = gs.party
+	var stufen: Array[int] = []
+	for held in party:
+		stufen.append(held.level)
+		held.level = 105
+	var deckel: Combatant = gs.reserve[0]
+	var einmal: Combatant = gs.reserve[1]
+	var ohne: Combatant = gs.reserve[2]
+	# Die Bank hat in den Kämpfen davor mittrainiert: zurück auf Level 1.
+	var bank_stand: Array = []
+	for held: Combatant in [deckel, einmal, ohne]:
+		bank_stand.append([held, held.level, held.xp])
+		held.level = 1
+		held.xp = 0
+	deckel.rebirths = 9
+	einmal.rebirths = 1
+	var gold_vorher: int = gs.gold
+	var preis_einmal: int = gs.training_kosten(einmal)
+	var preis_ohne: int = gs.training_kosten(ohne)
+	var sprache_vorher := Loc.language
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		gs.gold = preis_einmal + preis_ohne
+		var szene: Node = load("res://scenes/hub/tavern.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(4)
+		var raus := _ausserhalb(szene)
+		var spalte: Rect2 = _scroll_vorfahr(szene._reserve_box).get_global_rect().grow(1.0)
+		var ragt: Array[String] = []
+		for knoten in szene._reserve_box.find_children("*", "Control", true, false):
+			var c := knoten as Control
+			if (c is BaseButton or c is Label) and c.is_visible_in_tree() \
+					and (c.get_global_rect().position.x < spalte.position.x or c.get_global_rect().end.x > spalte.end.x):
+				ragt.append("%s %s" % [c.get_class(), c.get_global_rect()])
+		_check(raus.is_empty() and ragt.is_empty(), "%s: Bank-Zeilen bleiben in Bild und Spalte %s %s" % [sprache, raus.slice(0, 3), ragt.slice(0, 3)])
+		var zeilen: Array = szene._reserve_box.get_children()
+		var texte_deckel: Array[String] = []
+		for label in (zeilen[0] as Node).find_children("*", "Label", true, false):
+			texte_deckel.append((label as Label).text)
+		var knopf_deckel := _training_knopf(zeilen[0])
+		_check(gs.training_aufpreis_zeile(deckel) in texte_deckel and knopf_deckel != null and knopf_deckel.disabled
+			and knopf_deckel.text.contains(Loc.ganzzahl(gs.training_kosten(deckel)))
+			and knopf_deckel.text.contains("1%s725%s225%s000" % ([".", ".", "."] if sprache == "de" else [",", ",", ","])),
+			"%s: Deckelpreis mit Tausendertrennung im Knopf, Aufpreis als Zeile („%s“)" % [sprache, gs.training_aufpreis_zeile(deckel)])
+		var texte_ohne: Array[String] = []
+		for label in (zeilen[2] as Node).find_children("*", "Label", true, false):
+			texte_ohne.append((label as Label).text)
+		_check(not "\n".join(texte_ohne).contains("×"), "%s: Held ohne Wiedergeburt hat keine Aufpreis-Zeile" % sprache)
+		if sprache == "de":
+			# Erster Druck: nur die Rückfrage im Knopf, der Fokus bleibt darauf.
+			var knopf := _training_knopf(zeilen[1])
+			knopf.grab_focus()
+			knopf.pressed.emit()
+			await _bilder(3)
+			knopf = _training_knopf(szene._reserve_box.get_children()[1])
+			_check(einmal.level == 1 and gs.gold == preis_einmal + preis_ohne and knopf != null
+				and knopf.text == gs.training_knopf_text(100, preis_einmal, true),
+				"erster Druck kauft nicht: Rückfrage im Knopf („%s“)" % (knopf.text.replace("\n", " · ") if knopf != null else ""))
+			_check(root.gui_get_focus_owner() == knopf, "der Fokus bleibt auf dem Trainingsknopf")
+			# Jeder andere Neuaufbau verwirft die Rückfrage.
+			szene._refresh()
+			await _bilder(3)
+			knopf = _training_knopf(szene._reserve_box.get_children()[1])
+			_check(knopf != null and knopf.text == gs.training_knopf_text(100, preis_einmal) and einmal.level == 1,
+				"ein Neuaufbau verwirft die Rückfrage")
+			# Zwei Drücke hintereinander kaufen.
+			knopf.grab_focus()
+			knopf.pressed.emit()
+			await _bilder(3)
+			knopf = _training_knopf(szene._reserve_box.get_children()[1])
+			knopf.pressed.emit()
+			await _bilder(3)
+			_check(einmal.level == 100 and gs.gold == preis_ohne, "zweiter Druck auf denselben Knopf kauft (Level %d)" % einmal.level)
+			# Ohne Aufpreis kauft der erste Druck wie bisher.
+			knopf = _training_knopf(szene._reserve_box.get_children()[2])
+			knopf.pressed.emit()
+			await _bilder(3)
+			_check(ohne.level == 100 and gs.gold == 0, "ohne Aufpreis kauft der erste Druck (Level %d)" % ohne.level)
+			einmal.level = 1
+			einmal.xp = 0
+			ohne.level = 1
+			ohne.xp = 0
+		szene.queue_free()
+		await _bilder(2)
+	Loc.set_language(sprache_vorher)
+	deckel.rebirths = 0
+	einmal.rebirths = 0
+	for stand in bank_stand:
+		(stand[0] as Combatant).level = stand[1]
+		(stand[0] as Combatant).xp = stand[2]
+	gs.gold = gold_vorher
+	for i in party.size():
+		party[i].level = stufen[i]
+
+
+## Der Trainingsknopf einer Bank-Zeile der Taverne (zweizeilig, mit Preis).
+func _training_knopf(zeile: Node) -> Button:
+	for knoten in zeile.find_children("*", "Button", true, false):
+		if (knoten as Button).text.contains("\n") and not knoten is OptionButton:
+			return knoten
+	return null
 
 
 func _test_follow_focus() -> void:

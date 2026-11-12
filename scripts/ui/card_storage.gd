@@ -14,8 +14,6 @@ var _gold_label: Label
 var _capacity_label: Label
 var _expand_button: Button
 var _card_list: VBoxContainer
-## Karte, für die „Betreten“ bei laufendem Dungeon schon einmal angeklickt wurde.
-var _betreten_karte: DungeonCard = null
 ## Karte, für die „Löschen“ schon einmal gedrückt wurde (zweiter Klick löscht),
 ## und ihr Knopf (wird zurückgesetzt, wenn eine andere Karte fragt).
 var _loeschen_karte: DungeonCard = null
@@ -24,12 +22,8 @@ var _ansicht := &"lager"  ## &"lager" oder &"archiv"
 var _tab_lager: Button
 var _tab_archiv: Button
 var _studio: PortraitStudio  ## rendert die Biom-Miniaturen der Karten
-## Streifzug-Zeile (über der Liste, nur in der Lager-Ansicht) und ob
-## „Betreten“ dort bei laufendem Dungeon schon einmal angeklickt wurde.
+## Streifzug-Zeile (über der Liste, nur in der Lager-Ansicht).
 var _streifzug_box: VBoxContainer
-var _betreten_streifzug := false
-## Einstiegs-Ebene des Knopfs, der zuletzt nachgefragt hat (0 oder Fortschritt).
-var _betreten_ebene := 0
 ## „Alle löschen“: erster Klick fragt nur nach (wie das Einzel-Löschen).
 var _alle_loeschen: Button
 var _alle_loeschen_gefragt := false
@@ -45,37 +39,23 @@ func _ready() -> void:
 	UiTheme.focus_first_button(self)
 
 
-## ab_ebene: 0 = Ebene 1, sonst der gesicherte Fortschritt der Karte.
+## ab_ebene: 0 = Ebene 1, sonst der gesicherte Fortschritt der Karte. Ein
+## laufender Dungeon kann hier nicht verloren gehen: In der Stadt gibt es
+## keinen (verlassen ist verlassen), das Portal führte sonst in ihn zurück.
 func _on_enter(card: DungeonCard, ab_ebene := 0) -> void:
 	if Net.is_guest():
 		# Co-op-Gast: eigene Karten sind waehrend der Session gesperrt.
 		Sfx.play(&"fehler")
 		return
-	# Ein laufender Dungeon geht beim Betreten einer Karte verloren — erst der
-	# zweite Klick (auf denselben Knopf) bestätigt.
-	if not GameState.current_run.is_empty() and (_betreten_karte != card or _betreten_ebene != ab_ebene):
-		_betreten_karte = card
-		_betreten_ebene = ab_ebene
-		_betreten_streifzug = false
-		_refresh()
-		return
 	GameState.start_run(card, ab_ebene)
 	Blende.zu(DUNGEON_SCENE, Blende.Art.ORT)
 
 
-## Streifzug: würfelt erst beim Betreten — jede Runde eine neue Karte. Ein
-## laufender Dungeon geht dabei verloren, deshalb wie oben zwei Klicks.
+## Streifzug: würfelt erst beim Betreten — jede Runde eine neue Karte.
 func _on_streifzug() -> void:
 	if Net.is_guest():
 		Sfx.play(&"fehler")
 		return
-	if not GameState.current_run.is_empty() and not _betreten_streifzug:
-		_betreten_karte = null
-		_betreten_streifzug = true
-		_refresh()
-		_streifzug_fokus()
-		return
-	_betreten_streifzug = false
 	GameState.start_run(CardFactory.make_streifzug_card(GameState.average_party_level()))
 	Blende.zu(DUNGEON_SCENE, Blende.Art.ORT)
 
@@ -101,7 +81,6 @@ func _on_alle_loeschen() -> void:
 			% Loc.anzahl(_loeschbare_karten(), "Karte", "Karten", "map", "maps")
 		return
 	_alle_loeschen_gefragt = false
-	_betreten_karte = null
 	GameState.delete_all_cards()
 	GameState.save_game()
 	Sfx.play(&"bestaetigen")
@@ -134,7 +113,6 @@ func _on_delete(card: DungeonCard, knopf: Button) -> void:
 		_loeschen_knopf = knopf
 		knopf.text = Loc.pick("Wirklich löschen?", "Really delete?")
 		return
-	_betreten_karte = null
 	_loeschen_karte = null
 	_loeschen_knopf = null
 	var zeile := 0
@@ -191,8 +169,6 @@ func _build_layout() -> void:
 	_tab_lager = Button.new()
 	_tab_lager.pressed.connect(func() -> void:
 		_ansicht = &"lager"
-		_betreten_karte = null
-		_betreten_streifzug = false
 		_refresh())
 	tabs.add_child(_tab_lager)
 	_tab_archiv = Button.new()
@@ -200,8 +176,6 @@ func _build_layout() -> void:
 		"Keep special maps without using storage slots — you can enter them from here too.")
 	_tab_archiv.pressed.connect(func() -> void:
 		_ansicht = &"archiv"
-		_betreten_karte = null
-		_betreten_streifzug = false
 		_refresh())
 	tabs.add_child(_tab_archiv)
 	var luecke := Control.new()
@@ -287,8 +261,6 @@ func _make_streifzug_row() -> Control:
 	info.add_child(detail)
 	var enter := Button.new()
 	enter.text = Loc.pick("Betreten", "Enter")
-	if _betreten_streifzug and not GameState.current_run.is_empty():
-		enter.text = Loc.pick("Laufenden Dungeon verwerfen?", "Discard the current dungeon?")
 	enter.pressed.connect(_on_streifzug)
 	row.add_child(enter)
 	return panel
@@ -398,7 +370,6 @@ func _make_card_row(card: DungeonCard) -> Control:
 	if card.favorit:
 		stern.add_theme_color_override("font_color", UiTheme.GOLD)
 	stern.pressed.connect(func() -> void:
-		_betreten_karte = null
 		card.favorit = not card.favorit
 		GameState.save_game()
 		_refresh())
@@ -425,8 +396,6 @@ func _make_card_row(card: DungeonCard) -> Control:
 		var enter := Button.new()
 		enter.text = Loc.pick("Betreten", "Enter") if ab == 0 \
 			else Loc.pick("Ab Ebene %d", "From floor %d") % (ab + 1)
-		if _betreten_karte == card and _betreten_ebene == ab and not GameState.current_run.is_empty():
-			enter.text = Loc.pick("Laufenden Dungeon verwerfen?", "Discard the current dungeon?")
 		enter.pressed.connect(_on_enter.bind(card, ab))
 		einstiege.add_child(enter)
 
@@ -436,7 +405,6 @@ func _make_card_row(card: DungeonCard) -> Control:
 		verschieben.disabled = GameState.card_archive.size() >= GameState.ARCHIV_PLAETZE
 		verschieben.tooltip_text = Loc.pick("Ins Archiv (gibt den Lagerplatz frei)", "To the archive (frees the storage slot)")
 		verschieben.pressed.connect(func() -> void:
-			_betreten_karte = null
 			if GameState.archive_card(card):
 				GameState.save_game()
 			_refresh())
@@ -444,7 +412,6 @@ func _make_card_row(card: DungeonCard) -> Control:
 		verschieben.text = Loc.pick("Ins Lager", "To storage")
 		verschieben.disabled = GameState.cards.size() >= GameState.card_capacity
 		verschieben.pressed.connect(func() -> void:
-			_betreten_karte = null
 			if GameState.unarchive_card(card):
 				GameState.save_game()
 			_refresh())

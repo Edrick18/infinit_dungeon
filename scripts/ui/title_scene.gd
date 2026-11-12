@@ -2,8 +2,9 @@ extends Control
 ## Titelbildschirm (Startszene): Fortsetzen, Neues Spiel, Spielstände, Co-op,
 ## Optionen, Beenden und der Sprachschalter — Holztafel-Spalte links wie im
 ## Hub, rechts das Lagerfeuer-Diorama. Der Spielstand des aktiven Slots ist zu
-## diesem Zeitpunkt schon geladen (GameState._ready); „Fortsetzen“ führt nur in
-## den Hub (scenes/main.tscn), der alle Spiel-Bildschirme bündelt.
+## diesem Zeitpunkt schon geladen (GameState._ready); „Fortsetzen“ führt über
+## die Weiche (scenes/main.tscn) in die Stadt — oder zurück in den Dungeon,
+## wenn das Spiel dort beendet wurde.
 
 const SPALTE_BREITE := 470
 const SCHRIFTZUG_GROESSE := 52

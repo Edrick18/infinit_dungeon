@@ -5,6 +5,8 @@ extends Node
 ## einer Tastenfolge.
 ##   godot --path . res://scripts/dev/layout_pruefung.tscn -- --szene=res://… [--shot=pfad.png]
 ##     [--fenster=WxH] [--englisch] [--stress] [--heldstufe=N] [--langnamen]
+##     [--ebene=N] [--serie=N] [--rastlager (Dungeon: Lauf auf Ebene N mit Serie; Rastlager nach dem Boss)]
+##     [--wiedergeburten=9,1 (Taverne: die ersten Bank-Helden auf Level 1 mit so vielen Wiedergeburten)]
 ##     [--stufe=S] [--boss] [--feinde=a,b,c] [--riesen (Riesenwuchs-Größe ×1.3)] [--beute=F] [--kartenhueter] [--sieg]
 ##     [--taschen-voll] [--warteliste=N] [--aufstieg] [--punkte]
 ##     [--klicks=Text1|Text2] [--tasten=S*5,D,E] [--hinweise] [--warte=s]
@@ -74,6 +76,12 @@ func _ready() -> void:
 	rng.seed = 4711
 	if _hat("stress"):
 		_stress(rng)
+	# Taverne: Bank-Helden mit Wiedergeburten (Aufpreis im Trainingspreis).
+	var wiedergeburten := _wert("wiedergeburten").split(",", false)
+	for i in mini(wiedergeburten.size(), GameState.reserve.size()):
+		for n in int(wiedergeburten[i]):
+			GameState.reserve[i].level = Combatant.REBIRTH_LEVEL
+			GameState.reserve[i].rebirth()
 	if _hat("karten-regeln"):
 		_karten_regeln()
 	if _hat("werkstatt-boni"):
@@ -84,6 +92,12 @@ func _ready() -> void:
 	var szenen_pfad := _wert("szene", "res://scenes/main.tscn")
 	if "battle" in szenen_pfad or "dungeon" in szenen_pfad:
 		GameState.start_run(CardFactory.make_card(stufe, rng))
+		# Lauf-Stand vor dem Bau der Szene: Ebene, Serie, Rastlager nach dem Boss.
+		if _wert("ebene") != "":
+			GameState.current_run["floor"] = maxi(0, int(_wert("ebene")) - 1)
+		GameState.current_run["serie"] = int(_wert("serie", "0"))
+		if _hat("rastlager"):
+			GameState.current_run["boss_defeated"] = true
 		if _wert("regel") != "":
 			GameState.current_run["card"].sonderregel = StringName(_wert("regel"))
 			GameState.current_run["card"].sonder_element = Enums.Element.FIRE

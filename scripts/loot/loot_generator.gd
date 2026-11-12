@@ -302,14 +302,15 @@ static func xp_verteilung(helden: Array[Combatant]) -> Dictionary:
 
 
 ## XP jedes Helden für diesen Sieg: Nachzügler-Verteilung × sein Level-Faktor.
+## serie: Faktor der Serie (siehe xp_fuer).
 static func xp_fuer_helden(enemies: Array[Combatant], is_boss: bool, run_affixes: Array,
-		helden: Array[Combatant]) -> Dictionary:
+		helden: Array[Combatant], serie := 1.0) -> Dictionary:
 	var ergebnis := {}
 	var verteilung := xp_verteilung(helden)
 	for held in helden:
 		# Niemand besiegt (alle entwischt) » keine XP; sonst mindestens 1.
 		ergebnis[held] = 0 if enemies.is_empty() \
-			else maxi(1, roundi(xp_fuer(enemies, is_boss, run_affixes, held.level) * verteilung[held]))
+			else maxi(1, roundi(xp_fuer(enemies, is_boss, run_affixes, held.level, serie) * verteilung[held]))
 	return ergebnis
 
 
@@ -324,9 +325,10 @@ static func xp_anteil(enemies: Array[Combatant], is_boss: bool, run_affixes: Arr
 
 ## Kampf-XP über diese Gegner (VOR der Teilung): leicht überproportional mit
 ## dem Gegnerlevel, × xp_mult (Metallschleim), Boss ×3, Kartenaffix „uralt“
-## ×1.25. held_level ≥ 0: mit Level-Faktor für diesen Helden.
+## ×1.25. held_level ≥ 0: mit Level-Faktor für diesen Helden. serie: Faktor
+## der Serie des Laufs (DungeonGenerator.serien_faktor), 1.0 = ohne.
 static func xp_fuer(enemies: Array[Combatant], is_boss: bool, run_affixes: Array,
-		held_level := -1) -> int:
+		held_level := -1, serie := 1.0) -> int:
 	var xp := 0
 	for foe in enemies:
 		if foe.is_summon:
@@ -339,12 +341,18 @@ static func xp_fuer(enemies: Array[Combatant], is_boss: bool, run_affixes: Array
 		xp *= 3
 	if &"uralt" in run_affixes:
 		xp = roundi(xp * 1.25)
+	if serie != 1.0:
+		xp = roundi(xp * serie)
 	return xp
 
 
 ## legacy: Bosskampf auf einer legendären Karte (öfter Boss-Beute).
+## serie: Faktor der Serie des Laufs (DungeonGenerator.serien_faktor). Er wirkt
+## wie ein Beutefaktor des Gegners auf Gold, Item- und Material-Chance. Die
+## festen Boss-Zugaben (Mindestzahl Items, Boss-Materialien, Rune, Boss-Affix)
+## bleiben unberührt; mit 1.0 ist die Würfelfolge dieselbe wie ohne Serie.
 static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool,
-		rng: RandomNumberGenerator, luck := 0, legacy := false) -> Dictionary:
+		rng: RandomNumberGenerator, luck := 0, legacy := false, serie := 1.0) -> Dictionary:
 	var gold := 0
 	var items: Array[ItemInstance] = []
 	var material_ids: Array[StringName] = []
@@ -353,13 +361,14 @@ static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool
 	# Chancen über 100 % geben mehrere Drops.
 	var dichte := 1.0 if is_boss else DungeonGenerator.beute_faktor(tier)
 	for enemy in enemies:
-		gold += roundi(gold_for_kill(tier, enemy.loot_mult, rng) * dichte)
-		var item_chance := ITEM_DROP_CHANCE * enemy.loot_mult * drop_mult * dichte
+		var beute_mult := enemy.loot_mult * serie
+		gold += roundi(gold_for_kill(tier, beute_mult, rng) * dichte)
+		var item_chance := ITEM_DROP_CHANCE * beute_mult * drop_mult * dichte
 		while item_chance > 0.0:
 			if rng.randf() < item_chance:
 				items.append(roll_item(tier, rng))
 			item_chance -= 1.0
-		var material_chance := MATERIAL_DROP_CHANCE * enemy.loot_mult * dichte
+		var material_chance := MATERIAL_DROP_CHANCE * beute_mult * dichte
 		while material_chance > 0.0:
 			if rng.randf() < material_chance:
 				material_ids.append(material_for_enemy(enemy, rng, tier))

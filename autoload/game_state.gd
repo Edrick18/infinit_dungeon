@@ -603,10 +603,20 @@ func highest_party_level() -> int:
 ##  • Mittraining: nach jedem Sieg 10 % der Kampf-XP — bis 5 Level unter dem
 ##    schwächsten aktiven Helden.
 ##  • Taverne-Training: gegen Gold sofort auf dieselbe Grenze (Goldsenke;
-##    ein Level kostet die Beute von ~10 Kämpfen auf diesem Level).
+##    ein Level kostet das Gold von 10 Gegnern dieser Stufe, ohne den
+##    Dichte-Ausgleich der Kampfbeute).
+##  • Nach einer Wiedergeburt (Lutz 2026-11-12) kostet jedes Level unter
+##    Combatant.REBIRTH_LEVEL je Wiedergeburt das Zehnfache. Sonst ließe sich
+##    Wiedergeburt » Bank » Training » Wiedergeburt für das Gold weniger
+##    Kämpfe beliebig wiederholen. Level ab 100 kosten den Grundpreis: Das
+##    Nachholen im Endspiel bleibt normales Bank-Training. Der Deckel hält den
+##    höchsten Preis unter 2^53, er bleibt im JSON-Spielstand exakt. Das
+##    kostenlose Mittraining ist davon nicht berührt.
 const BANK_MITTRAINING := 0.1
 const BANK_ABSTAND := 5
 const TRAINING_KAEMPFE_JE_LEVEL := 10
+const TRAINING_WIEDERGEBURT_FAKTOR := 10
+const TRAINING_WIEDERGEBURT_DECKEL := 9  ## höchstens ×10^9
 
 
 ## Level, bis zu dem Bank-Helden mittrainieren (0 = keine Party).
@@ -646,16 +656,51 @@ func bank_mittraining(xp_kampf: int) -> Array[String]:
 	return aufstiege
 
 
-static func training_preis_je_level(stufe: int) -> int:
-	return roundi(TRAINING_KAEMPFE_JE_LEVEL * (8 + stufe * 4) * Scaling.factor(stufe))
+## Faktor auf den Trainingspreis der Level unter Combatant.REBIRTH_LEVEL:
+## 10^Wiedergeburten, gedeckelt (ganzzahlig gerechnet, ohne Rundung).
+static func training_aufpreis(rebirths: int) -> int:
+	var faktor := 1
+	for i in clampi(rebirths, 0, TRAINING_WIEDERGEBURT_DECKEL):
+		faktor *= TRAINING_WIEDERGEBURT_FAKTOR
+	return faktor
 
 
-## Goldpreis, um `held` in der Taverne auf das Bank-Ziel zu bringen.
+## Preis für den Schritt von `stufe` auf die nächste. Ohne Wiedergeburt und
+## ab Combatant.REBIRTH_LEVEL der Grundpreis.
+static func training_preis_je_level(stufe: int, rebirths := 0) -> int:
+	var grund := roundi(TRAINING_KAEMPFE_JE_LEVEL * (8 + stufe * 4) * Scaling.factor(stufe))
+	return grund * training_aufpreis(rebirths) if stufe < Combatant.REBIRTH_LEVEL else grund
+
+
+## Goldpreis, um `held` in der Taverne auf das Bank-Ziel zu bringen. Es zählen
+## seine Wiedergeburten im Moment des Kaufs.
 func training_kosten(held: Combatant) -> int:
 	var kosten := 0
 	for stufe in range(held.level, bank_ziel_level()):
-		kosten += training_preis_je_level(stufe)
+		kosten += training_preis_je_level(stufe, held.rebirths)
 	return kosten
+
+
+## Steckt im Trainingspreis dieses Helden ein Wiedergeburts-Aufpreis? Dann
+## zeigt die Taverne ihn als eigene Zeile und fragt vor dem Kauf nach.
+static func training_hat_aufpreis(held: Combatant) -> bool:
+	return held.rebirths > 0 and held.level < Combatant.REBIRTH_LEVEL
+
+
+## Sichtbare Zeile der Taverne zum Aufpreis (leer ohne). Hier statt in der
+## Taverne, damit der Selbsttest sie ohne die Szene prüfen kann.
+static func training_aufpreis_zeile(held: Combatant) -> String:
+	if not training_hat_aufpreis(held):
+		return ""
+	return Loc.pick("Wiedergeburt ×%d: Level unter %d kosten ×%s.", "Rebirth ×%d: levels below %d cost ×%s.") \
+		% [held.rebirths, Combatant.REBIRTH_LEVEL, Loc.ganzzahl(training_aufpreis(held.rebirths))]
+
+
+## Text des Trainingsknopfs; frage = Rückfrage vor einem Kauf mit Aufpreis.
+static func training_knopf_text(ziel: int, kosten: int, frage := false) -> String:
+	if frage:
+		return Loc.pick("Wirklich trainieren?\n%s Gold", "Really train?\n%s gold") % Loc.ganzzahl(kosten)
+	return Loc.pick("Training » Lv %d\n%s Gold", "Train » lv %d\n%s gold") % [ziel, Loc.ganzzahl(kosten)]
 
 
 func bank_trainieren(held: Combatant) -> bool:
@@ -911,7 +956,7 @@ static func bilanz_zeilen(bilanz: Dictionary, spielzeit: float) -> Array[String]
 # --- Stand eines Laufs (Niederlage, Stadt-Portal, letzter Lauf) ------------------
 
 ## Wie ein Lauf endete: nach einem Bosssieg zurück in die Stadt, durch eine
-## Niederlage, oder vorher (am Portal beendet, durch eine andere Karte ersetzt).
+## Niederlage, oder vorher (den Dungeon verlassen).
 const AUSGANG_SIEG := "sieg"
 const AUSGANG_NIEDERLAGE := "niederlage"
 const AUSGANG_ABBRUCH := "abbruch"
@@ -919,8 +964,9 @@ const AUSGANG_ABBRUCH := "abbruch"
 
 ## Momentaufnahme des laufenden eigenen Laufs: {"karte": Namensdaten der
 ## Karte, "stufe", "ebene" (erreichte Ebene, ab 1), "ausgang" (AUSGANG_*, leer
-## = läuft noch), "bilanz", "ende_s" (Spielzeit der Aufnahme)}. Leer ohne
-## Lauf und als Co-op-Gast — dessen Lauf gehört der Welt des Hosts.
+## = läuft noch), "serie" (gespeicherte Serie), "bilanz", "ende_s" (Spielzeit
+## der Aufnahme)}. Leer ohne Lauf und als Co-op-Gast — dessen Lauf gehört der
+## Welt des Hosts.
 func lauf_stand(ausgang := "") -> Dictionary:
 	var karte: Variant = current_run.get("card")
 	if coop_guest_run or not karte is DungeonCard:
@@ -933,6 +979,7 @@ func lauf_stand(ausgang := "") -> Dictionary:
 		"stufe": card.tier,
 		"ebene": int(current_run.get("floor", 0)) + 1,
 		"ausgang": ausgang,
+		"serie": serie_gespeichert(),
 		"bilanz": (current_run.get("bilanz", {}) as Dictionary).duplicate(true),
 		"ende_s": spielzeit_s,
 	}
@@ -957,7 +1004,8 @@ static func ausgang_text(ausgang: String) -> String:
 
 
 ## Sachliche Zeilen zu einem Lauf-Stand (leer ohne Stand): Karte mit Stufe,
-## erreichte Ebene — bei einem beendeten Lauf mit Ausgang —, dann die Bilanz.
+## erreichte Ebene — bei einem beendeten Lauf mit Ausgang, mit Serie auch
+## sie —, dann die Bilanz.
 ## Die Dauer zählt bis zur Aufnahme, nicht bis jetzt.
 static func lauf_zeilen(lauf: Dictionary) -> Array[String]:
 	var zeilen: Array[String] = []
@@ -968,13 +1016,17 @@ static func lauf_zeilen(lauf: Dictionary) -> Array[String]:
 	var ausgang := ausgang_text(String(lauf.get("ausgang", "")))
 	if not ausgang.is_empty():
 		erreicht += "  ·  " + ausgang
+	var serie_stand := int(lauf.get("serie", 0))
+	if serie_stand > 0:
+		erreicht += "  ·  " + Loc.pick("Serie %d", "streak %d") % serie_stand
 	zeilen.append(erreicht)
 	zeilen.append_array(bilanz_zeilen(lauf.get("bilanz", {}), float(lauf.get("ende_s", 0.0))))
 	return zeilen
 
 
-## Was das Ende des laufenden Laufs bedeutet (Niederlage, „Lauf beenden“ am
-## Portal): was bleibt, wo die Karte wieder beginnt, dass das Ende heilt.
+## Was das Ende des laufenden Laufs bedeutet (Niederlage, Dungeon verlassen):
+## was bleibt, wo die Karte wieder beginnt, dass eine Serie endet und dass das
+## Ende heilt.
 ## Nur eine Lagerkarte bleibt und merkt sich den Fortschritt: Die Karte eines
 ## Streifzugs wird nie gespeichert, die eines Co-op-Hosts liegt nicht im
 ## eigenen Lager, und eine Lagerkarte kann während des Laufs gelöscht sein.
@@ -990,6 +1042,11 @@ func lauf_ende_zeilen() -> Array[String]:
 				% (im_lager.fortschritt_ebene + 1))
 	else:
 		zeilen.append(Loc.pick("Der Lauf endet. XP und Beute bleiben.", "The run ends. XP and loot are kept."))
+	# Die gespeicherte Serie, nicht die wirksame: Auch der Lauf eines
+	# Co-op-Hosts verliert sie, obwohl sie online ruht.
+	var serie_ende := DungeonGenerator.serie_endet_zeile(serie_gespeichert())
+	if not serie_ende.is_empty():
+		zeilen.append(serie_ende)
 	zeilen.append(Loc.pick("Die Party wird geheilt.", "The party is healed."))
 	return zeilen
 
@@ -1017,9 +1074,18 @@ func _lauf_merken(ausgang := "") -> void:
 const EBENEN_VERSION := 2
 
 
+## Läuft gerade ein eigener Dungeon (nicht der eines Co-op-Hosts)? Verlassen
+## ist verlassen (Lutz 2026-11-12): Einen eigenen Lauf gibt es nur IM Dungeon.
+## In der Stadt steht man damit nur, bis die Weiche (main_menu.gd) oder das
+## Portal zurück in den Dungeon führt — nach dem Laden eines Stands, der im
+## Dungeon endete, oder nach einer Co-op-Sitzung als Gast.
+func eigener_lauf_aktiv() -> bool:
+	return not current_run.is_empty() and not coop_guest_run
+
+
 ## ab_ebene: Einstieg (0 = Ebene 1, sonst der gesicherte Fortschritt der Karte).
 func start_run(card: DungeonCard, ab_ebene := 0) -> void:
-	# Läuft noch ein Dungeon, verwirft ihn die neue Karte: als letzten Lauf merken.
+	# Liefe noch ein Dungeon, verwürfe ihn die neue Karte: als letzten Lauf merken.
 	_lauf_merken()
 	# Der Start eines Laufs heilt: frische Party (HP und MP voll).
 	heal_party()
@@ -1034,6 +1100,7 @@ func start_run(card: DungeonCard, ab_ebene := 0) -> void:
 		"events_used": [],
 		"player_pos": Vector2.ZERO,
 		"boss_defeated": false,
+		"serie": 0,
 		"bilanz": neue_bilanz(),
 	}
 	coop_guest_run = false
@@ -1043,9 +1110,9 @@ func start_run(card: DungeonCard, ab_ebene := 0) -> void:
 		net.notify_map_opened()
 
 
-## Beendet den Lauf (Rastlager » Stadt, Niederlage, „Lauf beenden“ am Portal)
-## und heilt die Party. ausgang: AUSGANG_NIEDERLAGE nach einem Wipe, sonst leer
-## (siehe _lauf_merken).
+## Beendet den Lauf (Rastlager » Stadt, Niederlage, Dungeon verlassen) und
+## heilt die Party. ausgang: AUSGANG_NIEDERLAGE nach einem Wipe, AUSGANG_ABBRUCH
+## beim Verlassen, sonst leer (siehe _lauf_merken).
 func clear_run(ausgang := "") -> void:
 	_lauf_merken(ausgang)
 	var karte: Variant = current_run.get("card")
@@ -1057,8 +1124,7 @@ func clear_run(ausgang := "") -> void:
 	pending_battle = {}
 	coop_guest_run = false
 	coop_battle = {}
-	# Der Lauf ist zu Ende: volle Heilung für HP und MP. (Esc aus dem Dungeon
-	# beendet ihn nicht — dann bleibt die Party, wie sie ist.)
+	# Der Lauf ist zu Ende: volle Heilung für HP und MP.
 	heal_party()
 	var net := _net()
 	if net != null:
@@ -1075,6 +1141,11 @@ const EBENEN_DATEN := ["defeated", "opened", "events_used", "tresore", "hinweise
 func ebene_wechseln(neue_ebene: int) -> void:
 	if current_run.is_empty():
 		return
+	# Vor dem Zurücksetzen: „Weiter hinab“ nach einem Boss, der zählt, erhöht
+	# die Serie. Der Lauf eines Co-op-Hosts gehört nicht diesem Spielstand.
+	if not coop_guest_run:
+		current_run["serie"] = serie_nach_abstieg()
+	current_run.erase("boss_zaehlt")
 	current_run["floor"] = maxi(0, neue_ebene)
 	current_run["player_pos"] = Vector2.ZERO
 	current_run["boss_defeated"] = false
@@ -1085,6 +1156,65 @@ func ebene_wechseln(neue_ebene: int) -> void:
 	current_run.erase("haendler_genutzt")
 	current_run.erase("reward")
 	current_run.erase("reward_added")
+
+
+# --- Serie: Bosse in Folge ohne Rückkehr in die Stadt -----------------------------
+
+## Gespeicherte Serie des eigenen Laufs: Zahl der Bosse, nach denen die Party
+## im Rastlager „Weiter hinab“ gewählt hat (Zahlen: DungeonGenerator.SERIE_*).
+## Für den Lauf-Stand und alle Zeilen zum Ende der Serie. Als Co-op-Gast 0 —
+## der eigene Lauf liegt beiseite und endet nicht mit dem des Hosts.
+func serie_gespeichert() -> int:
+	return 0 if coop_guest_run else _serie_lesen(current_run.get("serie", 0))
+
+
+## Die Serie ruht im Co-op: Online gibt es kein „Weiter hinab“, und Gäste
+## bekämen den Bonus des Hosts geschenkt.
+func _serie_ruht() -> bool:
+	var net := _net()
+	return coop_guest_run or (net != null and net.is_online())
+
+
+## Wirksame Serie für Bonus, HUD-Chip und Belohnungskarte.
+func serie() -> int:
+	return 0 if _serie_ruht() else serie_gespeichert()
+
+
+## Beim Bosssieg entscheiden, ob er für die Serie zählt, und im Lauf merken
+## (helden = wer gekämpft hat, mit dem Level vor den Sieg-XP). Erst im
+## Rastlager zu prüfen ließe Platz, die Party vorher umzustellen; ein online
+## besiegter Boss zählt auch dann nicht, wenn es offline weitergeht.
+func serien_boss_merken(helden: Array) -> void:
+	var karte: Variant = current_run.get("card")
+	if coop_guest_run or not karte is DungeonCard:
+		return
+	var stufe := DungeonGenerator.gegner_stufe(karte, int(current_run.get("floor", 0)))
+	current_run["boss_zaehlt"] = not _serie_ruht() and serien_boss_zaehlt(helden, stufe)
+
+
+## Ein Boss zählt nicht, wenn die Party überlegen war: höchstes Level der
+## Helden im Kampf minus Gegnerstufe der Boss-Ebene ab UEBERLEGEN_AB. Das
+## höchste statt des mittleren, damit ein mitgenommener Level-1-Held die
+## Grenze nicht aushebelt.
+static func serien_boss_zaehlt(helden: Array, gegner_stufe: int) -> bool:
+	var hoechstes := 0
+	for held: Combatant in helden:
+		if not held.is_summon:
+			hoechstes = maxi(hoechstes, held.level)
+	return hoechstes - gegner_stufe < DungeonGenerator.UEBERLEGEN_AB
+
+
+## Serie nach „Weiter hinab“ von der aktuellen Ebene: +1 nach einem besiegten
+## Boss, der zählt. Stände, die vor dem Merkfeld am Rastlager endeten: zählt.
+func serie_nach_abstieg() -> int:
+	var zaehlt: bool = current_run.get("boss_defeated", false) \
+		and current_run.get("boss_zaehlt", true) and not _serie_ruht()
+	return serie_gespeichert() + (1 if zaehlt else 0)
+
+
+## Serie aus dem Spielstand: alles außer einer Zahl ab 0 liest 0.
+static func _serie_lesen(wert: Variant) -> int:
+	return maxi(0, int(wert)) if wert is int or wert is float else 0
 
 
 ## Boss der Ebene besiegt: zählt als Abschluss der Karte und sichert den
@@ -1612,6 +1742,7 @@ func _letzter_lauf_from_dict(data: Variant) -> Dictionary:
 		"stufe": int(data.get("stufe", 1)),
 		"ebene": int(data.get("ebene", 1)),
 		"ausgang": String(data.get("ausgang", "")),
+		"serie": _serie_lesen(data.get("serie", 0)),
 		"bilanz": _bilanz_from_dict(bilanz, true) if bilanz is Dictionary and not (bilanz as Dictionary).is_empty() else {},
 		"ende_s": float(data.get("ende_s", 0.0)),
 	}
@@ -1635,8 +1766,12 @@ func _run_to_dict(run: Dictionary) -> Dictionary:
 		"events_used": run.get("events_used", []),
 		"player_pos": [pos.x, pos.y],
 		"boss_defeated": run.get("boss_defeated", false),
+		"serie": _serie_lesen(run.get("serie", 0)),
 		"explored_by_floor": explored_out,
 	}
+	# Rastlager: ob der besiegte Boss für die Serie zählt.
+	if run.has("boss_zaehlt"):
+		out["boss_zaehlt"] = bool(run["boss_zaehlt"])
 	if run.has("gegner_by_floor"):
 		out["gegner_by_floor"] = run["gegner_by_floor"]
 	if run.has("blessing"):
@@ -1710,8 +1845,11 @@ func _run_from_dict(data: Dictionary) -> Dictionary:
 		"events_used": events_used,
 		"player_pos": Vector2(float(pos[0]), float(pos[1])),
 		"boss_defeated": bool(data.get("boss_defeated", false)),
+		"serie": _serie_lesen(data.get("serie", 0)),
 		"explored_by_floor": explored_by_floor,
 	}
+	if data.has("boss_zaehlt"):
+		run["boss_zaehlt"] = bool(data["boss_zaehlt"])
 	if data.has("gegner_by_floor"):
 		run["gegner_by_floor"] = (data["gegner_by_floor"] as Dictionary).duplicate(true)
 	if data.has("blessing"):

@@ -240,6 +240,20 @@ func _test_xp_formel() -> void:
 		"10 Level über dem Gegner: deutlich weniger XP (%d)" % LootGenerator.xp_fuer(gruppe, false, [], 15))
 	_check(LootGenerator.xp_fuer(gruppe, false, [], 1) > xp,
 		"stärkere Gegner geben mehr XP (%d)" % LootGenerator.xp_fuer(gruppe, false, [], 1))
+	# Serie (Bonus für „Weiter hinab“): Faktor auf die Kampf-XP, 1.0 ändert nichts.
+	_check(LootGenerator.xp_fuer(gruppe, false, [], -1, 1.0) == xp
+		and LootGenerator.xp_fuer(gruppe, false, [], -1, 1.3) == roundi(xp * 1.3)
+		and LootGenerator.xp_fuer(gruppe, true, [&"uralt"], -1, 1.5) == roundi(roundi(roundi(grund) * 3 * 1.25) * 1.5),
+		"Serie: XP × Faktor (%d » %d bei +30 %%), nach Boss- und Affix-Faktor" % [xp, LootGenerator.xp_fuer(gruppe, false, [], -1, 1.3)])
+	var serien_helden: Array[Combatant] = []
+	for i in 2:
+		var gleicher := Combatant.create("S%d" % i, _stats(5), true)
+		gleicher.level = 5
+		serien_helden.append(gleicher)
+	var je_held: Dictionary = LootGenerator.xp_fuer_helden(gruppe, false, [], serien_helden, 1.5)
+	_check(int(je_held[serien_helden[0]]) == maxi(1, roundi(LootGenerator.xp_fuer(gruppe, false, [], 5, 1.5) * 0.5))
+		and int(je_held[serien_helden[0]]) > int(LootGenerator.xp_fuer_helden(gruppe, false, [], serien_helden)[serien_helden[0]]),
+		"Serie: auch der Anteil jedes Helden wächst (%d XP)" % int(je_held[serien_helden[0]]))
 	# Nachzügler-Bonus: der niedrigste Held bekommt die Hälfte.
 	var helden: Array[Combatant] = []
 	for lv in [20, 20, 20, 8]:

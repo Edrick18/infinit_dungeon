@@ -41,6 +41,7 @@ func _initialize() -> void:
 	await _test_schild_und_zugleiste(gs)
 	await _test_gast_boss_tod()
 	await _test_boss_sieg(gs)
+	await _test_sieg_mit_serie(gs)
 	await _test_statuszeichen(gs)
 	failures += waechter.fehler_melden()
 	_ende()
@@ -1189,6 +1190,74 @@ func _test_boss_sieg(gs: Node) -> void:
 	gs.pending_battle = {}
 	gs.clear_run()
 	await _bilder(2)
+
+
+## Serie im Sieg-Fenster: Bonus auf die XP, Zeile auf der Beute-Seite und bei
+## der Belohnungskarte, deren schlechteste Stufen wegfallen; ohne Serie nichts
+## davon. Der Bosssieg merkt, ob er für die Serie zählt.
+func _test_sieg_mit_serie(gs: Node) -> void:
+	print("Kampfszene: Bosssieg mit und ohne Serie:")
+	for serie in [0, 2]:
+		var party: Array[Combatant] = TestContent.make_party()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 23
+		gs.party = party
+		var karte := CardFactory.make_card(5, rng)
+		gs.start_run(karte, 8)  # Ebene 9: Boss-Ebene
+		gs.current_run["serie"] = serie
+		var stufe := DungeonGenerator.gegner_stufe(karte, 8)
+		var boss := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), stufe, rng)
+		boss.is_boss = true
+		var gegner: Array[Combatant] = [boss]
+		gs.pending_battle = {"enemy_id": -1, "is_boss": true, "enemies": gegner, "ueberraschung": 0}
+		var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(8)
+		var battle: Battle = szene.battle
+		var faktor := DungeonGenerator.serien_faktor(serie)
+		var xp_erwartet := 0
+		for teil in LootGenerator.xp_fuer_helden(gegner, true, karte.card_affix_ids, party, faktor).values():
+			xp_erwartet += int(teil)
+		var xp_ohne := 0
+		for teil in LootGenerator.xp_fuer_helden(gegner, true, karte.card_affix_ids, party).values():
+			xp_ohne += int(teil)
+		for f in battle.enemies:
+			f.hp = 0
+		battle.is_over = true
+		battle.battle_ended.emit(true)
+		var fenster: CenterContainer = null
+		for kind in szene.get_children():
+			if kind is CenterContainer:
+				fenster = kind
+		var texte: Array[String] = []
+		if fenster != null:
+			for label in fenster.find_children("*", "Label", true, false):
+				texte.append((label as Label).text)
+		var bilanz_xp := int(gs.current_run["bilanz"]["xp"])
+		_check(bilanz_xp == xp_erwartet and (serie == 0 or xp_erwartet > xp_ohne),
+			"Serie %d: verteilte XP %d (ohne Serie %d)" % [serie, bilanz_xp, xp_ohne])
+		_check(gs.current_run.get("boss_defeated") == true and gs.current_run.get("boss_zaehlt") == true,
+			"Serie %d: der Bosssieg merkt, dass er für die Serie zählt" % serie)
+		var ab_stufe := CardFactory.belohnung_ab_stufe(karte, serie, stufe)
+		var stufen: Array[int] = []
+		for wahl: DungeonCard in szene._reward_choices:
+			stufen.append(wahl.tier)
+		if serie == 0:
+			_check(not "\n".join(texte).contains(Loc.pick("Serie", "Streak")), "ohne Serie: keine Zeile zur Serie im Sieg-Fenster")
+			_check(stufen.size() == 2 and stufen.min() >= maxi(1, karte.tier - 2) and stufen.max() <= karte.tier + 5,
+				"ohne Serie: Belohnungskarten wie bisher um die Kartenstufe %s" % [stufen])
+		else:
+			_check(Loc.pick("Serie 2: +20 % XP und Beute", "Streak 2: +20% XP and loot") in texte,
+				"Sieg-Fenster nennt die Serie und ihren Bonus")
+			_check(Loc.pick("Serie 2: Belohnungskarten ab Stufe %d", "Streak 2: reward maps from tier %d") % ab_stufe in texte
+				and ab_stufe == stufe, "Seite der Belohnungskarte nennt die tiefste Stufe (%d = Gegnerstufe der Ebene)" % ab_stufe)
+			_check(stufen.size() == 2 and stufen.min() >= ab_stufe and stufen.max() <= stufe + 5,
+				"beide Belohnungskarten liegen in %d–%d %s" % [ab_stufe, stufe + 5, stufen])
+		szene.queue_free()
+		gs.pending_battle = {}
+		gs.kampf_abschluss = Callable()
+		gs.clear_run()
+		await _bilder(2)
 
 
 ## Druck oder Loslassen einer Menü-Aktion, zugestellt über das Fenster wie

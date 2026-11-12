@@ -134,8 +134,8 @@ func _test_spielzeit_kampftempo() -> void:
 
 
 ## Der beendete Lauf bleibt als „letzter Lauf“ stehen (Niederlage, Rückkehr
-## nach dem Boss, Beenden am Portal, Verwerfen durch eine andere Karte) und
-## übersteht das Speichern; die Zeilen dazu sind sachlich und zweisprachig.
+## nach dem Boss, Verlassen des Dungeons) und übersteht das Speichern; die
+## Zeilen dazu sind sachlich und zweisprachig. Eine Serie nennen sie mit.
 func _test_letzter_lauf() -> void:
 	print("Letzter Lauf:")
 	Loc.set_language("de")
@@ -201,6 +201,29 @@ func _test_letzter_lauf() -> void:
 		and state.niederlage_zeilen().has("Reached: floor 5"), "Niederlage-Zeilen auch auf Englisch")
 	Loc.set_language("de")
 
+	# Serie: Niederlage und Verlassen nennen ihr Ende, vor der Zeile zur Heilung.
+	state.current_run["serie"] = 2
+	var mit_serie: Array[String] = state.lauf_ende_zeilen()
+	var erwartet: Array[String] = ["Der Lauf endet. XP, Beute und die Karte bleiben.", "Wiedereinstieg ab Ebene 4.",
+		"Serie 2 endet.", "Die Party wird geheilt."]
+	_check(mit_serie == erwartet, "Ende des Laufs mit Serie 2: %s" % [mit_serie])
+	_check(state.niederlage_zeilen().has("Serie 2 endet.")
+		and state.niederlage_zeilen().has("Erreicht: Ebene 5  ·  Serie 2"),
+		"Niederlage nennt das Ende der Serie und die Serie am Stand")
+	Loc.set_language("en")
+	_check(state.lauf_ende_zeilen().has("Streak 2 ends.") and state.niederlage_zeilen().has("Reached: floor 5  ·  streak 2"),
+		"Serie auch auf Englisch")
+	Loc.set_language("de")
+	state.coop_guest_run = true
+	_check(not "
+".join(state.lauf_ende_zeilen()).contains("Serie") and state.serie() == 0 and state.serie_gespeichert() == 0,
+		"Co-op-Gast: der Lauf des Hosts trägt keine eigene Serie")
+	state.coop_guest_run = false
+	_check(state.serie() == 2, "danach gilt die eigene Serie wieder")
+	state.current_run["serie"] = 0
+	_check(not "
+".join(state.niederlage_zeilen()).contains("Serie"), "Serie 0: keine Zeile zur Serie")
+
 	var held: Combatant = state.party[0]
 	held.hp = 1
 	state.clear_run(state.AUSGANG_NIEDERLAGE)
@@ -242,8 +265,21 @@ func _test_letzter_lauf() -> void:
 	state.clear_run()
 	_check(String(state.letzter_lauf["ausgang"]) == "abbruch"
 		and state.lauf_zeilen(state.letzter_lauf)[1] == "Erreicht: Ebene 2  ·  beendet",
-		"vorher beendet (Portal) (%s)" % state.lauf_zeilen(state.letzter_lauf)[1])
-	# Eine andere Karte betreten verwirft den laufenden Dungeon: auch der wird gemerkt.
+		"vorher beendet (%s)" % state.lauf_zeilen(state.letzter_lauf)[1])
+	# Dungeon verlassen (Esc) mit Serie: Ausgang „beendet“, der letzte Lauf
+	# nennt die Serie, auch nach dem JSON-Rundweg.
+	state.start_run(karte, 3)
+	state.current_run["serie"] = 3
+	held.hp = 1
+	state.clear_run(state.AUSGANG_ABBRUCH)
+	_check(state.current_run.is_empty() and held.hp == held.max_hp and String(state.letzter_lauf["ausgang"]) == "abbruch"
+		and state.lauf_zeilen(state.letzter_lauf)[1] == "Erreicht: Ebene 4  ·  beendet  ·  Serie 3",
+		"Dungeon verlassen: Lauf beendet, Party geheilt (%s)" % state.lauf_zeilen(state.letzter_lauf)[1])
+	neu.apply_save_dict(JSON.parse_string(JSON.stringify(state.to_save_dict())))
+	_check(typeof(neu.letzter_lauf.get("serie")) == TYPE_INT and int(neu.letzter_lauf["serie"]) == 3
+		and neu.lauf_zeilen(neu.letzter_lauf) == state.lauf_zeilen(state.letzter_lauf),
+		"letzter Lauf mit Serie übersteht den JSON-Rundweg")
+	# Sicherung: Startet doch eine Karte, während ein Lauf läuft, wird er gemerkt.
 	state.start_run(karte)
 	state.current_run["floor"] = 7
 	state.bilanz_add("xp", 33)

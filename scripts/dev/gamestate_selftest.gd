@@ -16,6 +16,8 @@ func _init() -> void:
 	_test_explored_resets_on_new_run()
 	_test_recruiting()
 	_test_bank_training()
+	_test_training_wiedergeburt()
+	_test_serie_im_koop()
 	_test_leerer_slot_bleibt_leer()
 	_test_koop_eigener_run()
 	_test_bestiary()
@@ -318,6 +320,129 @@ func _test_bank_training() -> void:
 		"Taverne-Training: Lv 3 » 20 für %d Gold" % kosten)
 	_check(bank.stat_points > punkte_vorher, "mit allen Statuspunkten")
 	_check(not state.bank_trainieren(bank), "am Ziel kein weiteres Training")
+	state.free()
+
+
+## Taverne-Training nach einer Wiedergeburt: Level unter 100 kosten je
+## Wiedergeburt das Zehnfache (Deckel 10^9), Level ab 100 und Helden ohne
+## Wiedergeburt den Grundpreis. Die festen Zahlen sind die Zielgröße aus
+## DESIGN.md; ändert sich die Preisformel, müssen sie neu bestimmt werden.
+func _test_training_wiedergeburt() -> void:
+	print("Taverne-Training nach Wiedergeburt:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	for name in ["A", "B", "C", "D", "E"]:
+		state.recruit(name, &"krieger")
+	var bank: Combatant = state.reserve[0]
+	var party_level := func(level: int) -> void:
+		for member in state.party:
+			member.level = level
+	# Grundpreis unverändert: Summe der alten Formel über Stufe 1..99.
+	party_level.call(105)
+	var grund := 0
+	for stufe in range(1, 100):
+		grund += roundi(10 * (8 + stufe * 4) * Scaling.factor(stufe))
+	_check(state.bank_ziel_level() == 100 and state.training_kosten(bank) == grund and grund == 1725225,
+		"ohne Wiedergeburt: 1 » 100 kostet den alten Preis (%d Gold)" % state.training_kosten(bank))
+	_check(state.training_preis_je_level(1) == 120 and state.training_preis_je_level(99) == 73186
+		and state.training_preis_je_level(99, 0) == 73186, "Grundpreis je Level: 120 (Lv 1), 73186 (Lv 99)")
+	_check(state.training_aufpreis(0) == 1 and state.training_aufpreis(-1) == 1 and state.training_aufpreis(1) == 10
+		and state.training_aufpreis(3) == 1000 and state.training_aufpreis(9) == 1000000000
+		and state.training_aufpreis(30) == 1000000000, "Aufpreis: 10^Wiedergeburten, Deckel 10^9")
+	# Aufpreis: genau ×10 und ×100.
+	bank.rebirths = 1
+	_check(state.training_kosten(bank) == 17252250, "eine Wiedergeburt: ×10 (%d Gold)" % state.training_kosten(bank))
+	bank.rebirths = 2
+	_check(state.training_kosten(bank) == 172522500, "zwei Wiedergeburten: ×100 (%d Gold)" % state.training_kosten(bank))
+	# Deckel: 9 und 30 Wiedergeburten kosten gleich, der Preis bleibt exakt.
+	bank.rebirths = 9
+	var deckel: int = state.training_kosten(bank)
+	bank.rebirths = 30
+	_check(deckel == 1725225 * 1000000000 and state.training_kosten(bank) == deckel and deckel > 0
+		and deckel < 9007199254740992, "Deckel bei 9 Wiedergeburten, Preis unter 2^53 (%d)" % deckel)
+	# Level ab 100 kosten den Grundpreis.
+	party_level.call(160)
+	bank.level = 120
+	bank.rebirths = 2
+	var ab_100: int = state.training_kosten(bank)
+	bank.rebirths = 0
+	_check(ab_100 == state.training_kosten(bank) and ab_100 == 11570348 and not state.training_hat_aufpreis(bank),
+		"Level 120 » 155: mit zwei Wiedergeburten wie ohne (%d Gold)" % ab_100)
+	# Gemischt: unter 100 mit Aufpreis, darüber Grundpreis.
+	party_level.call(150)
+	bank.level = 1
+	bank.rebirths = 1
+	_check(state.training_kosten(bank) == 10 * grund + 8916278 and state.training_kosten(bank) == 26168528,
+		"Level 1 » 145 mit einer Wiedergeburt: 10 × (1 » 100) + Grundpreis (100 » 145) = %d" % state.training_kosten(bank))
+	# Teilstrecke.
+	party_level.call(105)
+	bank.level = 90
+	_check(state.training_kosten(bank) == 6159230, "Level 90 » 100 mit einer Wiedergeburt: %d Gold" % state.training_kosten(bank))
+	# Kauf und Schleife: Nach der nächsten Wiedergeburt kostet dieselbe Strecke das Zehnfache.
+	bank.level = 1
+	bank.xp = 0
+	var preis: int = state.training_kosten(bank)
+	state.gold = preis - 1
+	_check(not state.bank_trainieren(bank) and bank.level == 1, "ein Gold zu wenig: kein Training")
+	state.gold = preis
+	_check(state.bank_trainieren(bank) and state.gold == 0 and bank.level == 100 and bank.can_rebirth(),
+		"Kauf: Level 100, Gold aufgebraucht, Wiedergeburt möglich")
+	_check(bank.rebirth() and bank.rebirths == 2 and bank.level == 1 and state.training_kosten(bank) == preis * 10,
+		"nach der Wiedergeburt kostet 1 » 100 das Zehnfache (%d)" % state.training_kosten(bank))
+	# Kein neues Speicherfeld: Der Preis folgt dem Zähler im Helden.
+	var kopie := Combatant.from_dict(bank.to_dict())
+	_check(state.training_kosten(kopie) == state.training_kosten(bank), "Speicher-Rundweg des Helden: derselbe Preis")
+	var alt_daten: Dictionary = bank.to_dict()
+	alt_daten.erase("rebirths")
+	var alt := Combatant.from_dict(alt_daten)
+	_check(alt.rebirths == 0 and state.training_kosten(alt) == grund, "Held aus altem Stand ohne Feld: Grundpreis")
+	# Das kostenlose Mittraining bleibt, auch für Wiedergeborene.
+	var xp_vorher := bank.xp
+	state.bank_mittraining(1000)
+	_check(bank.level > 1 or bank.xp > xp_vorher, "Mittraining gibt Wiedergeborenen weiter XP")
+	# Texte der Taverne (sachlich, zweisprachig, mit Tausendertrennung).
+	bank.level = 1
+	bank.rebirths = 2
+	Loc.set_language("de")
+	_check(state.training_aufpreis_zeile(bank) == "Wiedergeburt ×2: Level unter 100 kosten ×100."
+		and state.training_hat_aufpreis(bank), "Zeile der Taverne: „%s“" % state.training_aufpreis_zeile(bank))
+	_check(state.training_knopf_text(100, 172522500) == "Training » Lv 100\n172.522.500 Gold"
+		and state.training_knopf_text(100, 172522500, true) == "Wirklich trainieren?\n172.522.500 Gold",
+		"Knopf und Rückfrage nennen den Preis mit Tausenderpunkten")
+	bank.rebirths = 12
+	_check(state.training_aufpreis_zeile(bank) == "Wiedergeburt ×12: Level unter 100 kosten ×1.000.000.000.",
+		"Deckel in der Zeile: „%s“" % state.training_aufpreis_zeile(bank))
+	Loc.set_language("en")
+	bank.rebirths = 2
+	_check(state.training_aufpreis_zeile(bank) == "Rebirth ×2: levels below 100 cost ×100."
+		and state.training_knopf_text(100, 172522500) == "Train » lv 100\n172,522,500 gold"
+		and state.training_knopf_text(100, 172522500, true) == "Really train?\n172,522,500 gold", "auf Englisch mit Kommas")
+	Loc.set_language("de")
+	bank.rebirths = 0
+	_check(state.training_aufpreis_zeile(bank) == "" and not state.training_hat_aufpreis(bank), "ohne Wiedergeburt: keine Zeile")
+	bank.rebirths = 2
+	bank.level = 120
+	_check(state.training_aufpreis_zeile(bank) == "", "ab Level 100: keine Zeile (kein Aufpreis im Preis)")
+	state.free()
+
+
+## Serie und Co-op: Als Gast gehört der Lauf dem Host — die eigene Serie liegt
+## mit dem eigenen Lauf beiseite und ist danach wieder da.
+func _test_serie_im_koop() -> void:
+	print("Serie als Co-op-Gast:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.start_run(CardFactory.make_starter_card())
+	state.current_run["serie"] = 2
+	_check(state.serie() == 2 and state.serie_gespeichert() == 2, "eigener Lauf: Serie 2")
+	state.koop_lauf_beginnen({"card": CardFactory.make_starter_card(), "floor": 2, "boss_defeated": true})
+	_check(state.serie() == 0 and state.serie_gespeichert() == 0 and state.serie_nach_abstieg() == 0,
+		"als Gast: keine Serie, obwohl der eigene Lauf Serie 2 trägt")
+	state.serien_boss_merken(state.party)
+	state.ebene_wechseln(3)
+	_check(not state.current_run.has("boss_zaehlt") and not state.current_run.has("serie")
+		and int(state.eigener_run.get("serie", -1)) == 2, "Ebenenwechsel als Gast: weder Zählen noch Merkfeld im Lauf des Hosts")
+	_check(int(state.to_save_dict()["current_run"].get("serie", -1)) == 2, "gespeichert wird der eigene Lauf mit Serie 2")
+	state.koop_lauf_beenden()
+	_check(state.serie() == 2, "nach der Sitzung gilt die eigene Serie wieder")
 	state.free()
 
 

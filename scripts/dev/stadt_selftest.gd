@@ -5,7 +5,8 @@ extends SceneTree
 ## Feuer und Brunnen blockieren, WASD läuft und gleitet an Wänden entlang,
 ## das Schild erscheint nur vor einem Ort. E vor einem Gebäude öffnet sein
 ## Menü, Zurück führt vor dieselbe Tür. Das Portal öffnet das Kartenlager
-## (mit laufendem Dungeon erst die Wahl „fortsetzen“), das Lagerfeuer die
+## (davor der letzte Lauf; ein laufender Dungeon wird nur im Dungeon mit Esc
+## verlassen und endet damit), das Lagerfeuer die
 ## Wahl Werkstatt/Ausrüstung; zurück steht der Held wieder dort. Esc öffnet
 ## das Stadt-Menü (hält den Helden an); das Lexikon kehrt an dieselbe
 ## Stelle zurück. Das alte Hub ist eine Weiche (Taverne/Gast-Ansicht/Stadt).
@@ -23,6 +24,7 @@ const ZIELE := {
 	&"schmiede": "res://scenes/hub/smith.tscn",
 }
 const KARTENLAGER := "res://scenes/hub/card_storage.tscn"
+const DUNGEON := "res://scenes/dungeon/dungeon_scene.tscn"
 const WERKSTATT := "res://scenes/workshop/skill_workshop.tscn"
 const INVENTAR := "res://scenes/inventory/inventory_scene.tscn"
 const LEXIKON := "res://scenes/hub/lexicon.tscn"
@@ -48,6 +50,7 @@ func _initialize() -> void:
 		await _test_szene()
 		await _test_rundgang()
 		await _test_portal(gs)
+		await _test_start_im_dungeon(gs)
 		await _test_lagerfeuer()
 		await _test_stadt_menue()
 		await _test_mitspieler()
@@ -130,6 +133,11 @@ func _test_weiche() -> void:
 	_check(menue.weiche_ziel(true, true) == ZIELE[&"taverne"], "ohne Helden (auch als Gast) » Taverne")
 	_check(menue.weiche_ziel(false, true) == STADT, "Co-op-Gast » Stadt (gemeinsamer Platz)")
 	_check(menue.weiche_ziel(false, false) == STADT, "sonst » Stadt")
+	# Verlassen ist verlassen: Ein laufender eigener Lauf (Spiel im Dungeon
+	# beendet, alter Stand mit pausiertem Lauf) führt zurück in den Dungeon.
+	_check(menue.weiche_ziel(false, false, true) == DUNGEON, "laufender eigener Lauf » Dungeon")
+	_check(menue.weiche_ziel(false, true, true) == STADT, "Co-op-Gast mit eigenem Lauf » Stadt (der Lauf wartet)")
+	_check(menue.weiche_ziel(true, false, true) == ZIELE[&"taverne"], "ohne Helden » Taverne, auch mit Lauf")
 
 
 func _test_szene() -> void:
@@ -250,9 +258,9 @@ func _zeilen(wurzel: Node) -> Array[String]:
 	return texte
 
 
-## Portal: ohne Dungeon direkt ins Kartenlager, mit Dungeon erst die Wahl
-## (fortsetzen, Kartenlager, Lauf beenden) samt Party-Zustand; nach einem
-## beendeten Lauf stehen dort die Zeilen des letzten Laufs.
+## Portal: ohne letzten Lauf direkt ins Kartenlager, sonst erst dessen Zeilen.
+## Verlassen ist verlassen: Esc im Dungeon fragt nach und beendet den Lauf;
+## „Dungeon fortsetzen“ und „Lauf beenden“ gibt es am Portal nicht mehr.
 func _test_portal(gs: Node) -> void:
 	print("Portal:")
 	gs.clear_run()
@@ -275,14 +283,15 @@ func _test_portal(gs: Node) -> void:
 		"Kartenlager » Zurück: Held steht am Portal")
 	if stadt == null or stadt.scene_file_path != STADT:
 		return
-	# Mit laufendem Dungeon: Wahl „fortsetzen“, Kartenlager oder „Lauf beenden“.
-	# Esc aus dem Dungeon heilt nicht: ein Held ist verwundet, einer gefallen.
-	var pz = load("res://scripts/ui/party_zustand.gd")
+	# Verlassen ist verlassen: In der Stadt gibt es keinen laufenden Dungeon.
+	# Steht hier doch einer (Randfall: nach einer Co-op-Sitzung als Gast), führt
+	# das Portal ohne Wahl in ihn zurück — verlassen wird er dort mit Esc.
 	if gs.party.size() < 2:
 		gs.recruit("Zweite Probe", load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()[0])
 	_check(gs.party.size() >= 2, "zwei Helden für den Party-Zustand")
 	if gs.party.size() < 2:
 		return
+	gs.first_time("dungeon")
 	gs.start_run(CardFactory.make_starter_card())
 	gs.current_run["floor"] = 1
 	gs.bilanz_add("xp", 40)
@@ -290,112 +299,68 @@ func _test_portal(gs: Node) -> void:
 	var gefallener: Combatant = gs.party[1]
 	wunder.hp = maxi(1, wunder.max_hp / 2)
 	gefallener.hp = 0
+	_check(gs.eigener_lauf_aktiv(), "ein eigener Lauf läuft")
 	_vor_ort_e(stadt, &"portal")
-	await _bilder(2)
-	_check(stadt.fenster_offen(), "mit Dungeon: Wahlfenster statt Szenenwechsel")
-	if not stadt.fenster_offen():
-		return
-	var fortsetzen := _knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon"))
-	var lager := _knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage"))
-	var beenden := _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run"))
-	_check(fortsetzen != null and lager != null and beenden != null
-		and _knopf(stadt._fenster, Loc.pick("Zurück", "Back")) != null,
-		"Wahl: Dungeon fortsetzen, Kartenlager, Lauf beenden, Zurück")
-	_check(stadt.get_viewport().gui_get_focus_owner() == fortsetzen, "Fokus auf „Dungeon fortsetzen“")
-	if beenden == null:
-		return
-	var texte := _zeilen(stadt._fenster)
-	_check(not pz.zeile(gefallener).contains("HP") and texte.has(pz.zeile(wunder)) and texte.has(pz.zeile(gefallener)),
-		"Fenster zeigt den Party-Zustand: „%s“ und „%s“" % [pz.zeile(wunder), pz.zeile(gefallener)])
-	_check("\n".join(texte).contains(Loc.pick("Fortsetzen heilt nicht", "Resuming does not heal")),
-		"Fenster sagt, dass Fortsetzen nicht heilt")
-	var zeilen_ueber_knoepfen := true
-	for l in fortsetzen.get_parent().get_children():
-		if l is Label and l.get_index() > fortsetzen.get_index():
-			zeilen_ueber_knoepfen = false
-	_check(zeilen_ueber_knoepfen, "alle Zeilen stehen über den Knöpfen")
-	_check(not stadt._info.text.contains("HP"), "die Kopftafel bleibt beim Stand (kein Party-Zustand)")
-	_check(_held_frei(stadt), "Portal-Fenster verdeckt den Helden nicht")
-	# Fenster hält den Helden an und schluckt E.
-	var vorher: Vector2 = stadt.held_pos
-	stadt._process(0.5)
-	stadt._unhandled_input(_taste_e())
-	_check(stadt.held_pos == vorher and stadt.fenster_offen(), "offenes Fenster: Held steht, E am Platz wirkt nicht")
-	stadt._esc()
-	await _bilder(1)
-	_check(not stadt.fenster_offen(), "Esc schließt das Wahlfenster")
-	# Engster Fall: vier Helden mit allen drei Leiden — das Fenster bleibt im
-	# Bild und neben dem Helden.
-	var eigene: Variant = gs.party
-	var volle: Array[Combatant] = TestContent.make_party()
-	for held: Combatant in volle:
-		for status in Combatant.BLEIBENDE_DOTS:
-			held.add_status(status, -1, 12)
-	gs.party = volle
-	_vor_ort_e(stadt, &"portal")
-	await _bilder(3)
-	var tafel := _tafel(stadt)
-	# Maß ist die Grundhöhe des Spiels (720): das Testfenster kann höher sein.
-	var bild_hoehe := minf(stadt.get_viewport().get_visible_rect().size.y,
-		float(ProjectSettings.get_setting("display/window/size/viewport_height")))
-	_check(volle.size() == 4 and _zeilen(stadt._fenster).has(pz.zeile(volle[3])),
-		"vier Helden mit Leiden: jede Zeile steht da („%s“)" % pz.zeile(volle[3]))
-	_check(tafel != null and tafel.get_global_rect().position.y >= 0.0 and tafel.size.y <= bild_hoehe,
-		"das Fenster passt ins Bild (%d von %d px hoch)" % [tafel.size.y if tafel != null else -1, bild_hoehe])
-	_check(_held_frei(stadt), "und verdeckt den Helden nicht")
-	stadt._esc()
-	await _bilder(1)
-	gs.party = eigene
-	_vor_ort_e(stadt, &"portal")
-	await _bilder(2)
-	_knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage")).pressed.emit()
-	await _bilder(4)
-	_check(current_scene != null and current_scene.scene_file_path == KARTENLAGER, "Wahl „Kartenlager“ öffnet es")
-	if current_scene == null or current_scene.scene_file_path != KARTENLAGER:
-		return
-
-	# „Lauf beenden“: erst die Bilanz, dann beendet der Knopf den Lauf (clear_run heilt).
-	_knopf(current_scene, "‹ ").pressed.emit()
 	await _bilder(6)
+	var dungeon: Node = current_scene
+	_check(dungeon != null and dungeon.scene_file_path == DUNGEON,
+		"laufender Lauf: das Portal führt ohne Wahl zurück in den Dungeon")
+	if dungeon == null or dungeon.scene_file_path != DUNGEON:
+		return
+	_check(wunder.hp < wunder.max_hp and not gefallener.is_alive(), "der Weg zurück in den Dungeon heilt nicht")
+	# Esc im Dungeon: erst die Rückfrage, der Lauf läuft noch.
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	dungeon._unhandled_input(esc)
+	await _bilder(2)
+	_check(dungeon.verlassen_offen() and not gs.current_run.is_empty() and current_scene == dungeon,
+		"Esc im Dungeon: Rückfrage statt Szenenwechsel, der Lauf läuft noch")
+	if not dungeon.verlassen_offen():
+		return
+	var bleiben := _knopf(dungeon._verlassen_fenster, Loc.pick("Zurück", "Back"))
+	var gehen := _knopf(dungeon._verlassen_fenster, Loc.pick("Dungeon verlassen", "Leave the dungeon"))
+	_check(bleiben != null and gehen != null and dungeon.get_viewport().gui_get_focus_owner() == bleiben,
+		"Rückfrage: „Zurück“ (Vorfokus) und „Dungeon verlassen“")
+	var texte := _zeilen(dungeon._verlassen_fenster)
+	var fehlend: Array[String] = []
+	for zeile in gs.lauf_ende_zeilen():
+		if not texte.has(zeile):
+			fehlend.append(zeile)
+	_check(fehlend.is_empty() and texte.has(Loc.pick("Die Party wird geheilt.", "The party is healed."))
+		and "\n".join(texte).contains(Loc.pick("Der Lauf endet.", "The run ends.")),
+		"Rückfrage sagt sachlich, was das Verlassen bedeutet — fehlend: %s" % [fehlend])
+	_check(not "\n".join(texte).contains(Loc.pick("Serie", "Streak")), "ohne Serie keine Zeile zur Serie")
+	# Solange die Rückfrage offen ist, steht der Held.
+	var stelle: Vector2 = dungeon.player_pos
+	Input.action_press(&"move_right")
+	dungeon._process(0.05)
+	Input.action_release(&"move_right")
+	_check(dungeon.player_pos == stelle, "offene Rückfrage: der Held steht")
+	dungeon._unhandled_input(esc)
+	await _bilder(2)
+	_check(not dungeon.verlassen_offen() and current_scene == dungeon and not gs.current_run.is_empty()
+		and wunder.hp < wunder.max_hp, "Esc in der Rückfrage: zurück ins Spiel, Lauf und Wunden bleiben")
+	dungeon._unhandled_input(esc)
+	await _bilder(2)
+	_check(dungeon.verlassen_offen(), "Esc öffnet die Rückfrage erneut")
+	if not dungeon.verlassen_offen():
+		return
+	_knopf(dungeon._verlassen_fenster, Loc.pick("Dungeon verlassen", "Leave the dungeon")).pressed.emit()
+	_check(gs.current_run.is_empty() and wunder.hp == wunder.max_hp and gefallener.is_alive(),
+		"„Dungeon verlassen“ beendet den Lauf über clear_run: Party geheilt")
+	_check(String(gs.letzter_lauf.get("ausgang", "")) == "abbruch" and int(gs.letzter_lauf.get("ebene", 0)) == 2,
+		"der verlassene Lauf ist als letzter Lauf gemerkt (Ausgang „beendet“, Ebene 2)")
+	await _bilder(8)  # über die Weiche in die Stadt
 	stadt = current_scene
-	_check(stadt != null and stadt.scene_file_path == STADT and not gs.current_run.is_empty()
-		and wunder.hp < wunder.max_hp and not gefallener.is_alive(),
-		"zurück in der Stadt: Lauf läuft weiter, die Wunden sind geblieben")
+	_check(stadt != null and stadt.scene_file_path == STADT and stadt._nah == &"portal",
+		"danach steht der Held in der Stadt am Portal")
 	if stadt == null or stadt.scene_file_path != STADT:
 		return
 	_vor_ort_e(stadt, &"portal")
 	await _bilder(2)
-	_knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run")).pressed.emit()
-	await _bilder(2)
-	_check(stadt.fenster_offen() and not gs.current_run.is_empty(), "„Lauf beenden“ zeigt erst die Bilanz, der Lauf läuft noch")
-	if not stadt.fenster_offen():
-		return
-	texte = _zeilen(stadt._fenster)
-	var bilanz_zeilen: Array[String] = gs.lauf_zeilen(gs.lauf_stand())
-	var fehlend: Array[String] = []
-	for zeile in bilanz_zeilen:
-		if not texte.has(zeile):
-			fehlend.append(zeile)
-	_check(bilanz_zeilen.size() >= 5 and fehlend.is_empty() and "\n".join(texte).contains("+40 XP")
-		and texte.has(Loc.pick("Erreicht: Ebene %d", "Reached: floor %d") % 2),
-		"Bilanz-Fenster: Karte, erreichte Ebene 2, Bilanz mit +40 XP — fehlend: %s" % [fehlend])
-	_check(texte.has(Loc.pick("Die Party wird geheilt.", "The party is healed.")),
-		"Bilanz-Fenster sagt, dass das Beenden heilt")
-	_check(_knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon")) == null
-		and _knopf(stadt._fenster, Loc.pick("Zurück", "Back")) != null, "Bilanz-Fenster: nur bestätigen oder zurück")
-	var bestaetigen := _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run"))
-	_check(bestaetigen != null and stadt.get_viewport().gui_get_focus_owner() == bestaetigen,
-		"Bilanz-Fenster: „Lauf beenden“ hat den Fokus (WASD + E)")
-	if bestaetigen == null:
-		return
-	bestaetigen.pressed.emit()
-	await _bilder(2)
-	_check(gs.current_run.is_empty() and wunder.hp == wunder.max_hp and gefallener.is_alive(),
-		"Bestätigen beendet den Lauf über clear_run: Party geheilt")
-	_check(String(gs.letzter_lauf.get("ausgang", "")) == "abbruch" and int(gs.letzter_lauf.get("ebene", 0)) == 2,
-		"der beendete Lauf ist als letzter Lauf gemerkt")
 	# Ohne laufenden Dungeon: die Zeilen des letzten Laufs über dem Kartenlager-Knopf.
-	_check(stadt.fenster_offen(), "danach zeigt das Portal-Fenster den letzten Lauf")
+	_check(stadt.fenster_offen(), "das Portal-Fenster zeigt den letzten Lauf")
 	if not stadt.fenster_offen():
 		return
 	texte = _zeilen(stadt._fenster)
@@ -406,7 +371,14 @@ func _test_portal(gs: Node) -> void:
 			fehlend.append(zeile)
 	_check(fehlend.is_empty() and "\n".join(texte).contains(Loc.pick("Letzter Lauf: ", "Last run: ") + letzter[0])
 		and "\n".join(texte).contains("+40 XP"), "letzter Lauf mit Karte, Ebene, Ausgang und Bilanz — fehlend: %s" % [fehlend])
-	lager = _knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage"))
+	var lager := _knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage"))
+	_check(_held_frei(stadt), "Portal-Fenster verdeckt den Helden nicht")
+	_check(not stadt._info.text.contains("HP"), "die Kopftafel bleibt beim Stand (kein Party-Zustand)")
+	# Fenster hält den Helden an und schluckt E.
+	var vorher: Vector2 = stadt.held_pos
+	stadt._process(0.5)
+	stadt._unhandled_input(_taste_e())
+	_check(stadt.held_pos == vorher and stadt.fenster_offen(), "offenes Fenster: Held steht, E am Platz wirkt nicht")
 	_check(lager != null and _knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon")) == null
 		and _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run")) == null
 		and stadt.get_viewport().gui_get_focus_owner() == lager, "ohne Dungeon: nur Kartenlager (Fokus) und Zurück")
@@ -422,6 +394,27 @@ func _test_portal(gs: Node) -> void:
 	_check(current_scene != null and current_scene.scene_file_path == KARTENLAGER, "von dort öffnet „Kartenlager“ das Lager")
 	gs.clear_run()
 	gs.letzter_lauf = {}
+
+
+## Spiel im Dungeon beendet (oder alter Stand mit pausiertem Lauf): „Titel »
+## Fortsetzen“ und „Spielstand laden“ führen über das alte Hub — die Weiche
+## bringt den Spieler zurück in den Dungeon statt mit offenem Lauf in die Stadt.
+func _test_start_im_dungeon(gs: Node) -> void:
+	print("Start mit laufendem Dungeon:")
+	gs.first_time("dungeon")
+	gs.start_run(CardFactory.make_starter_card(), 1)
+	var held: Combatant = gs.party[0]
+	held.hp = maxi(1, held.max_hp / 2)
+	change_scene_to_file(HUB)
+	await _bilder(8)
+	_check(current_scene != null and current_scene.scene_file_path == DUNGEON and int(current_scene.get("floor_index")) == 1,
+		"laufender Lauf: das Hub führt in den Dungeon (Ebene 2)")
+	_check(held.hp < held.max_hp and not gs.current_run.is_empty(), "ohne Heilung, der Lauf läuft weiter")
+	gs.clear_run()
+	gs.letzter_lauf = {}
+	change_scene_to_file(HUB)
+	await _bilder(8)
+	_check(current_scene != null and current_scene.scene_file_path == STADT, "ohne Lauf: das Hub führt in die Stadt")
 
 
 ## Lagerfeuer: Wahl Werkstatt / Ausrüstung, zurück steht der Held am Feuer.

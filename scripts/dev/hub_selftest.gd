@@ -82,6 +82,24 @@ func _test_reward_tiers() -> void:
 			min_ok = false
 	_check(min_ok, "Stufe fällt nie unter 1")
 
+	# Serie: Je Stufe fällt die schlechteste Kartenstufe weg, gerechnet ab der
+	# erreichten Tiefe (Gegnerstufe der besiegten Boss-Ebene); die Höchststufe
+	# bleibt +5. Fälle: [Serie, erreichte Stufe, tiefste, höchste Kartenstufe].
+	_check(CardFactory.belohnung_stufen(base) == Vector2i(3, 10)
+		and CardFactory.belohnung_stufen(base, 0, 12) == Vector2i(3, 10),
+		"ohne Serie wie bisher ab der Kartenstufe (3–10), die Tiefe zählt nicht")
+	for fall in [[2, 7, 7, 12], [5, 10, 13, 15], [9, 10, 13, 15], [1, 0, 4, 10]]:
+		var tiefste := 999
+		var hoechste := 0
+		for i in 300:
+			var stufe := CardFactory.make_reward(base, fall[0], fall[1]).tier
+			tiefste = mini(tiefste, stufe)
+			hoechste = maxi(hoechste, stufe)
+		_check(tiefste == fall[2] and hoechste == fall[3] and CardFactory.belohnung_ab_stufe(base, fall[0], fall[1]) == fall[2],
+			"Serie %d, Gegnerstufe %d: Belohnungskarten %d–%d (gewürfelt %d–%d)"
+			% [fall[0], fall[1], fall[2], fall[3], tiefste, hoechste])
+	_check(CardFactory.belohnung_ab_stufe(low, 0, 0) == 1, "Anzeige „ab Stufe“ fällt nie unter 1")
+
 
 func _test_storage() -> void:
 	print("Kartenlager:")

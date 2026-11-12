@@ -56,6 +56,19 @@ static func zahl(wert: float, stellen := 1) -> String:
 	return text if language == "en" else text.replace(".", ",")
 
 
+## Ganze Zahl mit Tausendertrennung: Punkt im Deutschen, Komma im Englischen
+## (17.252.250 / 17,252,250). Für Preise mit acht und mehr Stellen
+## (Taverne-Training nach einer Wiedergeburt).
+static func ganzzahl(wert: int) -> String:
+	var ziffern := str(absi(wert))
+	var trenner := "," if language == "en" else "."
+	var text := ""
+	while ziffern.length() > 3:
+		text = trenner + ziffern.right(3) + text
+		ziffern = ziffern.left(ziffern.length() - 3)
+	return ("-" if wert < 0 else "") + ziffern + text
+
+
 ## Anzahl mit passendem Wort: anzahl(1, "Runde", "Runden", "round", "rounds")
 ## » „1 Runde“, anzahl(3, …) » „3 Runden“.
 static func anzahl(n: int, de1: String, de_n: String, en1: String, en_n: String) -> String:

@@ -50,9 +50,9 @@ const MARKER_DAUER := 0.9
 ## damit SKITTISH/TERRITORIAL-Gegner die Flucht ergreifen.
 const FLEE_LEVEL_THRESHOLD := 3
 
-## Überlegenheit (DQ): Party so viele Level über den Gegnern » alle fliehen,
-## Berühren = Sofortsieg mit halber XP und halbem Gold, ohne Items.
-const UEBERLEGEN_AB := 8
+## Überlegenheit (DQ): Party DungeonGenerator.UEBERLEGEN_AB Level über den
+## Gegnern » alle fliehen, Berühren = Sofortsieg mit halber XP und halbem
+## Gold, ohne Items.
 const SOFORTSIEG_ANTEIL := 0.5
 
 ## Umherwandern, solange kein Sichtkontakt besteht — macht den Dungeon
@@ -99,6 +99,9 @@ var _abstimmung_freigeben: Callable
 var _entering_battle := false
 ## Das Abschlussfenster nach dem Boss (für die KI-Brücke lesbar).
 var _abschluss: Control = null
+## Rückfrage „Dungeon verlassen?“ (Esc) oder null; hält Held und Welt an.
+var _verlassen_fenster: Control = null
+var _verlassen_freigeben: Callable
 var _held_steht := true  ## dieser Frame ohne Bewegung (KI-Denkpause)
 ## Offenes Taschen-voll-Fenster (TaschenVoll) oder null.
 var _taschen_fenster: CanvasLayer = null
@@ -274,7 +277,7 @@ func _process(delta: float) -> void:
 	# Hinweis-Fenster (Einstieg u. a.) halten wie Taschen/Händler den Helden an.
 	var fenster_offen := (is_instance_valid(_taschen_fenster) \
 		and not _taschen_fenster.is_queued_for_deletion()) or HaendlerFenster.ist_offen(_haendler_fenster) \
-		or hinweis_offen()
+		or hinweis_offen() or verlassen_offen()
 	# Fenster im Hintergrund (allein): die Welt steht still.
 	var pausiert := _fokus_weg and not Net.is_online()
 	if fenster_offen or pausiert:
@@ -299,6 +302,7 @@ func _process(delta: float) -> void:
 	_hud.aktualisieren(card.display_name, {
 		"stufe": Loc.pick("Stufe %d", "Tier %d") % card.tier,
 		"ebene": DungeonGenerator.ebenen_text(floor_index, map.has_boss),
+		"serie": DungeonGenerator.serien_chip(GameState.serie()),
 		"gegner": Loc.pick("Gegner %d", "Enemies %d") % (_enemies.size() + (1 if _boss_alive else 0)),
 		"gold": "Gold %d" % GameState.gold,
 		"regel": Sonderregeln.name_von(card),
@@ -334,17 +338,27 @@ func _unhandled_input(event: InputEvent) -> void:
 			HaendlerFenster.schliessen(_haendler_fenster)
 			get_viewport().set_input_as_handled()
 		return
+	# Rückfrage offen: Esc nimmt sie zurück, sonst bedient die Tastatur das Fenster.
+	if verlassen_offen():
+		if event.keycode == KEY_ESCAPE:
+			_verlassen_schliessen()
+			get_viewport().set_input_as_handled()
+		return
 	if event.keycode == KEY_ESCAPE:
 		if GameState.coop_guest_run:
 			# Gast verlässt die Karte des Hosts — der Run wird verworfen.
 			Net.leave_map()
-		else:
-			# Host mit Mitspielern im Dungeon: alle stimmen ab.
-			if Net.abstimmung_starten("verlassen", floor_index):
-				_show_message(Loc.pick("Abstimmung: Dungeon verlassen …", "Vote: leave the dungeon …"))
-				return
-			GameState.current_run["player_pos"] = player_pos
-		Blende.zu(MAIN_SCENE, Blende.Art.ORT)
+			Blende.zu(MAIN_SCENE, Blende.Art.ORT)
+		elif is_instance_valid(_abschluss):
+			# Im Rastlager steht die Rückkehr in die Stadt schon als Knopf da
+			# (der letzte): Esc wählt ihn vor, E bestätigt.
+			var knoepfe := _abschluss.find_children("*", "Button", true, false)
+			if not knoepfe.is_empty():
+				(knoepfe.back() as Button).grab_focus()
+		elif not _entering_battle and not is_instance_valid(_taschen_fenster) and Net.abstimmung.is_empty():
+			# Verlassen beendet den Lauf: erst nachfragen. Taschen-Fenster und
+			# eine laufende Abstimmung wollen zuerst ihre Antwort.
+			_verlassen_fragen()
 	elif event.is_action_pressed(&"open_inventory"):
 		# Inventar mitten im Dungeon öffnen — zurück geht es an dieselbe Stelle.
 		# Tränke und Feldzauber (Heilung/Kuren) werden DORT benutzt.
@@ -744,12 +758,13 @@ var _contact_sent_ms := 0
 ## Wunsch: beide dürfen öffnen, ohne sie dem anderen wegzunehmen). Die
 ## Beute landet im eigenen Spielstand; "opened" ist nur noch lokal.
 func _open_chest(chest: Dictionary) -> void:
-	GameState.gold += chest["gold"]
-	GameState.bilanz_add("gold", chest["gold"])
+	var truhen_gold := _serien_gold(chest["gold"])
+	GameState.gold += truhen_gold
+	GameState.bilanz_add("gold", truhen_gold)
 	GameState.current_run["opened"].append(_floor_id(chest["id"]))
 	_chests.erase(chest)
 	var rarity: Enums.Rarity = chest["rarity"]
-	var message := DungeonGenerator.truhen_meldung(rarity, chest["gold"])
+	var message := DungeonGenerator.truhen_meldung(rarity, truhen_gold)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
 	# Jede Truhe enthält genau EIN Item — die Truhen-Rarität bestimmt
@@ -943,7 +958,7 @@ func _open_risk_chest(event: Dictionary) -> void:
 		_start_mimic_battle(event)
 		return
 	var stufe := _stufe()
-	var gold := roundi((30 + stufe * 15 + rng.randi_range(0, 20)) * 2.0 * Scaling.factor(stufe))
+	var gold := _serien_gold(roundi((30 + stufe * 15 + rng.randi_range(0, 20)) * 2.0 * Scaling.factor(stufe)))
 	GameState.gold += gold
 	var item := LootGenerator.roll_item(stufe, rng)
 	GameState.item_aufnehmen(item)
@@ -1086,7 +1101,7 @@ func _do_sacrifice(event: Dictionary) -> void:
 	rng.randomize()
 	# Gold und Materialien folgen der Gegnerstufe der Ebene.
 	var stufe := _stufe()
-	var gold := roundi((40 + stufe * 12 + rng.randi_range(0, 25)) * Scaling.factor(stufe))
+	var gold := _serien_gold(roundi((40 + stufe * 12 + rng.randi_range(0, 25)) * Scaling.factor(stufe)))
 	GameState.gold += gold
 	GameState.add_material(MaterialLibrary.roll(rng, stufe), 2)
 	GameState.add_material(MaterialLibrary.roll(rng, stufe), 1)
@@ -1130,7 +1145,7 @@ func _ueberraschung_fuer(enemy: Dictionary) -> int:
 ## Ist die Party den Gegnern dieser Ebene weit überlegen (DQ: schwache
 ## Monster fliehen)? Gegnerstufe = DungeonGenerator.gegner_stufe.
 func _ueberlegen() -> bool:
-	return _average_party_level() - _stufe() >= UEBERLEGEN_AB
+	return _average_party_level() - _stufe() >= DungeonGenerator.UEBERLEGEN_AB
 
 
 ## Sofortsieg über eine weit unterlegene Gruppe: kein Kampf, halbe XP und
@@ -1139,10 +1154,11 @@ func _sofortsieg(enemy: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = EnemyFactory.encounter_seed(card, floor_index, int(enemy["id"]))
 	var foes := EnemyFactory.make_encounter(card, rng, false, floor_index)
-	var xp_basis := LootGenerator.xp_fuer(foes, false, card.card_affix_ids)
+	var serie := DungeonGenerator.serien_faktor(GameState.serie())
+	var xp_basis := LootGenerator.xp_fuer(foes, false, card.card_affix_ids, -1, serie)
 	var loot_rng := RandomNumberGenerator.new()
 	loot_rng.randomize()
-	var gold := roundi(LootGenerator.roll_battle_loot(foes, _stufe(), false, loot_rng)["gold"]
+	var gold := roundi(LootGenerator.roll_battle_loot(foes, _stufe(), false, loot_rng, 0, false, serie)["gold"]
 		* SOFORTSIEG_ANTEIL * (1.6 if &"reich" in card.card_affix_ids else 1.0))
 	GameState.gold += gold
 	GameState.bilanz_add("gold", gold)
@@ -1159,7 +1175,7 @@ func _sofortsieg(enemy: Dictionary) -> void:
 			continue
 		dabei.append(member)
 	# Nachzügler-Bonus wie nach einem Kampf (vor allen Level-Ups berechnet).
-	var xp_je_held := LootGenerator.xp_fuer_helden(foes, false, card.card_affix_ids, dabei)
+	var xp_je_held := LootGenerator.xp_fuer_helden(foes, false, card.card_affix_ids, dabei, serie)
 	var gast_xp := {}
 	for member in dabei:
 		if member.has_meta(&"guest_peer"):
@@ -1365,6 +1381,13 @@ func _stufe() -> int:
 	return DungeonGenerator.gegner_stufe(card, floor_index)
 
 
+## Gold aus Truhen, Tresor, Risiko-Truhe und Opferstein mit dem Bonus der
+## Serie (im Co-op ruht sie: Gäste bekommen dort ihr eigenes Gold ohne Bonus).
+func _serien_gold(gold: int) -> int:
+	var serie := GameState.serie()
+	return gold if serie <= 0 else roundi(gold * DungeonGenerator.serien_faktor(serie))
+
+
 # --- Rastlager (nach jedem Boss) -----------------------------------------------------
 
 ## Nach dem Boss: Bilanz, Belohnungskarte, Zustand der Party und die Wahl
@@ -1439,13 +1462,24 @@ func _show_completion() -> void:
 		party_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		zustand.add_child(party_label)
 
+	# Koop bleibt außen vor (eigene Abstimmung fehlt): dort nur zurück, und
+	# die Serie ruht.
+	var mit_abstieg := not Net.is_online() and not GameState.coop_guest_run
+	if mit_abstieg:
+		for zeile in rastlager_serie_zeilen():
+			var serie_label := Label.new()
+			serie_label.text = zeile
+			serie_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			serie_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			serie_label.add_theme_color_override("font_color", UiTheme.INFO)
+			box.add_child(serie_label)
+
 	var knoepfe := HBoxContainer.new()
 	knoepfe.alignment = BoxContainer.ALIGNMENT_CENTER
 	knoepfe.add_theme_constant_override("separation", 12)
 	box.add_child(knoepfe)
-	# Koop bleibt außen vor (eigene Abstimmung fehlt): dort nur zurück.
 	var weiter: Button = null
-	if not Net.is_online() and not GameState.coop_guest_run:
+	if mit_abstieg:
 		weiter = Button.new()
 		weiter.text = Loc.pick("Weiter hinab (Ebene %d) — ohne Heilung",
 			"Descend further (floor %d) — no healing") % (floor_index + 2)
@@ -1464,6 +1498,28 @@ func _show_completion() -> void:
 	(weiter if weiter != null else back).grab_focus.call_deferred()
 
 
+## Zeilen des Rastlagers zur Serie, über den Knöpfen: was „Weiter hinab“
+## bringt und — mit laufender Serie — was die Rückkehr in die Stadt kostet.
+func rastlager_serie_zeilen() -> Array[String]:
+	var zeilen: Array[String] = []
+	var jetzt := GameState.serie_gespeichert()
+	var danach := GameState.serie_nach_abstieg()
+	if danach > jetzt:
+		# Der nächste Boss liegt einen Abschnitt tiefer: eine Gegnerstufe mehr.
+		var ab_stufe := CardFactory.belohnung_ab_stufe(card, danach,
+			DungeonGenerator.gegner_stufe(card, floor_index + DungeonGenerator.BOSS_ALLE))
+		zeilen.append(Loc.pick("Weiter hinab: Serie %d  ·  +%d %% XP und Beute  ·  Belohnungskarten ab Stufe %d",
+			"Descend further: streak %d  ·  +%d%% XP and loot  ·  reward maps from tier %d")
+			% [danach, DungeonGenerator.serien_prozent(danach), ab_stufe])
+	else:
+		zeilen.append(Loc.pick("Weiter hinab: Serie bleibt %d. Dieser Boss zählt nicht (Party %d oder mehr Level über den Gegnern).",
+			"Descend further: streak stays %d. This boss does not count (party %d or more levels above the enemies).")
+			% [jetzt, DungeonGenerator.UEBERLEGEN_AB])
+	if jetzt > 0:
+		zeilen.append(Loc.pick("Zurück in die Stadt: Serie %d endet.", "Back to town: streak %d ends.") % jetzt)
+	return zeilen
+
+
 ## Rastlager » nächste Ebene: Daten der Boss-Ebene fallen weg. Keine Heilung
 ## (Lutz 2026-11-09) — die Party geht mit ihren Wunden weiter.
 func _weiter_hinab() -> void:
@@ -1471,6 +1527,74 @@ func _weiter_hinab() -> void:
 	GameState.ebene_wechseln(floor_index + 1)
 	GameState.save_game()
 	Blende.neu_laden(Blende.Art.ORT)
+
+
+# --- Dungeon verlassen (Esc) ---------------------------------------------------------
+
+func verlassen_offen() -> bool:
+	return is_instance_valid(_verlassen_fenster) and not _verlassen_fenster.is_queued_for_deletion()
+
+
+## Verlassen ist verlassen (Lutz 2026-11-12): Esc beendet den Lauf, es gibt
+## kein Fortsetzen aus der Stadt. Deshalb erst die Rückfrage mit dem, was das
+## Ende bedeutet; der Vorfokus liegt auf „Zurück“. Solange sie offen ist,
+## stehen Held und (allein) die Welt.
+func _verlassen_fragen() -> void:
+	Sfx.play(&"menue")
+	var fenster := Bildschirm.fenster(_hud_layer)
+	_verlassen_fenster = fenster["mitte"]
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
+	fenster["tafel"].add_child(box)
+	box.add_child(Bildschirm.fenster_titel(Loc.pick("Dungeon verlassen?", "Leave the dungeon?")))
+	for zeile in GameState.lauf_ende_zeilen():
+		var label := Label.new()
+		label.text = zeile
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(label)
+	var knoepfe := HBoxContainer.new()
+	knoepfe.alignment = BoxContainer.ALIGNMENT_CENTER
+	knoepfe.add_theme_constant_override("separation", 12)
+	box.add_child(knoepfe)
+	var bleiben := Button.new()
+	bleiben.text = Loc.pick("Zurück (Esc)", "Back (Esc)")
+	bleiben.pressed.connect(_verlassen_schliessen)
+	knoepfe.add_child(bleiben)
+	var gehen := Button.new()
+	gehen.text = Loc.pick("Dungeon verlassen", "Leave the dungeon")
+	gehen.pressed.connect(_verlassen_bestaetigt)
+	knoepfe.add_child(gehen)
+	_verlassen_freigeben = UiTheme.fokus_einsperren(_verlassen_fenster)
+	bleiben.grab_focus.call_deferred()
+
+
+func _verlassen_schliessen() -> void:
+	if verlassen_offen():
+		_verlassen_fenster.queue_free()
+		if _verlassen_freigeben.is_valid():
+			_verlassen_freigeben.call()
+	_verlassen_fenster = null
+	_verlassen_freigeben = Callable()
+
+
+## Bestätigt: Mit Mitspielern im Dungeon stimmen erst alle ab (der Host
+## schließt die Karte für alle), sonst endet der Lauf sofort.
+func _verlassen_bestaetigt() -> void:
+	_verlassen_schliessen()
+	if Net.abstimmung_starten("verlassen", floor_index):
+		_show_message(Loc.pick("Abstimmung: Dungeon verlassen …", "Vote: leave the dungeon …"))
+		return
+	_lauf_verlassen()
+
+
+## Beendet den Lauf und führt in die Stadt: clear_run merkt ihn als letzten
+## Lauf (Ausgang „beendet“), heilt und schließt im Co-op die Karte für Gäste.
+func _lauf_verlassen() -> void:
+	_entering_battle = true  # Szenenwechsel: Welt nicht mehr anfassen
+	GameState.clear_run(GameState.AUSGANG_ABBRUCH)
+	GameState.autosave()
+	Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 
 
 # --- Darstellung: siehe DungeonWelt3D ---------------------------------------
@@ -1645,7 +1769,7 @@ func _tresor_oeffnen() -> void:
 	var item := LootGenerator.roll_item_with_rarity(stufe, rarity, rng)
 	GameState.item_aufnehmen(item)
 	GameState.bilanz_item(item.rarity)
-	var gold := roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * TRESOR_GOLD * Scaling.factor(stufe))
+	var gold := _serien_gold(roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * TRESOR_GOLD * Scaling.factor(stufe)))
 	GameState.gold += gold
 	GameState.bilanz_add("gold", gold)
 	GameState.medaille()
@@ -1759,6 +1883,6 @@ func _abstimmung_ende(daten: Dictionary) -> void:
 		"verlassen":
 			if GameState.coop_guest_run:
 				Net.leave_map()
+				Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 			else:
-				GameState.current_run["player_pos"] = player_pos
-			Blende.zu(MAIN_SCENE, Blende.Art.ORT)
+				_lauf_verlassen()

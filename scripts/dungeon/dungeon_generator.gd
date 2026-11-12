@@ -162,6 +162,50 @@ static func tiefe(floor_index: int) -> int:
 	return maxi(0, floor_index) / TIEFE_ALLE
 
 
+## Ab diesem Level-Vorsprung (Party-Schnitt − Gegnerstufe der Ebene) gilt die
+## Party als weit überlegen: Gegner fliehen, Berührung = Sofortsieg. Dieselbe
+## Grenze entscheidet, ob ein Boss für die Serie zählt (dort am stärksten
+## Helden im Kampf gemessen).
+const UEBERLEGEN_AB := 8
+
+## Serie (Lutz 2026-11-12): Wer im Rastlager „Weiter hinab“ wählt, statt in
+## die Stadt zurückzukehren, verzichtet auf die Heilung. Dafür gibt es je Boss
+## in Folge +10 % XP und Beute, höchstens +50 % ab Serie 5; gezählt wird
+## weiter. Die Serie gehört zum Lauf (GameState.serie) und endet mit ihm.
+const SERIE_SCHRITT := 0.1
+const SERIE_DECKEL := 5
+
+
+static func serien_faktor(serie: int) -> float:
+	return 1.0 + SERIE_SCHRITT * clampi(serie, 0, SERIE_DECKEL)
+
+
+static func serien_prozent(serie: int) -> int:
+	return roundi((serien_faktor(serie) - 1.0) * 100.0)
+
+
+## HUD-Chip „Serie 3 · +30 %“ (leer ohne Serie).
+static func serien_chip(serie: int) -> String:
+	if serie <= 0:
+		return ""
+	return Loc.pick("Serie %d · +%d %%", "Streak %d · +%d%%") % [serie, serien_prozent(serie)]
+
+
+## Zeile des Sieg-Fensters (leer ohne Serie).
+static func serien_zeile(serie: int) -> String:
+	if serie <= 0:
+		return ""
+	return Loc.pick("Serie %d: +%d %% XP und Beute", "Streak %d: +%d%% XP and loot") \
+		% [serie, serien_prozent(serie)]
+
+
+## Zeile für Niederlage und Verlassen (leer ohne Serie).
+static func serie_endet_zeile(serie: int) -> String:
+	if serie <= 0:
+		return ""
+	return Loc.pick("Serie %d endet.", "Streak %d ends.") % serie
+
+
 static func _boss_ebene() -> DungeonMap:
 	var map := DungeonMap.new()
 	var rand := 2 + BOSS_GANG_BREITE / 2

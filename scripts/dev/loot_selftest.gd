@@ -153,6 +153,43 @@ func _test_battle_loot() -> void:
 	_check(material_found, "Materialien droppen aus normalen Kämpfen")
 	_check(potion_free, "Tränke droppen NICHT mehr von Gegnern")
 
+	# Serie (Bonus für „Weiter hinab“): Faktor auf Gold, Item- und
+	# Material-Chance. Mit 1.0 bleibt die Würfelfolge dieselbe.
+	var ohne := LootGenerator.roll_battle_loot([normal, elite], 12, false, _rng(77))
+	var eins := LootGenerator.roll_battle_loot([normal, elite], 12, false, _rng(77), 0, false, 1.0)
+	_check(ohne["gold"] == eins["gold"] and ohne["items"].size() == eins["items"].size()
+		and ohne["materials"] == eins["materials"], "Serie 1.0: dieselbe Beute wie ohne (gleicher Seed)")
+	# Gold eines Gegners: derselbe erste Zufallswert, Beutefaktor × 1,5. Aus
+	# einem eigenen Generator hergeleitet — mit Serie fallen danach mehr Würfe.
+	var gold_rng := _rng(5)
+	var gold_erwartet := roundi(LootGenerator.gold_for_kill(12, normal.loot_mult * 1.5, gold_rng)
+		* DungeonGenerator.beute_faktor(12))
+	var mit_serie := LootGenerator.roll_battle_loot([normal], 12, false, _rng(5), 0, false, 1.5)
+	var gold_ohne: int = LootGenerator.roll_battle_loot([normal], 12, false, _rng(5))["gold"]
+	_check(mit_serie["gold"] == gold_erwartet and gold_erwartet > gold_ohne,
+		"Serie +50 %%: Gold %d statt %d" % [mit_serie["gold"], gold_ohne])
+	var items := [0, 0]
+	var materialien := [0, 0]
+	for i in 2000:
+		var basis := LootGenerator.roll_battle_loot([normal], 1, false, _rng(3000 + i))
+		var bonus := LootGenerator.roll_battle_loot([normal], 1, false, _rng(3000 + i), 0, false, 1.5)
+		items[0] += basis["items"].size()
+		items[1] += bonus["items"].size()
+		materialien[0] += basis["materials"].size()
+		materialien[1] += bonus["materials"].size()
+	var item_faktor := float(items[1]) / maxi(1, items[0])
+	var material_faktor := float(materialien[1]) / maxi(1, materialien[0])
+	_check(item_faktor > 1.35 and item_faktor < 1.65 and material_faktor > 1.35 and material_faktor < 1.65,
+		"Serie +50 %%: Items ×%.2f, Materialien ×%.2f über 2000 Kämpfe" % [item_faktor, material_faktor])
+	# Die festen Boss-Zugaben wachsen nicht mit: Mindestzahl Items, zwei Boss-Materialien.
+	var boss_ohne := 0
+	var boss_mit := 0
+	for i in 200:
+		boss_ohne += LootGenerator.roll_battle_loot([normal], 2, true, _rng(6000 + i))["items"].size()
+		boss_mit += LootGenerator.roll_battle_loot([normal], 2, true, _rng(6000 + i), 0, false, 1.5)["items"].size()
+	_check(boss_ohne == 200 * LootGenerator.BOSS_ITEM_COUNT and boss_mit == boss_ohne,
+		"Boss: die garantierten Items bleiben %d je Kampf, auch mit Serie" % LootGenerator.BOSS_ITEM_COUNT)
+
 	var item := LootGenerator.roll_item(2, _rng(5))
 	_check(LootGenerator.sell_price(item) > 0, "Verkaufspreis ist positiv")
 

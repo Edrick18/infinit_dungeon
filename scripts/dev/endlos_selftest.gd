@@ -2,7 +2,8 @@ extends SceneTree
 ## Headless-Selbsttest endlose Ebenen (2026-11-09): jede dritte Ebene Boss,
 ## jeder fünfte Boss groß, +1 Gegnerstufe alle drei Ebenen, Truhen/Beute auf
 ## Gegnerstufe, Tiefe alle zehn Ebenen (Licht + Kampfregel), Rastlager,
-## Fortschritt pro Karte, kleiner Spielstand, alte Läufe werden beendet.
+## Fortschritt pro Karte, kleiner Spielstand, alte Läufe werden beendet,
+## Serie (Bonus für „Weiter hinab“).
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/endlos_selftest.gd
 ##
 ## Speichern ist gesperrt (GameState.slot_gesperrt), Wegwerf-Slot 99.
@@ -30,6 +31,7 @@ func _initialize() -> void:
 		_test_alte_laeufe(gs)
 		await _test_kartenlager(gs)
 		await _test_rastlager(gs)
+		await _test_serie(gs)
 		gs.clear_run()
 	failures += waechter.fehler_melden()
 	if failures == 0:
@@ -395,16 +397,16 @@ func _test_kartenlager(gs: Node) -> void:
 		if (knoten as Button).text.begins_with(Loc.pick("Ab Ebene", "From floor")):
 			zeilen += 1
 	_check(zeilen == 1, "nur Karten mit Fortschritt haben den Knopf (%d)" % zeilen)
-	# Laufender Dungeon: der erste Klick fragt nach.
-	gs.current_run = {"card": neu}
-	szene._refresh()
-	await _bilder(2)
-	_knopf_mit(szene._card_list, [Loc.pick("Ab Ebene 7", "From floor 7")]).pressed.emit()
-	await _bilder(2)
-	_check(_knopf_mit(szene._card_list, [Loc.pick("Laufenden Dungeon verwerfen?", "Discard the current dungeon?")]) != null
-		and _knopf_mit(szene._card_list, [Loc.pick("Ab Ebene 7", "From floor 7")]) == null,
-		"laufender Dungeon: erster Klick auf „Ab Ebene 7“ fragt nach")
-	gs.current_run = {}
+	# Verlassen ist verlassen: In der Stadt läuft kein Dungeon, das Kartenlager
+	# fragt deshalb nicht mehr „Laufenden Dungeon verwerfen?“. (Der Knopf selbst
+	# startet den Lauf und wechselt die Szene; geprüft wird der Quelltext.)
+	var lager_quelle := FileAccess.get_file_as_string("res://scripts/ui/card_storage.gd")
+	_check(not lager_quelle.contains("verwerfen") and not lager_quelle.contains("Discard the current")
+		and not lager_quelle.contains("_betreten_"), "Kartenlager: keine Verwerfen-Rückfrage mehr im Quelltext")
+	var portal_quelle := FileAccess.get_file_as_string("res://scripts/ui/stadt_scene.gd")
+	_check(not portal_quelle.contains("Dungeon fortsetzen") and not portal_quelle.contains("Resume dungeon")
+		and not portal_quelle.contains("Lauf beenden") and not portal_quelle.contains("End run")
+		and not portal_quelle.contains("heilt nicht"), "Portal: „Dungeon fortsetzen“ und „Lauf beenden“ sind zurückgebaut")
 	szene.queue_free()
 	await _bilder(1)
 
@@ -430,7 +432,9 @@ func _test_rastlager(gs: Node) -> void:
 	var party_vorher: Array[Combatant] = gs.party
 	gs.party = TestContent.make_party()
 	gs.start_run(karte, 5)
+	_check(gs.serie() == 0 and int(gs.current_run["serie"]) == 0, "neuer Lauf (auch per Wiedereinstieg): Serie 0")
 	gs.current_run["boss_defeated"] = true
+	gs.serien_boss_merken(gs.party)  # wie der Kampf beim Bosssieg, vor den Sieg-XP
 	gs.boss_besiegt(karte, 5)  # wie der Kampf beim Bosssieg: sichert den Fortschritt
 	# Die Party kommt verwundet aus dem Bosskampf: einer fast tot und
 	# vergiftet, einer mit halbem Mana, einer gefallen.
@@ -459,6 +463,18 @@ func _test_rastlager(gs: Node) -> void:
 			"Party-Zustand im Fenster: %s" % [zeilen])
 		_check(zeilen[0].contains("1/%d HP" % held.max_hp) and zeilen[0].contains("×3")
 			and zeilen[2].contains(Loc.pick("gefallen", "fallen")), "Zeilen nennen HP, Gift und Gefallene")
+		# Serie: was „Weiter hinab“ bringt. Karte Stufe 8, nächster Boss auf
+		# Ebene 9 mit Gegnerstufe 10: Belohnungskarten ab 10 − 2 + 1 = 9.
+		var serien_zeile := Loc.pick("Weiter hinab: Serie 1  ·  +10 % XP und Beute  ·  Belohnungskarten ab Stufe 9",
+			"Descend further: streak 1  ·  +10% XP and loot  ·  reward maps from tier 9")
+		_check(serien_zeile in texte, "Rastlager nennt die Serie nach „Weiter hinab“ („%s“)" % serien_zeile)
+		_check(not "\n".join(texte).contains(Loc.pick("endet", "ends")), "ohne laufende Serie keine Zeile zu ihrem Ende")
+		if weiter != null:
+			for knoten in szene._abschluss.find_children("*", "Label", true, false):
+				if (knoten as Label).text == serien_zeile:
+					_check((knoten as Label).get_global_rect().end.y <= weiter.get_global_rect().position.y
+						and root.get_visible_rect().encloses((knoten as Label).get_global_rect()),
+						"die Serien-Zeile steht über den Knöpfen und im Bild")
 		if weiter != null and zurueck != null:
 			var zeile_unten := 0.0
 			for knoten in szene._abschluss.find_children("*", "Label", true, false):
@@ -488,6 +504,12 @@ func _test_rastlager(gs: Node) -> void:
 			and not gs.party[2].is_alive(), "„Weiter hinab“ heilt nicht: HP, MP, Gift und Gefallene bleiben")
 		_check(current_scene != null and current_scene != szene and current_scene.get("_abschluss") == null
 			and int(current_scene.get("floor_index")) == 6, "die Szene der nächsten Ebene läuft, ohne Rastlager")
+		_check(int(gs.current_run["serie"]) == 1 and gs.serie() == 1 and not gs.current_run.has("boss_zaehlt"),
+			"„Weiter hinab“ nach dem Boss: Serie 1")
+		if current_scene != null and current_scene.get("_hud") != null:
+			var chip: Label = current_scene._hud._chips["serie"]
+			_check(chip.text == Loc.pick("Serie 1 · +10 %", "Streak 1 · +10%") and chip.is_visible_in_tree(),
+				"HUD der nächsten Ebene zeigt den Chip („%s“)" % chip.text)
 		if current_scene != null:
 			current_scene.queue_free()
 	else:
@@ -533,4 +555,145 @@ func _test_rastlager(gs: Node) -> void:
 		"Karte ohne Lagereintrag: nur die Heilung im Knopf („%s“)" % (heim.text if heim != null else ""))
 	ohne.queue_free()
 	await _bilder(2)
+	gs.party = party_vorher
+
+
+## Serie: Zahl der Bosse eines Laufs, nach denen die Party „Weiter hinab“
+## gewählt hat. +10 % XP und Beute je Stufe bis +50 %; ein Boss zählt nicht,
+## wenn die Party überlegen war; sie endet mit dem Lauf und ruht im Co-op.
+func _test_serie(gs: Node) -> void:
+	print("Serie (Weiter hinab):")
+	_check(is_equal_approx(DungeonGenerator.serien_faktor(0), 1.0) and is_equal_approx(DungeonGenerator.serien_faktor(1), 1.1)
+		and is_equal_approx(DungeonGenerator.serien_faktor(5), 1.5) and is_equal_approx(DungeonGenerator.serien_faktor(7), 1.5)
+		and is_equal_approx(DungeonGenerator.serien_faktor(-3), 1.0), "Faktor: +10 % je Stufe, Deckel +50 % ab Serie 5")
+	_check(DungeonGenerator.serien_chip(0) == "" and DungeonGenerator.serien_zeile(0) == ""
+		and DungeonGenerator.serie_endet_zeile(0) == "", "ohne Serie: kein Chip, keine Zeilen")
+	_check(DungeonGenerator.serien_chip(3) == Loc.pick("Serie 3 · +30 %", "Streak 3 · +30%")
+		and DungeonGenerator.serien_chip(7) == Loc.pick("Serie 7 · +50 %", "Streak 7 · +50%"),
+		"Chip nennt Serie und Bonus, der Zähler läuft über den Deckel („%s“)" % DungeonGenerator.serien_chip(7))
+	var karte := DungeonCard.new()
+	karte.seed = 5151
+	karte.tier = 8
+	var karten: Array[DungeonCard] = [karte]
+	gs.cards = karten
+	gs.first_time("dungeon")
+	var party_vorher: Array[Combatant] = gs.party
+	gs.party = TestContent.make_party()
+	gs.start_run(karte)
+	gs.ebene_wechseln(1)
+	_check(gs.serie() == 0, "Treppe ohne Boss: Serie bleibt 0")
+	gs.ebene_wechseln(2)
+	gs.current_run["boss_defeated"] = true
+	gs.serien_boss_merken(gs.party)
+	_check(gs.current_run.get("boss_zaehlt") == true and gs.serie() == 0 and gs.serie_nach_abstieg() == 1,
+		"Bosssieg auf eigener Stufe zählt; die Serie steigt erst mit „Weiter hinab“")
+	gs.ebene_wechseln(3)
+	_check(gs.serie() == 1 and not gs.current_run.has("boss_zaehlt") and gs.serie_nach_abstieg() == 1,
+		"„Weiter hinab“: Serie 1, das Merkfeld ist weg")
+	# Altstand am Rastlager ohne Merkfeld: der Boss zählt.
+	gs.ebene_wechseln(5)
+	gs.current_run["boss_defeated"] = true
+	_check(gs.serie_nach_abstieg() == 2, "Boss ohne Merkfeld (alter Stand am Rastlager): zählt")
+	# Überlegen: Es zählt das höchste Level im Kampf, nicht der Schnitt.
+	var stufe := DungeonGenerator.gegner_stufe(karte, 5)
+	var starker: Combatant = gs.party[0]
+	var level_vorher := starker.level
+	starker.level = stufe + DungeonGenerator.UEBERLEGEN_AB
+	gs.serien_boss_merken(gs.party)
+	_check(gs.current_run.get("boss_zaehlt") == false and gs.serie_nach_abstieg() == 1,
+		"stärkster Held %d Level über den Gegnern: der Boss zählt nicht (auch mit schwachen Begleitern)" % DungeonGenerator.UEBERLEGEN_AB)
+	starker.level = stufe + DungeonGenerator.UEBERLEGEN_AB - 1
+	gs.serien_boss_merken(gs.party)
+	_check(gs.current_run.get("boss_zaehlt") == true, "%d Level Vorsprung: der Boss zählt" % (DungeonGenerator.UEBERLEGEN_AB - 1))
+	_check(not gs.serien_boss_zaehlt([starker], stufe - 1) and gs.serien_boss_zaehlt([starker], stufe),
+		"Grenze: Level − Gegnerstufe ab %d zählt nicht" % DungeonGenerator.UEBERLEGEN_AB)
+	# Rastlager, wenn der Boss nicht zählt: Serie bleibt, Rückkehr nennt ihr Ende.
+	gs.current_run["boss_zaehlt"] = false
+	var rast: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(rast)
+	await _bilder(3)
+	var rast_texte := _label_texte(rast._abschluss) if rast._abschluss != null else ([] as Array[String])
+	_check(Loc.pick("Weiter hinab: Serie bleibt 1. Dieser Boss zählt nicht (Party 8 oder mehr Level über den Gegnern).",
+		"Descend further: streak stays 1. This boss does not count (party 8 or more levels above the enemies).") in rast_texte,
+		"Rastlager: „Serie bleibt“, wenn der Boss nicht zählt")
+	_check(Loc.pick("Zurück in die Stadt: Serie 1 endet.", "Back to town: streak 1 ends.") in rast_texte,
+		"Rastlager nennt, was die Rückkehr kostet")
+	# Im Rastlager öffnet Esc keine Rückfrage: Die Rückkehr steht als Knopf da,
+	# Esc wählt ihn nur vor.
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	rast._unhandled_input(esc)
+	await _bilder(1)
+	var rast_fokus := root.gui_get_focus_owner()
+	_check(not rast.verlassen_offen() and not gs.current_run.is_empty() and rast_fokus is Button
+		and (rast_fokus as Button).text.begins_with(Loc.pick("Zurück in die Stadt", "Back to town")),
+		"Esc im Rastlager: keine Rückfrage, der Lauf läuft, Fokus auf „Zurück in die Stadt“")
+	rast.queue_free()
+	await _bilder(2)
+	gs.ebene_wechseln(6)
+	_check(gs.serie() == 1, "„Weiter hinab“ nach einem Boss, der nicht zählt: Serie bleibt 1")
+	starker.level = level_vorher
+
+	# Hohe Serie auf einer normalen Ebene: Chip, Gold-Bonus, Rückfrage beim Verlassen.
+	gs.current_run["serie"] = 7
+	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	var chip: Label = szene._hud._chips["serie"]
+	_check(chip.text == Loc.pick("Serie 7 · +50 %", "Streak 7 · +50%") and chip.is_visible_in_tree(),
+		"HUD-Chip bei Serie 7: „%s“" % chip.text)
+	_check(szene._serien_gold(100) == 150, "Gold aus Truhen/Tresor/Opferstein: +50 %% (%d)" % szene._serien_gold(100))
+	szene._unhandled_input(esc)
+	await _bilder(2)
+	_check(szene.verlassen_offen(), "Esc auf einer normalen Ebene: Rückfrage")
+	if szene.verlassen_offen():
+		var frage := _label_texte(szene._verlassen_fenster)
+		var ende := frage.find(Loc.pick("Serie 7 endet.", "Streak 7 ends."))
+		_check(ende >= 0 and ende < frage.find(Loc.pick("Die Party wird geheilt.", "The party is healed.")),
+			"Rückfrage nennt das Ende der Serie %s" % [frage])
+		var zurueck := _knopf_mit(szene._verlassen_fenster, [Loc.pick("Zurück", "Back")])
+		_check(zurueck != null and root.gui_get_focus_owner() == zurueck, "Vorfokus der Rückfrage liegt auf „Zurück“")
+		if zurueck != null:
+			zurueck.pressed.emit()
+		await _bilder(2)
+		_check(not szene.verlassen_offen() and int(gs.current_run["serie"]) == 7, "„Zurück“: der Lauf und die Serie bleiben")
+	# Co-op: Die Serie ruht online — kein Bonus, kein Chip, kein Zählen. Das
+	# Ende des Laufs nennt sie trotzdem (auch der Lauf eines Hosts verliert sie).
+	var net: Node = root.get_node_or_null(^"Net")
+	_check(net != null, "Net-Autoload vorhanden")
+	if net != null:
+		net.role = net.Role.HOST
+		_check(gs.serie() == 0 and gs.serie_gespeichert() == 7 and szene._serien_gold(100) == 100
+			and DungeonGenerator.serien_chip(gs.serie()) == "", "online: Serie ruht (kein Bonus, kein Chip), der Zähler bleibt")
+		_check(Loc.pick("Serie 7 endet.", "Streak 7 ends.") in gs.lauf_ende_zeilen(),
+			"online: das Ende des Laufs nennt die gespeicherte Serie")
+		gs.current_run["boss_defeated"] = true
+		gs.serien_boss_merken(gs.party)
+		_check(gs.current_run.get("boss_zaehlt") == false and gs.serie_nach_abstieg() == 7,
+			"online besiegter Boss zählt nicht")
+		net.role = net.Role.OFFLINE
+		_check(gs.serie() == 7 and gs.serie_nach_abstieg() == 7,
+			"danach offline weiter: Bonus wieder da, der online besiegte Boss zählt weiter nicht")
+		gs.current_run["boss_defeated"] = false
+		gs.current_run.erase("boss_zaehlt")
+	szene.queue_free()
+	await _bilder(2)
+	# Die Serie endet mit dem Lauf; der letzte Lauf nennt sie.
+	gs.clear_run(gs.AUSGANG_ABBRUCH)
+	_check(gs.serie() == 0 and int(gs.letzter_lauf.get("serie", 0)) == 7
+		and gs.lauf_zeilen(gs.letzter_lauf)[1].ends_with(Loc.pick("Serie 7", "streak 7")),
+		"Lauf beendet: Serie weg, der letzte Lauf nennt sie („%s“)" % gs.lauf_zeilen(gs.letzter_lauf)[1])
+	gs.start_run(karte, 6)
+	_check(gs.serie() == 0 and gs.serie_gespeichert() == 0, "Wiedereinstieg über das Kartenlager: neuer Lauf, Serie 0")
+	# Streifzug zählt wie eine Lagerkarte, jeder neue beginnt bei 0.
+	gs.start_run(CardFactory.make_streifzug_card(5), 2)
+	gs.current_run["boss_defeated"] = true
+	gs.serien_boss_merken(gs.party)
+	gs.ebene_wechseln(3)
+	_check(gs.serie() == 1, "Streifzug: Serie zählt wie auf einer Lagerkarte")
+	gs.start_run(CardFactory.make_streifzug_card(5))
+	_check(gs.serie() == 0, "neuer Streifzug: Serie 0")
+	gs.clear_run()
+	gs.letzter_lauf = {}
 	gs.party = party_vorher

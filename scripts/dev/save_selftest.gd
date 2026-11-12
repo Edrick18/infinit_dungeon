@@ -30,6 +30,8 @@ func _init() -> void:
 	_test_beenden_modus()
 	_test_fenster_x_nach_kampf()
 	_test_rastlager_belohnung()
+	_test_serie_im_spielstand()
+	_test_lauf_laedt_in_den_dungeon()
 	if failures == 0:
 		print("SELFTEST OK — alle Speichersystem-Tests bestanden")
 		quit(0)
@@ -802,6 +804,85 @@ func _test_rastlager_belohnung() -> void:
 	_check(zurueck.get("reward") is DungeonCard and (zurueck["reward"] as DungeonCard).display_name == "Belohnungs-Test"
 		and zurueck.get("reward_added") == false, "Belohnung und „Lager voll“ bleiben erhalten")
 	gs.free()
+
+
+## Serie des Laufs und das Merkfeld „Boss zählt“ überstehen Speichern/Laden;
+## alte Stände und unsinnige Werte lesen 0.
+func _test_serie_im_spielstand() -> void:
+	print("Serie im Spielstand:")
+	var gs = load("res://autoload/game_state.gd").new()
+	gs.start_run(CardFactory.make_starter_card())
+	_check(gs._run_to_dict(gs.current_run).get("serie") == 0, "neuer Lauf speichert Serie 0")
+	gs.current_run["serie"] = 3
+	gs.current_run["boss_defeated"] = true
+	gs.current_run["boss_zaehlt"] = false
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
+	var neu = load("res://autoload/game_state.gd").new()
+	neu.apply_save_dict(daten)
+	_check(typeof(neu.current_run.get("serie")) == TYPE_INT and neu.serie() == 3
+		and neu.current_run.get("boss_zaehlt") == false and neu.serie_nach_abstieg() == 3,
+		"Serie 3 und „Boss zählt nicht“ überstehen den JSON-Rundweg")
+	daten["current_run"]["boss_zaehlt"] = true
+	neu.apply_save_dict(daten)
+	_check(neu.serie_nach_abstieg() == 4, "„Boss zählt“ übersteht den Rundweg ebenfalls")
+	# Stand aus der Zeit vor der Serie: Feld fehlt.
+	daten["current_run"].erase("serie")
+	daten["current_run"].erase("boss_zaehlt")
+	neu.apply_save_dict(daten)
+	_check(neu.serie() == 0 and not neu.current_run.has("boss_zaehlt") and neu.serie_nach_abstieg() == 1,
+		"Lauf ohne Feld „serie“ liest 0; am Rastlager zählt der Boss")
+	for unsinn in [-4, "viele", null, [1], 2.9]:
+		daten["current_run"]["serie"] = unsinn
+		neu.apply_save_dict(daten)
+		var erwartet := 2 if unsinn is float else 0
+		_check(typeof(neu.current_run.get("serie")) == TYPE_INT and neu.serie() == erwartet,
+			"Serie „%s“ im Spielstand liest %d" % [str(unsinn), erwartet])
+	# Der Stand vor dem Kampf (Fenster-X im laufenden Kampf) trägt die Serie.
+	gs.stand_vor_kampf_merken()
+	_check(int(gs.stand_vor_kampf["current_run"].get("serie", -1)) == 3, "Stand vor dem Kampf enthält die Serie")
+	gs.free()
+	neu.free()
+
+
+## Verlassen ist verlassen: Ein Lauf existiert nur im Dungeon. Wird das Spiel
+## dort beendet (Fenster-X, Absturz), bleibt er gespeichert und ist nach dem
+## Laden wieder aktiv — auch bei alten Ständen, deren Lauf per Esc in der
+## Stadt pausiert war. Die Weiche (main_menu.gd, im stadt_selftest geprüft)
+## führt mit aktivem Lauf zurück in den Dungeon.
+func _test_lauf_laedt_in_den_dungeon() -> void:
+	print("Laufender Dungeon beim Laden:")
+	var gs = load("res://autoload/game_state.gd").new()
+	gs.reset_to_new_game()
+	gs.recruit("Probe", HeroLibrary.STARTER_LOADOUTS.keys()[0])
+	_check(not gs.eigener_lauf_aktiv(), "ohne Lauf: kein eigener Lauf aktiv")
+	gs.start_run(CardFactory.make_starter_card(), 4)
+	gs.current_run["player_pos"] = Vector2(321, 123)
+	var held: Combatant = gs.party[0]
+	held.hp = 1
+	var neu = load("res://autoload/game_state.gd").new()
+	neu.apply_save_dict(JSON.parse_string(JSON.stringify(gs.to_save_dict())))
+	_check(neu.eigener_lauf_aktiv() and int(neu.current_run["floor"]) == 4
+		and neu.current_run["player_pos"] == Vector2(321, 123) and neu.party[0].hp == 1,
+		"im Dungeon beendet: Lauf, Ebene, Position und Wunden sind nach dem Laden da")
+	var gs_skript: GDScript = load("res://autoload/game_state.gd")
+	_check(gs_skript.beenden_modus("res://scenes/dungeon/dungeon_scene.tscn", false) == gs_skript.Beenden["AKTUELL"],
+		"Fenster-X im Dungeon speichert den aktuellen Stand samt Lauf")
+	# Als Co-op-Gast in der Welt des Hosts: Gespeichert wird der eigene,
+	# beiseitegelegte Lauf.
+	gs.koop_lauf_beginnen({"card": CardFactory.make_starter_card(), "floor": 9})
+	_check(not gs.eigener_lauf_aktiv(), "Co-op-Gast: der Lauf des Hosts ist kein eigener")
+	neu.apply_save_dict(JSON.parse_string(JSON.stringify(gs.to_save_dict())))
+	_check(neu.eigener_lauf_aktiv() and int(neu.current_run["floor"]) == 4, "gespeichert wird der eigene Lauf des Gasts")
+	gs.koop_lauf_beenden()
+	_check(gs.eigener_lauf_aktiv() and int(gs.current_run["floor"]) == 4, "nach der Sitzung ist der eigene Lauf wieder da")
+	# Verlassen beendet den Lauf: danach lädt der Stand in die Stadt.
+	gs.clear_run(gs.AUSGANG_ABBRUCH)
+	neu.apply_save_dict(JSON.parse_string(JSON.stringify(gs.to_save_dict())))
+	_check(not neu.eigener_lauf_aktiv() and neu.party[0].hp == neu.party[0].max_hp
+		and String(neu.letzter_lauf.get("ausgang", "")) == "abbruch",
+		"nach dem Verlassen: kein Lauf im Stand, Party geheilt")
+	gs.free()
+	neu.free()
 
 
 func _test_fenster_x_nach_kampf() -> void:

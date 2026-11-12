@@ -573,6 +573,28 @@ func _test_training(gs: Node) -> void:
 	_check(meister != null or not gefuehrt in Combatant.MEISTERSCHAFTEN, "Meisterschaft wählbar, sobald ein Baum 100 hat")
 	held.weapon_invest.erase(gefuehrt)
 	held.skill_points = 0
+
+	# Wiedergeburts-Zeile (ab Level 100): nennt sachlich, was danach für das
+	# Tavernen-Training gilt — der Faktor nach DIESER Wiedergeburt.
+	var level_vorher := held.level
+	var wiedergeburten_vorher := held.rebirths
+	held.level = Combatant.REBIRTH_LEVEL
+	held.rebirths = 1
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		szene._refresh()
+		await _bilder(3)
+		var satz := Loc.pick("Taverne-Training danach: Level unter 100 kosten ×100.",
+			"Tavern training afterwards: levels below 100 cost ×100.")
+		var zeile: Label = null
+		for label in szene._tree_list.find_children("*", "Label", true, false):
+			if not label.is_queued_for_deletion() and (label as Label).text.contains(satz):
+				zeile = label
+		_check(zeile != null and _knopf_mit(szene, "wiedergeburt") != null and _ausserhalb(szene).is_empty(),
+			"%s: Wiedergeburts-Zeile nennt den Trainingsfaktor danach (×100 nach der zweiten), alles im Bild" % sprache)
+	Loc.set_language("de")
+	held.level = level_vorher
+	held.rebirths = wiedergeburten_vorher
 	szene.queue_free()
 	await _bilder(2)
 

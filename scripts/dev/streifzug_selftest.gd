@@ -168,18 +168,11 @@ func _test_szene(gs: Node) -> void:
 	_check(alle.text == Loc.pick("Alle löschen", "Delete all") and gs.cards.size() == 2,
 		"Einzel-Löschen nimmt die „Alle löschen“-Rückfrage zurück")
 
-	# Laufender Dungeon: erst der zweite Klick würfelt (nur der erste wird geprüft).
-	gs.current_run = {"card": _karte()}
-	szene._refresh()
-	await _bilder(2)
-	betreten = _knopf_mit(szene._streifzug_box, ["Betreten", "Enter"])
-	betreten.pressed.emit()
-	await _bilder(2)
-	_check(_knopf_mit(szene._streifzug_box, [Loc.pick("Laufenden Dungeon verwerfen?", "Discard the current dungeon?")]) != null,
-		"laufender Dungeon: erster Klick fragt nach")
-	fokus = root.gui_get_focus_owner()
-	_check(fokus != null and szene._streifzug_box.is_ancestor_of(fokus), "Fokus bleibt auf dem Streifzug")
-	gs.current_run = {}
+	# Verlassen ist verlassen: In der Stadt läuft kein Dungeon, der Streifzug
+	# fragt deshalb nicht mehr nach — der Knopf heißt immer „Betreten“.
+	_check(_knopf_mit(szene._streifzug_box, ["Betreten", "Enter"]) != null
+		and not szene.get_script().source_code.contains("verwerfen"),
+		"Streifzug: „Betreten“ ohne Verwerfen-Rückfrage")
 
 	# Archiv-Ansicht: kein Streifzug, kein „Alle löschen“.
 	szene._tab_archiv.pressed.emit()

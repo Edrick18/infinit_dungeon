@@ -70,6 +70,12 @@ static func biome_name(biome: Enums.Biome) -> String:
 ## Belohnungs-Gewichtung: −2 bis +5 Stufen um die abgeschlossene Karte —
 ## Erwartungswert +1,5, auf Dauer geht es also garantiert bergauf
 ## (dazu wählt man am Kampfende aus ZWEI Karten).
+## Mit Serie (DungeonGenerator.SERIE_*) fällt je Stufe der Serie die
+## schlechteste Kartenstufe weg, höchstens fünf (dann +3 bis +5). Gerechnet
+## wird dann ab der erreichten Tiefe (Gegnerstufe der besiegten Boss-Ebene)
+## statt ab der Kartenstufe: Die Gegner steigen mit jedem Abschnitt, die
+## Karte läge sonst mit wachsender Serie immer weiter unter dem, was die
+## Party gerade geschafft hat. Die Höchststufe bleibt +5.
 const REWARD_TIER_MIN := -2
 const REWARD_TIER_MAX := 5
 
@@ -260,11 +266,25 @@ static func _roll_card_rarity(tier: int, rng: RandomNumberGenerator) -> Enums.Ra
 	return Enums.Rarity.COMMON
 
 
-static func make_reward(completed: DungeonCard) -> DungeonCard:
+## Stufenbereich der Belohnungskarte als (tiefste, höchste) Stufe, vor der
+## Untergrenze 1 aus make_card. erreichte_stufe zählt nur mit Serie.
+static func belohnung_stufen(completed: DungeonCard, serie := 0, erreichte_stufe := 0) -> Vector2i:
+	var stufen := clampi(serie, 0, DungeonGenerator.SERIE_DECKEL)
+	var basis := completed.tier if stufen == 0 else maxi(completed.tier, erreichte_stufe)
+	return Vector2i(basis + REWARD_TIER_MIN + stufen, basis + REWARD_TIER_MAX)
+
+
+## Tiefste mögliche Stufe der Belohnungskarte (Anzeige im Rastlager und im
+## Sieg-Fenster).
+static func belohnung_ab_stufe(completed: DungeonCard, serie: int, erreichte_stufe: int) -> int:
+	return maxi(1, belohnung_stufen(completed, serie, erreichte_stufe).x)
+
+
+static func make_reward(completed: DungeonCard, serie := 0, erreichte_stufe := 0) -> DungeonCard:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
-	var tier := completed.tier + rng.randi_range(REWARD_TIER_MIN, REWARD_TIER_MAX)
-	return make_card(tier, rng)
+	var stufen := belohnung_stufen(completed, serie, erreichte_stufe)
+	return make_card(rng.randi_range(stufen.x, stufen.y), rng)
 
 
 ## Schatzkarte eines Kartenhüters: 1-5 Stufen über der aktuellen Karte,

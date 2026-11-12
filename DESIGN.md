@@ -35,8 +35,14 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
 - Keine Heilung nach dem Kampf (2026-11-09): HP/MP bleiben, Gefallene bleiben gefallen bis
   zur Wiederbelebung; Brand/Gift/Blutung bleiben und ticken beim Laufen im Dungeon (alle 2 s,
   nie tödlich). Voll geheilt wird nur beim Start und beim Ende eines Laufs (`start_run`/`clear_run`:
-  Rückkehr aus dem Rastlager, Niederlage, „Lauf beenden“ am Portal) und beim Level-Up. Esc aus dem
-  Dungeon und „Dungeon fortsetzen“ heilen nicht. Schreine 40 %; das Rastlager heilt nicht.
+  Rückkehr aus dem Rastlager, Niederlage, Dungeon verlassen) und beim Level-Up. Schreine 40 %; das
+  Rastlager heilt nicht.
+- Verlassen ist verlassen (Lutz 2026-11-12): Esc im Dungeon fragt nach und beendet dann den Lauf
+  (`clear_run`, Ausgang „beendet“). Es gibt kein „Dungeon fortsetzen“ aus der Stadt; die Karte beginnt
+  im Kartenlager neu, auf Wunsch ab dem gesicherten Fortschritt (letzter besiegter Boss). Inventar
+  und Werkstatt aus dem Dungeon führen dorthin zurück. Wird das Spiel im Dungeon beendet, bleibt der
+  Lauf gespeichert, und der nächste Start führt über die Weiche (`main_menu.gd`) wieder in den
+  Dungeon — auch bei alten Ständen mit pausiertem Lauf.
 - Spieltexte nur sachlich: Klötze, Lexikon, Banner sagen, was etwas tut — keine Warnungen, keine Tipps.
 
 ---
@@ -147,6 +153,14 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
 - Ab Level 100 zurück auf Level 1. Es bleiben: Waffen-Training, Meisterschaft, freie Skillpunkte,
   Skills, Ausrüstung und alle Freischaltungen (sie hängen am höchsten je erreichten Level).
 - Je Wiedergeburt +10 % auf alle Werte; nach der ersten +1 Sockel pro Skill. Kein XP-Bonus.
+- **Taverne-Training nach Wiedergeburt (Lutz 2026-11-12):** bleibt möglich, ist aber eine Goldsenke.
+  Level unter 100 kosten × 10^Wiedergeburten (Deckel ×10^9, `GameState.training_aufpreis`), Level ab
+  100 den Grundpreis; Helden ohne Wiedergeburt zahlen unverändert. Kein neues Speicherfeld: Es zählt
+  der Zähler im Moment des Kaufs. Zielgröße auf Karte 105: 1→100 kostet das Gold von ~145 normalen
+  Kämpfen nach der ersten, ~1.450 nach der zweiten Wiedergeburt (ohne Aufpreis ~15; ohne
+  Itemverkauf gerechnet, Modellrechnung). Die Taverne zeigt den Aufpreis als Zeile am Helden, Preise
+  mit Tausendertrennung, und kauft bei einem Preis mit Aufpreis erst beim zweiten Druck. Das
+  kostenlose Mittraining der Bank bleibt unverändert, auch für Wiedergeborene.
 
 ### XP & Grind
 - XP wird auf die Helden im Kampf geteilt (Gefallene bekommen ihren Anteil).
@@ -154,7 +168,8 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   teilen sich den Rest. Level-Faktor: −8 %/Level unter dem Gegner (min. 10 %), +5 %/Level darüber
   (max. +50 %).
 - **Bank:** 10 % Mittraining bis 5 Level unter dem Schwächsten der Party; Taverne-Training gegen
-  Gold auf dieselbe Grenze. Wer einen Helden gezielt leveln will, setzt die anderen auf die Bank.
+  Gold auf dieselbe Grenze (für Wiedergeborene Level unter 100 ×10 je Wiedergeburt, siehe
+  Wiedergeburt). Wer einen Helden gezielt leveln will, setzt die anderen auf die Bank.
 - XP-Bedarf = quadratische Grundkurve × max(0,22; 0,42 × (Level/10)^1,15).
 - **Ziel-Tempo:** bis ~Stufe 45 hält man mit den Belohnungskarten mit, ab Stufe 50 beginnt der Grind.
   Level pro Lauf auf eigener Stufe (4er-Party, jede 2. Gruppe): Stufe 10 ~3,7 · 30 ~3,2 · 50 ~2,0 ·
@@ -421,6 +436,20 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Bosskampf-Optik (STIL-3D.md 7c): Boss-Banner als Letterbox (oben Name, unten Eigenheiten), die
   Kampfhalle dunkelt ab, roter Spot auf dem Boss; jede Phase schlägt kurz hell auf und färbt die
   Halle röter — reine Stimmung, nie eine Absichtsanzeige.
+- **Serie (Lutz 2026-11-12, `DungeonGenerator.SERIE_*`, `GameState.serie`):** Zahl der Bosse dieses
+  Laufs, nach denen die Party im Rastlager „Weiter hinab“ gewählt hat (`current_run["serie"]`,
+  gespeichert, alte Stände 0). Je Stufe +10 % XP und Beute (Gold, Item- und Material-Chance besiegter
+  Gegner, Gold aus Truhen, Tresor, Risiko-Truhe, Opferstein), Deckel +50 % ab Serie 5; gezählt wird
+  weiter. Unberührt: Medaillen, Runen, Boss-Affix-Chance, garantierte Boss-Items, Legacy.
+  Belohnungskarte: je Stufe fällt die schlechteste Kartenstufe weg, gerechnet ab der Gegnerstufe der
+  besiegten Boss-Ebene (ohne Serie wie bisher −2 bis +5 um die Kartenstufe); die Höchststufe bleibt
+  +5, die Seltenheit würfelt wie bisher. Ein Boss zählt nicht, wenn der stärkste Held im Kampf den
+  Gegnern der Ebene 8 oder mehr Level voraus war (`UEBERLEGEN_AB`; beim Bosssieg entschieden und als
+  `boss_zaehlt` im Lauf gemerkt) — die Serie bleibt dann stehen. Sie endet mit dem Lauf (Stadt,
+  Niederlage, Verlassen) und ruht im Co-op (kein Bonus, kein Chip, kein Zählen). Anzeige: HUD-Chip,
+  Zeile im Rastlager, im Sieg-Fenster und bei der Belohnungskarte; Niederlage und Verlassen nennen
+  das Ende. Bekannte Grenzen: Fenster-X im laufenden Bosskampf und eine Slot-Kopie sichern die
+  Serie; mit hoher Serie lässt sich auf einer Ebene beliebig lange weiterkämpfen (Nachschub).
 - **„Dungeon abgeschlossen!“** zeigt die Bilanz des Laufs (`current_run["bilanz"]`): Kämpfe, XP, Gold,
   Items nach Seltenheit, Mini-Medaillen, Materialien, Level-Aufstiege, Dauer. Läufe aus älteren
   Ständen: Teil-Bilanz ab dem Laden.
@@ -462,7 +491,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Affixe wirken in Prozent.
 - **Tränke:** % der Max-HP/MP oder ein Festwert, je nachdem was höher ist. Keine Trank-Drops —
   Tränke kommen vom Händler/Alchemisten. Pro Leiden ein Kur-Trank, Allheilmittel aus allen fünf.
-  16 Verbrauchsgüter. Start und Ende eines Laufs heilen voll (nicht Esc und „Dungeon fortsetzen“).
+  16 Verbrauchsgüter. Start und Ende eines Laufs heilen voll.
 - **Werkstoffe:** Erz/Leder/Kristall in 5 Stufen (Eisen, Stahl, Mithril, Adamant, Sternen), Drop-
   Stufe nach Kartenstufe (ab 1/8/18/32/50); Kräuter; Runen (Boss, 25 %) garantieren beim Schmieden
   Selten/Episch/Legendär.
@@ -499,7 +528,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 ---
 
 ## 8. Hub
-Hauptmenü mit Dungeon fortsetzen, Kartenlager, Stadt, Skill-Werkstatt, Ausrüstung, Lexikon; in der
+Hauptmenü mit Kartenlager, Stadt, Skill-Werkstatt, Ausrüstung, Lexikon; in der
 Ecke Co-op, Spielstände, Speichern, Optionen.
 - **UI-Layout-Pass abgeschlossen (2026-11-01):** Hub-Bildschirme nutzen `Bildschirm.bauen`; das
   Hauptmenü dieselben Ränder (`Bildschirm.RAND`) mit dem Spiel-Loop als Holztafel-Spalte links
@@ -508,12 +537,11 @@ Ecke Co-op, Spielstände, Speichern, Optionen.
   sind `Bildschirm.fenster` mit `fenster_titel`. Fokus startet im Fenster und bleibt darin.
 - **Stadt** (ein Ort, drei Tabs): Taverne (Helden anlegen, Bank, Training gegen Gold), Händler &
   Alchemist, Schmiede.
-- **Portal-Fenster:** Läuft ein Dungeon, nennt es Karte und Ebene, den Satz „Fortsetzen heilt nicht“
-  und je Held eine Zeile (`PartyZustand.zeile`: Level, HP, MP, Leiden, gefallen); Knöpfe „Dungeon
-  fortsetzen“ (Fokus), Kartenlager, „Lauf beenden“ (zeigt Stand und Bilanz, dann `clear_run`). Ohne
-  Dungeon zeigt es den letzten Lauf (`GameState.letzter_lauf`, gespeichert: Karte, Stufe, erreichte
-  Ebene, Ausgang Boss besiegt/Niederlage/beendet, Bilanz); gab es noch keinen, geht es direkt ins
-  Kartenlager. Die Kopftafel der Stadt zeigt keinen Party-Zustand.
+- **Portal-Fenster:** zeigt den letzten Lauf (`GameState.letzter_lauf`, gespeichert: Karte, Stufe,
+  erreichte Ebene, Ausgang Boss besiegt/Niederlage/beendet, Serie, Bilanz) und den Knopf
+  Kartenlager; gab es noch keinen Lauf, geht es direkt ins Kartenlager. Einen laufenden Dungeon gibt
+  es in der Stadt nicht (verlassen ist verlassen, siehe Feste Entscheidungen). Die Kopftafel der
+  Stadt zeigt keinen Party-Zustand.
 - **Werkstatt** (Skill-Bau) und **Training** (Waffen-Bäume, Meisterschaft, Wiedergeburt).
 - **Lexikon** (32 Einträge) mit Bestiarium (Fortschritt X/33, Element-Wissen) und Chronik (nur Zahlen,
   keine Belohnung: Dungeons, Bosse, höchste Kartenstufe, Kämpfe, Gegner, gefallene Helden,

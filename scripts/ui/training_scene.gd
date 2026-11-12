@@ -336,6 +336,11 @@ func _rebirth_row() -> Control:
 	info.text = Loc.pick("%s hat Level %d erreicht. Wiedergeburt: zurück auf Level 1 — Waffen-Training, Meisterschaft, freie Skillpunkte, Skills, freigeschaltete Klötze und Ausrüstung bleiben. +10 %% auf alle Werte je Wiedergeburt (danach: +%d %%).",
 		"%s reached level %d. Rebirth: back to level 1 — weapon training, mastery, free skill points, skills, unlocked blocks and equipment remain. +10%% to all stats per rebirth (afterwards: +%d%%).") \
 		% [_selected.display_name, _selected.level, roundi(Combatant.WIEDERGEBURT_BONUS * 100 * (_selected.rebirths + 1))]
+	# Der Preis des Tavernen-Trainings hängt an der Zahl der Wiedergeburten:
+	# hier steht, was nach dieser gilt.
+	info.text += Loc.pick(" Taverne-Training danach: Level unter %d kosten ×%s.",
+		" Tavern training afterwards: levels below %d cost ×%s.") \
+		% [Combatant.REBIRTH_LEVEL, Loc.ganzzahl(GameState.training_aufpreis(_selected.rebirths + 1))]
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.modulate = UiTheme.BELOHNUNG
