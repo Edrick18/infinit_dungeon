@@ -8,14 +8,32 @@ https://github.com/Edrick18/infinit_dungeon
 
 Grafik / Art
 ------------
+Figuren, Gegner und Kulissen entstehen im Code: 3D aus Grundformen (Eigenwerk).
+Characters, enemies and scenery are built in code: 3D from basic shapes
+(original work).
+
+Im Spielpaket liegen außerdem die Kacheln „Tiny Dungeon“ von Kenney.
+The game package also contains the "Tiny Dungeon" tiles by Kenney.
+
 Kenney "Tiny Dungeon" — https://kenney.nl
-Lizenz: Creative Commons Zero (CC0 1.0 Universal)
+Lizenz / License: Creative Commons Zero (CC0 1.0 Universal)
 https://creativecommons.org/publicdomain/zero/1.0/
 
 Klang / Audio
 -------------
 Alle Soundeffekte und Musik werden prozedural im Spiel erzeugt (Eigenwerk).
 All sound effects and music are generated procedurally in-game (original work).
+
+Schrift / Font
+--------------
+Open Sans — die Standardschrift der Godot Engine; das Spiel liefert keine
+eigene Schriftdatei mit.
+Open Sans — the default font of Godot Engine; the game ships no font file of
+its own.
+
+Copyright 2020 The Open Sans Project Authors
+Lizenz / License: SIL Open Font License, Version 1.1 (OFL-1.1)
+https://openfontlicense.org
 
 Engine
 ------
@@ -43,7 +61,33 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Godot bündelt weitere Drittanbieter-Komponenten; der vollständige Lizenztext
-ist im Spiel unter Optionen » Credits & Lizenzen einsehbar.
-Godot bundles further third-party components; the complete license text is
-available in-game under Options » Credits & licenses.
+Bestandteile der Engine / Engine components
+-------------------------------------------
+Die Godot Engine enthält Komponenten Dritter, unter anderem (Angaben der
+Engine, Version 4.7):
+Godot Engine contains third-party components, among them (as stated by the
+engine, version 4.7):
+
+The FreeType Project — FreeType License (FTL)
+    Copyright 1996-2025, David Turner, Robert Wilhelm, and Werner Lemberg.
+    Die Software beruht in Teilen auf der Arbeit des FreeType-Teams.
+    This software is based in part on the work of the FreeType Team.
+    https://www.freetype.org
+
+ENet — MIT License
+    Copyright 2002-2024, Lee Salzman
+
+Mbed TLS — Apache License 2.0
+    Copyright The Mbed TLS Contributors
+
+MiniUPnP Project — BSD 3-Clause License
+    Copyright 2005-2025, Thomas Bernard
+
+Diese Datei nennt nicht alle Komponenten. Die vollständige Liste mit Urhebern
+und der Wortlaut aller genannten Lizenzen (auch OFL-1.1, FTL, Apache 2.0 und
+BSD) stehen im Spiel unter Optionen » Credits & Lizenzen; die Engine liefert
+sie dort selbst, passend zur ausgelieferten Version.
+This file does not name every component. The complete list with copyright
+holders and the full text of all licenses named (including OFL-1.1, FTL,
+Apache 2.0 and BSD) are available in-game under Options » Credits & licenses;
+the engine provides them there itself, matching the shipped version.

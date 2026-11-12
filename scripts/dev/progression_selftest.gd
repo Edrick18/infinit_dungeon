@@ -7,12 +7,16 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_xp_and_levelup()
 	_test_guard()
 	_test_attrition()
 	_test_turn_preview()
 	_test_wiedergeburt_behaelt_alles()
 	_test_wirkwert_vorschau()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Progressions-Tests bestanden")
 		quit(0)

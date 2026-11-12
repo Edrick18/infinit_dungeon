@@ -76,9 +76,27 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   `tooltip_text`. Wunschplatz der Tafel je Bereich: `UiTheme.fokus_tafel_platz`.
 - **Spielstände:** 5 Slots, Autosave an vielen Punkten (Menü, Ebenenwechsel, Hub-Aktionen).
 - **Co-op:** LAN/IP über ENet (`autoload/net.gd`), Karten-Beitritt, Welt- und Kampf-Sync.
-- **Tests:** 22 Headless-Selbsttests (`scripts/dev/*_selftest.gd`) + Skript-Check
+- **Tests:** 41 Headless-Selbsttests (`scripts/dev/*_selftest.gd`, Stand 2026-11-10) + Skript-Check
   (`scripts/dev/skript_check.tscn`, lädt alle Skripte mit Autoloads) + Balance-Simulation
   (`scripts/dev/balance_sim.gd`, Modi per Umgebungsvariable).
+  - **Testlauf:** `tests-laufen.bat` (Doppelklick) ruft `tests-laufen.ps1`. Das Skript findet die
+    Selbsttests selbst, startet erst den Skript-Check und dann alle Tests nacheinander (sie teilen
+    sich Testdateien, die Slots 96–99 und einen Netzwerk-Port). Schalter: `-Schnell` lässt die
+    langen Tests aus, `-Nur combat,save` startet einzelne. Je Test eine Zeile mit Laufzeit, am Ende
+    das Gesamtergebnis; Exitcode ungleich 0 bei jedem Fehlschlag. Logs: `build\testlauf\logs`.
+  - **Wann ein Test besteht:** nur mit „SELFTEST OK“ in der Ausgabe, Exitcode 0 und ohne Zeile
+    `SCRIPT ERROR` oder `Parse Error`. Ein Laufzeitfehler bricht in GDScript nur die laufende
+    Funktion ab; die Selbsttests melden deshalb den `FehlerWaechter` an
+    (`scripts/dev/fehler_waechter.gd`), der solche Fehler als Fehlschlag zählt.
+  - **Benutzerordner-Umleitung:** Die Godot-Prozesse des Testlaufs bekommen ein eigenes `APPDATA`
+    (`build\testlauf\benutzer`, vor jedem Lauf geleert). `user://` liegt damit dort; die echten
+    Spielstände und Einstellungen bleiben unberührt.
+  - **Release-Schranke:** `EXE-bauen.bat` startet vor dem Export den vollen Testlauf und baut nur
+    bei grünem Ergebnis (`EXE-bauen.bat schnell` oder `ohne-tests` für bewusste Schnell-Builds, in
+    der Ausgabe als solche gekennzeichnet). Nach dem Export durchsucht `release-pruefen.ps1` die
+    fertige EXE: KI-Brücke und Dev-Werkzeuge dürfen nicht vorkommen (Verbotsliste), Spielinhalt muss
+    vorkommen (Pflichtliste als Gegenprobe). Was nicht in die EXE gehört, steht im `exclude_filter`
+    von `export_presets.cfg`.
 
 ---
 

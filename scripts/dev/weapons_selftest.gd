@@ -7,6 +7,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_weapon_profiles()
 	_test_two_handed()
 	_test_dual_wield()
@@ -17,6 +20,7 @@ func _init() -> void:
 	_test_support_blocks()
 	_test_protection()
 	_test_revive_and_costs()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Waffen-/Support-Tests bestanden")
 		quit(0)

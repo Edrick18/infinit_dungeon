@@ -1,9 +1,9 @@
 extends Control
 ## Titelbildschirm (Startszene): Fortsetzen, Neues Spiel, Spielstände, Co-op,
-## Optionen, Beenden — Holztafel-Spalte links wie im Hub, rechts das
-## Lagerfeuer-Diorama. Der Spielstand des aktiven Slots ist zu diesem
-## Zeitpunkt schon geladen (GameState._ready); „Fortsetzen“ führt nur in den
-## Hub (scenes/main.tscn), der alle Spiel-Bildschirme bündelt.
+## Optionen, Beenden und der Sprachschalter — Holztafel-Spalte links wie im
+## Hub, rechts das Lagerfeuer-Diorama. Der Spielstand des aktiven Slots ist zu
+## diesem Zeitpunkt schon geladen (GameState._ready); „Fortsetzen“ führt nur in
+## den Hub (scenes/main.tscn), der alle Spiel-Bildschirme bündelt.
 
 const SPALTE_BREITE := 470
 const KULISSE_VERSATZ := -1.75
@@ -14,12 +14,39 @@ const OPTIONS_SCENE := "res://scenes/hub/options.tscn"
 const COOP_SCENE := "res://scenes/hub/coop.tscn"
 const SAVES_SCENE := "res://scenes/hub/saves.tscn"
 
+## Beschriftung des Sprachschalters: in beiden Sprachen gleich, damit ihn auch
+## findet, wer die gerade gezeigte Sprache nicht liest.
+const SPRACHEN := "Deutsch / English"
+
+var _spalte: Control
+var _sprach_knopf: Button
+
 
 func _ready() -> void:
 	theme = UiTheme.get_theme()
 	Music.play(&"menu")
 	add_child(UiTheme.make_background(&"lager", false, KULISSE_VERSATZ))
+	_spalte_bauen()
 
+	# Fußzeile wie im Hub: Version unten links.
+	var version := Label.new()
+	version.text = "v" + str(ProjectSettings.get_setting("application/config/version", "dev"))
+	version.add_theme_font_size_override("font_size", 11)
+	version.add_theme_color_override("font_color", Color(UiTheme.TEXT, 0.5))
+	version.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)  # vor add_child
+	version.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	version.offset_left = Bildschirm.RAND
+	version.offset_top = -Bildschirm.RAND
+	version.offset_bottom = -Bildschirm.RAND
+	add_child(version)
+
+	UiTheme.focus_first_button(self)
+	_lade_hinweis_zeigen()
+
+
+## Die Tafel mit allen Knöpfen. Eigene Funktion, weil der Sprachschalter sie
+## in der neuen Sprache noch einmal baut.
+func _spalte_bauen() -> void:
 	var spalte := CenterContainer.new()
 	spalte.set_anchors_preset(Control.PRESET_LEFT_WIDE)
 	spalte.offset_left = Bildschirm.RAND * 2
@@ -27,9 +54,12 @@ func _ready() -> void:
 	spalte.offset_top = Bildschirm.RAND
 	spalte.offset_bottom = -Bildschirm.RAND
 	add_child(spalte)
+	_spalte = spalte
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 16)
+	# Mit Fortsetzen, Co-op, Sprachschalter und einer umgebrochenen Slot-Zeile
+	# muss die Tafel bei 720 Pixeln Höhe über der Versionszeile enden.
+	box.add_theme_constant_override("separation", 14)
 	box.custom_minimum_size = Vector2(SPALTE_BREITE - 2 * Bildschirm.RAND, 0)
 	spalte.add_child(Bildschirm.tafel(box, Bildschirm.RAND))
 
@@ -64,20 +94,28 @@ func _ready() -> void:
 	var beenden := _knopf(box, Loc.pick("Beenden", "Quit"))
 	beenden.pressed.connect(_beenden)
 
-	# Fußzeile wie im Hub: Version unten links.
-	var version := Label.new()
-	version.text = "v" + str(ProjectSettings.get_setting("application/config/version", "dev"))
-	version.add_theme_font_size_override("font_size", 11)
-	version.add_theme_color_override("font_color", Color(UiTheme.TEXT, 0.5))
-	version.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)  # vor add_child
-	version.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	version.offset_left = Bildschirm.RAND
-	version.offset_top = -Bildschirm.RAND
-	version.offset_bottom = -Bildschirm.RAND
-	add_child(version)
+	# Sprachschalter: klein und zuletzt, damit der Startfokus auf dem ersten
+	# Menüknopf bleibt. Verzögert verbunden — der Knopf verschwindet beim
+	# Umschalten samt seiner Spalte.
+	_sprach_knopf = Button.new()
+	_sprach_knopf.text = SPRACHEN
+	_sprach_knopf.custom_minimum_size = Vector2(200, 32)
+	_sprach_knopf.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_sprach_knopf.add_theme_font_size_override("font_size", 13)
+	_sprach_knopf.pressed.connect(_sprache_wechseln, CONNECT_DEFERRED)
+	box.add_child(_sprach_knopf)
 
-	UiTheme.focus_first_button(self)
-	_lade_hinweis_zeigen()
+
+## Sprache umschalten: gilt sofort (die Spalte entsteht neu beschriftet) und
+## steht danach in den Einstellungen. Der Fokus bleibt auf dem Schalter.
+func _sprache_wechseln() -> void:
+	GameState.sprache_wechseln()
+	var platz := _spalte.get_index()
+	remove_child(_spalte)
+	_spalte.queue_free()
+	_spalte_bauen()
+	move_child(_spalte, platz)
+	_sprach_knopf.grab_focus()
 
 
 ## Gibt es im aktiven Slot ein spielbares Spiel (mindestens einen Helden)?

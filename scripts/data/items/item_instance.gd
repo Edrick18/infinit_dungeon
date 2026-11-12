@@ -10,6 +10,13 @@ extends Resource
 @export var affix_rolls: Array[float] = []
 @export var rarity: Enums.Rarity = Enums.Rarity.COMMON
 @export var item_level: int = 1  ## Kartenstufe, auf der das Item gedroppt ist
+## Affixe aus dem Spielstand, die dieses Spiel nicht kennt (andere
+## Spielversion): {"stelle", "id", "roll"}. Sie wirken nicht; to_dict()
+## schreibt sie an ihrer alten Stelle zurück, solange die bekannten Affixe
+## dieselben sind wie beim Laden (_affix_ids_geladen) — würfelt die Schmiede
+## neu, gelten nur die neuen.
+var unbekannte_affixe: Array[Dictionary] = []
+var _affix_ids_geladen: Array = []
 
 
 ## Qualitäts-Roll eines Affixes (1,0 wenn keiner gespeichert — alte Saves).
@@ -220,6 +227,11 @@ func to_dict() -> Dictionary:
 	var rolls: Array = []
 	for i in affixes.size():
 		rolls.append(affix_roll(i))
+	if not unbekannte_affixe.is_empty() and affix_ids == _affix_ids_geladen:
+		for roh in unbekannte_affixe:
+			var stelle := mini(int(roh["stelle"]), affix_ids.size())
+			affix_ids.insert(stelle, roh["id"])
+			rolls.insert(stelle, roh["roll"])
 	return {
 		"base_id": String(base.id),
 		"affix_ids": affix_ids,
@@ -229,7 +241,13 @@ func to_dict() -> Dictionary:
 	}
 
 
-## null, falls das Basis-Item nicht mehr existiert (z.B. Save von älterer Version).
+## Kennt dieses Spiel das Basis-Item eines gespeicherten Gegenstands?
+static func ist_bekannt(data: Dictionary) -> bool:
+	return ItemLibrary.get_base(StringName(data.get("base_id", ""))) != null
+
+
+## null, falls das Basis-Item nicht (mehr) existiert (Stand aus einer anderen
+## Version). GameState führt solche Rohdaten als unbekannte_items weiter.
 static func from_dict(data: Dictionary) -> ItemInstance:
 	var base := ItemLibrary.get_base(StringName(data.get("base_id", "")))
 	if base == null:
@@ -240,10 +258,14 @@ static func from_dict(data: Dictionary) -> ItemInstance:
 	var index := 0
 	for id_str in data.get("affix_ids", []):
 		var affix := ItemLibrary.get_affix(StringName(id_str))
+		# Roll gehört zum Affix gleicher Position; alte Saves: Basiswert.
+		var roll := float(rolls[index]) if index < rolls.size() else 1.0
 		if affix != null:
 			item.affixes.append(affix)
-			# Roll gehört zum Affix gleicher Position; alte Saves: Basiswert.
-			item.affix_rolls.append(float(rolls[index]) if index < rolls.size() else 1.0)
+			item.affix_rolls.append(roll)
+			item._affix_ids_geladen.append(String(affix.id))
+		else:
+			item.unbekannte_affixe.append({"stelle": index, "id": id_str, "roll": roll})
 		index += 1
 	item.rarity = int(data.get("rarity", Enums.Rarity.COMMON))
 	item.item_level = int(data.get("item_level", 1))

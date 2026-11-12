@@ -8,6 +8,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_explored_survives_scene_reload()
 	_test_explored_resets_on_new_floor()
 	_test_explored_resets_on_new_run()
@@ -18,6 +21,7 @@ func _init() -> void:
 	_test_bestiary()
 	_test_bank_reihenfolge()
 	_test_flucht_schonfrist()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle GameState-Tests bestanden")
 		quit(0)

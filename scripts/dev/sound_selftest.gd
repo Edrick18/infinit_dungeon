@@ -6,10 +6,14 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_generation()
 	_test_playback()
 	_test_kampf_klaenge()
 	_test_musik()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Sound-Tests bestanden")
 		quit(0)

@@ -7,6 +7,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_burn_stacks()
 	_test_poison_stacks()
 	_test_ice()
@@ -15,6 +18,7 @@ func _init() -> void:
 	_test_dark()
 	_test_fokus_und_stacks()
 	_test_new_modifiers()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Element-/Modifikator-Tests bestanden")
 		quit(0)

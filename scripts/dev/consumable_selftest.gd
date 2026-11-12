@@ -6,10 +6,14 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_library()
 	_test_percent_healing()
 	_test_cures()
 	_test_shop_and_crafting()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Consumable-Tests bestanden")
 		quit(0)

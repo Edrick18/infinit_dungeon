@@ -14,11 +14,15 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_bosse()
 	_test_boss_typen()
 	_test_one_shots()
 	_test_ruestung()
 	_test_grind()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — Balance im Zielkorridor")
 		quit(0)

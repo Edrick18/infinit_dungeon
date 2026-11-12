@@ -1157,3 +1157,7 @@ func _test_ki_nur_quelltext(gs: Node) -> void:
 	var filter := String(presets.get_value("preset.0", "exclude_filter", ""))
 	_check("autoload/ki_bruecke.gd" in filter and "scripts/dev/*" in filter,
 		"Export schließt KI-Brücke und Dev-Werkzeuge aus")
+	# Der Schaukasten liegt außerhalb von scripts/dev: Der Ordner-Eintrag
+	# erfasst ihn nicht, er braucht eigene Einträge für Skript und Szene.
+	_check("scripts/stil3d/stil_showcase.gd*" in filter and "scenes/stil3d/stil_showcase.tscn" in filter,
+		"Export schließt den Stil-Schaukasten aus")

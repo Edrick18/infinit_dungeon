@@ -183,16 +183,7 @@ func _baue_spiel() -> void:
 	var language_button := Button.new()
 	language_button.text = Loc.language_name()
 	language_button.pressed.connect(func() -> void:
-		GameState.language = "en" if GameState.language == "de" else "de"
-		# Dauerhaft in den Optionen (settings.json) — gilt für jeden Slot.
-		Settings.language = GameState.language
-		Settings.save_settings()
-		# Bestehende Instanzen (Inventar-Items) tragen gebackene Namen —
-		# ein Lade-Roundtrip benennt sie in die neue Sprache um. Nur wenn das
-		# Speichern geklappt hat (sonst lüde er einen älteren Stand) und nicht
-		# im Co-op (die laufende Session-Party darf nicht ersetzt werden).
-		if GameState.save_game() and not Net.is_online():
-			GameState.load_game()
+		GameState.sprache_wechseln()
 		get_tree().reload_current_scene())
 	_zeile("Sprache / Language", language_button)
 
@@ -301,8 +292,8 @@ func _schalter(text: String, erklaerung: String, wert: bool, setzen: Callable) -
 
 
 ## Vollflächiges Credits-Overlay: Wer hat's gemacht, welche Bausteine
-## stecken drin — inklusive des kompletten Godot-Lizenztexts (MIT), den
-## die Engine-Lizenz für ausgelieferte Spiele zugänglich verlangt.
+## stecken drin — samt den Komponenten der Engine mit Urhebern und Lizenztexten,
+## die deren Lizenzen im ausgelieferten Spiel zugänglich verlangen.
 func _show_credits() -> void:
 	var layer := CanvasLayer.new()
 	layer.layer = 80
@@ -332,11 +323,20 @@ func _show_credits() -> void:
 	var scroll := Bildschirm.TastenScroll.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(scroll)
-	var text := RichTextLabel.new()
-	text.fit_content = true
-	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	text.text = _credits_text()
-	scroll.add_child(text)
+	# Eine Textfläche je Abschnitt statt einer einzigen für rund 90 000 Zeichen:
+	# Was außerhalb des Bildes liegt, wird dann gar nicht erst gezeichnet.
+	var spalte := VBoxContainer.new()
+	spalte.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spalte.add_theme_constant_override("separation", 18)
+	scroll.add_child(spalte)
+	for abschnitt in _credits_abschnitte():
+		var text := RichTextLabel.new()
+		text.fit_content = true
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		# Erst einhängen, dann füllen: Andersherum wird der Text beim Einhängen
+		# ein zweites Mal gesetzt (gemessen fast die doppelte Aufbauzeit).
+		spalte.add_child(text)
+		text.text = abschnitt
 
 	var close := Button.new()
 	close.text = Loc.pick("Schließen", "Close")
@@ -350,29 +350,90 @@ func _show_credits() -> void:
 
 
 static func _credits_text() -> String:
-	var parts: Array[String] = [
-		Loc.pick("INFINIT DUNGEON  ·  ein Spiel von Lutz",
-			"INFINIT DUNGEON  ·  a game by Lutz"),
-		"",
-		Loc.pick("— Grafik —", "— Art —"),
-		Loc.pick("Kenney „Tiny Dungeon“ (kenney.nl) — Creative Commons Zero (CC0), frei verwendbar. Danke, Kenney!",
-			"Kenney \"Tiny Dungeon\" (kenney.nl) — Creative Commons Zero (CC0). Thanks, Kenney!"),
-		"",
-		Loc.pick("— Klang —", "— Audio —"),
-		Loc.pick("Alle Soundeffekte und Musik werden prozedural im Spiel erzeugt.",
-			"All sound effects and music are generated procedurally in-game."),
-		"",
-		"— Engine —",
-		Loc.pick("Erstellt mit Godot Engine (godotengine.org), Version %s.",
-			"Made with Godot Engine (godotengine.org), version %s.")
-			% Engine.get_version_info()["string"],
-		"",
-		Loc.pick("Vollständiger Engine-Lizenztext (MIT u.a.):",
-			"Full engine license text (MIT et al.):"),
-		"",
-		Engine.get_license_text(),
+	return "\n\n".join(_credits_abschnitte())
+
+
+## Die Credits in Abschnitten: Kopfzeile, je einer pro Überschrift, danach je
+## einer pro Lizenztext der Engine-Komponenten.
+static func _credits_abschnitte() -> Array[String]:
+	var kopf := "INFINIT DUNGEON"
+	var version := str(ProjectSettings.get_setting("application/config/version", ""))
+	if not version.is_empty():
+		kopf += "  ·  Version " + version
+	var abschnitte: Array[String] = [
+		kopf + Loc.pick("  ·  ein Spiel von Lutz", "  ·  a game by Lutz"),
+		"\n".join([
+			Loc.pick("— Grafik —", "— Art —"),
+			Loc.pick("Figuren, Gegner und Kulissen entstehen im Code: 3D aus Grundformen (Eigenwerk).",
+				"Characters, enemies and scenery are built in code: 3D from basic shapes (original work)."),
+			Loc.pick("Im Spielpaket liegen außerdem die Kacheln „Tiny Dungeon“ von Kenney (kenney.nl) — Creative Commons Zero (CC0). Danke, Kenney!",
+				"The game package also contains the \"Tiny Dungeon\" tiles by Kenney (kenney.nl) — Creative Commons Zero (CC0). Thanks, Kenney!"),
+		]),
+		"\n".join([
+			Loc.pick("— Klang —", "— Audio —"),
+			Loc.pick("Alle Soundeffekte und Musik werden prozedural im Spiel erzeugt.",
+				"All sound effects and music are generated procedurally in-game."),
+		]),
+		"\n".join([
+			Loc.pick("— Schrift —", "— Font —"),
+			Loc.pick("Open Sans, die Standardschrift der Godot Engine — © 2020 The Open Sans Project Authors, SIL Open Font License 1.1 (OFL-1.1). Der Lizenztext steht unten.",
+				"Open Sans, the default font of Godot Engine — © 2020 The Open Sans Project Authors, SIL Open Font License 1.1 (OFL-1.1). The license text is below."),
+		]),
+		"\n".join([
+			"— Engine —",
+			Loc.pick("Erstellt mit Godot Engine (godotengine.org), Version %s. Lizenz: MIT (in der Liste unten „Expat“).",
+				"Made with Godot Engine (godotengine.org), version %s. License: MIT (listed below as \"Expat\").")
+				% Engine.get_version_info()["string"],
+			"",
+			Engine.get_license_text().strip_edges(false, true),
+		]),
 	]
-	return "\n".join(parts)
+	abschnitte.append_array(_engine_bestandteile())
+	return abschnitte
+
+
+## Komponentenliste der Engine (Name, Lizenz, Urheber) und danach der Wortlaut
+## jeder dabei genannten Lizenz. Beides liefert die Engine selbst, damit die
+## Angaben zur ausgelieferten Engine-Version passen.
+static func _engine_bestandteile() -> Array[String]:
+	var zeilen: Array[String] = [
+		Loc.pick("— Bestandteile der Engine —", "— Engine components —"),
+		Loc.pick("Die Godot Engine enthält Komponenten Dritter. Die Liste stammt aus der Engine und nennt alle, auch solche für andere Plattformen: Name, Lizenz, darunter die Urheber.",
+			"Godot Engine contains third-party components. The list comes from the engine and names all of them, including those for other platforms: name, license, and the copyright holders below."),
+		# Diesen Satz verlangt die FreeType-Lizenz ausdrücklich.
+		Loc.pick("Die Software beruht in Teilen auf der Arbeit des FreeType-Teams (www.freetype.org).",
+			"This software is based in part on the work of the FreeType Team (www.freetype.org)."),
+		"",
+	]
+	var genannt := {}
+	for komponente: Dictionary in Engine.get_copyright_info():
+		var lizenzen: Array[String] = []
+		var urheber: Array[String] = []
+		for teil: Dictionary in komponente["parts"]:
+			var lizenz := str(teil["license"])
+			if not lizenzen.has(lizenz):
+				lizenzen.append(lizenz)
+			# „Expat and Zlib“, „Unlicense or MIT-0“: jede einzelne zählt.
+			for kuerzel in lizenz.replace(" and ", "|").replace(" or ", "|").split("|", false):
+				genannt[kuerzel] = true
+			for zeile: String in teil["copyright"]:
+				if not urheber.has(zeile):
+					urheber.append(zeile)
+		zeilen.append("%s — %s" % [komponente["name"], ", ".join(lizenzen)])
+		for zeile in urheber:
+			zeilen.append("    © " + zeile)
+	var abschnitte: Array[String] = [
+		"\n".join(zeilen),
+		"\n".join([
+			Loc.pick("— Lizenztexte —", "— License texts —"),
+			Loc.pick("Wortlaut der oben genannten Lizenzen.", "Full text of the licenses named above."),
+		]),
+	]
+	var texte := Engine.get_license_info()
+	for kuerzel: String in texte:
+		if genannt.has(kuerzel):
+			abschnitte.append("— %s —\n\n%s" % [kuerzel, str(texte[kuerzel]).strip_edges(false, true)])
+	return abschnitte
 
 
 func _begin_rebind(action: StringName) -> void:

@@ -532,8 +532,7 @@ func wahl_zeigen(titel: String, optionen: Array, zeilen: Array[String] = []) -> 
 ## Stadt-Menü (Esc): Lexikon, Speichern, Hauptmenü; dazu Spielstand und Version.
 func stadt_menue_zeigen() -> void:
 	var slot := Loc.pick("Spielstand-Slot %d", "Save slot %d") % SaveManager.active_slot \
-		+ (Loc.pick(" (Datei nicht lesbar, Speichern gesperrt)",
-			" (file unreadable, saving locked)") if GameState.slot_gesperrt else "") \
+		+ (Loc.pick(" (Speichern gesperrt)", " (saving locked)") if GameState.slot_gesperrt else "") \
 		+ "   ·   v" + str(ProjectSettings.get_setting("application/config/version", "dev"))
 	var box := wahl_zeigen(Loc.pick("Stadt-Menü", "Town menu"), [
 		[Loc.pick("Lexikon", "Encyclopedia"), _lexikon],

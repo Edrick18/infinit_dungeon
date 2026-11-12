@@ -5,6 +5,9 @@ extends Node
 ## sondern in einer eigenen Datei (user://settings.json).
 
 const SETTINGS_PATH := "user://settings.json"
+## Datei, in die save_settings schreibt. Selbsttests, die Knöpfe mit
+## Speicherwirkung drücken, stellen sie auf einen eigenen Pfad.
+var speicher_pfad := SETTINGS_PATH
 
 ## Frei belegbare Aktionen: id » {Anzeigename DE/EN, Standard-Taste}.
 const ACTIONS := {
@@ -51,7 +54,8 @@ var hintergrund_stumm := false    ## stumm, solange das Fenster keinen Fokus hat
 ## Kampfmenüs starten auf der letzten Wahl des Helden (Befehl, Skill, Ziel).
 var zeiger_merken := true
 var keybinds: Dictionary = {}     ## Aktion » Keycode (int)
-## Sprache ("de"/"en"; "" = noch nie in den Optionen gewählt » Spielstand gilt).
+## Sprache ("de"/"en"; "" = noch nie selbst gewählt » es gilt der Spielstand,
+## ohne Spielstand die Systemsprache — Loc.sprache_waehlen).
 var language := ""
 ## Aktiver Spielstand-Slot (1..SaveManager.SLOT_COUNT) — liegt bewusst in
 ## den Einstellungen, nicht im Spielstand selbst.
@@ -377,7 +381,7 @@ func apply_dict(data: Dictionary) -> void:
 ## die alte Datei bleibt als .bak. Vorher leerte WRITE die Datei sofort — ein
 ## Absturz dabei setzte u. a. den aktiven Spielstand-Slot auf 1 zurück.
 func save_settings() -> bool:
-	var tmp := SETTINGS_PATH + ".tmp"
+	var tmp := speicher_pfad + ".tmp"
 	var file := FileAccess.open(tmp, FileAccess.WRITE)
 	if file == null:
 		return false
@@ -387,12 +391,12 @@ func save_settings() -> bool:
 	if fehler != OK:
 		DirAccess.remove_absolute(tmp)
 		return false
-	var bak := SETTINGS_PATH + ".bak"
-	if FileAccess.file_exists(SETTINGS_PATH):
+	var bak := speicher_pfad + ".bak"
+	if FileAccess.file_exists(speicher_pfad):
 		if FileAccess.file_exists(bak):
 			DirAccess.remove_absolute(bak)
-		DirAccess.rename_absolute(SETTINGS_PATH, bak)
-	return DirAccess.rename_absolute(tmp, SETTINGS_PATH) == OK
+		DirAccess.rename_absolute(speicher_pfad, bak)
+	return DirAccess.rename_absolute(tmp, speicher_pfad) == OK
 
 
 func load_settings(path := SETTINGS_PATH) -> void:

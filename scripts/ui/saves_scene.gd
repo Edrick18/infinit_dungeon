@@ -70,13 +70,15 @@ func _slot_row(slot: int) -> Control:
 	info.add_child(name_label)
 
 	var data := SaveManager.slot_info(slot)
-	# Datei vorhanden, aber weder sie noch eine Sicherung lesbar: nie als
-	# leer zeigen (sonst überschreibt „Neues Spiel“ sie ohne Rückfrage).
+	# Datei vorhanden, aber weder sie noch eine Sicherung ladbar (oder aus
+	# einer neueren Spielversion): nie als leer zeigen (sonst überschreibt
+	# „Neues Spiel“ sie ohne Rückfrage).
 	var defekt := bool(data.get("defekt", false))
 	var detail := Label.new()
 	if defekt:
-		detail.text = Loc.pick("— Datei nicht lesbar, keine Sicherung —",
-			"— file unreadable, no backup —")
+		detail.text = Loc.pick("— Stand aus einer neueren Spielversion, wird nicht geladen —",
+			"— saved by a newer game version, not loaded —") if bool(data.get("zu_neu", false)) \
+			else Loc.pick("— Datei nicht lesbar, keine Sicherung —", "— file unreadable, no backup —")
 		detail.modulate = UiTheme.SCHLECHT
 	elif data.is_empty():
 		detail.text = Loc.pick("— leer —", "— empty —")

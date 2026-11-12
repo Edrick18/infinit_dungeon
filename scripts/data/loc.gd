@@ -2,7 +2,7 @@ class_name Loc
 extends RefCounted
 ## Winzige Lokalisierungs-Schicht: Deutsch ist die Quellsprache, Englisch
 ## die erste Übersetzung (weitere später). Die Sprache liegt im GameState
-## und wird gespeichert.
+## und wird gespeichert. Welche gilt, entscheidet sprache_waehlen().
 
 static var language := "de"
 
@@ -19,6 +19,26 @@ static func set_language(lang: String) -> void:
 	ItemLibrary.reset_cache()
 	EnemyLibrary.reset_cache()
 	ConsumableLibrary.reset_cache()
+
+
+## Sprache zu einem Locale des Systems ("de_DE", "de-AT", "en_US", "fr" …):
+## Deutsch bleibt Deutsch, jede andere Sprache bekommt Englisch. Ein leeres
+## Locale heißt, das System wurde nicht befragt (Selbsttests): Quellsprache.
+static func sprache_aus_locale(locale: String) -> String:
+	var kuerzel := locale.strip_edges().to_lower().replace("-", "_").get_slice("_", 0)
+	return "de" if kuerzel.is_empty() or kuerzel == "de" else "en"
+
+
+## Welche Sprache gilt: die ausdrückliche Wahl aus den Optionen vor der Sprache
+## des Spielstands vor der Systemsprache ("" = nicht vorhanden). Wer schon
+## gewählt oder gespielt hat, wechselt so nie die Sprache, nur weil sein
+## System eine andere spricht.
+static func sprache_waehlen(gewaehlt: String, spielstand: String, locale: String) -> String:
+	if not gewaehlt.is_empty():
+		return gewaehlt
+	if not spielstand.is_empty():
+		return spielstand
+	return sprache_aus_locale(locale)
 
 
 static func pick(de: String, en: String) -> String:

@@ -7,6 +7,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_spanne_und_guete()
 	_test_pools()
 	_test_wuerfeln()
@@ -15,6 +18,7 @@ func _init() -> void:
 	_test_kampf()
 	_test_speichern_und_schmiede()
 	_test_texte()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Affix-Tests bestanden")
 		quit(0)

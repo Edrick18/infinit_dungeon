@@ -9,8 +9,17 @@ const PUMP_LIMIT := 400  # × 10 ms = max. 4 s pro Wartephase
 var failures := 0
 
 
-func _init() -> void:
+## Erst nach dem ersten Bild starten: net.gd hängt über UiTheme an Skripten,
+## die das Autoload GameState beim Namen nennen. In _init kennt die Engine
+## die Autoload-Namen noch nicht; das Laden meldete dann „Identifier not
+## found: GameState“ (harmlos, aber als Skriptfehler gezählt).
+func _initialize() -> void:
+	await process_frame
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_coop_session()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Netzwerk-Tests bestanden")
 		quit(0)
@@ -29,7 +38,7 @@ func _check(condition: bool, label: String) -> void:
 
 func _make_net(gs: Node) -> Node:
 	var net: Node = load("res://autoload/net.gd").new()
-	net._gs = gs  # GameState injizieren (Autoloads existieren im -s-Modus nicht)
+	net._gs = gs  # GameState injizieren: Host und Gast brauchen je einen eigenen Zustand
 	net.autosave = false  # der echte Spielstand darf im Test nie angefasst werden
 	return net
 

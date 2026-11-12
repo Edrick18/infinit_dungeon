@@ -6,6 +6,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_boss_setup()
 	_test_charge_cycle()
 	_test_stun_breaks_charge()
@@ -26,6 +29,7 @@ func _init() -> void:
 	_test_bannwelle()
 	_test_schutzwall_pause()
 	_test_rundenschutz_ausfall()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Boss-/Mechanik-Tests bestanden")
 		quit(0)

@@ -18,6 +18,11 @@ const TASCHEN_LIMIT := 300
 ## Beute, die bei vollen Taschen nicht mehr hineinpasste: wird gespeichert
 ## und aufgenommen, sobald Platz ist (oder per „Liegen lassen“ verworfen).
 var beute_warteliste: Array[ItemInstance] = []
+## Gegenstände aus dem Spielstand, deren Basis dieses Spiel nicht kennt (andere
+## Spielversion, umbenannt): Rohdaten aus Lager, Warteliste und angelegter
+## Ausrüstung. Im Spiel gibt es sie nicht; to_save_dict schreibt sie
+## unverändert ins Lager zurück, damit sie beim Speichern nicht verloren gehen.
+var unbekannte_items: Array[Dictionary] = []
 
 ## Verbrauchsgegenstände stacken: ID » Anzahl.
 var consumables: Dictionary = {}
@@ -272,14 +277,23 @@ func schonfrist_aktiv(abstand: float, kontakt_dist: float, jetzt_ms: int,
 ## Gesamte Spielzeit dieses Spielstands in Sekunden (pro Slot gespeichert).
 var spielzeit_s := 0.0
 
-## Ergebnis des letzten Ladens, falls es etwas zu melden gibt (Sicherung
-## geladen / Datei unlesbar): {"slot", "zustand", "zeit"}. Das Hauptmenü
-## zeigt es einmal an und leert es.
+## Ergebnis des letzten Ladens, falls es etwas zu melden gibt: {"slot",
+## "zustand"} (SaveManager-Zustand oder LADEN_ABGEBROCHEN), dazu je nach Fall
+## "zeit" (geladene Sicherung), "grund" (falsch geformtes Feld),
+## "unbekannte_items" und "unbekannte_affixe" (Anzahl). Das Hauptmenü zeigt es
+## einmal an und leert es.
 var lade_hinweis := {}
-## Die Datei des aktiven Slots existiert, ist aber unlesbar und hat keine
-## Sicherung: save_game() schreibt dann nichts, bis der Slot gelöscht oder
-## ausdrücklich überschrieben wird.
+## Der aktive Slot wird nicht überschrieben: Seine Datei ist nicht ladbar und
+## hat keine Sicherung, sie stammt aus einer neueren Spielversion, oder die
+## Übernahme brach ab. save_game() schreibt dann nichts, bis der Slot gelöscht
+## oder ausdrücklich überschrieben wird.
 var slot_gesperrt := false
+## lade_hinweis-Zustand: apply_save_dict lief nicht bis zum Ende.
+const LADEN_ABGEBROCHEN := "abgebrochen"
+## Setzt apply_save_dict als Letztes. Ein Skriptfehler beendet in GDScript nur
+## die laufende Funktion — ohne dieses Zeichen gälte ein halb übernommener
+## Stand als geladen und ersetzte beim nächsten Speichern die Datei.
+var _stand_uebernommen := false
 ## Inhalt des zuletzt geladenen/gespeicherten Stands (ohne Zeitstempel und
 ## Spielzeit) als Hash: autosave() schreibt nur, wenn sich daran etwas änderte.
 var _stand_hash := 0
@@ -313,7 +327,49 @@ func _ready() -> void:
 	# Kein (nutzbarer) Spielstand vorhanden — frischer Start. Die Party bleibt
 	# LEER: Das Hauptmenü führt durch die Erstellung des ersten Helden, weitere
 	# werden kostenlos in der Taverne angeheuert.
+	sprache_ohne_spielstand(start_locale())
 	_provision_fresh_start()
+
+
+## In den Optionen oder am Titel selbst gewählte Sprache ("" = nie gewählt).
+func _gewaehlte_sprache() -> String:
+	var settings := get_node_or_null(^"/root/Settings") if is_inside_tree() else null
+	return String(settings.language) if settings != null else ""
+
+
+## Start ohne Spielstand: Die gewählte Sprache gilt, sonst die des Systems
+## (`locale`). Die abgeleitete Sprache steht nicht in den Optionen — dort
+## landet erst die eigene Wahl des Spielers (sprache_wechseln).
+func sprache_ohne_spielstand(locale: String) -> void:
+	language = Loc.sprache_waehlen(_gewaehlte_sprache(), "", locale)
+
+
+## Locale des Systems für den Start ohne Spielstand. Selbsttests und
+## Dev-Werkzeuge laufen als eigenes Hauptschleifen-Skript (godot -s …) und
+## bekommen "": Ihre Texte bleiben in der Quellsprache, egal auf welchem
+## Rechner sie laufen.
+func start_locale() -> String:
+	return "" if get_tree().get_script() != null else OS.get_locale_language()
+
+
+## Sprache umschalten (Titelbildschirm und Optionen). Die Wahl steht dauerhaft
+## in den Optionen (settings.json) und gilt für jeden Slot.
+func sprache_wechseln() -> void:
+	language = "en" if language == "de" else "de"
+	var settings := get_node_or_null(^"/root/Settings") if is_inside_tree() else null
+	if settings != null:
+		settings.language = language
+		settings.save_settings()
+	# Bestehende Instanzen (Inventar-Items) tragen gebackene Namen — ein
+	# Lade-Roundtrip benennt sie in die neue Sprache um. Ohne Helden gibt es
+	# nichts umzubenennen, und das Speichern legte einen leeren Spielstand an.
+	if party.is_empty():
+		return
+	# Nur wenn das Speichern geklappt hat (sonst lüde er einen älteren Stand)
+	# und nicht im Co-op (die laufende Session-Party darf nicht ersetzt werden).
+	var net := _net()
+	if save_game() and not (net != null and net.is_online()):
+		load_game()
 
 
 ## KI-Brücke (Claude-Spieltests, autoload/ki_bruecke.gd) ist KEIN Autoload:
@@ -363,6 +419,7 @@ func reset_to_new_game() -> void:
 	reserve.clear()
 	inventory.clear()
 	beute_warteliste.clear()
+	unbekannte_items.clear()
 	consumables.clear()
 	materials.clear()
 	cards.clear()
@@ -390,10 +447,11 @@ func reset_to_new_game() -> void:
 
 ## Spielstand-Slot wechseln: aktuellen Stand sichern, dann den Ziel-Slot
 ## laden — oder frisch starten, wenn er leer ist. Der gewählte Slot wird
-## in den Einstellungen gemerkt (überlebt den Neustart). Ein unlesbarer
-## Slot ohne Sicherung wird nicht betreten (false).
+## in den Einstellungen gemerkt (überlebt den Neustart). Ein Slot, dessen
+## Datei nicht ladbar ist (ohne Sicherung) oder aus einer neueren Spielversion
+## stammt, wird nicht betreten (false).
 func switch_to_slot(slot: int) -> bool:
-	if SaveManager.lesen(SaveManager.path_for_slot(slot))["zustand"] == SaveManager.DEFEKT:
+	if SaveManager.lesen(SaveManager.path_for_slot(slot))["zustand"] in SaveManager.GESPERRT:
 		return false
 	autosave()
 	SaveManager.active_slot = slot
@@ -1189,16 +1247,31 @@ static func inhalt_hash(data: Dictionary) -> int:
 func load_game(pfad := "") -> bool:
 	var ergebnis := SaveManager.lesen(pfad if not pfad.is_empty() else SaveManager.active_path())
 	var zustand: String = ergebnis["zustand"]
-	slot_gesperrt = zustand == SaveManager.DEFEKT
+	slot_gesperrt = zustand in SaveManager.GESPERRT
 	lade_hinweis = {}
-	if zustand == SaveManager.SICHERUNG or zustand == SaveManager.DEFEKT:
+	if zustand != SaveManager.LESBAR and zustand != SaveManager.LEER:
 		lade_hinweis = {"slot": SaveManager.active_slot, "zustand": zustand,
-			"zeit": ergebnis["sicherung_von"]}
+			"zeit": ergebnis["sicherung_von"], "grund": ergebnis["grund"]}
 	var data: Dictionary = ergebnis["daten"]
 	if data.is_empty():
 		_stand_hash = 0
 		return false
+	_stand_uebernommen = false
 	apply_save_dict(data)
+	if not _stand_uebernommen:
+		# Verschachtelte Daten in einer Form, die SaveManager.form_fehler nicht
+		# prüft: Der halb übernommene Zustand wird verworfen, die Datei bleibt.
+		slot_gesperrt = true
+		lade_hinweis = {"slot": SaveManager.active_slot, "zustand": LADEN_ABGEBROCHEN}
+		reset_to_new_game()
+		_stand_hash = 0
+		return false
+	var affixe := _unbekannte_affixe()
+	if not unbekannte_items.is_empty() or affixe > 0:
+		if lade_hinweis.is_empty():
+			lade_hinweis = {"slot": SaveManager.active_slot, "zustand": zustand}
+		lade_hinweis["unbekannte_items"] = unbekannte_items.size()
+		lade_hinweis["unbekannte_affixe"] = affixe
 	if pfad.is_empty():
 		_stand_hash = inhalt_hash(to_save_dict())
 	return true
@@ -1209,12 +1282,55 @@ func lade_hinweis_text() -> String:
 	if lade_hinweis.is_empty():
 		return ""
 	var slot := int(lade_hinweis["slot"])
-	if lade_hinweis["zustand"] == SaveManager.SICHERUNG:
-		return Loc.pick("Slot %d: Spielstand-Datei nicht lesbar. Sicherung von %s geladen.",
-			"Slot %d: save file unreadable. Backup from %s loaded.") % [slot,
-			String(lade_hinweis["zeit"]).replace("T", " ")]
-	return Loc.pick("Slot %d: Spielstand-Datei nicht lesbar, keine Sicherung vorhanden. In diesen Slot wird nicht gespeichert, bis er unter „Spielstände“ gelöscht oder überschrieben wird.",
-		"Slot %d: save file unreadable, no backup available. Nothing is saved to this slot until it is deleted or overwritten under 'Save games'.") % slot
+	var grund := String(lade_hinweis.get("grund", ""))
+	var ursache := Loc.pick("Spielstand-Datei nicht lesbar", "save file unreadable")
+	if not grund.is_empty():
+		ursache = Loc.pick("Spielstand-Datei hat nicht die erwartete Form (Feld „%s“)",
+			"save file does not have the expected structure (field '%s')") % grund
+	var gesperrt := Loc.pick(" In diesen Slot wird nicht gespeichert, bis er unter „Spielstände“ gelöscht oder überschrieben wird.",
+		" Nothing is saved to this slot until it is deleted or overwritten under 'Save games'.")
+	var text := ""
+	match String(lade_hinweis["zustand"]):
+		SaveManager.SICHERUNG:
+			text = Loc.pick("Slot %d: %s. Sicherung von %s geladen.",
+				"Slot %d: %s. Backup from %s loaded.") % [slot, ursache,
+				String(lade_hinweis["zeit"]).replace("T", " ")]
+		SaveManager.DEFEKT:
+			text = Loc.pick("Slot %d: %s, keine Sicherung vorhanden.",
+				"Slot %d: %s, no backup available.") % [slot, ursache] + gesperrt
+		SaveManager.ZU_NEU:
+			text = Loc.pick("Slot %d: Spielstand stammt aus einer neueren Spielversion und wird nicht geladen.",
+				"Slot %d: save file was written by a newer game version and is not loaded.") % slot + gesperrt
+		LADEN_ABGEBROCHEN:
+			text = Loc.pick("Slot %d: Spielstand konnte nicht vollständig geladen werden.",
+				"Slot %d: save file could not be loaded completely.") % slot + gesperrt
+	var unbekannt: Array[String] = []
+	if int(lade_hinweis.get("unbekannte_items", 0)) > 0:
+		unbekannt.append(Loc.pick("Unbekannte Gegenstände: %d.", "Unknown items: %d.")
+			% int(lade_hinweis["unbekannte_items"]))
+	if int(lade_hinweis.get("unbekannte_affixe", 0)) > 0:
+		unbekannt.append(Loc.pick("Unbekannte Affixe: %d.", "Unknown affixes: %d.")
+			% int(lade_hinweis["unbekannte_affixe"]))
+	if unbekannt.is_empty():
+		return text
+	unbekannt.append(Loc.pick("Sie bleiben im Spielstand erhalten und sind in dieser Spielversion nicht verfügbar.",
+		"They are kept in the save file and are not available in this game version."))
+	return (text if not text.is_empty() else "Slot %d:" % slot) + " " + " ".join(unbekannt)
+
+
+## Affixe an den Gegenständen im Spiel, die dieses Spiel nicht kennt (Lager,
+## Warteliste, Ausrüstung aller Helden) — siehe ItemInstance.unbekannte_affixe.
+func _unbekannte_affixe() -> int:
+	var items: Array = []
+	items.append_array(inventory)
+	items.append_array(beute_warteliste)
+	for member in party + reserve:
+		items.append_array(member.equipment.values())
+		items.append_array(member.weapon_set_b.values())
+	var anzahl := 0
+	for item in items:
+		anzahl += (item as ItemInstance).unbekannte_affixe.size()
+	return anzahl
 
 
 ## Fenster-X: je nach Szene speichern, Co-op trennen, beenden.
@@ -1292,6 +1408,7 @@ func to_save_dict() -> Dictionary:
 	var inventory_list: Array = []
 	for item in inventory:
 		inventory_list.append(item.to_dict())
+	inventory_list.append_array(unbekannte_items.duplicate(true))
 	var warteliste_list: Array = []
 	for item in beute_warteliste:
 		warteliste_list.append(item.to_dict())
@@ -1320,7 +1437,7 @@ func to_save_dict() -> Dictionary:
 		bestiary_dict[String(id)] = bestiary[id]
 
 	var data := {
-		"version": 1,
+		"version": SaveManager.VERSION,
 		"gold": gold,
 		"researched": researched_list,
 		"party": party_list,
@@ -1361,7 +1478,18 @@ func to_save_dict() -> Dictionary:
 	return data
 
 
+## Hebt einen Stand aus einer älteren Speicherversion auf die aktuelle Form
+## (SaveManager.VERSION), bevor apply_save_dict ihn übernimmt. Ändert sich das
+## Dateiformat, kommt hier je Version ein Schritt dazu, in aufsteigender
+## Folge. Bisher gibt es nur Version 1: Was Ständen aus früheren Fassungen
+## fehlt, füllt apply_save_dict an Ort und Stelle (Medaillen-Summe, Chronik,
+## Ebenen-Zählung des Laufs, Standardwerte).
+static func stand_migrieren(data: Dictionary) -> Dictionary:
+	return data
+
+
 func apply_save_dict(data: Dictionary) -> void:
+	data = stand_migrieren(data)
 	gold = int(data.get("gold", 150))
 	spielzeit_s = float(data.get("playtime_s", 0.0))
 
@@ -1369,24 +1497,29 @@ func apply_save_dict(data: Dictionary) -> void:
 	for id_str in data.get("researched", []):
 		researched.append(StringName(id_str))
 
+	unbekannte_items.clear()
 	party.clear()
 	for member_data in data.get("party", []):
-		party.append(Combatant.from_dict(member_data))
+		party.append(_held_laden(member_data))
 
 	reserve.clear()
 	for member_data in data.get("reserve", []):
-		reserve.append(Combatant.from_dict(member_data))
+		reserve.append(_held_laden(member_data))
 
 	inventory.clear()
 	for item_data in data.get("inventory", []):
 		var item := ItemInstance.from_dict(item_data)
 		if item != null:
 			inventory.append(item)
+		else:
+			unbekannte_items.append((item_data as Dictionary).duplicate(true))
 	beute_warteliste.clear()
 	for item_data in data.get("beute_warteliste", []):
 		var item := ItemInstance.from_dict(item_data)
 		if item != null:
 			beute_warteliste.append(item)
+		else:
+			unbekannte_items.append((item_data as Dictionary).duplicate(true))
 
 	consumables.clear()
 	for id_str in data.get("consumables", {}).keys():
@@ -1411,10 +1544,9 @@ func apply_save_dict(data: Dictionary) -> void:
 		merchant_orders.append(MerchantOrders.from_dict(order_data))
 
 	# Die Sprache gehört zu den Optionen (settings.json): ist sie dort gesetzt,
-	# gilt sie für jeden Slot; alte Stände ohne Wahl nehmen den Slot-Wert.
-	var settings := get_node_or_null(^"/root/Settings") if is_inside_tree() else null
-	var gewaehlt := String(settings.language) if settings != null else ""
-	language = gewaehlt if not gewaehlt.is_empty() else String(data.get("language", "de"))
+	# gilt sie für jeden Slot; alte Stände ohne Wahl nehmen den Slot-Wert. Die
+	# Systemsprache zählt hier nie — ein Stand ohne Sprachfeld ist deutsch.
+	language = Loc.sprache_waehlen(_gewaehlte_sprache(), String(data.get("language", "de")), "")
 
 	bestiary.clear()
 	for id_str in data.get("bestiary", {}).keys():
@@ -1455,6 +1587,18 @@ func apply_save_dict(data: Dictionary) -> void:
 		current_run = _run_from_dict(data["current_run"])
 	letzter_lauf = _letzter_lauf_from_dict(data.get("letzter_lauf"))
 	pending_battle = {}
+	_stand_uebernommen = true
+
+
+## Held aus dem Spielstand. Angelegte Teile, die dieses Spiel nicht kennt,
+## lässt Combatant.from_dict weg: Ihre Rohdaten kommen zu unbekannte_items.
+func _held_laden(member_data: Dictionary) -> Combatant:
+	for liste in ["equipment", "weapon_set_b"]:
+		for eintrag in member_data.get(liste, []):
+			var roh: Variant = eintrag.get("item") if eintrag is Dictionary else null
+			if roh is Dictionary and not ItemInstance.ist_bekannt(roh):
+				unbekannte_items.append((roh as Dictionary).duplicate(true))
+	return Combatant.from_dict(member_data)
 
 
 ## Letzter Lauf aus dem Spielstand; Stände ohne den Schlüssel: keiner.

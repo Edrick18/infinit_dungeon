@@ -4,15 +4,21 @@ extends SceneTree
 ## Baut je ein Beispiel jeder Kern-Resource und prüft die Rechenlogik.
 
 var failures := 0
+## Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+## Wächter bliebe der Test danach trotzdem grün. Als Feld, weil die Tests
+## über _init und _initialize verteilt sind.
+var _waechter: FehlerWaechter
 
 
 func _init() -> void:
+	_waechter = FehlerWaechter.anmelden()
 	_test_stat_block()
 	_test_skill()
 	_test_item()
 	_test_character()
 	_test_dungeon_card()
 	_test_lexicon()
+	_test_lexikon_abgleich()
 	_test_bestiary_category()
 	_test_zahl_und_anzahl()
 	_test_kartennamen_sprache()
@@ -25,6 +31,7 @@ func _init() -> void:
 func _initialize() -> void:
 	await process_frame
 	_test_dauer_stapelnder_effekte()
+	failures += _waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Datenmodell-Tests bestanden")
 		quit(0)
@@ -423,8 +430,9 @@ func _test_lexicon() -> void:
 			and fokus_text.contains(Loc.pick("Brand", "burn")),
 			"%s: Lexikon „Konzentrieren“ nennt direkte Treffer und die Brand-/Gift-Ausnahme" % sprache)
 
-	# Beschwörungs-HP: Sockel × Wachstumskurve + Willenskraft × Faktor (wie
+	# Beschwörungs-HP: Sockel × Wachstumskurve + Geist × Faktor (wie
 	# Battle._summon). Der alte Satz „15 + Willenskraft×5“ ließ die Kurve aus.
+	# Das Attribut heißt wie in der Oberfläche „Geist“ (HeroLibrary.STAT_LABELS).
 	for sprache in ["de", "en"]:
 		Loc.language = sprache
 		var summon_text := ""
@@ -433,9 +441,10 @@ func _test_lexicon() -> void:
 				summon_text = String(eintrag["body"])
 		_check(not summon_text.is_empty()
 			and not summon_text.contains(Loc.pick("15 + Willenskraft", "15 + spirit"))
+			and not summon_text.contains(Loc.pick("15 + Geist", "15 + spirit"))
 			and summon_text.contains("15 × %s^" % Loc.zahl(Scaling.GROWTH_PER_LEVEL, 2))
-			and summon_text.contains(Loc.pick("Willenskraft × %d", "spirit × %d") % Battle.SUMMON_HP_PER_SPIRIT),
-			"%s: Lexikon „Beschwörungen“ nennt Sockel × Wachstum je Level + Willenskraft × %d"
+			and summon_text.contains(Loc.pick("Geist × %d", "spirit × %d") % Battle.SUMMON_HP_PER_SPIRIT),
+			"%s: Lexikon „Beschwörungen“ nennt Sockel × Wachstum je Level + Geist × %d"
 			% [sprache, Battle.SUMMON_HP_PER_SPIRIT])
 
 	Loc.language = "de"
@@ -467,6 +476,192 @@ func _test_lexicon() -> void:
 	Loc.set_language("de")
 	_check(ConsumableLibrary.get_def(&"heiltrank").display_name == "Heiltrank",
 		"Rückschaltung: wieder 'Heiltrank' (Cache-Reset wirkt)")
+
+
+## Text eines festen Lexikon-Eintrags in der aktuellen Sprache (Schlüssel ist
+## der deutsche Titel), leer, wenn es den Eintrag nicht gibt.
+func _lexikon_text(titel_de: String) -> String:
+	for entry in LexiconLibrary.all_entries():
+		if entry["t_de"] == titel_de:
+			return Loc.pick(entry["b_de"], entry["b_en"])
+	return ""
+
+
+## Erste Zeile eines Textes, die `teil` enthält (ohne Groß-/Kleinschreibung).
+func _zeile_mit(text: String, teil: String) -> String:
+	for zeile in text.split("\n"):
+		if zeile.to_lower().contains(teil.to_lower()):
+			return zeile
+	return ""
+
+
+## Prozentangabe in der Schreibweise des Lexikons („12 %“ / „12%“).
+func _prozent(wert: int) -> String:
+	return Loc.pick("%d %%", "%d%%") % wert
+
+
+## Faktor ohne überflüssige Nullen (1,2 · 1,12 · 2).
+func _kurz(wert: float) -> String:
+	return Loc.zahl(wert, 2).rstrip("0").rstrip(",.")
+
+
+## Lexikon gegen den Code: Namen und Werte, die das Spiel aus seinen Tabellen
+## nimmt, müssen im Lexikon stehen — sonst veraltet es unbemerkt (ein neuer
+## Boss fehlte in Signaturen und Boss-Beute, die Elite-Modifikatoren fehlten
+## ganz, die englische Fassung hatte weniger Punkte als die deutsche).
+func _test_lexikon_abgleich() -> void:
+	print("Lexikon gegen den Code (Bosse, Modifikatoren, Schichten, Legacy):")
+	# Gleiche Gliederung in beiden Sprachen: fehlt drüben ein Punkt oder ein
+	# Absatz, fehlt dort eine Regel.
+	var ungleich: Array[String] = []
+	for entry in LexiconLibrary.all_entries():
+		var de := String(entry["b_de"])
+		var en := String(entry["b_en"])
+		if de.count("•") != en.count("•") or de.count("\n") != en.count("\n"):
+			ungleich.append("%s (Punkte %d/%d, Absätze %d/%d)" % [entry["t_de"],
+				de.count("•"), en.count("•"), de.count("\n") + 1, en.count("\n") + 1])
+	_check(ungleich.is_empty(),
+		"je Eintrag gleich viele Aufzählungspunkte und Absätze in DE und EN %s" % [ungleich])
+
+	# Anteil legendärer Karten: gemessen, weil die Gewichte nur in
+	# CardFactory._roll_card_rarity stehen (fester Seed, also stets dieselbe Zahl).
+	var karten_rng := RandomNumberGenerator.new()
+	karten_rng.seed = 4711
+	var legendaer := 0
+	var wuerfe := 20000
+	for i in wuerfe:
+		if CardFactory.make_card(CardFactory.LEGENDARY_MIN_TIER + 4, karten_rng).legendary:
+			legendaer += 1
+	var legendaer_prozent := roundi(100.0 * legendaer / wuerfe)
+	var legacy_karte := DungeonCard.new()
+	legacy_karte.legendary = true
+	legacy_karte.times_completed = 1
+	var legacy_je_boss := legacy_karte.legacy_boss_bonus()
+	legacy_karte.times_completed = 100000
+	var legacy_deckel := legacy_karte.legacy_boss_bonus()
+
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var en: bool = sprache == "en"
+
+		# Boss-Signaturen: jeder Boss mit Signatur in der Signatur-Zeile, die
+		# übrigen Bosse wenigstens im Eintrag (dort steht, dass sie keine haben).
+		var mechanik := _lexikon_text("Boss-Mechaniken")
+		var signaturen := _zeile_mit(mechanik, "[b]Signatures:[/b]").to_lower()
+		var boss_fehlt: Array[String] = []
+		for archetype in EnemyLibrary.all_archetypes():
+			var name := archetype.display_name.to_lower()
+			if EnemyFactory.BOSS_SIGNATURES.has(archetype.id):
+				if not signaturen.contains(name):
+					boss_fehlt.append(archetype.display_name)
+			elif archetype.is_boss_capable and not mechanik.to_lower().contains(name):
+				boss_fehlt.append(archetype.display_name)
+		for id in EnemyFactory.BOSS_SIGNATURES:
+			if EnemyLibrary.get_archetype(id) == null:
+				boss_fehlt.append(String(id))
+		_check(not signaturen.is_empty() and boss_fehlt.is_empty(),
+			"%s: „Boss-Mechaniken“ nennt jeden Boss, alle mit Signatur in der Signatur-Zeile %s"
+			% [sprache, boss_fehlt])
+
+		# Boss-Beute: je Boss eine Zeile mit den Grundwerten seiner Boss-Affixe.
+		var beute := _lexikon_text("Boss-Beute")
+		var beute_fehlt: Array[String] = []
+		for eintrag in ItemLibrary.BOSS_AFFIXE:
+			var boss: EnemyArchetype = EnemyLibrary.get_archetype(eintrag[1])
+			if boss == null:
+				beute_fehlt.append(String(eintrag[1]))
+				continue
+			var zeile := _zeile_mit(beute, "[b]%s:[/b]" % boss.display_name)
+			var art := String(eintrag[6])
+			var wert := ""  # Element-Rider stehen ohne Zahl in der Zeile
+			if art.is_empty() or art == "mp":
+				wert = _prozent(int(eintrag[5]))
+			elif art == "ruestung" or art.begins_with("stat:"):
+				wert = "+%d" % int(eintrag[5])
+			if zeile.is_empty() or (not wert.is_empty() and not zeile.contains(wert)):
+				beute_fehlt.append("%s (%s: %s)" % [boss.display_name, eintrag[0], wert])
+		_check(not beute.is_empty() and beute_fehlt.is_empty()
+			and beute.contains(_prozent(roundi(BossBeute.CHANCE * 100)))
+			and beute.contains(_prozent(roundi(BossBeute.CHANCE_LEGACY * 100))),
+			"%s: „Boss-Beute“ führt jeden Boss aus BOSS_AFFIXE mit seinen Werten und beide Chancen %s"
+			% [sprache, beute_fehlt])
+
+		# Elite-Modifikatoren: jeder Modifikator der Bibliothek mit seiner Wirkung.
+		var elite := _lexikon_text("Elite-Modifikatoren")
+		var mod_fehlt: Array[String] = []
+		for modifier in EnemyLibrary.all_modifiers():
+			var zeile := _zeile_mit(elite, "[b]" + modifier.display_name)
+			if zeile.is_empty():
+				mod_fehlt.append(modifier.display_name)
+				continue
+			# Anführer-Affixe teilen ihre Faktoren: die stehen in ihrer Überschrift.
+			var wo := elite if modifier.aura_status >= 0 else zeile
+			for faktor: float in [modifier.hp_multiplier, modifier.damage_multiplier,
+					modifier.speed_multiplier, modifier.loot_multiplier, modifier.xp_multiplier]:
+				if not is_equal_approx(faktor, 1.0) and not wo.contains("×" + _kurz(faktor)):
+					mod_fehlt.append("%s ×%s" % [modifier.display_name, _kurz(faktor)])
+			if modifier.armor_bonus != 0 and not zeile.contains("+%d" % modifier.armor_bonus):
+				mod_fehlt.append("%s +%d" % [modifier.display_name, modifier.armor_bonus])
+			if modifier.aura_status >= 0 and not zeile.contains(_prozent(modifier.aura_potency)):
+				mod_fehlt.append("%s %s" % [modifier.display_name, _prozent(modifier.aura_potency)])
+			var ab := Loc.pick("ab Stufe %d", "from tier %d") % modifier.min_tier
+			if modifier.min_tier > EnemyFactory.ELITE_AB_STUFE and not zeile.contains(ab):
+				mod_fehlt.append("%s %s" % [modifier.display_name, ab])
+		_check(not elite.is_empty() and mod_fehlt.is_empty()
+			and elite.to_lower().contains(Loc.pick("ab stufe %d", "from tier %d") % EnemyFactory.ELITE_AB_STUFE)
+			and elite.contains(_prozent(roundi(EnemyFactory.ELITE_CHANCE * 100)))
+			and elite.contains(_prozent(roundi(EnemyFactory.CHAMPION_CHANCE * 100))),
+			"%s: „Elite-Modifikatoren“ führt jeden Modifikator mit Wirkung, dazu Elite- und Champion-Chance %s"
+			% [sprache, mod_fehlt])
+
+		# Schichten der Gegner-Generierung: alle Regionen, alle Klassen und
+		# Sorten, die Kombo-Schicht mit ihrer Chance.
+		var schichten := _lexikon_text("Geschichtete Gegner-Generierung").to_lower()
+		var schicht_fehlt: Array[String] = []
+		for biome in EnemyFactory.BIOME_VARIANTS:
+			var region: Dictionary = EnemyFactory.BIOME_VARIANTS[biome]
+			var praefix := String(region["prefix_en" if en else "prefix"]).strip_edges()
+			if not schichten.contains(praefix.to_lower()):
+				schicht_fehlt.append(praefix)
+		for gruppe in EnemyFactory.VARIANT_GROUPS:
+			for variante: Dictionary in EnemyFactory.VARIANT_GROUPS[gruppe]:
+				var name := String(variante.get("name_en", variante["name"]) if en else variante["name"])
+				if not schichten.contains(name.to_lower()):
+					schicht_fehlt.append("%s/%s" % [gruppe, name])
+		_check(not schichten.is_empty() and schicht_fehlt.is_empty()
+			and schichten.contains(Loc.pick("kombo", "combo"))
+			and schichten.contains(_prozent(roundi(EnemyFactory.KOMBO_CHANCE * 100)))
+			and schichten.contains(_prozent(roundi(EnemyFactory.VARIANT_CHANCE * 100))),
+			"%s: „Geschichtete Gegner-Generierung“ nennt alle Regionen, Klassen/Sorten und die Kombo-Schicht %s"
+			% [sprache, schicht_fehlt])
+
+		# Legacy-Karten: Mindeststufe, Anteil, Stufenbonus je Boss und sein Deckel.
+		var legacy := _lexikon_text("Legacy-Karten")
+		_check(legacy.to_lower().contains(Loc.pick("ab kartenstufe %d", "from map tier %d") % CardFactory.LEGENDARY_MIN_TIER)
+			and legacy.contains(Loc.pick("etwa %s", "about %s") % _prozent(legendaer_prozent))
+			and legacy.contains(_prozent(roundi(CardFactory.SCHATZKARTE_LEGENDAER * 100)))
+			and legacy.contains(Loc.pick("+%d Stufen", "+%d tiers") % legacy_je_boss)
+			and legacy.contains("+%d" % legacy_deckel)
+			and legacy.contains(_prozent(roundi(BossBeute.CHANCE_LEGACY * 100))),
+			"%s: „Legacy-Karten“ nennt Stufe %d, %s der Karten, +%d je Boss, Deckel +%d"
+			% [sprache, CardFactory.LEGENDARY_MIN_TIER, _prozent(legendaer_prozent), legacy_je_boss, legacy_deckel])
+
+		# Element-Resistenz wirkt in Prozent mit Deckel (Combatant.element_resist).
+		var elemente := _lexikon_text("Elemente & ihre Signaturen")
+		_check(not elemente.contains(Loc.pick("flach", "flat"))
+			and elemente.contains(_prozent(Combatant.ELEMENT_RESIST_MAX)),
+			"%s: „Elemente“ nennt die Element-Resistenz in Prozent mit Deckel %s"
+			% [sprache, _prozent(Combatant.ELEMENT_RESIST_MAX)])
+
+		# Attribute heißen im Lexikon wie in der Oberfläche.
+		var attribute := _lexikon_text("Attribute & abgeleitete Werte")
+		var attr_fehlt: Array[String] = []
+		for stat in HeroLibrary.STAT_LABELS:
+			var label := String(HeroLibrary.STAT_LABELS[stat][1 if en else 0])
+			if not attribute.contains("[b]%s:[/b]" % label):
+				attr_fehlt.append(label)
+		_check(attr_fehlt.is_empty(), "%s: „Attribute“ nutzt die Namen der Oberfläche %s" % [sprache, attr_fehlt])
+	Loc.set_language("de")
 
 
 func _test_bestiary_category() -> void:

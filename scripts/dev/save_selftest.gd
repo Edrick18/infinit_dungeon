@@ -20,6 +20,12 @@ func _init() -> void:
 	_test_gamestate_datei()
 	_test_aenderung_von_aussen()
 	_test_defekter_slot_wechsel()
+	_test_neuere_version()
+	_test_formpruefung()
+	_test_alter_stand()
+	_test_unbekannte_gegenstaende()
+	_test_abgebrochene_uebernahme()
+	_test_altstaende()
 	_test_autosave_nur_bei_aenderung()
 	_test_beenden_modus()
 	_test_fenster_x_nach_kampf()
@@ -388,6 +394,326 @@ func _test_defekter_slot_wechsel() -> void:
 	SaveManager.delete_save(ziel)
 	SaveManager.delete_save(SaveManager.path_for_slot(97))
 	SaveManager.active_slot = vorher
+
+
+## Text einer Datei ("" wenn sie fehlt) — für „unverändert auf der Platte“.
+func _lies_roh(pfad: String) -> String:
+	var file := FileAccess.open(pfad, FileAccess.READ)
+	if file == null:
+		return ""
+	var text := file.get_as_text()
+	file.close()
+	return text
+
+
+## Ein Stand mit allen Feldern, die das Spiel schreibt (Helden, Bank, Inventar,
+## laufender und letzter Lauf) — über JSON, also mit den Typen, die beim
+## Laden wirklich ankommen.
+func _voller_stand() -> Dictionary:
+	var gs: Node = load("res://autoload/game_state.gd").new()
+	gs.party = TestContent.make_party()
+	gs.party[0].equip(_test_weapon())
+	gs.reserve.append(Combatant.from_dict({"name": "Edda", "level": 7}))
+	var inventory_list: Array[ItemInstance] = [LootGenerator.roll_item(3, _rng(42))]
+	while inventory_list[0].affixes.is_empty():
+		inventory_list[0] = LootGenerator.roll_item(3, _rng(randi()))
+	gs.inventory = inventory_list
+	gs.gold = 4321
+	gs.start_run(CardFactory.make_starter_card())
+	gs.clear_run(gs.AUSGANG_NIEDERLAGE)
+	gs.start_run(CardFactory.make_starter_card())
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
+	gs.free()
+	return daten
+
+
+## Ein Stand aus einer neueren Spielversion wird nicht geladen und nicht
+## überschrieben. Eigener Testpfad und Wegwerf-Slots 97/98.
+func _test_neuere_version() -> void:
+	print("Speicherversion: Stand aus einer neueren Version bleibt unangetastet:")
+	var waechter := FehlerWaechter.anmelden()
+	var pfad := TEST_SAVE_PATH
+	SaveManager.delete_save(pfad)
+	var neu := _voller_stand()
+	_check(int(neu.get("version", 0)) == SaveManager.VERSION,
+		"to_save_dict schreibt die aktuelle Speicherversion")
+	_check(not SaveManager.ist_zu_neu(neu) and not SaveManager.ist_zu_neu({"gold": 1}),
+		"aktuelle Version und ein Stand ohne Versionsfeld gelten nicht als neuer")
+	neu["version"] = 99
+	# Eine neuere Version darf Felder umgebaut haben: es zählt die Version.
+	neu["party"] = {"umgebaut": true}
+	var text := JSON.stringify(neu)
+	_schreibe_roh(pfad, text)
+	_check(SaveManager.lesen(pfad)["zustand"] == SaveManager.ZU_NEU, "lesen() meldet „zu neu“")
+	var info := SaveManager.info_aus_pfad(pfad)
+	_check(bool(info.get("defekt", false)) and bool(info.get("zu_neu", false)),
+		"Slot-Übersicht: nicht ladbar, als neuere Version gekennzeichnet")
+
+	var gs: Node = load("res://autoload/game_state.gd").new()
+	gs.gold = 12
+	_check(not gs.load_game(pfad) and gs.slot_gesperrt, "Version 99 » nicht geladen, Slot gesperrt")
+	_check(gs.gold == 12 and gs.party.is_empty(), "nichts aus dem Stand übernommen")
+	_check(gs.lade_hinweis_text().contains("neueren Spielversion"), "eigener Hinweistext (Deutsch)")
+	var sprache := Loc.language
+	Loc.language = "en"
+	_check(gs.lade_hinweis_text().contains("newer game version"), "eigener Hinweistext (Englisch)")
+	Loc.language = sprache
+	_check(not gs.save_game(pfad), "Speichern in den gesperrten Slot wird abgelehnt")
+	_check(_lies_roh(pfad) == text, "die Datei ist unverändert auf der Platte")
+	# Eine ältere Sicherung daneben ändert nichts: geladen wird sie nicht.
+	_schreibe_roh(pfad + ".bak", JSON.stringify({"gold": 7, "party": []}))
+	_check(not gs.load_game(pfad) and gs.slot_gesperrt and gs.gold == 12,
+		"auch mit älterer Sicherung daneben: gesperrt statt Rückfall auf die Sicherung")
+	gs.free()
+
+	# Ausdrückliches Überschreiben („Hierher speichern“): der neuere Stand
+	# wird aufgehoben und ersetzt nicht die Sicherung.
+	_check(SaveManager.save({"gold": 5, "party": []}, pfad), "ausdrückliches Überschreiben klappt")
+	_check(_lies_roh(pfad + ".defekt") == text, "der neuere Stand liegt danach als .defekt daneben")
+	_check(int(SaveManager.lesen(pfad + ".bak")["daten"].get("gold", 0)) == 7,
+		"die Sicherung bleibt dabei erhalten")
+	SaveManager.delete_save(pfad)
+
+	var vorher := SaveManager.active_slot
+	var ziel := SaveManager.path_for_slot(98)
+	SaveManager.delete_save(ziel)
+	SaveManager.delete_save(SaveManager.path_for_slot(97))
+	SaveManager.active_slot = 97
+	_schreibe_roh(ziel, text)
+	gs = load("res://autoload/game_state.gd").new()
+	gs.gold = 777
+	_check(not gs.switch_to_slot(98), "Wechsel auf den Slot mit neuerem Stand wird abgelehnt")
+	_check(SaveManager.active_slot == 97 and gs.gold == 777 and _lies_roh(ziel) == text,
+		"aktiver Slot, Stand und Datei bleiben unverändert")
+	gs.free()
+	SaveManager.delete_save(ziel)
+	SaveManager.delete_save(SaveManager.path_for_slot(97))
+	SaveManager.active_slot = vorher
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
+
+
+## Falsch geformte Hauptfelder: erst die Sicherung, sonst sperren und melden —
+## nie abstürzen, nie halb laden, nie überschreiben.
+func _test_formpruefung() -> void:
+	print("Formprüfung vor dem Laden (nur Typen der Hauptfelder):")
+	var waechter := FehlerWaechter.anmelden()
+	var voll := _voller_stand()
+	_check(SaveManager.form_fehler(voll).is_empty(), "ein vom Spiel geschriebener Stand besteht die Prüfung")
+	var ohne_vorgabe: Array = []
+	for feld in voll:
+		if not SaveManager.FELD_FORM.has(feld):
+			ohne_vorgabe.append(feld)
+	_check(voll.has("current_run") and voll.has("letzter_lauf") and ohne_vorgabe.is_empty(),
+		"jedes Feld aus to_save_dict hat eine Formvorgabe %s" % str(ohne_vorgabe))
+	_check(SaveManager.form_fehler({}).is_empty() and SaveManager.form_fehler({"gold": 5}).is_empty(),
+		"fehlende Felder sind erlaubt (alte Stände)")
+	var erweitert := voll.duplicate(true)
+	erweitert["zukunftsfeld"] = [1, "a", {}]
+	erweitert["party"][0]["traenke"] = {"heiltrank": 2}
+	_check(SaveManager.form_fehler(erweitert).is_empty(),
+		"unbekannte zusätzliche Felder (auch je Held) werden geduldet")
+
+	var faelle := [
+		["party kein Array", "party", "kaputt"],
+		["chronik kein Dictionary", "chronik", [1, 2]],
+		["Eintrag in party kein Dictionary", "party", [voll["party"][0], 5]],
+		["Eintrag in inventory kein Dictionary", "inventory", ["x"]],
+		["gold keine Zahl", "gold", {}],
+		["Wert in consumables keine Zahl", "consumables", {"heiltrank": []}],
+		["Eintrag in researched kein Text", "researched", [7]],
+		["Wert in element_wissen keine Liste", "element_wissen", {"wolf": 3}],
+		["current_run kein Dictionary", "current_run", 3],
+		["version keine Zahl", "version", "eins"],
+	]
+	for fall in faelle:
+		var kaputt := voll.duplicate(true)
+		kaputt[fall[1]] = fall[2]
+		_check(SaveManager.form_fehler(kaputt).begins_with(fall[1]), "%s » Prüfung nennt das Feld" % fall[0])
+
+	var pfad := TEST_SAVE_PATH
+	for fall in faelle.slice(0, 3):
+		var kaputt := voll.duplicate(true)
+		kaputt[fall[1]] = fall[2]
+		var text := JSON.stringify(kaputt)
+		# Ohne Sicherung: gesperrt, nichts übernommen, Datei bleibt.
+		SaveManager.delete_save(pfad)
+		_schreibe_roh(pfad, text)
+		_check(SaveManager.lesen(pfad)["zustand"] == SaveManager.DEFEKT
+			and bool(SaveManager.info_aus_pfad(pfad).get("defekt", false)),
+			"%s: gilt als nicht ladbar, die Slot-Übersicht zeigt es" % fall[0])
+		var gs: Node = load("res://autoload/game_state.gd").new()
+		gs.gold = 12
+		_check(not gs.load_game(pfad) and gs.slot_gesperrt, "%s: nicht geladen, Slot gesperrt" % fall[0])
+		_check(gs.gold == 12 and gs.party.is_empty() and gs.inventory.is_empty(),
+			"%s: nichts halb übernommen" % fall[0])
+		_check(gs.lade_hinweis_text().contains(fall[1]), "%s: Hinweis nennt das Feld" % fall[0])
+		_check(not gs.save_game(pfad) and _lies_roh(pfad) == text,
+			"%s: Datei bleibt unverändert auf der Platte" % fall[0])
+		gs.free()
+		# Mit Sicherung: die Sicherung wird geladen, die falsch geformte Datei
+		# verdrängt sie beim nächsten Speichern nicht.
+		SaveManager.delete_save(pfad)
+		var gut := voll.duplicate(true)
+		_check(SaveManager.save(gut, pfad) and SaveManager.save(gut, pfad), "zwei gute Stände (Datei und Sicherung)")
+		_schreibe_roh(pfad, text)
+		gs = load("res://autoload/game_state.gd").new()
+		_check(gs.load_game(pfad) and gs.gold == 4321 and not gs.slot_gesperrt,
+			"%s: Stand aus der Sicherung geladen" % fall[0])
+		_check(gs.lade_hinweis_text().contains("Sicherung von"), "%s: Hinweis nennt die Sicherung" % fall[0])
+		_check(gs.save_game(pfad) and _lies_roh(pfad + ".defekt") == text,
+			"%s: beim Speichern wandert die falsch geformte Datei nach .defekt" % fall[0])
+		_check(int(SaveManager.lesen(pfad + ".bak")["daten"].get("gold", 0)) == 4321,
+			"%s: die gute Sicherung bleibt" % fall[0])
+		gs.language = "de"
+		gs.free()
+	SaveManager.delete_save(pfad)
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler bei falsch geformten Ständen")
+
+
+## Stände aus der Zeit vor Versionsprüfung und neueren Feldern laden weiter.
+func _test_alter_stand() -> void:
+	print("Alter Stand ohne Versionsfeld und ohne neuere Felder:")
+	var waechter := FehlerWaechter.anmelden()
+	var pfad := TEST_SAVE_PATH
+	SaveManager.delete_save(pfad)
+	var alt := {"gold": 300, "party": [{"name": "Alt", "level": 3}],
+		"inventory": [_test_weapon().to_dict()], "consumables": {"heiltrank": 2},
+		"cards": [CardFactory.make_starter_card().to_dict()]}
+	_schreibe_roh(pfad, JSON.stringify(alt))
+	var gs: Node = load("res://autoload/game_state.gd").new()
+	_check(gs.load_game(pfad) and not gs.slot_gesperrt, "lädt und bleibt speicherbar")
+	_check(gs.lade_hinweis_text().is_empty(), "kein Hinweis nötig")
+	_check(gs.gold == 300 and gs.party.size() == 1 and gs.party[0].display_name == "Alt"
+		and gs.party[0].level == 3 and gs.inventory.size() == 1 and gs.cards.size() == 1
+		and gs.consumable_count(&"heiltrank") == 2, "Inhalt übernommen, Fehlendes mit Standardwerten")
+	_check(gs.save_game(pfad) and int(SaveManager.load_data(pfad).get("version", 0)) == SaveManager.VERSION,
+		"beim nächsten Speichern trägt der Stand die aktuelle Version")
+	gs.language = "de"
+	gs.free()
+	SaveManager.delete_save(pfad)
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
+
+
+## Gegenstand mit dieser Basis-ID in einer gespeicherten Liste (leer = fehlt).
+func _roh_item(liste: Array, base_id: String) -> Dictionary:
+	for eintrag in liste:
+		if eintrag is Dictionary and String(eintrag.get("base_id", "")) == base_id:
+			return eintrag
+	return {}
+
+
+## Gegenstände und Affixe, die diese Spielversion nicht kennt, überleben
+## Laden + Speichern (Inventar, Warteliste, angelegte Ausrüstung).
+func _test_unbekannte_gegenstaende() -> void:
+	print("Unbekannte Gegenstände und Affixe bleiben im Spielstand:")
+	var waechter := FehlerWaechter.anmelden()
+	var pfad := TEST_SAVE_PATH
+	SaveManager.delete_save(pfad)
+	var stand := _voller_stand()
+	var fremd: Dictionary = JSON.parse_string(JSON.stringify({"base_id": "zukunft_klinge",
+		"affix_ids": ["zukunft_affix"], "affix_rolls": [1.3], "rarity": 2, "item_level": 5,
+		"zukunftsfeld": {"a": 1}}))
+	var fremd_liste := fremd.duplicate(true)
+	fremd_liste["base_id"] = "zukunft_ring"
+	var fremd_helm := fremd.duplicate(true)
+	fremd_helm["base_id"] = "zukunft_helm"
+	# Bekanntes Teil mit einem unbekannten Affix an erster Stelle.
+	var bekannt: Dictionary = stand["inventory"][0]
+	bekannt["affix_ids"].insert(0, "zukunft_affix")
+	bekannt["affix_rolls"].insert(0, 1.25)
+	var bekannt_vorher := JSON.stringify(bekannt)
+	stand["inventory"].append(fremd)
+	stand["beute_warteliste"] = [fremd_liste]
+	stand["party"][0]["equipment"].append({"slot": int(Enums.EquipSlot.HELMET), "item": fremd_helm})
+	_schreibe_roh(pfad, JSON.stringify(stand))
+
+	var gs: Node = load("res://autoload/game_state.gd").new()
+	_check(gs.load_game(pfad) and not gs.slot_gesperrt, "Stand lädt und bleibt speicherbar")
+	_check(gs.inventory.size() == 1 and gs.beute_warteliste.is_empty()
+		and not gs.party[0].equipment.has(Enums.EquipSlot.HELMET), "im Spiel liegen nur die bekannten Teile")
+	_check(gs.unbekannte_items.size() == 3, "drei unbekannte Teile werden mitgeführt")
+	var hinweis: String = gs.lade_hinweis_text()
+	_check(hinweis.contains("Unbekannte Gegenstände: 3") and hinweis.contains("Unbekannte Affixe: 1"),
+		"der Lade-Hinweis nennt die Anzahl (%s)" % hinweis)
+	_check(gs.save_game(pfad), "Speichern klappt")
+	var datei := SaveManager.load_data(pfad)
+	var lager: Array = datei.get("inventory", [])
+	_check(JSON.stringify(_roh_item(lager, "zukunft_klinge")) == JSON.stringify(fremd)
+		and JSON.stringify(_roh_item(lager, "zukunft_ring")) == JSON.stringify(fremd_liste)
+		and JSON.stringify(_roh_item(lager, "zukunft_helm")) == JSON.stringify(fremd_helm),
+		"alle drei stehen unverändert wieder in der Datei (samt eigenen Zusatzfeldern)")
+	_check(JSON.stringify(_roh_item(lager, String(bekannt["base_id"]))) == bekannt_vorher,
+		"das bekannte Teil behält sein unbekanntes Affix an alter Stelle")
+	gs.free()
+
+	gs = load("res://autoload/game_state.gd").new()
+	_check(gs.load_game(pfad) and gs.unbekannte_items.size() == 3 and gs.inventory.size() == 1,
+		"zweites Laden: nichts verdoppelt, nichts verloren")
+	gs.reset_to_new_game()
+	_check(gs.unbekannte_items.is_empty(), "ein neues Spiel übernimmt sie nicht")
+	gs.language = "de"
+	gs.free()
+	SaveManager.delete_save(pfad)
+
+	# Würfelt die Schmiede die Affixe neu, gelten nur die neuen.
+	var item := ItemInstance.from_dict(bekannt)
+	_check(JSON.stringify(JSON.parse_string(JSON.stringify(item.to_dict()))) == bekannt_vorher,
+		"ItemInstance-Rundweg erhält das unbekannte Affix")
+	item.affixes.clear()
+	item.affix_rolls.clear()
+	_check(item.to_dict()["affix_ids"].is_empty(), "nach dem Neuwürfeln kehrt das unbekannte Affix nicht zurück")
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
+
+
+## Bricht die Übernahme mittendrin ab (verschachtelte Daten in einer Form,
+## die die Typprüfung der Hauptfelder nicht sieht), ist der Zustand nur halb
+## geladen: Er darf die Datei nicht ersetzen.
+func _test_abgebrochene_uebernahme() -> void:
+	print("Abgebrochene Übernahme sperrt den Slot:")
+	var waechter := FehlerWaechter.anmelden()
+	var pfad := TEST_SAVE_PATH
+	SaveManager.delete_save(pfad)
+	var text := JSON.stringify(_voller_stand())
+	_schreibe_roh(pfad, text)
+	# Ein Skriptfehler beendet in GDScript nur die laufende Funktion. Hier
+	# ohne echten Fehler nachgestellt: eine Übernahme, die nach dem Leeren
+	# der Party aufhört.
+	var skript := GDScript.new()
+	skript.source_code = "extends \"res://autoload/game_state.gd\"\n\n" \
+		+ "func apply_save_dict(_data: Dictionary) -> void:\n\tgold = 1\n\tparty.clear()\n"
+	_check(skript.reload() == OK, "Test-Ableitung von GameState lädt")
+	var gs: Node = skript.new()
+	_check(not gs.load_game(pfad) and gs.slot_gesperrt, "abgebrochen » nicht als geladen gemeldet, Slot gesperrt")
+	_check(gs.gold == 150, "der halb geladene Zustand ist verworfen (frischer Start)")
+	_check(not gs.lade_hinweis_text().is_empty(), "Hinweis meldet es")
+	_check(not gs.save_game(pfad) and _lies_roh(pfad) == text, "die Datei bleibt unverändert auf der Platte")
+	gs.free()
+	SaveManager.delete_save(pfad)
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
+
+
+## Echte alte Stände gegenprüfen: Kopien als user://altstand_<name>.json
+## ablegen. Sie werden nur gelesen; ohne solche Dateien prüft der Test nichts.
+func _test_altstaende() -> void:
+	var dateien: Array = []
+	for datei in DirAccess.get_files_at("user://"):
+		if datei.begins_with("altstand_") and datei.ends_with(".json"):
+			dateien.append(datei)
+	if dateien.is_empty():
+		return
+	print("Kopien echter Stände (user://altstand_*.json, nur lesen):")
+	var waechter := FehlerWaechter.anmelden()
+	for datei in dateien:
+		var ergebnis := SaveManager.lesen("user://" + datei)
+		_check(ergebnis["zustand"] == SaveManager.LESBAR,
+			"%s besteht die Formprüfung %s" % [datei, ergebnis.get("grund", "")])
+		var gs: Node = load("res://autoload/game_state.gd").new()
+		_check(gs.load_game("user://" + datei) and not gs.slot_gesperrt,
+			"%s lädt (%d Helden, %d Gegenstände, Hinweis: „%s“)" % [datei, gs.party.size() + gs.reserve.size(),
+			gs.inventory.size(), gs.lade_hinweis_text()])
+		gs.language = "de"
+		gs.free()
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
 
 
 ## Spieltest 11, Fund 6: Spielstart, Laden und Slot-Wechsel ohne Änderung

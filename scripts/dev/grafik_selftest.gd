@@ -25,6 +25,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_biom_stil()
 	_test_figuren_cache_grenze()
 	_test_karten_varianten()
@@ -56,6 +59,7 @@ func _init() -> void:
 	_test_feinschliff()
 	_test_vorwaermen_und_formen()
 	_test_figur_lagen()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Grafik-Tests bestanden")
 		quit(0)

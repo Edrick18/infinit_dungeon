@@ -6,12 +6,16 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_card_factory()
 	_test_reward_tiers()
 	_test_storage()
 	_test_merchant_orders()
 	_test_bestiarium_auftraege()
 	_test_archiv_und_truhen()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Hub-/Kartensystem-Tests bestanden")
 		quit(0)
