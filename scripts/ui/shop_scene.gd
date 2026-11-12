@@ -445,7 +445,7 @@ func _make_buy_row(def: ConsumableDef) -> Control:
 	row.add_child(UiHolz.icon(VorratIcons.trank(_studio, def.id), 36))
 
 	var info := Label.new()
-	info.text = "%s (×%d)" % [def.display_name, GameState.consumable_count(def.id)]
+	info.text = _mit_vorrat(def)
 	info.tooltip_text = def.description
 	info.mouse_filter = Control.MOUSE_FILTER_PASS
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -470,7 +470,7 @@ func _make_craft_row(def: ConsumableDef) -> Control:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(info)
 	var name_label := Label.new()
-	name_label.text = "%s (×%d)" % [def.display_name, GameState.consumable_count(def.id)]
+	name_label.text = _mit_vorrat(def)
 	name_label.tooltip_text = def.description
 	name_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	info.add_child(name_label)
@@ -486,6 +486,13 @@ func _make_craft_row(def: ConsumableDef) -> Control:
 	craft.pressed.connect(_on_craft.bind(def))
 	row.add_child(craft)
 	return panel
+
+
+## Kauf und Brauen füllen den Vorrat (GameState.consumables); in die Inventare
+## der Helden kommen Tränke über den Inventar-Bildschirm.
+static func _mit_vorrat(def: ConsumableDef) -> String:
+	return Loc.pick("%s  ·  im Vorrat: %d", "%s  ·  in stock: %d") % [def.display_name,
+		GameState.consumable_count(def.id)]
 
 
 static func _recipe_text(def: ConsumableDef) -> String:

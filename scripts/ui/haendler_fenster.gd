@@ -2,6 +2,8 @@ class_name HaendlerFenster
 extends RefCounted
 ## Fahrender Händler im Dungeon (DungeonEreignisse): Fenster mit seinen
 ## Angeboten. Jedes Angebot gilt einmal; bezahlt wird mit Materialien.
+## Tränke gehen in die Inventare der Helden (der Vorrat liegt in der Stadt):
+## Passt ein Trank-Angebot nicht ganz hinein, ist es gesperrt.
 ## Bedienung W/S + E (Fokus eingesperrt), Esc schließt (DungeonScene).
 
 const META := &"haendler_fenster"
@@ -81,7 +83,7 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 		if i in genutzt:
 			knopf.text = Loc.pick("Getauscht: ", "Traded: ") + knopf.text
 			knopf.disabled = true
-		elif not DungeonEreignisse.bezahlbar(angebot, GameState):
+		elif not DungeonEreignisse.bezahlbar(angebot, GameState) 				or DungeonEreignisse.platz_fehlt(angebot, GameState) > 0:
 			knopf.disabled = true
 		knopf.pressed.connect(func() -> void:
 			if i in genutzt or not DungeonEreignisse.tauschen(angebot, GameState):
@@ -97,6 +99,8 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 		paar.add_theme_constant_override("separation", 4)
 		paar.add_child(knopf)
 		paar.add_child(_zeile(_vorrat_text(angebot), UiTheme.TEXT_DIM))
+		if bool(angebot["trank"]) and i not in genutzt:
+			paar.add_child(_zeile(_platz_text(angebot), UiTheme.TEXT_DIM))
 		box.add_child(paar)
 		if erster == null and not knopf.disabled:
 			erster = knopf
@@ -108,12 +112,22 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 	(erster if erster != null else zu).grab_focus.call_deferred()
 
 
-## „Vorrat: 5× Stahlerz“ — was die Party von den Zutaten hat.
+## „Material: 5× Stahlerz“ — was die Party von den Zutaten hat.
 static func _vorrat_text(angebot: Dictionary) -> String:
 	var teile: Array[String] = []
 	for teil in angebot["nimmt"]:
 		teile.append("%d× %s" % [GameState.material_count(teil[0]), DungeonEreignisse.teil_name(teil[0])])
-	return Loc.pick("Vorrat: ", "In stock: ") + ", ".join(teile)
+	return Loc.pick("Material: ", "Materials: ") + ", ".join(teile)
+
+
+## Zustand der Inventare zu einem Trank-Angebot: freie Plätze der Helden und
+## wie viele das Angebot braucht.
+static func _platz_text(angebot: Dictionary) -> String:
+	var frei := GameState.inventar_frei()
+	var noetig := int(angebot["gibt"][1])
+	if frei == 0:
+		return Loc.pick("Inventare der Helden voll (nötig: %s)", "Hero inventories full (needed: %s)") 			% Loc.anzahl(noetig, "Platz", "Plätze", "slot", "slots")
+	return Loc.pick("Freie Plätze in den Inventaren: %d (nötig: %d)", "Free inventory slots: %d (needed: %d)") 		% [frei, noetig]
 
 
 static func _zeile(text: String, farbe: Color) -> Label:

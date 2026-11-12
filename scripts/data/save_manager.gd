@@ -24,7 +24,9 @@ const SLOT_COUNT := 5
 ## Version des Dateiformats ("version" im Spielstand). Erhöhen, sobald ein
 ## älteres Spiel den Stand nicht mehr ohne Verlust lesen könnte; ältere
 ## Stände hebt GameState.stand_migrieren() auf die aktuelle Form.
-const VERSION := 1
+## 2: Helden-Inventare (Feld "items" je Held). Ein Spiel der Version 1 ließe
+## das Feld beim Speichern fallen — die Tränke in den Inventaren wären weg.
+const VERSION := 2
 
 ## Zustände von lesen().
 const LEER := "leer"

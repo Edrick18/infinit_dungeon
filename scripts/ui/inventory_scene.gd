@@ -3,7 +3,11 @@ extends Control
 ## Tränke & Feldzauber | Materialien. Oben die Heldenleiste (je Held HP- und
 ## MP-Balken, Leiden, „gefallen“), darunter eingerückt die Reiter: Ausrüstung
 ## und Werte in der Tafel des gewählten Helden, Tränke und Materialien in der
-## Tafel „Gruppe“ (gemeinsamer Vorrat, wie Taschen und Gold).
+## Tafel „Gruppe“ (Taschen, Gold und Materialien sind gemeinsam).
+## Tränke: Jeder Held trägt bis zu 10 im eigenen Inventar (Combatant.items) —
+## der Reiter zeigt die Plätze aller Helden, in der Stadt daneben den Vorrat.
+## Der in der Heldenleiste gewählte Held ist das Ziel für Benutzen, Geben und
+## Einstecken.
 ## Ausrüstung: links die Figur mit den Ausrüstungs-Slots, rechts die Taschen
 ## als Raster aus Icons (wächst mit der Anzahl). Ein Klick auf einen Slot
 ## zeigt nur, was dort hineinpasst. Fährt die Maus über einen Gegenstand,
@@ -96,6 +100,20 @@ var _stats_label: Label
 var _stats_box: VBoxContainer
 var _inventory_list: VBoxContainer
 var _material_list: VBoxContainer
+## Reiter Tränke: Vorrat (nur in der Stadt sichtbar), der gewählte Platz
+## ({"held": Combatant, "platz": int}, leer = keiner) und wohin der Fokus nach
+## dem Neuaufbau soll (Anfänge der Meta TRANK_KNOPF, der erste bedienbare
+## Treffer gewinnt).
+const TRANK_KNOPF := &"trank_knopf"
+const PLATZ_GROESSE := 40
+## Namensspalte vor den Plätzen: so breit, dass Name, Zähler und zehn Plätze
+## bei 1280 px neben den Vorrat passen (längere Namen enden mit „…“).
+const PLATZ_NAME_BREITE := 220
+var _vorrat_tafel: PanelContainer
+var _vorrat_kopf: VBoxContainer
+var _vorrat_list: VBoxContainer
+var _trank_wahl := {}
+var _trank_fokus: Array[String] = []
 
 # Hover-Karte
 var _popup_ebene: CanvasLayer
@@ -321,8 +339,9 @@ func _build_layout() -> void:
 	# Darunter, eingerückt, die Reiter (Spieltest: neben Name und Level wirkte
 	# alles wie EIN gemeinsames Inventar). Links eine Tafel des gewählten
 	# Helden mit seinem Namen — Ausrüstung und Werte gehören ihm. Rechts eine
-	# eigene Tafel „Gruppe“: Taschen, Gold, Tränke und Materialien teilen sich
-	# alle Helden (GameState.inventory/consumables/materials).
+	# eigene Tafel „Gruppe“: Taschen, Gold und Materialien teilen sich alle
+	# Helden (GameState.inventory/materials); der Reiter Tränke zeigt die
+	# Inventare aller Helden und den gemeinsamen Vorrat.
 	var reiter_zeile := HBoxContainer.new()
 	reiter_zeile.add_theme_constant_override("separation", 16)
 	var einzug := MarginContainer.new()
@@ -372,8 +391,7 @@ func _build_layout() -> void:
 	b.inhalt.add_child(seiten)
 	_seiten[&"ausruestung"] = _baue_ausruestung_seite()
 	_seiten[&"werte"] = _baue_werte_seite()
-	_seiten[&"traenke"] = _baue_listen_seite(Loc.pick("Tränke & Feldzauber", "Potions & field spells"))
-	_inventory_list = _seiten[&"traenke"].get_meta(&"liste")
+	_seiten[&"traenke"] = _baue_traenke_seite()
 	_seiten[&"material"] = _baue_listen_seite(Loc.pick("Materialien", "Materials"))
 	_material_list = _seiten[&"material"].get_meta(&"liste")
 	for id in _seiten:
@@ -506,6 +524,31 @@ func _baue_listen_seite(_titel: String) -> Control:
 	var tafel := Bildschirm.tafel(teile[0])
 	tafel.set_meta(&"liste", teile[1])
 	return tafel
+
+
+## Reiter Tränke: links Feldzauber und die Inventare der Helden, rechts der
+## Vorrat. Jede Seite scrollt für sich — die Plätze der Helden bleiben im
+## Bild, während man durch einen langen Vorrat geht.
+func _baue_traenke_seite() -> Control:
+	var zeile := HBoxContainer.new()
+	zeile.add_theme_constant_override("separation", 16)
+	var links := Bildschirm.scroll_liste(6)
+	_inventory_list = links[1]
+	var links_tafel := Bildschirm.tafel(links[0])
+	links_tafel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	zeile.add_child(links_tafel)
+	var spalte := VBoxContainer.new()
+	spalte.add_theme_constant_override("separation", 8)
+	_vorrat_kopf = VBoxContainer.new()
+	_vorrat_kopf.add_theme_constant_override("separation", 2)
+	spalte.add_child(_vorrat_kopf)
+	var rechts := Bildschirm.scroll_liste(4)
+	_vorrat_list = rechts[1]
+	spalte.add_child(rechts[0])
+	_vorrat_tafel = Bildschirm.tafel(spalte)
+	_vorrat_tafel.custom_minimum_size.x = 430
+	zeile.add_child(_vorrat_tafel)
+	return zeile
 
 
 # --- Aktualisieren --------------------------------------------------------------
@@ -952,9 +995,15 @@ func _refresh_aktionen() -> void:
 
 func _refresh_traenke() -> void:
 	# Die Zeilen werden neu gebaut: der Fokus bleibt auf dem gedrückten Knopf
-	# (mehrmals E heilt mehrmals, statt dass der Fokus verloren geht).
-	UiTheme.fokus_retten(_inventory_list)
+	# (mehrmals E heilt mehrmals, statt dass der Fokus verloren geht). Nach
+	# einer Trank-Aktion ändert sich die Zahl der Plätze davor — dann bestimmt
+	# _trank_fokus das Ziel.
+	if _trank_fokus.is_empty():
+		UiTheme.fokus_retten(_inventory_list)
+	# Ausblenden: Die alten Zeilen leben bis zum Ende des Bilds — ihre Knöpfe
+	# dürfen bis dahin weder Fokus noch Druck bekommen.
 	for child in _inventory_list.get_children():
+		child.hide()
 		child.queue_free()
 	# Ergebnis des letzten Feldzaubers oder Tranks: hier, wo gewirkt wurde
 	# (_meldung stand sonst nur in der Aktionszeile der Ausrüstungsseite).
@@ -965,20 +1014,9 @@ func _refresh_traenke() -> void:
 		ergebnis.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_inventory_list.add_child(ergebnis)
 	_build_field_skill_section()
-	var header := Label.new()
-	header.text = Loc.pick("Tränke (Ziel: %s)", "Potions (target: %s)") % _selected.display_name
-	header.add_theme_font_size_override("font_size", 16)
-	_inventory_list.add_child(header)
-	if GameState.consumables.is_empty():
-		var leer := Label.new()
-		leer.text = Loc.pick("Keine Tränke — der Händler verkauft sie, der Alchemist braut sie.",
-			"No potions — the merchant sells them, the alchemist brews them.")
-		leer.modulate = UiTheme.BLASS
-		_inventory_list.add_child(leer)
-	for id in GameState.consumables:
-		var def := ConsumableLibrary.get_def(id)
-		if def != null:
-			_inventory_list.add_child(_make_consumable_row(def))
+	_baue_helden_inventare()
+	_baue_vorrat()
+	_trank_fokus_setzen()
 
 
 ## Materialien nach Art gruppiert, mit Stufe.
@@ -1327,26 +1365,270 @@ static func _char_summary(member: Combatant) -> String:
 
 # --- Tränke & Feldzauber (außerhalb des Kampfs) ---------------------------------
 
-## Trank-Zeile: Benutzen wirkt auf den links ausgewählten Helden.
-func _make_consumable_row(def: ConsumableDef) -> Control:
-	var panel := PanelContainer.new()
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	panel.add_child(row)
-	row.add_child(UiHolz.icon(VorratIcons.trank(_studio, def.id), 40))
+## Die Inventare der eigenen Helden: je Held eine Zeile mit Name, Zähler und
+## seinen Plätzen (belegte als Knopf mit dem Trank, freie als leeres Fach).
+## E auf einem Trank wählt ihn; darunter stehen dann seine Aktionen.
+func _baue_helden_inventare() -> void:
+	var eigene := GameState.eigene_helden()
+	var wahl_held: Combatant = _trank_wahl.get("held")
+	if wahl_held == null or wahl_held not in eigene or int(_trank_wahl["platz"]) >= wahl_held.items.size():
+		_trank_wahl = {}
+		wahl_held = null
+	var header := Label.new()
+	header.text = Loc.pick("Tränke der Helden (Ziel: %s)", "Hero potions (target: %s)") % _selected.display_name
+	header.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MENUE)
+	_inventory_list.add_child(header)
+	var getragen := 0
+	for h in eigene.size():
+		var held := eigene[h]
+		getragen += held.items.size()
+		# Name, Zähler und Plätze stehen dicht beieinander (links), auch wenn die
+		# Tafel im Dungeon die ganze Breite hat.
+		var zeile := HBoxContainer.new()
+		zeile.add_theme_constant_override("separation", 4)
+		zeile.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var name_label := Label.new()
+		name_label.text = held.display_name if held.is_alive() \
+			else "%s (%s)" % [held.display_name, PartyZustand.gefallen_text()]
+		name_label.custom_minimum_size.x = PLATZ_NAME_BREITE
+		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_label.tooltip_text = name_label.text
+		name_label.mouse_filter = Control.MOUSE_FILTER_PASS
+		name_label.add_theme_color_override("font_color", UiTheme.GOLD if held == _selected else UiTheme.TEXT)
+		zeile.add_child(name_label)
+		var zaehler := Label.new()
+		zaehler.text = "%d/%d" % [held.items.size(), Combatant.ITEM_PLAETZE]
+		zaehler.custom_minimum_size.x = 52
+		zaehler.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
+		zeile.add_child(zaehler)
+		for platz in Combatant.ITEM_PLAETZE:
+			if platz >= held.items.size():
+				zeile.add_child(_leerer_platz())
+				continue
+			var gewaehlt := held == wahl_held and platz == int(_trank_wahl["platz"])
+			zeile.add_child(_trank_platz(held, h, platz, gewaehlt))
+		_inventory_list.add_child(zeile)
+	_inventory_list.add_child(_trank_aktionen(getragen))
+	if not GameState.vorrat_erreichbar():
+		var fern := Label.new()
+		fern.text = Loc.pick("Vorrat: in der Stadt.", "Stock: in town.")
+		fern.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		fern.modulate = UiTheme.BLASS
+		_inventory_list.add_child(fern)
+
+
+## Belegter Platz: Knopf mit dem Icon des Tranks, Name und Wirkung im Tooltip
+## (per Tastatur als Tafel am Fokus). Der gewählte trägt den Goldrahmen.
+func _trank_platz(held: Combatant, held_index: int, platz: int, gewaehlt: bool) -> Button:
+	var def := ConsumableLibrary.get_def(held.items[platz])
+	var knopf := Button.new()
+	knopf.custom_minimum_size = Vector2(PLATZ_GROESSE, PLATZ_GROESSE)
+	knopf.icon = VorratIcons.trank(_studio, def.id)
+	knopf.texture_filter = UiHolz.ICON_FILTER_KNOPF
+	knopf.expand_icon = true
+	knopf.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	knopf.tooltip_text = "%s (%s)\n%s" % [def.display_name, held.display_name, def.description]
+	knopf.set_meta(TRANK_KNOPF, "platz:%d:%d" % [held_index, platz])
+	for zustand in ["normal", "hover", "pressed"]:
+		knopf.add_theme_stylebox_override(zustand, UiHolz.box_mit_rand("knopf_aktiv" if gewaehlt else "fach", 5))
+	knopf.pressed.connect(func() -> void:
+		_trank_wahl = {"held": held, "platz": platz}
+		_trank_fokus = ["aktion:", "platz:%d:%d" % [held_index, platz]]
+		_refresh_traenke())
+	return knopf
+
+
+## Freier Platz: leeres Fach, nicht bedienbar.
+func _leerer_platz() -> Panel:
+	var fach := Panel.new()
+	fach.custom_minimum_size = Vector2(PLATZ_GROESSE, PLATZ_GROESSE)
+	fach.add_theme_stylebox_override("panel", UiHolz.box("fach"))
+	fach.modulate = UiTheme.INAKTIV
+	fach.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return fach
+
+
+## Aktionen für den gewählten Trank: benutzen (auf das Ziel), an das Ziel
+## geben, in der Stadt zurück in den Vorrat. Gesperrte Knöpfe nennen ihren
+## Grund als Nebenzeile (per Tastatur sind sie nicht erreichbar).
+func _trank_aktionen(getragen: int) -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
 	var info := Label.new()
-	info.text = "%s ×%d  —  %s" % [def.display_name,
-		GameState.consumable_count(def.id), def.description]
-	info.add_theme_font_size_override("font_size", 12)
+	info.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var use := Button.new()
-	use.text = Loc.pick("Benutzen (%s)", "Use (%s)") % _selected.display_name
-	var needs_dead := def.effect == Enums.ConsumableEffect.REVIVE
-	use.disabled = not trank_wirkt(def, _selected)  # ohne Bedarf nichts verbrauchen
-	row.add_child(_info_mit_grund(info, _ohne_wirkung(_selected.display_name) if use.disabled else ""))
-	use.pressed.connect(_use_consumable.bind(def))
-	row.add_child(use)
-	return panel
+	box.add_child(info)
+	if _trank_wahl.is_empty():
+		info.text = Loc.pick("Kein Trank gewählt.", "No potion selected.") if getragen > 0 \
+			else Loc.pick("Die Inventare der Helden sind leer.", "The heroes' inventories are empty.")
+		info.modulate = UiTheme.BLASS
+		return box
+	var held: Combatant = _trank_wahl["held"]
+	var platz := int(_trank_wahl["platz"])
+	var def := ConsumableLibrary.get_def(held.items[platz])
+	info.text = "%s (%s)  —  %s" % [def.display_name, held.display_name, def.description]
+	var held_index := GameState.eigene_helden().find(held)
+	var knoepfe := HBoxContainer.new()
+	knoepfe.add_theme_constant_override("separation", 8)
+	box.add_child(knoepfe)
+	var gruende: Array[String] = []
+	var benutzen := Button.new()
+	benutzen.text = Loc.pick("Benutzen: %s", "Use: %s") % _selected.display_name
+	benutzen.set_meta(TRANK_KNOPF, "aktion:benutzen")
+	benutzen.disabled = not trank_wirkt(def, _selected)  # ohne Bedarf nichts verbrauchen
+	if benutzen.disabled:
+		gruende.append(_ohne_wirkung(_selected.display_name))
+	benutzen.pressed.connect(_use_consumable.bind(held, held_index, platz))
+	knoepfe.add_child(benutzen)
+	if held != _selected:
+		var geben := Button.new()
+		geben.text = Loc.pick("An %s geben", "Give to %s") % _selected.display_name
+		geben.set_meta(TRANK_KNOPF, "aktion:geben")
+		geben.disabled = _selected.items_frei() <= 0
+		if geben.disabled:
+			gruende.append(_inventar_voll(_selected))
+		geben.pressed.connect(func() -> void:
+			if GameState.trank_geben(held, platz, _selected):
+				_trank_bewegt(def, held, held_index, platz, "aktion:geben"))
+		knoepfe.add_child(geben)
+	if GameState.vorrat_erreichbar():
+		var zurueck := Button.new()
+		zurueck.text = Loc.pick("Zurück in den Vorrat", "Back to stock")
+		zurueck.set_meta(TRANK_KNOPF, "aktion:vorrat")
+		zurueck.pressed.connect(func() -> void:
+			if GameState.in_vorrat_legen(held, platz):
+				_trank_bewegt(def, held, held_index, platz, "aktion:vorrat"))
+		knoepfe.add_child(zurueck)
+	if not gruende.is_empty():
+		var grund := Label.new()
+		grund.text = "  ·  ".join(gruende)
+		grund.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		grund.modulate = UiTheme.BLASS
+		box.add_child(grund)
+	return box
+
+
+static func _inventar_voll(held: Combatant) -> String:
+	return Loc.pick("Inventar von %s ist voll", "%s's inventory is full") % held.display_name
+
+
+## Der Vorrat (Händler, Alchemist) neben den Inventaren — nur in der Stadt.
+## „In Inventar legen“ steckt ein Exemplar beim Ziel-Helden ein.
+func _baue_vorrat() -> void:
+	_vorrat_tafel.visible = GameState.vorrat_erreichbar()
+	for liste in [_vorrat_kopf, _vorrat_list]:
+		for child in liste.get_children():
+			child.hide()
+			child.queue_free()
+	if not _vorrat_tafel.visible:
+		return
+	_vorrat_kopf.add_child(Bildschirm.ueberschrift(Loc.pick("Vorrat", "Stock")))
+	var ziel := Label.new()
+	ziel.text = Loc.pick("Inventar von %s: %d/%d", "%s's inventory: %d/%d") \
+		% [_selected.display_name, _selected.items.size(), Combatant.ITEM_PLAETZE]
+	ziel.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+	ziel.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
+	_vorrat_kopf.add_child(ziel)
+	var voll := _selected.items_frei() <= 0
+	var zeilen := 0
+	for id in GameState.consumables:
+		var def := ConsumableLibrary.get_def(id)
+		if def == null or GameState.consumable_count(id) <= 0:
+			continue
+		zeilen += 1
+		var panel := PanelContainer.new()
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		panel.add_child(row)
+		row.add_child(UiHolz.icon(VorratIcons.trank(_studio, id), 32))
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 0)
+		row.add_child(info)
+		var name_label := Label.new()
+		name_label.text = def.display_name
+		name_label.tooltip_text = def.description
+		name_label.mouse_filter = Control.MOUSE_FILTER_PASS
+		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		info.add_child(name_label)
+		var anzahl := Label.new()
+		anzahl.text = Loc.pick("im Vorrat: %d", "in stock: %d") % GameState.consumable_count(id)
+		anzahl.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		anzahl.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
+		info.add_child(anzahl)
+		var legen := Button.new()
+		legen.text = Loc.pick("In Inventar legen", "Put in inventory")
+		legen.tooltip_text = def.description
+		legen.set_meta(TRANK_KNOPF, "vorrat:%s" % id)
+		legen.disabled = voll
+		legen.pressed.connect(func() -> void:
+			if GameState.in_inventar_legen(_selected, id):
+				_meldung = ""
+				_trank_fokus = ["vorrat:%s" % id, "vorrat:", "platz:"]
+				Sfx.play(&"bestaetigen")
+				_trank_geaendert())
+		row.add_child(legen)
+		_vorrat_list.add_child(panel)
+	var hinweis := ""
+	if zeilen == 0:
+		hinweis = Loc.pick("Der Vorrat ist leer. Der Händler verkauft Tränke, der Alchemist braut sie.",
+			"The stock is empty. The merchant sells potions, the alchemist brews them.")
+	elif voll:
+		hinweis = _inventar_voll(_selected) + "."
+	if not hinweis.is_empty():
+		var zeile := Label.new()
+		zeile.text = hinweis
+		zeile.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		zeile.modulate = UiTheme.BLASS
+		zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_vorrat_kopf.add_child(zeile)
+
+
+## Ein Trank hat seinen Platz verlassen (gegeben, zurückgelegt, benutzt): Die
+## Auswahl geht auf den nächsten gleichen Trank des Helden, damit dieselbe
+## Aktion mit E wiederholbar ist — sonst zurück auf seine Plätze.
+func _trank_bewegt(def: ConsumableDef, held: Combatant, held_index: int, platz: int, aktion: String) -> void:
+	var naechster := held.items.find(def.id)
+	_trank_wahl = {"held": held, "platz": naechster} if naechster >= 0 else {}
+	_trank_fokus.clear()
+	if naechster >= 0:
+		_trank_fokus.append_array([aktion, "aktion:"])
+	_trank_fokus.append_array(["platz:%d:%d" % [held_index, mini(platz, held.items.size() - 1)],
+		"platz:%d:" % held_index, "platz:", "vorrat:"])
+	if aktion != "aktion:benutzen":
+		_meldung = ""
+		Sfx.play(&"bestaetigen")
+	_trank_geaendert()
+
+
+## Nach jeder Änderung an einem Inventar: Als Co-op-Gast erfährt der Host den
+## neuen Stand des mitgebrachten Helden (sonst nähme er im Kampf Tränke an,
+## die es nicht mehr gibt). Die Heldenleiste zeigt HP und MP des Ziels.
+func _trank_geaendert() -> void:
+	Net.held_abgleichen()
+	_refresh()
+
+
+## Fokus nach dem Neuaufbau: der erste bedienbare Knopf, dessen Meta
+## TRANK_KNOPF mit einem der gewünschten Anfänge beginnt (in dieser Folge).
+func _trank_fokus_setzen() -> void:
+	if _trank_fokus.is_empty():
+		return
+	var wunsch := _trank_fokus.duplicate()
+	_trank_fokus.clear()
+	var besitzer := get_viewport().gui_get_focus_owner()
+	if besitzer != null:
+		besitzer.release_focus()
+	(func() -> void:
+		var knoepfe: Array = (_seiten[&"traenke"] as Node).find_children("*", "Button", true, false)
+		for anfang: String in wunsch:
+			for knoten in knoepfe:
+				var knopf := knoten as Button
+				if not knopf.disabled and not knopf.is_queued_for_deletion() and knopf.is_visible_in_tree() \
+						and String(knopf.get_meta(TRANK_KNOPF, "")).begins_with(anfang):
+					knopf.grab_focus()
+					return
+		UiTheme.focus_first_button(self)).call_deferred()
 
 
 ## Hat `def` beim Helden eine Wirkung? (volle HP/MP oder nichts zu kurieren »
@@ -1369,9 +1651,12 @@ static func trank_wirkt(def: ConsumableDef, target: Combatant) -> bool:
 	return true
 
 
-func _use_consumable(def: ConsumableDef) -> void:
+## Benutzt den Trank auf Platz `platz` aus dem Inventar von `held` — er wirkt
+## auf den in der Heldenleiste gewählten Helden.
+func _use_consumable(held: Combatant, held_index: int, platz: int) -> void:
 	var target := _selected
-	if not trank_wirkt(def, target):
+	var def := ConsumableLibrary.get_def(held.items[platz]) if platz < held.items.size() else null
+	if def == null or not trank_wirkt(def, target):
 		Sfx.play(&"fehler")
 		return
 	# Ergebniszeile wie beim Feldzauber („Heiltrank: Aldric +120 HP“) — mit dem,
@@ -1402,10 +1687,10 @@ func _use_consumable(def: ConsumableDef) -> void:
 				return
 			target.hp = maxi(1, roundi(target.max_hp * def.potency / 100.0))
 			wirkung = Loc.pick("steht auf", "gets up")
-	GameState.consume(def.id)
+	held.items.remove_at(platz)
 	_meldung = "%s: %s %s" % [def.display_name, target.display_name, wirkung]
 	Sfx.play(&"trank")
-	_refresh()
+	_trank_bewegt(def, held, held_index, platz, "aktion:benutzen")
 
 
 ## Feldzauber: Heilung (Heilig), Kuren (Reinigung) und Wiederbelebung sind

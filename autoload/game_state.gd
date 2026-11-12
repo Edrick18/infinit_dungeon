@@ -26,6 +26,9 @@ var unbekannte_items: Array[Dictionary] = []
 
 ## Verbrauchsgegenstände stacken: ID » Anzahl.
 var consumables: Dictionary = {}
+## Beim Laden: was nicht in die Inventare der Helden passt (mehr als
+## Combatant.ITEM_PLAETZE Einträge, unbekannte IDs) — kommt in den Vorrat.
+var _inventar_rest: Array[StringName] = []
 
 ## Crafting-Materialien (droppen von Gegnern/Truhen): ID » Anzahl.
 var materials: Dictionary = {}
@@ -402,10 +405,6 @@ func _provision_fresh_start() -> void:
 		# Zwei Startkarten, damit es direkt losgehen kann.
 		cards.append(CardFactory.make_starter_card())
 		cards.append(CardFactory.make_starter_card())
-	if consumables.is_empty():
-		# Startvorrat als Puffer gegen die Dungeon-Attrition.
-		add_consumable(&"heiltrank", 3)
-		add_consumable(&"manatrank", 1)
 	if materials.is_empty():
 		add_material(&"heilkraut", 2)
 
@@ -541,6 +540,9 @@ func gewoehnliche_verkaufen() -> Dictionary:
 	return ergebnis
 
 
+## Vorrat an Verbrauchsgütern (Händler, Alchemist): unbegrenzt, liegt in der
+## Stadt. Mit in den Dungeon kommt nur, was die Helden im Inventar tragen
+## (Combatant.items).
 func add_consumable(id: StringName, amount := 1) -> void:
 	consumables[id] = consumable_count(id) + amount
 
@@ -557,6 +559,59 @@ func consume(id: StringName) -> bool:
 	if consumables[id] <= 0:
 		consumables.erase(id)
 	return true
+
+
+## Umpacken zwischen Vorrat und Helden-Inventaren geht nur in der Stadt: ohne
+## laufenden Dungeon — auch nicht mit einem eigenen Lauf, der nach einer
+## Co-op-Sitzung als Gast noch wartet.
+func vorrat_erreichbar() -> bool:
+	return current_run.is_empty() and eigener_run.is_empty()
+
+
+## Ein Exemplar aus dem Vorrat ins Inventar des Helden. false: nicht in der
+## Stadt, keins im Vorrat, kein Platz oder kein Verbrauchsgut.
+func in_inventar_legen(held: Combatant, id: StringName) -> bool:
+	if not vorrat_erreichbar() or consumable_count(id) <= 0 or not held.item_einstecken(id):
+		return false
+	consume(id)
+	return true
+
+
+## Den Trank auf Platz `platz` des Helden zurück in den Vorrat.
+func in_vorrat_legen(held: Combatant, platz: int) -> bool:
+	if not vorrat_erreichbar() or platz < 0 or platz >= held.items.size():
+		return false
+	add_consumable(held.items[platz])
+	held.items.remove_at(platz)
+	return true
+
+
+## Den Trank auf Platz `platz` von einem Helden an einen anderen geben (geht
+## auch im Dungeon, auch von und an Gefallene). false: kein Trank dort oder
+## beim Empfänger kein Platz.
+func trank_geben(von: Combatant, platz: int, an: Combatant) -> bool:
+	if von == an or platz < 0 or platz >= von.items.size() or an.items_frei() <= 0:
+		return false
+	an.items.append(von.items[platz])
+	von.items.remove_at(platz)
+	return true
+
+
+## Freie Inventar-Plätze aller eigenen Helden der Party.
+func inventar_frei() -> int:
+	var frei := 0
+	for held in eigene_helden():
+		frei += held.items_frei()
+	return frei
+
+
+## Ein Trank, den die Party unterwegs bekommt (fahrender Händler): in den
+## ersten freien Platz, Helden in der Reihenfolge der Party. false = alles voll.
+func trank_einstecken(id: StringName) -> bool:
+	for held in eigene_helden():
+		if held.item_einstecken(id):
+			return true
+	return false
 
 
 func add_material(id: StringName, amount := 1) -> void:
@@ -1271,6 +1326,10 @@ func eigene_helden() -> Array[Combatant]:
 	return result
 
 
+## Startausstattung eines neuen Spielstands: Der erste Held trägt sie im Inventar.
+const START_ITEMS: Array[StringName] = [&"heiltrank", &"heiltrank", &"heiltrank", &"manatrank"]
+
+
 func recruit(hero_name: String, kit_id: StringName, portrait_tile := -1) -> bool:
 	var trimmed := hero_name.strip_edges()
 	if trimmed.is_empty():
@@ -1282,6 +1341,11 @@ func recruit(hero_name: String, kit_id: StringName, portrait_tile := -1) -> bool
 		if member.display_name == trimmed:
 			return false
 	var hero := HeroLibrary.create_hero(trimmed, kit_id, portrait_tile)
+	if hero_count() == 0:
+		# Startausstattung eines neuen Spielstands: Puffer gegen die Attrition
+		# im ersten Dungeon. Später rekrutierte Helden starten leer.
+		for id in START_ITEMS:
+			hero.item_einstecken(id)
 	if party.size() < HeroLibrary.MAX_PARTY_SIZE:
 		party.append(hero)
 	else:
@@ -1611,9 +1675,10 @@ func to_save_dict() -> Dictionary:
 ## Hebt einen Stand aus einer älteren Speicherversion auf die aktuelle Form
 ## (SaveManager.VERSION), bevor apply_save_dict ihn übernimmt. Ändert sich das
 ## Dateiformat, kommt hier je Version ein Schritt dazu, in aufsteigender
-## Folge. Bisher gibt es nur Version 1: Was Ständen aus früheren Fassungen
-## fehlt, füllt apply_save_dict an Ort und Stelle (Medaillen-Summe, Chronik,
-## Ebenen-Zählung des Laufs, Standardwerte).
+## Folge. Version 1 » 2 (Helden-Inventare, Feld "items" je Held): nichts
+## umzuformen — die Tränke bleiben im Vorrat, die Inventare beginnen leer.
+## Was Ständen aus früheren Fassungen sonst fehlt, füllt apply_save_dict an Ort
+## und Stelle (Medaillen-Summe, Chronik, Ebenen-Zählung des Laufs, Standardwerte).
 static func stand_migrieren(data: Dictionary) -> Dictionary:
 	return data
 
@@ -1628,6 +1693,7 @@ func apply_save_dict(data: Dictionary) -> void:
 		researched.append(StringName(id_str))
 
 	unbekannte_items.clear()
+	_inventar_rest.clear()
 	party.clear()
 	for member_data in data.get("party", []):
 		party.append(_held_laden(member_data))
@@ -1654,6 +1720,9 @@ func apply_save_dict(data: Dictionary) -> void:
 	consumables.clear()
 	for id_str in data.get("consumables", {}).keys():
 		consumables[StringName(id_str)] = int(data["consumables"][id_str])
+	for id in _inventar_rest:
+		add_consumable(id)
+	_inventar_rest.clear()
 
 	materials.clear()
 	for id_str in data.get("materials", {}).keys():
@@ -1722,7 +1791,10 @@ func apply_save_dict(data: Dictionary) -> void:
 
 ## Held aus dem Spielstand. Angelegte Teile, die dieses Spiel nicht kennt,
 ## lässt Combatant.from_dict weg: Ihre Rohdaten kommen zu unbekannte_items.
+## Ebenso das Inventar: Was nicht hineinpasst oder unbekannt ist, geht in den
+## Vorrat (dort bleiben auch unbekannte IDs als Anzahl erhalten).
 func _held_laden(member_data: Dictionary) -> Combatant:
+	_inventar_rest.append_array(Combatant.items_aufteilen(member_data.get("items", []))["rest"])
 	for liste in ["equipment", "weapon_set_b"]:
 		for eintrag in member_data.get(liste, []):
 			var roh: Variant = eintrag.get("item") if eintrag is Dictionary else null

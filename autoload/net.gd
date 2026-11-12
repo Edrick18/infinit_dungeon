@@ -38,7 +38,10 @@ signal abstimmung_beendet(daten: Dictionary)
 
 const DEFAULT_PORT := 7777
 const MAX_GUESTS := 3  # Party-Größe 4 = eigener Held + bis zu 3 Gäste
-const PROTOCOL_VERSION := 2  ## 2: Präsenz mit Ort (Stadt), Blick, Ausrüstung, Gebäude
+## 2: Präsenz mit Ort (Stadt), Blick, Ausrüstung, Gebäude
+## 3: Helden-Inventare — der Gast-Held bringt sein Inventar mit ("items" im
+##    Helden-Paket), der Host nimmt Kampf-Items nur noch daraus
+const PROTOCOL_VERSION := 3
 
 ## Ortskennung der Präsenz ("floor"): >= 0 Dungeon-Ebene, -1 = weg,
 ## ORT_STADT = auf dem Stadtplatz. Stadt-Positionen gehen in Welteinheiten
@@ -332,9 +335,10 @@ func request_map_join() -> void:
 
 
 ## Gast: den eigenen Helden beim Host auf den aktuellen Stand bringen
-## (Punkte, Ausrüstung, Skills) — beim Beitritt, beim Betreten des Dungeons
-## und vor jedem Kampf. Vorher blieb beim Host die Momentaufnahme vom
-## Verbinden, und Skill-Nummern zeigten auf alte Skills (Prüfung 2026-11-09).
+## (Punkte, Ausrüstung, Skills, Inventar) — beim Beitritt, beim Betreten des
+## Dungeons, vor jedem Kampf und nach dem Umpacken von Tränken. Vorher blieb
+## beim Host die Momentaufnahme vom Verbinden, und Skill-Nummern zeigten auf
+## alte Skills (Prüfung 2026-11-09).
 func held_abgleichen() -> void:
 	if role != Role.GUEST:
 		return
@@ -831,6 +835,14 @@ func _handle_guest_message(type: String, data: Dictionary) -> void:
 			roster_changed.emit()
 		"gains":
 			_apply_gains(data)
+		"item_used":
+			# Der Host hat im Kampf ein Item aus dem Inventar meines Helden
+			# eingesetzt (an seiner Kopie): hier beim Original abziehen. Hier und
+			# nicht in der Kampfansicht — die Meldung zählt auch, wenn die gerade
+			# geschlossen ist.
+			var held := my_local_hero()
+			if held != null and held.item_nehmen(StringName(String(data.get("id", "")))) and autosave:
+				_game_state().save_game()
 		"map_opened":
 			# Kartenname in der eigenen Sprache aus den Namens-Teilen des Hosts.
 			var card_name := String(data.get("card_name", "?"))

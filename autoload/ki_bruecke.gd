@@ -355,12 +355,11 @@ func _kampf_daten(kampf: Variant) -> Dictionary:
 				continue
 			skills.append({"nr": i, "name": skill.display_name, "mp": skill.get_mp_cost(held),
 				"form": Enums.SkillForm.keys()[skill.get_form()], "nutzbar": skill.is_valid(held) and skill.usable_with_weapon(held)})
+		# Items: nur das Inventar des Helden, der dran ist.
 		var items: Array = []
-		var gs: Variant = _gs()
-		for id in gs.consumables:
-			var def := ConsumableLibrary.get_def(id)
-			if def != null and int(gs.consumables[id]) > 0:
-				items.append({"id": String(id), "name": def.display_name, "anzahl": int(gs.consumables[id])})
+		for gruppe in held.items_gruppiert():
+			var def: ConsumableDef = gruppe[0]
+			items.append({"id": String(def.id), "name": def.display_name, "anzahl": int(gruppe[1])})
 		daten["befehl_fuer"] = {"name": held.display_name, "skills": skills, "items": items,
 			"waffenset_wechsel": held.has_second_weapon_set(),
 			"fliehen": not battle.has_boss() and not (kampf.has_method("befehl_gesperrt")
@@ -709,7 +708,7 @@ func _kampf_befehl(kampf: Variant, befehl: Dictionary) -> String:
 		return Loc.pick("Fehler: ", "Error: ") + String(plan["fehler"])
 	if String(plan["kind"]) != art:
 		return Loc.pick("Fehler: ungültig (Skill-Nummer, MP, Item oder Ziel prüfen).", "Error: invalid (check skill number, MP, item or target).")
-	if art == "item" and _gs().consumable_count(StringName(daten["item"])) <= 0:
+	if art == "item" and held.item_anzahl(StringName(daten["item"])) <= 0:
 		return Loc.pick("Fehler: Item %s ist nicht mehr da.", "Error: item %s is gone.") % daten["item"]
 	kampf._set_plan(held, plan)
 	return "ok: %s » %s" % [held.display_name, kampf._describe_plan(plan)]

@@ -35,6 +35,7 @@ func _initialize() -> void:
 		await _test_stufe_lager_voll(gs)
 		await _test_traenke_ergebnis(gs)
 		await _test_heldenleiste_zustand(gs)
+		await _test_traenke_umpacken(gs)
 		await _test_fokus_nach_kauf(gs)
 		await _test_bedienung_pruefung(gs)
 		await _test_kartenlager(gs)
@@ -591,10 +592,12 @@ func _test_traenke_ergebnis(gs: Node) -> void:
 	gs.ui_return_scene = ""
 	var traenke_vorher: Dictionary = gs.consumables.duplicate()
 	gs.consumables.clear()
-	gs.add_consumable(&"heiltrank", 2)
+	gs.add_consumable(&"heiltrank", 7)  # Vorrat: bleibt beim Benutzen unberührt
 	# Patient mit vielen HP: weder Zauber noch Trank heilen ihn voll, die Knöpfe
 	# bleiben bedienbar (der Fokus soll auf DEMSELBEN Knopf wieder landen).
 	var patient: Combatant = gs.party[0]
+	patient.item_einstecken(&"heiltrank")
+	patient.item_einstecken(&"heiltrank")
 	patient.stats.vitality = 400
 	patient.recompute_derived()
 	patient.hp = 1
@@ -633,8 +636,17 @@ func _test_traenke_ergebnis(gs: Node) -> void:
 			and fokus.text == knopf_text, "Fokus liegt wieder auf „Wirken“ (%s)" % [fokus.text if fokus else "-"])
 
 	var heil := ConsumableLibrary.get_def(&"heiltrank")
-	var benutzen := _knopf_mit(szene._inventory_list, ["Benutzen", "Use ("])
+	# Trank im Inventar des Patienten wählen: der Fokus springt auf seine Aktion.
+	var platz_knopf := _platz_knopf(szene, &"heiltrank")
+	_check(platz_knopf != null, "Heiltrank steht als Platz im Inventar des Patienten")
+	if platz_knopf != null:
+		platz_knopf.grab_focus()
+		platz_knopf.pressed.emit()
+		await _bilder(2)
+	var benutzen := _knopf_mit(szene._inventory_list, ["Benutzen", "Use:"])
 	_check(benutzen != null and not benutzen.disabled, "Trank „Benutzen“ bedienbar")
+	_check(benutzen != null and root.get_viewport().gui_get_focus_owner() == benutzen,
+		"nach dem Wählen liegt der Fokus auf „Benutzen“")
 	var trank_zeile := ""
 	if benutzen != null:
 		var knopf_text := benutzen.text
@@ -651,7 +663,8 @@ func _test_traenke_ergebnis(gs: Node) -> void:
 		var fokus := root.get_viewport().gui_get_focus_owner() as Button
 		_check(fokus != null and not fokus.is_queued_for_deletion() and szene._inventory_list.is_ancestor_of(fokus)
 			and fokus.text == knopf_text, "Fokus liegt wieder auf „Benutzen“ (%s)" % [fokus.text if fokus else "-"])
-		_check(gs.consumable_count(&"heiltrank") == 1, "genau ein Trank verbraucht")
+		_check(patient.items == [&"heiltrank"] and gs.consumable_count(&"heiltrank") == 7,
+			"genau ein Trank verbraucht — aus dem Inventar des Helden, nicht aus dem Vorrat")
 
 	# Reiterwechsel: nichts Veraltetes, weder drüben noch nach der Rückkehr.
 	szene._tab_buttons[&"ausruestung"].pressed.emit()
@@ -690,19 +703,20 @@ func _test_traenke_ergebnis(gs: Node) -> void:
 	_check(ruhe_knopf != null and ruhe_knopf.focus_mode == Control.FOCUS_NONE
 		and _zeile_zeigt(ruhe_knopf.get_parent(), ohne_wirkung % heiler.display_name),
 		"gesperrter Feldzauber: per Tastatur nicht erreichbar, Grund steht als Nebenzeile in der Zeile")
-	var trank_frei := _knopf_mit(szene._inventory_list, ["Benutzen", "Use ("])
+	var trank_frei := _knopf_mit(szene._inventory_list, ["Benutzen", "Use:"])
 	_check(trank_frei != null and not trank_frei.disabled
-		and _label_texte(trank_frei.get_parent()).count("\n") == 1,
-		"bedienbarer Trank: keine Nebenzeile (%s)" % _label_texte(trank_frei.get_parent()).strip_edges().replace("\n", " | "))
+		and _label_texte(trank_frei.get_parent().get_parent()).count("\n") == 1,
+		"bedienbarer Trank: keine Nebenzeile (%s)"
+		% _label_texte(trank_frei.get_parent().get_parent()).strip_edges().replace("\n", " | "))
 	# Trank ohne Bedarf: gesperrt, bisher ganz ohne Grund.
 	patient.hp = patient.max_hp
 	patient.statuses.clear()
 	szene._refresh()
 	await _bilder(2)
-	var trank_voll := _knopf_mit(szene._inventory_list, ["Benutzen", "Use ("])
+	var trank_voll := _knopf_mit(szene._inventory_list, ["Benutzen", "Use:"])
 	_check(trank_voll != null and trank_voll.disabled
-		and _zeile_zeigt(trank_voll.get_parent(), ohne_wirkung % patient.display_name),
-		"gesperrter Trank (volle HP): Grund steht als Nebenzeile in der Zeile")
+		and _zeile_zeigt(trank_voll.get_parent().get_parent(), ohne_wirkung % patient.display_name),
+		"gesperrter Trank (volle HP): Grund steht als Nebenzeile unter den Aktionen")
 	# Feldzauber mit Nutzen, aber ohne Mana: der andere Grund.
 	heiler.skills = skills
 	patient.hp = 1
@@ -769,16 +783,176 @@ func _knopf_anzeige_fehler(knopf: Button) -> String:
 	return "" if balken == 2 else "%d statt 2 Balken" % balken
 
 
-## Zeile eines Tranks im Reiter Tränke: ihr „Benutzen“-Knopf.
-func _trank_knopf(szene: Node, id: StringName) -> Button:
-	var titel := ConsumableLibrary.get_def(id).display_name + " ×"
-	for zeile in szene._inventory_list.get_children():
-		if zeile.is_queued_for_deletion():
-			continue
-		for label in zeile.find_children("*", "Label", true, false):
-			if (label as Label).text.begins_with(titel):
-				return _knopf_mit(zeile, ["Benutzen", "Use ("])
+## Belegter Platz mit diesem Trank im Reiter Tränke (erster Treffer; `held`
+## >= 0: nur in der Zeile dieses Helden).
+func _platz_knopf(szene: Node, id: StringName, held := -1) -> Button:
+	var name := ConsumableLibrary.get_def(id).display_name + " ("
+	var anfang := "platz:" if held < 0 else "platz:%d:" % held
+	for knoten in szene._inventory_list.find_children("*", "Button", true, false):
+		var knopf := knoten as Button
+		if not knopf.is_queued_for_deletion() and knopf.tooltip_text.begins_with(name) \
+				and String(knopf.get_meta(&"trank_knopf", "")).begins_with(anfang):
+			return knopf
 	return null
+
+
+## Wählt den Trank (aus dem Inventar irgendeines Helden) und gibt den
+## „Benutzen“-Knopf seiner Aktionen zurück.
+func _trank_knopf(szene: Node, id: StringName) -> Button:
+	var platz := _platz_knopf(szene, id)
+	if platz == null:
+		return null
+	platz.pressed.emit()
+	return _knopf_mit(szene._inventory_list, ["Benutzen", "Use:"])
+
+
+## Texte der Knöpfe unter `wurzel` mit Meta „trank_knopf“, die mit `anfang` beginnt.
+func _trank_knoepfe(wurzel: Node, anfang: String) -> Array[Button]:
+	var liste: Array[Button] = []
+	for knoten in wurzel.find_children("*", "Button", true, false):
+		var knopf := knoten as Button
+		if not knopf.is_queued_for_deletion() and knopf.is_visible_in_tree() \
+				and String(knopf.get_meta(&"trank_knopf", "")).begins_with(anfang):
+			liste.append(knopf)
+	return liste
+
+
+## Reiter Tränke: Plätze je Held, Vorrat nur in der Stadt, Umpacken und Geben
+## mit der Tastatur (der Fokus bleibt nach jeder Aktion auf einem Knopf).
+func _test_traenke_umpacken(gs: Node) -> void:
+	print("Inventar: Helden-Inventare, Vorrat und Umpacken:")
+	gs.party = TestContent.make_party()
+	gs.beute_warteliste.clear()
+	gs.inventory.clear()
+	gs.current_run = {}
+	gs.eigener_run = {}
+	gs.ui_return_scene = ""
+	var traenke_vorher: Dictionary = gs.consumables.duplicate()
+	gs.consumables.clear()
+	gs.add_consumable(&"heiltrank", 12)
+	gs.add_consumable(&"manatrank", 1)
+	var a: Combatant = gs.party[0]
+	var b: Combatant = gs.party[1]
+	var szene = load("res://scenes/inventory/inventory_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._tab_buttons[&"traenke"].pressed.emit()
+	await _bilder(2)
+	var fokus_knopf := func() -> Button:
+		var besitzer := root.get_viewport().gui_get_focus_owner() as Button
+		return besitzer if besitzer != null and not besitzer.is_queued_for_deletion() else null
+	var faecher := func() -> int:
+		var anzahl := 0
+		for knoten in szene._inventory_list.find_children("*", "Panel", true, false):
+			if not knoten.is_queued_for_deletion() and (knoten as Control).is_visible_in_tree():
+				anzahl += 1
+		return anzahl
+	_check(szene._vorrat_tafel.visible and _trank_knoepfe(szene._vorrat_list, "vorrat:").size() == 2,
+		"in der Stadt steht der Vorrat daneben (2 Sorten)")
+	_check(_trank_knoepfe(szene._inventory_list, "platz:").is_empty() and faecher.call() == 40,
+		"4 Helden, 40 freie Plätze, kein belegter (%d)" % faecher.call())
+	var texte := _label_texte(szene._inventory_list)
+	_check(texte.count("0/10") == 4 and texte.contains(Loc.pick("Die Inventare der Helden sind leer.", "The heroes' inventories are empty.")),
+		"Zähler 0/10 je Held, sachliche Zeile für leere Inventare")
+
+	# In Inventar legen: mehrmals E auf demselben Knopf.
+	var legen: Button = _trank_knoepfe(szene._vorrat_list, "vorrat:heiltrank")[0]
+	legen.grab_focus()
+	await _bilder(1)
+	for i in 3:
+		(fokus_knopf.call() as Button).pressed.emit()
+		await _bilder(2)
+	var nach_drei: Button = fokus_knopf.call()
+	_check(a.items == [&"heiltrank", &"heiltrank", &"heiltrank"] and gs.consumable_count(&"heiltrank") == 9
+		and nach_drei != null and String(nach_drei.get_meta(&"trank_knopf", "")) == "vorrat:heiltrank",
+		"dreimal E: drei Tränke beim Ziel-Helden, der Fokus bleibt auf „In Inventar legen“")
+	_check(_trank_knoepfe(szene._inventory_list, "platz:0:").size() == 3 and faecher.call() == 37
+		and _label_texte(szene._inventory_list).contains("3/10"), "Plätze und Zähler folgen (3/10)")
+	for i in 7:
+		var knopf: Button = fokus_knopf.call()
+		if knopf != null and String(knopf.get_meta(&"trank_knopf", "")) == "vorrat:heiltrank":
+			knopf.pressed.emit()
+			await _bilder(2)
+	var nach_voll: Button = fokus_knopf.call()
+	_check(a.items.size() == 10 and gs.consumable_count(&"heiltrank") == 2 and gs.consumable_count(&"manatrank") == 1,
+		"zehn Plätze belegt, der Rest bleibt im Vorrat")
+	var gesperrt := true
+	for knopf in _trank_knoepfe(szene._vorrat_list, "vorrat:"):
+		gesperrt = gesperrt and knopf.disabled
+	_check(gesperrt and _label_texte(szene._vorrat_kopf).contains(Loc.pick("Inventar von %s ist voll", "%s's inventory is full") % a.display_name),
+		"volles Inventar: „In Inventar legen“ gesperrt, der Grund steht beim Vorrat")
+	_check(nach_voll != null and not nach_voll.disabled and szene.is_ancestor_of(nach_voll),
+		"der Fokus liegt weiter auf einem bedienbaren Knopf (%s)" % [nach_voll.get_meta(&"trank_knopf", "-") if nach_voll else "weg"])
+
+	# Ziel wechseln (Heldenleiste), Trank von A wählen, an B geben.
+	(szene._char_bar.get_child(1) as Button).pressed.emit()
+	await _bilder(2)
+	var platz: Button = _trank_knoepfe(szene._inventory_list, "platz:0:")[0]
+	platz.grab_focus()
+	platz.pressed.emit()
+	await _bilder(2)
+	var geben: Button = fokus_knopf.call()
+	_check(szene._selected == b and geben != null and String(geben.get_meta(&"trank_knopf", "")) == "aktion:geben"
+		and geben.text == Loc.pick("An %s geben", "Give to %s") % b.display_name,
+		"Trank gewählt, Ziel gesund: „Benutzen“ gesperrt, der Fokus liegt auf „An … geben“ (%s)" % [geben.text if geben else "-"])
+	for i in 2:
+		(fokus_knopf.call() as Button).pressed.emit()
+		await _bilder(2)
+	var nach_geben: Button = fokus_knopf.call()
+	_check(a.items.size() == 8 and b.items == [&"heiltrank", &"heiltrank"]
+		and nach_geben != null and String(nach_geben.get_meta(&"trank_knopf", "")) == "aktion:geben",
+		"zweimal E: zwei Tränke bei B, der Fokus bleibt auf „An … geben“")
+	# Zurück in den Vorrat.
+	var zurueck: Button = _trank_knoepfe(szene._inventory_list, "aktion:vorrat")[0]
+	zurueck.grab_focus()
+	zurueck.pressed.emit()
+	await _bilder(2)
+	var nach_zurueck: Button = fokus_knopf.call()
+	_check(a.items.size() == 7 and gs.consumable_count(&"heiltrank") == 3
+		and nach_zurueck != null and String(nach_zurueck.get_meta(&"trank_knopf", "")) == "aktion:vorrat",
+		"„Zurück in den Vorrat“: ein Trank zurück, Fokus bleibt")
+
+	# Im Dungeon: kein Vorrat, kein Zurücklegen — Geben und Benutzen gehen weiter.
+	gs.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	szene._refresh()
+	await _bilder(2)
+	_check(not szene._vorrat_tafel.visible and _trank_knoepfe(szene, "vorrat:").is_empty()
+		and _trank_knoepfe(szene, "aktion:vorrat").is_empty()
+		and _label_texte(szene._inventory_list).contains(Loc.pick("Vorrat: in der Stadt.", "Stock: in town.")),
+		"im Dungeon: Vorrat nicht angezeigt, nur der Vermerk „in der Stadt“")
+	var geben_dungeon := _trank_knoepfe(szene._inventory_list, "aktion:geben")
+	_check(geben_dungeon.size() == 1 and not geben_dungeon[0].disabled, "im Dungeon: Geben zwischen Helden bleibt")
+	if geben_dungeon.size() == 1:
+		geben_dungeon[0].pressed.emit()
+		await _bilder(2)
+	_check(a.items.size() == 6 and b.items.size() == 3 and gs.consumable_count(&"heiltrank") == 3,
+		"im Dungeon gegeben, der Vorrat unverändert")
+	# Trank von A auf den verwundeten B anwenden (fremdes Inventar, anderes Ziel).
+	b.stats.vitality = 400
+	b.recompute_derived()
+	b.hp = 1
+	szene._refresh()
+	await _bilder(2)
+	var benutzen := _knopf_mit(szene._inventory_list, ["Benutzen", "Use:"])
+	_check(benutzen != null and not benutzen.disabled and benutzen.text.ends_with(b.display_name),
+		"Trank aus A's Inventar auf B: „Benutzen“ nennt das Ziel (%s)" % [benutzen.text if benutzen else "-"])
+	if benutzen != null:
+		benutzen.pressed.emit()
+		await _bilder(2)
+	_check(b.hp > 1 and a.items.size() == 5 and b.items.size() == 3, "B geheilt, der Trank fehlt bei A")
+	# Gefallene behalten ihr Inventar; es lässt sich umpacken.
+	a.hp = 0
+	szene._refresh()
+	await _bilder(2)
+	var von_gefallen := _trank_knoepfe(szene._inventory_list, "aktion:geben")
+	_check(_trank_knoepfe(szene._inventory_list, "platz:0:").size() == 5 and von_gefallen.size() == 1
+		and not von_gefallen[0].disabled, "gefallener Held: Plätze bleiben, Geben geht")
+	a.hp = a.max_hp
+	szene.queue_free()
+	await _bilder(2)
+	gs.current_run = {}
+	gs.consumables.clear()
+	gs.consumables.merge(traenke_vorher)
 
 
 ## Heldenleiste: jeder Knopf zeigt den Zustand seines Helden (HP- und
@@ -796,8 +970,6 @@ func _test_heldenleiste_zustand(gs: Node) -> void:
 	gs.ui_return_scene = ""
 	var traenke_vorher: Dictionary = gs.consumables.duplicate()
 	gs.consumables.clear()
-	for id in [&"heiltrank", &"gegengift", &"belebungselixier"]:
-		gs.add_consumable(id, 1)
 	# Verwundet und vergiftet (viele HP: kein Trank heilt ihn voll), gefallen
 	# (ihr Brand zählt erst wieder, wenn sie steht), gesund, Gast.
 	var wund: Combatant = gs.party[0]
@@ -822,6 +994,9 @@ func _test_heldenleiste_zustand(gs: Node) -> void:
 		BlockLibrary.get_block(&"elem_holy")] as Array[SkillBlock]
 	var skills: Array[Skill] = [heilung]
 	heiler.skills = skills
+	# Die Tränke trägt der Heiler: Sie wirken auf den in der Leiste gewählten Helden.
+	for id in [&"heiltrank", &"gegengift", &"belebungselixier"]:
+		heiler.item_einstecken(id)
 	var gast: Combatant = gs.party[3]
 	gast.set_meta(&"guest_peer", 1)
 	gast.hp = 1

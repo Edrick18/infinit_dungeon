@@ -184,6 +184,13 @@ var rezeptbuch: Array[Skill] = []
 ## total_armor() etc. in den Kampf ein.
 var equipment: Dictionary = {}
 
+## Inventar des Helden (Lutz 2026-11-12): höchstens ITEM_PLAETZE
+## Verbrauchsgüter, ein Platz je Stück (ConsumableLibrary-IDs, kein Stapeln).
+## Nur daraus nutzt der Held im Kampf; der Vorrat (GameState.consumables)
+## bleibt in der Stadt.
+const ITEM_PLAETZE := 10
+var items: Array[StringName] = []
+
 ## Aktive Statuseffekte: {"status": Enums.Status, "turns": int, "potency": int}
 var statuses: Array[Dictionary] = []
 
@@ -198,6 +205,64 @@ static func create(p_name: String, p_stats: StatBlock, p_is_player: bool) -> Com
 	c.max_mp = MP_BASE + p_stats.spirit * MP_PER_SPI
 	c.mp = c.max_mp
 	return c
+
+
+func items_frei() -> int:
+	return maxi(0, ITEM_PLAETZE - items.size())
+
+
+func item_anzahl(id: StringName) -> int:
+	return items.count(id)
+
+
+## Legt ein Verbrauchsgut ins Inventar. false: kein Verbrauchsgut (Ausrüstung
+## und Materialien gehören nicht hinein) oder kein Platz frei.
+func item_einstecken(id: StringName) -> bool:
+	if items.size() >= ITEM_PLAETZE or ConsumableLibrary.get_def(id) == null:
+		return false
+	items.append(id)
+	return true
+
+
+## Nimmt ein Exemplar heraus. false, wenn der Held keins trägt.
+func item_nehmen(id: StringName) -> bool:
+	var stelle := items.find(id)
+	if stelle < 0:
+		return false
+	items.remove_at(stelle)
+	return true
+
+
+## Inventar-Inhalt in der Reihenfolge der Plätze, gleiche zusammengefasst:
+## [[ConsumableDef, Anzahl], …] — für die Item-Menüs im Kampf.
+func items_gruppiert() -> Array:
+	var gruppen: Array = []
+	var stelle := {}
+	for id in items:
+		if stelle.has(id):
+			gruppen[stelle[id]][1] += 1
+			continue
+		var def := ConsumableLibrary.get_def(id)
+		if def != null:
+			stelle[id] = gruppen.size()
+			gruppen.append([def, 1])
+	return gruppen
+
+
+## Teilt eine gespeicherte Inventar-Liste auf: {"items": was der Held trägt
+## (bekannte Verbrauchsgüter, höchstens ITEM_PLAETZE), "rest": alles Weitere
+## (Überschuss, unbekannte IDs)} — den Rest legt GameState in den Vorrat.
+static func items_aufteilen(liste: Variant) -> Dictionary:
+	var behalten: Array[StringName] = []
+	var rest: Array[StringName] = []
+	if liste is Array:
+		for eintrag in liste:
+			var id := StringName(str(eintrag))
+			if behalten.size() < ITEM_PLAETZE and ConsumableLibrary.get_def(id) != null:
+				behalten.append(id)
+			else:
+				rest.append(id)
+	return {"items": behalten, "rest": rest}
 
 
 func is_alive() -> bool:
@@ -478,6 +543,9 @@ func abgleichen(neu: Combatant) -> void:
 	active_weapon_set = neu.active_weapon_set
 	skills = neu.skills
 	rezeptbuch = neu.rezeptbuch
+	# Das Inventar gehört dem Gast: Sein Stand gilt (umgepackt, außerhalb des
+	# Kampfs benutzt); im Kampf zieht der Host hier ab und meldet es ihm.
+	items = neu.items
 	portrait_tile = neu.portrait_tile
 	recompute_derived()
 	hp = mini(hp, max_hp)
@@ -1134,6 +1202,7 @@ func to_dict() -> Dictionary:
 		"equipment": equip_list,
 		"skills": skills_list,
 		"rezeptbuch": buch_list,
+		"items": items.map(func(id: StringName) -> String: return String(id)),
 	}
 
 
@@ -1179,6 +1248,8 @@ static func from_dict(data: Dictionary) -> Combatant:
 	combatant.skills = loaded_skills
 	for skill_data in data.get("rezeptbuch", []):
 		combatant.rezeptbuch.append(Skill.from_dict(skill_data))
+	# Stände ohne das Feld: leeres Inventar (die Tränke liegen im Vorrat).
+	combatant.items = items_aufteilen(data.get("items", []))["items"]
 	combatant.portrait_tile = int(data.get("portrait_tile", -1))
 	combatant.sprite = SpriteLib.tile(combatant.portrait_tile) \
 		if combatant.portrait_tile >= 0 else SpriteLib.hero(combatant.display_name)

@@ -23,6 +23,7 @@ func _init() -> void:
 	_test_neuere_version()
 	_test_formpruefung()
 	_test_alter_stand()
+	_test_inventar_ueberschuss()
 	_test_unbekannte_gegenstaende()
 	_test_abgebrochene_uebernahme()
 	_test_altstaende()
@@ -161,6 +162,12 @@ func _test_combatant_roundtrip() -> void:
 	_check(restored.mp == mp_before, "aktuelle MP übersteht den Rundweg")
 	_check(restored.equipment.has(Enums.EquipSlot.WEAPON), "Ausrüstung übersteht den Rundweg")
 	_check(restored.skills.size() == hero.skills.size(), "Skills übersteht den Rundweg")
+	_check(restored.items.is_empty(), "leeres Inventar bleibt leer")
+	for id in [&"heiltrank", &"manatrank", &"heiltrank", &"trockentuch"]:
+		hero.item_einstecken(id)
+	restored = Combatant.from_dict(hero.to_dict())
+	_check(restored.items == [&"heiltrank", &"manatrank", &"heiltrank", &"trockentuch"],
+		"Inventar übersteht den Rundweg, Platz für Platz %s" % [restored.items])
 	_check(restored.sprite != null, "Sprite wird beim Laden neu zugewiesen")
 
 
@@ -177,6 +184,9 @@ func _test_gamestate_roundtrip() -> void:
 	var inventory_list: Array[ItemInstance] = [LootGenerator.roll_item(2, _rng(3))]
 	original.inventory = inventory_list
 	original.consumables = {&"heiltrank": 5}
+	original.party[1].item_einstecken(&"manatrank")
+	original.party[1].item_einstecken(&"belebungselixier")
+	bench_hero.item_einstecken(&"gegengift")
 	original.materials = {&"heilkraut": 2}
 	var cards_list: Array[DungeonCard] = [CardFactory.make_starter_card()]
 	original.cards = cards_list
@@ -209,7 +219,11 @@ func _test_gamestate_roundtrip() -> void:
 	_check(restored.reserve.size() == 1 and restored.reserve[0].display_name == "Edda"
 		and restored.reserve[0].level == 7, "Taverne-Bank übersteht den Rundweg")
 	_check(restored.inventory.size() == 1, "Inventar übersteht den Rundweg")
-	_check(restored.consumable_count(&"heiltrank") == 5, "Tränke überstehen den Rundweg")
+	_check(restored.consumable_count(&"heiltrank") == 5 and restored.consumables.size() == 1,
+		"Tränke im Vorrat überstehen den Rundweg")
+	_check(restored.party[1].items == [&"manatrank", &"belebungselixier"] and restored.party[0].items.is_empty()
+		and restored.reserve[0].items == [&"gegengift"],
+		"Inventare der Helden überstehen den Rundweg (Party und Bank), getrennt vom Vorrat")
 	_check(restored.material_count(&"heilkraut") == 2, "Materialien überstehen den Rundweg")
 	_check(restored.cards.size() == 1, "Kartenlager übersteht den Rundweg")
 	_check(restored.card_capacity == 30 and restored.storage_expansions == 1,
@@ -616,11 +630,47 @@ func _test_alter_stand() -> void:
 	_check(gs.gold == 300 and gs.party.size() == 1 and gs.party[0].display_name == "Alt"
 		and gs.party[0].level == 3 and gs.inventory.size() == 1 and gs.cards.size() == 1
 		and gs.consumable_count(&"heiltrank") == 2, "Inhalt übernommen, Fehlendes mit Standardwerten")
+	_check(gs.party[0].items.is_empty() and gs.consumables.size() == 1,
+		"Stand ohne Helden-Inventar: Tränke bleiben im Vorrat, das Inventar ist leer")
 	_check(gs.save_game(pfad) and int(SaveManager.load_data(pfad).get("version", 0)) == SaveManager.VERSION,
 		"beim nächsten Speichern trägt der Stand die aktuelle Version")
 	gs.language = "de"
 	gs.free()
 	SaveManager.delete_save(pfad)
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
+
+
+## Helden-Inventar in der Datei: mehr als 10 Einträge und unbekannte IDs
+## gehen nicht verloren, sie liegen nach dem Laden im Vorrat.
+func _test_inventar_ueberschuss() -> void:
+	print("Helden-Inventar: Überschuss und unbekannte IDs landen im Vorrat:")
+	var waechter := FehlerWaechter.anmelden()
+	var liste: Array = []
+	for i in 12:
+		liste.append("heiltrank")
+	liste.insert(3, "trank_aus_der_zukunft")
+	liste.insert(5, "heilkraut")  # Material: kein Verbrauchsgut
+	var stand := {"gold": 1, "consumables": {"heiltrank": 1, "manatrank": 2},
+		"party": [{"name": "Voll", "level": 2, "items": liste}],
+		"reserve": [{"name": "Bank", "level": 2, "items": ["gegengift", "nochwas_fremdes"]}]}
+	var gs: Node = load("res://autoload/game_state.gd").new()
+	gs.apply_save_dict(stand)
+	var held: Combatant = gs.party[0]
+	_check(held.items.size() == Combatant.ITEM_PLAETZE and held.item_anzahl(&"heiltrank") == 10,
+		"der Held trägt genau 10 bekannte Tränke %s" % [held.items])
+	_check(gs.consumable_count(&"heiltrank") == 3 and gs.consumable_count(&"manatrank") == 2,
+		"der Überschuss (2) liegt beim Vorrat (1) dabei: %d" % gs.consumable_count(&"heiltrank"))
+	_check(gs.consumable_count(&"trank_aus_der_zukunft") == 1 and gs.consumable_count(&"heilkraut") == 1
+		and gs.consumable_count(&"nochwas_fremdes") == 1,
+		"unbekannte IDs bleiben als Rohdaten im Vorrat erhalten")
+	_check(gs.reserve[0].items == [&"gegengift"], "Bank-Held: Bekanntes bleibt im Inventar")
+	var neu: Dictionary = gs.to_save_dict()
+	_check(int(neu["consumables"].get("trank_aus_der_zukunft", 0)) == 1
+		and (neu["party"][0]["items"] as Array).size() == 10,
+		"beim Speichern steht alles wieder in der Datei")
+	_check(SaveManager.form_fehler(neu).is_empty(), "die Formprüfung nimmt das Feld an")
+	gs.language = "de"
+	gs.free()
 	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
 
 

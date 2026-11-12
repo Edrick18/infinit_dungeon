@@ -1,7 +1,8 @@
 class_name ConsumableDef
 extends Resource
-## Ein Verbrauchsgegenstand (Trank, Elixier, ...). Consumables stacken —
-## das Inventar hält nur Anzahlen pro ID (GameState.consumables).
+## Ein Verbrauchsgegenstand (Trank, Elixier, ...). Im Vorrat stapeln sie
+## (GameState.consumables hält Anzahlen pro ID); im Inventar eines Helden
+## belegt jedes Stück einen Platz (Combatant.items).
 ## Tränke droppen NICHT von Gegnern: einfache sind beim Händler kaufbar,
 ## alle sind aus Materialien craftbar (Design-Entscheidung 2026-07-02).
 

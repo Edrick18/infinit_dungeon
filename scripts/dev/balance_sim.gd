@@ -13,8 +13,10 @@ const RUNS_PER_CELL := 60
 const BATTLES_PER_RUN := 6  ## normale Kämpfe vor dem Boss
 const MAX_TURNS := 400
 var _letzte_aktion := ""  ## ZUGDIAG: was der Held zuletzt getan hat
-## Belebungselixiere, die eine Sim-Party in jeden Bosskampf mitnimmt (wie ein
-## vorsorgender Spieler); pro Battle gezählt.
+## Belebungselixiere, die eine Sim-Party in einem Bosskampf höchstens einsetzt
+## (wie ein vorsorgender Spieler); pro Battle gezählt. Jeder Held trägt so
+## viele im Inventar (_elixiere_packen), damit der eingreifen kann, der
+## gerade dran ist.
 const SIM_ELIXIERE := 2
 var _elixiere := {}
 var _wiederbelebt := 0  ## GEFAHR: Wiederbelebungen (Zauber + Elixier)
@@ -181,6 +183,17 @@ func _run_battle(party: Array[Combatant], foes: Array[Combatant], seed_value: in
 		"rounds": battle.round_number}
 
 
+## Inventare für diesen Kampf: vor einem Boss trägt jeder Held SIM_ELIXIERE
+## Belebungselixiere, sonst keine (die Party wird über Kämpfe hinweg
+## wiederverwendet).
+func _elixiere_packen(battle: Battle) -> void:
+	_elixiere[battle] = SIM_ELIXIERE if battle.has_boss() else 0
+	for held in battle.players:
+		held.items.clear()
+		for i in _elixiere[battle]:
+			held.item_einstecken(&"belebungselixier")
+
+
 ## Ein Held spielt wie ein Mensch (im Spiel plant der Spieler selbst — die
 ## Gegner-KI greift in 40 % der Züge zur Waffe, für einen Magier ein
 ## wertloser Stabhieb): heilen, wenn jemand angeschlagen ist; fehlende
@@ -211,8 +224,10 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 					battle.use_skill(actor, skill, actor)
 					_wiederbelebt += 1
 					return
-		var vorrat: int = _elixiere.get(battle, SIM_ELIXIERE if battle.has_boss() else 0)
-		if vorrat > 0:
+		if not _elixiere.has(battle):
+			_elixiere_packen(battle)
+		var vorrat: int = _elixiere[battle]
+		if vorrat > 0 and actor.item_nehmen(&"belebungselixier"):
 			_elixiere[battle] = vorrat - 1
 			_letzte_aktion = "elixier"
 			battle.use_consumable(actor, ConsumableLibrary.get_def(&"belebungselixier"), gefallen)

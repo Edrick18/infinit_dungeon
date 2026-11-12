@@ -73,6 +73,10 @@ func _test_coop_session() -> void:
 	var guest_gs := _make_gs()
 	var guest_hero := Combatant.from_dict({"name": "Reisende Lyra", "level": 3})
 	guest_gs.party.append(guest_hero)
+	# Inventar des Gast-Helden und der Vorrat des Gasts (bleibt zu Hause).
+	for id in [&"heiltrank", &"heiltrank", &"manatrank"]:
+		guest_hero.item_einstecken(id)
+	guest_gs.add_consumable(&"heiltrank", 5)
 	var guest := _make_net(guest_gs)
 
 	# Lambdas fangen lokale Werte per KOPIE — Flags müssen deshalb in ein
@@ -93,6 +97,9 @@ func _test_coop_session() -> void:
 		and transferred.level == 3, "Held kommt mit Name und Level an")
 	_check(transferred != null and transferred.has_meta(&"guest_peer"),
 		"Gast-Held ist als Gast markiert")
+	_check(transferred != null and transferred.items == [&"heiltrank", &"heiltrank", &"manatrank"]
+		and host_gs.consumables.is_empty(),
+		"Gast-Held bringt sein Inventar mit, der Vorrat des Gasts reist nicht mit")
 	_check(host_gs.to_save_dict()["party"].size() == 1,
 		"Host-Spielstand enthält den Gast-Helden NICHT")
 	_check(guest.roster.size() == 2, "Gast sieht das volle Roster")
@@ -174,6 +181,28 @@ func _test_coop_session() -> void:
 		lokal.skills.remove_at(0)
 		guest.held_abgleichen()
 		_pump([host, guest], func() -> bool: return kopie.skills.size() == lokal.skills.size())
+		# Kampf-Item: Der Host setzt es an der Kopie ein und meldet es — der
+		# Gast zieht es beim Original ab. Nichts verdoppelt sich, nichts fehlt.
+		_check(kopie.items == lokal.items and lokal.items.size() == 3, "vor dem Kampf: Kopie und Original tragen dasselbe")
+		_check(kopie.item_nehmen(&"heiltrank"), "Host: der Gast-Held nutzt einen Heiltrank aus seinem Inventar")
+		host.send_to_guest(host.guest_ids()[0], "item_used", {"id": "heiltrank"})
+		_check(_pump([host, guest], func() -> bool: return lokal.items.size() == 2),
+			"der Verbrauch kommt beim Gast an")
+		_check(lokal.items == [&"heiltrank", &"manatrank"] and kopie.items == lokal.items
+			and guest_gs.consumable_count(&"heiltrank") == 5 and host_gs.consumables.is_empty(),
+			"genau ein Trank weg, beim Helden des Gasts — sein Vorrat und der des Hosts bleiben unberührt")
+		# Der Gast packt um (im Dungeon zwischen seinen Helden): der Host erfährt es.
+		lokal.item_einstecken(&"gegengift")
+		guest.held_abgleichen()
+		_check(_pump([host, guest], func() -> bool: return kopie.items.size() == 3) and kopie.items == lokal.items,
+			"Abgleich überträgt das Inventar %s" % [kopie.items])
+		# Eine Meldung für ein Item, das der Gast nicht trägt, nimmt ihm nichts.
+		host.send_to_guest(host.guest_ids()[0], "item_used", {"id": "belebungselixier"})
+		guest.held_abgleichen()
+		lokal.stat_points = 8
+		guest.held_abgleichen()
+		_pump([host, guest], func() -> bool: return kopie.stat_points == 8)
+		_check(lokal.items.size() == 3 and kopie.items == lokal.items, "fremde Verbrauchsmeldung: Inventar unverändert")
 	_check(not guest_gs.to_save_dict().has("current_run"),
 		"Co-op-Run wird NIE in den Gast-Spielstand geschrieben")
 

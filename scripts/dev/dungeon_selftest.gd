@@ -650,8 +650,41 @@ func _test_seltene_ereignisse() -> void:
 	var trank_angebot: Dictionary = a1[2]
 	for teil in trank_angebot["nimmt"]:
 		state.add_material(teil[0], int(teil[1]))
-	_check(DungeonEreignisse.tauschen(trank_angebot, state)
-		and state.consumable_count(trank_angebot["gibt"][0]) == int(trank_angebot["gibt"][1]), "Trank-Tausch gibt Tränke")
+	# Tränke gehen in die Inventare der Helden (Reihenfolge der Party), nicht in
+	# den Vorrat: Der liegt in der Stadt.
+	var traeger_a := Combatant.create("A", StatBlock.new(), true)
+	var traeger_b := Combatant.create("B", StatBlock.new(), true)
+	state.party.append(traeger_a)
+	state.party.append(traeger_b)
+	var trank_id: StringName = trank_angebot["gibt"][0]
+	var trank_zahl := int(trank_angebot["gibt"][1])
+	while traeger_a.items_frei() > 1:
+		traeger_a.item_einstecken(&"gegengift")
+	_check(DungeonEreignisse.platz_fehlt(trank_angebot, state) == 0 and DungeonEreignisse.tauschen(trank_angebot, state)
+		and state.consumable_count(trank_id) == 0
+		and traeger_a.item_anzahl(trank_id) + traeger_b.item_anzahl(trank_id) == trank_zahl
+		and traeger_a.items_frei() == 0,
+		"Trank-Tausch füllt freie Plätze der Helden, der Vorrat bleibt unberührt")
+	# Volle Inventare: gesperrt, der Preis bleibt.
+	while traeger_b.items_frei() > 0:
+		traeger_b.item_einstecken(&"gegengift")
+	for teil in trank_angebot["nimmt"]:
+		state.add_material(teil[0], int(teil[1]))
+	var material_vorher: int = state.material_count(trank_angebot["nimmt"][0][0])
+	_check(DungeonEreignisse.platz_fehlt(trank_angebot, state) == trank_zahl
+		and not DungeonEreignisse.tauschen(trank_angebot, state)
+		and state.material_count(trank_angebot["nimmt"][0][0]) == material_vorher,
+		"volle Inventare: Trank-Angebot gesperrt, nichts bezahlt")
+	if trank_zahl > 1:
+		traeger_b.items.pop_back()
+		_check(DungeonEreignisse.platz_fehlt(trank_angebot, state) == trank_zahl - 1
+			and not DungeonEreignisse.tauschen(trank_angebot, state) and traeger_b.items_frei() == 1,
+			"passt das Angebot nicht ganz, bleibt es gesperrt")
+	# Material-Angebote sind nie betroffen.
+	for teil in angebot["nimmt"]:
+		state.add_material(teil[0], int(teil[1]))
+	_check(DungeonEreignisse.platz_fehlt(angebot, state) == 0 and DungeonEreignisse.tauschen(angebot, state),
+		"Material-Angebot bei vollen Inventaren weiter möglich")
 	state.free()
 	# Texte DE/EN.
 	_check(not DungeonGenerator.ereignis_hinweis(DungeonGenerator.EventType.HAENDLER, "E").is_empty()

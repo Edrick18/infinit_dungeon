@@ -562,18 +562,14 @@ func _execute_plan(actor: Combatant) -> void:
 		"item":
 			var def: ConsumableDef = plan.get("def")
 			var target: Combatant = plan.get("target")
-			var gast := int(plan.get("gast", -1))
-			if gast >= 0:
-				# Gast-Trank: kommt aus SEINEM Inventar — er zieht ihn selbst ab.
-				if def != null and target != null and battle.use_consumable(actor, def, target):
-					Net.send_to_guest(gast, "item_used", {"id": String(def.id)})
-				else:
-					_on_log(Loc.pick("%s findet kein gültiges Ziel mehr — der Zug verfällt.",
-						"%s no longer has a valid target — the turn is lost.") % actor.display_name)
-			elif def != null and target != null \
-					and GameState.consumable_count(def.id) > 0 \
-					and battle.use_consumable(actor, def, target):
-				GameState.consume(def.id)
+			# Der Trank kommt aus dem Inventar des Helden, der dran ist.
+			if def != null and target != null and actor.item_anzahl(def.id) > 0 \
+					and _item_sperre(actor).is_empty() and battle.use_consumable(actor, def, target):
+				actor.item_nehmen(def.id)
+				# Gast-Held: Hier kämpft seine Kopie — der Gast zieht den Trank
+				# bei sich ab, sobald er die Meldung bekommt.
+				if actor.has_meta(&"guest_peer"):
+					Net.send_to_guest(int(actor.get_meta(&"guest_peer")), "item_used", {"id": String(def.id)})
 			else:
 				_on_log(Loc.pick("%s findet kein gültiges Ziel mehr — der Zug verfällt.",
 					"%s no longer has a valid target — the turn is lost.") % actor.display_name)
@@ -587,6 +583,18 @@ func _execute_plan(actor: Combatant) -> void:
 			battle.attempt_flee(actor)
 		_:
 			battle.defend(actor)
+
+
+## Warum der Held gerade kein Item nutzen kann ("" = er kann): leeres
+## Inventar, oder sein Spieler ist getrennt. Die Items eines Gast-Helden
+## liegen im Spielstand des Gasts — ohne Verbindung zöge sie dort niemand ab,
+## und der Host hätte sie umsonst benutzt.
+func _item_sperre(actor: Combatant) -> String:
+	if actor.has_meta(&"guest_peer") and int(actor.get_meta(&"guest_peer")) not in Net.guest_ids():
+		return Loc.pick("Spieler getrennt", "player disconnected")
+	if actor.items_gruppiert().is_empty():
+		return Loc.pick("Inventar leer", "inventory empty")
+	return ""
 
 
 ## Karte des laufenden Dungeons (null im Menü-Testkampf).
@@ -830,11 +838,15 @@ func _plan_from_net(hero: Combatant, data: Dictionary) -> Dictionary:
 			var def := ConsumableLibrary.get_def(StringName(String(data.get("item", ""))))
 			if def == null:
 				return {"kind": "defend"}
+			# Nur aus dem eigenen Inventar (beim Gast: der Stand seines letzten Abgleichs).
+			if hero.item_anzahl(def.id) <= 0 or not _item_sperre(hero).is_empty():
+				return {"kind": "defend", "fehler": Loc.pick("%s trägt kein Item „%s“.",
+					"%s does not carry the item '%s'.") % [hero.display_name, def.display_name]}
 			var fehler := battle.ziel_fehler("verbuendeter", target, target_id)
 			if not fehler.is_empty() or not target.is_player:
 				return {"kind": "defend", "fehler": fehler if not fehler.is_empty()
 					else Loc.pick("Ziel ist kein Verbündeter.", "Target is not an ally.")}
-			return {"kind": "item", "def": def, "target": target, "gast": _guest_peer_of(hero)}
+			return {"kind": "item", "def": def, "target": target}
 	return {"kind": "defend"}
 
 
@@ -910,9 +922,16 @@ func _show_actions(actor: Combatant) -> void:
 	_action_box.add_child(focus)
 	knoepfe["focus"] = focus
 
-	if not GameState.consumables.is_empty() and befehl_gesperrt("item").is_empty():
+	# Items: nur was dieser Held selbst trägt. Ein leeres Inventar sperrt den
+	# Befehl; der Knopf nennt den Grund (gesperrt ist er per Tastatur nicht
+	# erreichbar, ein Tooltip bliebe ungesehen).
+	if befehl_gesperrt("item").is_empty():
 		var item_button := Button.new()
 		item_button.text = "Item"
+		var sperre := _item_sperre(actor)
+		if not sperre.is_empty():
+			item_button.text = "Item (%s)" % sperre
+			item_button.disabled = true
 		item_button.pressed.connect(_show_item_menu)
 		_action_box.add_child(item_button)
 		knoepfe["item"] = item_button
@@ -990,7 +1009,7 @@ func _gemerkter_befehl(actor: Combatant) -> String:
 	var befehl := String(zeiger.get("befehl", ""))
 	if befehl == "skill" and not _skill_waehlbar(actor, zeiger.get("skill")):
 		return ""
-	if befehl == "item" and GameState.consumable_count(zeiger.get("item", &"")) <= 0:
+	if befehl == "item" and actor.item_anzahl(zeiger.get("item", &"")) <= 0:
 		return ""
 	return befehl
 
@@ -1083,20 +1102,24 @@ func _on_battle_fled() -> void:
 		Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 
 
-## Item-Menü: Trank wählen » Party-Mitglied als Ziel wählen » Zug verbraucht.
+## Item-Menü: Trank aus dem Inventar des Helden wählen, der dran ist »
+## Party-Mitglied als Ziel wählen » Zug verbraucht.
 func _show_item_menu() -> void:
 	_clear_actions()
+	var gruppen := _active.items_gruppiert()
 	var head := Label.new()
 	head.text = Loc.pick("Item wählen", "Choose an item")
+	if gruppen.is_empty():
+		head.text = Loc.pick("Inventar von %s ist leer.", "%s's inventory is empty.") % _active.display_name
+		head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_action_box.add_child(head)
 	var first: Button = null
 	var gemerkt: Button = null
-	for id in GameState.consumables:
-		var def := ConsumableLibrary.get_def(id)
-		if def == null:
-			continue
+	for gruppe in gruppen:
+		var def: ConsumableDef = gruppe[0]
+		var id := def.id
 		var button := Button.new()
-		button.text = "%s (×%d)" % [def.display_name, GameState.consumable_count(id)]
+		button.text = "%s (×%d)" % [def.display_name, int(gruppe[1])]
 		button.tooltip_text = def.description
 		if _studio != null and is_instance_valid(_studio):
 			button.icon = VorratIcons.trank(_studio, id)

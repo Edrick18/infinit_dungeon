@@ -101,10 +101,6 @@ func _on_net_message(_peer_id: int, type: String, data: Dictionary) -> void:
 			_log(String(data.get("line", "")))
 		"fx":
 			_effekte(data.get("e", []))
-		"item_used":
-			# Der Host hat den Trank eingesetzt — er kam aus MEINEM Inventar.
-			GameState.consume(StringName(String(data.get("id", ""))))
-			GameState.save_game()
 		"cmd_phase":
 			_round = int(data.get("round", _round))
 			_my_name = String(data.get("you", _my_name))
@@ -472,9 +468,13 @@ func _show_command_menu() -> void:
 	_action_box.add_child(focus)
 	knoepfe["focus"] = focus
 
-	if _hat_traenke():
+	# Items: nur was der eigene Held trägt. Ein leeres Inventar sperrt den Befehl.
+	if hero != null:
 		var items := Button.new()
 		items.text = Loc.pick("Items »", "Items »")
+		if hero.items_gruppiert().is_empty():
+			items.text = Loc.pick("Items (Inventar leer)", "Items (inventory empty)")
+			items.disabled = true
 		items.pressed.connect(_show_item_menu)
 		_action_box.add_child(items)
 		knoepfe["item"] = items
@@ -533,7 +533,7 @@ func _gemerkter_befehl(hero: Combatant) -> Variant:
 	var befehl: Variant = _gemerkt("befehl")
 	if befehl == "skill" and not _skill_waehlbar(hero, _gemerkt("skill")):
 		return null
-	if befehl == "item" and GameState.consumable_count(StringName(String(_zeiger.get("item", "")))) <= 0:
+	if befehl == "item" and (hero == null or hero.item_anzahl(StringName(String(_zeiger.get("item", "")))) <= 0):
 		return null
 	return befehl
 
@@ -564,28 +564,26 @@ func _zauber_verstummt(skill: Skill) -> bool:
 	return false
 
 
-func _hat_traenke() -> bool:
-	for id in GameState.consumables:
-		if GameState.consumable_count(id) > 0 and ConsumableLibrary.get_def(id) != null:
-			return true
-	return false
-
-
-## Tränke aus dem EIGENEN Inventar — eingesetzt wird beim Host, abgezogen
-## hier, sobald er „item_used“ meldet.
+## Tränke aus dem Inventar des EIGENEN Helden — eingesetzt wird beim Host (an
+## der Kopie des Helden), abgezogen beim Original, sobald er „item_used“
+## meldet (Net).
 func _show_item_menu() -> void:
 	_clear_actions()
+	var hero := Net.my_local_hero()
+	var gruppen: Array = hero.items_gruppiert() if hero != null else []
 	var head := Label.new()
 	head.text = Loc.pick("Item wählen", "Choose an item")
+	if gruppen.is_empty():
+		head.text = Loc.pick("Inventar von %s ist leer.", "%s's inventory is empty.") % _my_name
+		head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_action_box.add_child(head)
 	var first: Button = null
 	var gemerkt: Button = null
-	for id in GameState.consumables:
-		var def := ConsumableLibrary.get_def(id)
-		if def == null or GameState.consumable_count(id) <= 0:
-			continue
+	for gruppe in gruppen:
+		var def: ConsumableDef = gruppe[0]
+		var id := def.id
 		var button := Button.new()
-		button.text = "%s (×%d)" % [def.display_name, GameState.consumable_count(id)]
+		button.text = "%s (×%d)" % [def.display_name, int(gruppe[1])]
 		button.tooltip_text = def.description
 		if _studio != null:
 			button.icon = VorratIcons.trank(_studio, id)

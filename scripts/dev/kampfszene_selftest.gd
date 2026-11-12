@@ -35,6 +35,7 @@ func _initialize() -> void:
 	await _test_gast_niederlage()
 	await _test_sonderregeln_menue(gs)
 	await _test_kampfmenue(gs)
+	await _test_helden_inventar_im_kampf(gs)
 	await _test_kampfende_taste(gs)
 	await _test_fokus_tafel(gs)
 	await _test_gast_menue(gs)
@@ -1346,14 +1347,15 @@ func _test_kampfmenue(gs: Node) -> void:
 	var merken_vorher: bool = einstellungen.zeiger_merken
 	einstellungen.zeiger_merken = true
 	gs.first_time("kampf")  # das Hinweisfenster des ersten Kampfs ist hier nicht Thema
-	gs.consumables.clear()
-	gs.add_consumable(&"manatrank", 1)
-	gs.add_consumable(&"heiltrank", 3)
 	var traenke = load("res://scripts/data/consumable_library.gd")
 	var manatrank: ConsumableDef = traenke.get_def(&"manatrank")
 	var heiltrank: ConsumableDef = traenke.get_def(&"heiltrank")
 	var party: Array[Combatant] = TestContent.make_party()
 	var held: Combatant = party[0]
+	# Jeder nutzt nur das eigene Inventar: Held 1 und Held 4 tragen Tränke.
+	for traeger: Combatant in [party[0], party[3]]:
+		for id in [&"manatrank", &"heiltrank", &"heiltrank", &"heiltrank"]:
+			traeger.item_einstecken(id)
 	var hieb := _test_skill("Testhieb", [&"src_weapon"])
 	var feuer := _test_skill("Testfeuer", [&"src_spell", &"elem_fire"])
 	var heilung := _test_skill("Testheilung", [&"src_spell", &"form_ally"])
@@ -1643,7 +1645,6 @@ func _test_kampfmenue(gs: Node) -> void:
 		"neuer Kampf, dieselben Helden: Fokus auf „Angriff“ („%s“)" % _fokus_text())
 	szene.queue_free()
 	gs.pending_battle = {}
-	gs.consumables.clear()
 	einstellungen.zeiger_merken = merken_vorher
 	await _bilder(2)
 
@@ -1786,11 +1787,11 @@ func _test_fokus_tafel(gs: Node) -> void:
 	var merken_vorher: bool = einstellungen.zeiger_merken
 	einstellungen.zeiger_merken = true
 	gs.first_time("kampf")
-	gs.consumables.clear()
-	gs.add_consumable(&"heiltrank", 3)
 	var heiltrank: ConsumableDef = load("res://scripts/data/consumable_library.gd").get_def(&"heiltrank")
 	var party: Array[Combatant] = TestContent.make_party()
 	var held: Combatant = party[0]
+	for i in 3:
+		held.item_einstecken(&"heiltrank")
 	var hieb := _test_skill("Testhieb", [&"src_weapon"])
 	var feuer := _test_skill("Testfeuer", [&"src_spell", &"elem_fire"])
 	held.peak_level = 20
@@ -1848,7 +1849,6 @@ func _test_fokus_tafel(gs: Node) -> void:
 	_check(_tafel_text(ui_theme) == "~", "Abbrechen im Item-Menü: Tafel weg")
 	szene.queue_free()
 	gs.pending_battle = {}
-	gs.consumables.clear()
 	einstellungen.zeiger_merken = merken_vorher
 	await _bilder(2)
 
@@ -1948,6 +1948,34 @@ func _test_gast_menue(gs: Node) -> void:
 	await _bilder(2)
 	_check(_fokus_text() == angriff, "Schalter aus: Fokus auf „Angriff“ („%s“)" % _fokus_text())
 	einstellungen.zeiger_merken = true
+	# Items: Der Gast sieht und nutzt nur das Inventar SEINES Helden — weder
+	# den eigenen Vorrat noch die Tränke seiner anderen Helden.
+	var vorrat_vorher: Dictionary = gs.consumables.duplicate()
+	gs.consumables.clear()
+	gs.add_consumable(&"belebungselixier", 4)
+	party[1].item_einstecken(&"gegengift")
+	szene._show_command_menu()
+	await _bilder(2)
+	var items_knopf: Button = null
+	for kind in szene._action_box.get_children():
+		if kind is Button and not kind.is_queued_for_deletion() and (kind as Button).text.begins_with("Items"):
+			items_knopf = kind
+	_check(items_knopf != null and items_knopf.disabled and held.items.is_empty(),
+		"Inventar des eigenen Helden leer: „Items“ gesperrt (%s)" % [items_knopf.text if items_knopf else "-"])
+	held.item_einstecken(&"heiltrank")
+	held.item_einstecken(&"heiltrank")
+	szene._show_command_menu()
+	await _bilder(2)
+	szene._show_item_menu()
+	await _bilder(2)
+	var item_texte: Array[String] = []
+	for kind in szene._action_box.get_children():
+		if kind is Button and not kind.is_queued_for_deletion() and not kind.has_meta(&"zurueck"):
+			item_texte.append((kind as Button).text)
+	var heil_name: String = load("res://scripts/data/consumable_library.gd").get_def(&"heiltrank").display_name
+	_check(item_texte == ["%s (×2)" % heil_name], "Item-Menü des Gasts: nur das Inventar seines Helden %s" % [item_texte])
+	gs.consumables.clear()
+	gs.consumables.merge(vorrat_vorher)
 	# Der nächste Kampf in derselben Ansicht beginnt ohne Gedächtnis.
 	szene._on_new_battle({"host": "Host", "fighters": [netz.my_hero_name()]})
 	_check(szene._zeiger.is_empty(), "neuer Kampf: Gedächtnis leer")
@@ -1967,6 +1995,113 @@ func _knopf_texte(szene: Node) -> Array[String]:
 	return texte
 
 
+## Helden-Inventar im Kampf (Lutz 2026-11-12): Jeder Held nutzt im eigenen
+## Zug nur Items aus dem EIGENEN Inventar, auf sich oder einen Verbündeten.
+## Der Vorrat zählt im Kampf nicht; der Verbrauch geht aus dem Inventar des
+## Helden, der den Trank einsetzt.
+func _test_helden_inventar_im_kampf(gs: Node) -> void:
+	print("Kampf: Items nur aus dem Inventar des Helden, der dran ist:")
+	gs.first_time("kampf")
+	var bib = load("res://scripts/data/consumable_library.gd")
+	var heil: ConsumableDef = bib.get_def(&"heiltrank")
+	var mana: ConsumableDef = bib.get_def(&"manatrank")
+	var gift: ConsumableDef = bib.get_def(&"gegengift")
+	var vorrat_vorher: Dictionary = gs.consumables.duplicate()
+	gs.consumables.clear()
+	gs.add_consumable(&"belebungselixier", 5)
+	var party: Array[Combatant] = TestContent.make_party()
+	var a: Combatant = party[0]
+	var b: Combatant = party[1]
+	var c: Combatant = party[2]
+	for mitglied in party:
+		mitglied.max_hp = 100000
+	_auffrischen(party)
+	for id in [&"heiltrank", &"manatrank", &"heiltrank"]:
+		a.item_einstecken(id)
+	c.item_einstecken(&"gegengift")
+	var szene := _menue_kampf(gs, party)
+	await _bilder(3)
+	var item_knopf := func() -> Button:
+		for kind in szene._action_box.get_children():
+			if kind is Button and not kind.is_queued_for_deletion() and (kind as Button).text.begins_with("Item"):
+				return kind
+		return null
+	var menue_texte := func() -> Array[String]:
+		var texte: Array[String] = []
+		for kind in szene._action_box.get_children():
+			if kind is Button and not kind.is_queued_for_deletion() and not kind.has_meta(&"zurueck"):
+				texte.append((kind as Button).text)
+		return texte
+	var knopf_a: Button = item_knopf.call()
+	_check(szene._active == a and knopf_a != null and not knopf_a.disabled and knopf_a.text == "Item",
+		"Held A trägt Tränke: „Item“ bedienbar")
+	szene._show_item_menu()
+	await _bilder(2)
+	var texte_a: Array[String] = menue_texte.call()
+	_check(texte_a == ["%s (×2)" % heil.display_name, "%s (×1)" % mana.display_name],
+		"Item-Menü von A: nur sein Inventar, nach Plätzen — weder C's Gegengift noch der Vorrat %s" % [texte_a])
+	# A plant einen Heiltrank auf B; B ist dran und trägt nichts.
+	b.hp = 1
+	szene._set_plan(a, {"kind": "item", "def": heil, "target": b})
+	await _bilder(2)
+	var knopf_b: Button = item_knopf.call()
+	_check(szene._active == b and knopf_b != null and knopf_b.disabled
+		and knopf_b.text == Loc.pick("Item (Inventar leer)", "Item (inventory empty)"),
+		"Held B trägt nichts: „Item“ gesperrt, der Knopf nennt den Grund (%s)" % [knopf_b.text if knopf_b else "-"])
+	szene._show_item_menu()
+	await _bilder(2)
+	_check((menue_texte.call() as Array).is_empty() and _kopf_text(szene)
+		== Loc.pick("Inventar von %s ist leer.", "%s's inventory is empty.") % b.display_name
+		and _fokus_text() == Loc.pick("Zurück", "Back"),
+		"Item-Menü von B: sachliche Zeile, Fokus auf „Zurück“ („%s“)" % _kopf_text(szene))
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(_kopf_text(szene) == Loc.pick("Befehl für %s", "Command for %s") % b.display_name,
+		"Abbrechen führt zurück zu den Befehlen")
+	# Ein Plan von außen (KI-Brücke, Koop) für ein Item, das der Held nicht trägt.
+	var von_aussen: Dictionary = szene._plan_from_net(b, {"kind": "item", "item": "gegengift",
+		"target": int(szene._net_ids.get(a, -1))})
+	_check(String(von_aussen.get("kind", "")) == "defend" and not String(von_aussen.get("fehler", "")).is_empty(),
+		"Plan von außen mit einem Item aus fremdem Inventar: abgelehnt (%s)" % von_aussen.get("fehler", ""))
+	var eigen: Dictionary = szene._plan_from_net(a, {"kind": "item", "item": "manatrank",
+		"target": int(szene._net_ids.get(b, -1))})
+	_check(String(eigen.get("kind", "")) == "item", "Plan von außen mit einem Item aus dem eigenen Inventar: angenommen")
+	# Ausführen: der Trank kommt aus A's Inventar — nicht aus dem Vorrat, nicht von C.
+	szene._execute_plan(a)
+	_check(b.hp > 1 and a.items == [&"manatrank", &"heiltrank"] and c.items == [&"gegengift"]
+		and gs.consumable_count(&"belebungselixier") == 5 and gs.consumables.size() == 1,
+		"Verbrauch aus dem Inventar von A (%s), C und der Vorrat unberührt" % [a.items])
+	# Erzwungener Plan ohne das Item: nichts wird verbraucht, niemand geheilt.
+	a.add_status(Enums.Status.POISON_DOT, -1, 3)
+	szene._plans[b] = {"kind": "item", "def": gift, "target": a}
+	szene._execute_plan(b)
+	_check(a.has_status(Enums.Status.POISON_DOT) and c.items == [&"gegengift"],
+		"B setzt kein Gegengift ein, das nur C trägt")
+	# Gast-Held, dessen Spieler getrennt ist (der Host steuert ihn): Sein
+	# Inventar bleibt zu — der Gast behielte die Tränke sonst im eigenen Stand.
+	c.set_meta(&"guest_peer", 4711)
+	szene._plans[c] = {"kind": "item", "def": gift, "target": a}
+	szene._execute_plan(c)
+	_check(a.has_status(Enums.Status.POISON_DOT) and c.items == [&"gegengift"],
+		"Gast-Held ohne Verbindung: der Host nutzt sein Inventar nicht")
+	szene._show_actions(c)
+	await _bilder(2)
+	var knopf_c: Button = item_knopf.call()
+	_check(knopf_c != null and knopf_c.disabled
+		and knopf_c.text == "Item (%s)" % Loc.pick("Spieler getrennt", "player disconnected"),
+		"sein „Item“-Knopf ist gesperrt und nennt den Grund (%s)" % [knopf_c.text if knopf_c else "-"])
+	c.remove_meta(&"guest_peer")
+	# Der eigene Held: Der Trank geht aus seinem Inventar.
+	szene._execute_plan(c)
+	_check(not a.has_status(Enums.Status.POISON_DOT) and c.items.is_empty(),
+		"C nutzt das Gegengift aus dem eigenen Inventar")
+	szene.queue_free()
+	gs.pending_battle = {}
+	gs.consumables.clear()
+	gs.consumables.merge(vorrat_vorher)
+	await _bilder(2)
+
+
 func _regel_kampf(gs: Node, regel: StringName, regel_2 := &"") -> Node:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 21
@@ -1975,7 +2110,8 @@ func _regel_kampf(gs: Node, regel: StringName, regel_2 := &"") -> Node:
 	karte.sonderregel_2 = regel_2
 	gs.party = TestContent.make_party()
 	gs.current_run = {"card": karte, "floor": 0}
-	gs.add_consumable(&"heiltrank")
+	for traeger: Combatant in gs.party:
+		traeger.item_einstecken(&"heiltrank")
 	var gegner: Array[Combatant] = []
 	for i in 2:
 		gegner.append(EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 30, rng))

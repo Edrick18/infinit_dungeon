@@ -243,9 +243,19 @@ static func bezahlbar(angebot: Dictionary, state: Node) -> bool:
 	return true
 
 
-## Tausch ausführen: zieht den Preis ab, gibt Material oder Trank. false = zu wenig.
+## Plätze, die den Helden von state für ein Trank-Angebot fehlen (0 = passt).
+## Tränke gehen unterwegs in die Inventare der Helden — der Vorrat liegt in
+## der Stadt. Material-Angebote brauchen keinen Platz.
+static func platz_fehlt(angebot: Dictionary, state: Node) -> int:
+	if not bool(angebot["trank"]):
+		return 0
+	return maxi(0, int(angebot["gibt"][1]) - int(state.inventar_frei()))
+
+
+## Tausch ausführen: zieht den Preis ab, gibt Material oder Trank. false = zu
+## wenig Material oder (Trank) nicht genug freie Plätze für das ganze Angebot.
 static func tauschen(angebot: Dictionary, state: Node) -> bool:
-	if not bezahlbar(angebot, state):
+	if not bezahlbar(angebot, state) or platz_fehlt(angebot, state) > 0:
 		return false
 	var preis := {}
 	for teil in angebot["nimmt"]:
@@ -255,7 +265,7 @@ static func tauschen(angebot: Dictionary, state: Node) -> bool:
 	var gibt: StringName = angebot["gibt"][0]
 	for i in int(angebot["gibt"][1]):
 		if bool(angebot["trank"]):
-			state.add_consumable(gibt)
+			state.trank_einstecken(gibt)
 	if not bool(angebot["trank"]):
 		state.add_material(gibt, int(angebot["gibt"][1]))
 	return true

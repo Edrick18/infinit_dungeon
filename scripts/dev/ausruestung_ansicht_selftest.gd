@@ -10,6 +10,8 @@ extends SceneTree
 ##    zwischen Heldenleiste und Reitern. Die Heldenknöpfe zeigen den Zustand
 ##    (HP-/MP-Balken, Leiden, „gefallen“): auch mit drei Leiden je Held
 ##    bleibt die Leiste eine Zeile und die Ausrüstungsseite behält ihren Platz.
+##    Reiter Tränke: 4 volle Helden-Inventare (40 Plätze) und der Vorrat mit
+##    allen Sorten liegen nebeneinander im Bild; im Dungeon fehlt der Vorrat.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/ausruestung_ansicht_selftest.gd
 ##
 ## Szenen und UI-Skripte hängen an Autoloads: erst nach dem ersten Bild per
@@ -150,8 +152,15 @@ func _party(gs: Node) -> void:
 			gs.party[i].add_status(status, -1, 12 if i == 0 else 99)
 	gs.party[0].hp = maxi(1, roundi(gs.party[0].max_hp / 3.0))
 	gs.party[1].hp = 0
-	for def in ConsumableLibrary.all_defs():
+	var sorten := ConsumableLibrary.all_defs()
+	for def in sorten:
 		gs.add_consumable(def.id, 99)
+	# Volle Inventare, je Held andere Sorten.
+	for h in gs.party.size():
+		var held: Combatant = gs.party[h]
+		held.items.clear()
+		for i in Combatant.ITEM_PLAETZE:
+			held.item_einstecken(sorten[(h * 3 + i) % sorten.size()].id)
 
 
 func _test_inventar(gs: Node, sprache: String) -> void:
@@ -230,8 +239,74 @@ func _test_inventar(gs: Node, sprache: String) -> void:
 	var ueber := filter.find_valid_focus_neighbor(SIDE_TOP)
 	_check(ueber != null and szene._tab_buttons.values().has(ueber),
 		"W vom Inhalt » Reiter (%s)" % [(ueber as Button).text if ueber is Button else ueber])
+
+	# Reiter Tränke in der Stadt: die 40 Plätze der Helden und der Vorrat.
+	gs.current_run = {}
+	traenke.pressed.emit()
+	await _bilder(4)
+	raus = _ausserhalb(szene)
+	_check(raus.is_empty(), "Reiter Tränke (Stadt): alles im Bild oder in einer Liste %s" % [raus.slice(0, 4)])
+	var links: ScrollContainer = _scroll_vorfahr(szene._inventory_list)
+	var vorrat: Rect2 = szene._vorrat_tafel.get_global_rect()
+	var plaetze := _plaetze(szene)
+	var schnitt := _plaetze_fehler(plaetze, links)
+	_check(plaetze.size() == NAMEN.size() * Combatant.ITEM_PLAETZE and schnitt.is_empty(),
+		"%d belegte Plätze, jeder ganz in der linken Tafel, keiner überlappt %s" % [plaetze.size(), schnitt])
+	_check(szene._vorrat_tafel.visible and bild.encloses(vorrat) and vorrat.position.x >= links.get_global_rect().end.x
+		and szene._vorrat_list.get_child_count() == ConsumableLibrary.all_defs().size(),
+		"der Vorrat steht rechts daneben im Bild, alle Sorten in seiner Liste (%s)" % vorrat)
+	_check(szene._inventory_list.size.x <= links.size.x + 0.5 and szene._vorrat_list.size.x <= _scroll_vorfahr(szene._vorrat_list).size.x + 0.5,
+		"keine der beiden Listen ist breiter als ihr Platz")
+	# Ein gewählter Trank: seine Aktionen (drei Knöpfe mit langem Heldennamen) passen in die Tafel.
+	(plaetze[0] as Button).pressed.emit()
+	await _bilder(3)
+	var aktionen: Array[Button] = []
+	for knoten in szene._inventory_list.find_children("*", "Button", true, false):
+		if (knoten as Button).is_visible_in_tree() and String(knoten.get_meta(&"trank_knopf", "")).begins_with("aktion:"):
+			aktionen.append(knoten)
+	var aktionen_ok := aktionen.size() == 3
+	for knopf in aktionen:
+		var r := knopf.get_global_rect()
+		aktionen_ok = aktionen_ok and r.position.x >= links.get_global_rect().position.x - 0.5 \
+			and r.end.x <= links.get_global_rect().end.x + 0.5
+	_check(aktionen_ok and szene._inventory_list.size.x <= links.size.x + 0.5,
+		"Benutzen, Geben und Zurück in den Vorrat passen nebeneinander in die Tafel (%d Knöpfe)" % aktionen.size())
+	# Im Dungeon: kein Vorrat, die Inventare nutzen die ganze Breite.
+	gs.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	szene._refresh()
+	await _bilder(4)
+	raus = _ausserhalb(szene)
+	plaetze = _plaetze(szene)
+	schnitt = _plaetze_fehler(plaetze, links)
+	_check(raus.is_empty() and not szene._vorrat_tafel.visible and plaetze.size() == NAMEN.size() * Combatant.ITEM_PLAETZE
+		and schnitt.is_empty(), "Reiter Tränke (Dungeon): ohne Vorrat, alle Plätze im Bild %s %s" % [raus.slice(0, 4), schnitt])
+	gs.current_run = {}
 	szene.queue_free()
 	await _bilder(2)
+
+
+## Belegte Plätze (Knöpfe) der Helden-Inventare im Reiter Tränke.
+func _plaetze(szene: Node) -> Array:
+	var liste: Array = []
+	for knoten in szene._inventory_list.find_children("*", "Button", true, false):
+		if (knoten as Button).is_visible_in_tree() and String(knoten.get_meta(&"trank_knopf", "")).begins_with("platz:"):
+			liste.append(knoten)
+	return liste
+
+
+## Plätze, die seitlich aus ihrer Liste ragen, zu klein sind oder einen
+## anderen überlappen (leer = in Ordnung).
+func _plaetze_fehler(plaetze: Array, liste: ScrollContainer) -> Array[String]:
+	var fehler: Array[String] = []
+	var rahmen := liste.get_global_rect()
+	for i in plaetze.size():
+		var r: Rect2 = (plaetze[i] as Control).get_global_rect()
+		if r.position.x < rahmen.position.x - 0.5 or r.end.x > rahmen.end.x + 0.5 or r.size.x < 40.0 or r.size.y < 40.0:
+			fehler.append("Platz %d %s" % [i, r])
+		for k in range(i + 1, plaetze.size()):
+			if r.grow(-0.5).intersects((plaetze[k] as Control).get_global_rect()):
+				fehler.append("Platz %d überlappt %d" % [i, k])
+	return fehler
 
 
 ## Bedienbare Elemente und Texte außerhalb des Bildes (Elemente in einer

@@ -19,6 +19,11 @@ extends Node
 ##     [--karten-regeln (Kartenlager: Kampfregeln auf den ersten Karten)]
 ##     [--auftraege-neu [--auftraege-neu-eigenheit=id] (Händler: Aufträge der neuen Arten)]
 ##     [--ereignis=haendler|gefangener (Dungeon: seltenes Ereignis neben dem Helden)]
+##     [--im-lauf (Inventar wie aus dem Dungeon geöffnet: laufender Lauf, kein Vorrat)]
+##     [--trank-wahl (Inventar: Reiter Tränke, zweiter Held verwundet und Ziel, erster Trank gewählt)]
+##     [--inventare=voll|gemischt (Helden-Inventare: alle voll, z. B. für den fahrenden Händler,
+##       oder 7, 3, 0 und 10 Tränke)]
+##     [--item-menue (Kampf: Item-Menü des Helden, der dran ist)]
 ##     [--follow (Gegenprobe: alle Scroll-Listen folgen dem Fokus)]
 ##     [--zeit (Szenenaufbau, Sieg-Fenster-Aufbau und längstes Bild danach)]
 ##     [--live [--bilder=Ordner] [--praefix=kampf_live] [--runden-zeit=s] (Kampfbühne im echten
@@ -101,6 +106,17 @@ func _ready() -> void:
 		if _wert("regel") != "":
 			GameState.current_run["card"].sonderregel = StringName(_wert("regel"))
 			GameState.current_run["card"].sonder_element = Enums.Element.FIRE
+	# Inventar wie aus dem Dungeon geöffnet (Taste I): laufender Lauf.
+	if _hat("im-lauf") and GameState.current_run.is_empty():
+		GameState.start_run(CardFactory.make_card(stufe, rng))
+		GameState.ui_return_scene = "res://scenes/dungeon/dungeon_scene.tscn"
+	if _wert("inventare") == "voll":
+		for held in GameState.party:
+			while held.items_frei() > 0:
+				held.item_einstecken(&"heiltrank")
+	elif _wert("inventare") == "gemischt":
+		for h in GameState.party.size():
+			GameState.party[h].items.resize(mini(GameState.party[h].items.size(), [7, 3, 0, 10][h % 4]))
 	if _hat("taschen-voll"):
 		while GameState.inventory.size() < GameState.TASCHEN_LIMIT:
 			GameState.inventory.append(LootGenerator.roll_item_with_rarity(stufe, Enums.Rarity.COMMON, rng))
@@ -157,6 +173,21 @@ func _ready() -> void:
 	if _hat("tresor-auf") and szene.has_method(&"_tresor_oeffnen"):
 		szene._tresor_oeffnen()
 		for i in 5:
+			await get_tree().process_frame
+	if _hat("item-menue") and szene.has_method(&"_show_item_menu") and szene.get(&"_active") != null:
+		szene._show_item_menu()
+		for i in 10:
+			await get_tree().process_frame
+	if _hat("trank-wahl") and "_trank_wahl" in szene:
+		var ziel: Combatant = GameState.party[mini(1, GameState.party.size() - 1)]
+		ziel.hp = maxi(1, ziel.max_hp / 3)
+		ziel.mp = maxi(1, ziel.max_mp / 2)
+		szene._selected = ziel
+		szene._tab = &"traenke"
+		if not GameState.party[0].items.is_empty():
+			szene._trank_wahl = {"held": GameState.party[0], "platz": 0}
+		szene._refresh()
+		for i in 10:
 			await get_tree().process_frame
 	if _wert("ereignis") != "" and "_events" in szene:
 		await _ereignis_zeigen(szene)
@@ -237,8 +268,15 @@ func _stress(rng: RandomNumberGenerator) -> void:
 		GameState.inventory.append(LootGenerator.roll_item_with_rarity(tier,
 			[Enums.Rarity.COMMON, Enums.Rarity.MAGIC, Enums.Rarity.RARE, Enums.Rarity.EPIC,
 			Enums.Rarity.LEGENDARY][rng.randi_range(0, 4)], rng))
-	for def in ConsumableLibrary.all_defs():
+	var sorten := ConsumableLibrary.all_defs()
+	for def in sorten:
 		GameState.add_consumable(def.id, 999)
+	# Volle Inventare, je Held andere Sorten.
+	for h in GameState.party.size():
+		var held: Combatant = GameState.party[h]
+		held.items.clear()
+		for i in Combatant.ITEM_PLAETZE:
+			held.item_einstecken(sorten[(h * 3 + i) % sorten.size()].id)
 	for id in MaterialLibrary.MATERIALS:
 		GameState.add_material(id, 9999)
 	GameState.cards.clear()

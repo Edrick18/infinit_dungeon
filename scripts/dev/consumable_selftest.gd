@@ -13,6 +13,8 @@ func _init() -> void:
 	_test_percent_healing()
 	_test_cures()
 	_test_shop_and_crafting()
+	_test_helden_inventar()
+	_test_startausstattung_und_bank()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Consumable-Tests bestanden")
@@ -142,4 +144,124 @@ func _test_shop_and_crafting() -> void:
 		"Allheilmittel gecraftet")
 	_check(state.consumable_count(&"brandsalbe") == 0,
 		"Zutaten-Tränke wurden dabei verbraucht")
+	state.free()
+
+
+## Helden-Inventar (Lutz 2026-11-12): 10 Plätze je Held, ein Platz je Trank,
+## nur Verbrauchsgüter; der Vorrat ist davon getrennt und nur in der Stadt
+## erreichbar. Zwischen Helden lässt sich überall umpacken.
+func _test_helden_inventar() -> void:
+	print("Helden-Inventar:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	var a := _fighter(5)
+	var b := _fighter(5)
+	state.party.append(a)
+	state.party.append(b)
+	_check(Combatant.ITEM_PLAETZE == 10 and a.items.is_empty() and a.items_frei() == 10,
+		"jeder Held hat 10 leere Plätze")
+	state.gold = 10000
+	var heil := ConsumableLibrary.get_def(&"heiltrank")
+	for i in 12:
+		state.buy(heil)
+	_check(state.consumable_count(&"heiltrank") == 12 and a.items.is_empty() and b.items.is_empty(),
+		"Kauf füllt den Vorrat, nicht die Inventare")
+	state.add_material(&"manabluete", 2)
+	state.craft(ConsumableLibrary.get_def(&"manatrank"))
+	_check(state.consumable_count(&"manatrank") == 1 and a.items.is_empty(), "Brauen füllt den Vorrat")
+
+	_check(state.vorrat_erreichbar(), "in der Stadt (kein Lauf) ist der Vorrat erreichbar")
+	var gelegt := 0
+	for i in 12:
+		if state.in_inventar_legen(a, &"heiltrank"):
+			gelegt += 1
+	_check(gelegt == 10 and a.items.size() == 10 and a.items_frei() == 0
+		and state.consumable_count(&"heiltrank") == 2,
+		"10 Tränke passen hinein, der elfte bleibt im Vorrat (%d gelegt, Vorrat %d)"
+		% [gelegt, state.consumable_count(&"heiltrank")])
+	_check(not state.in_inventar_legen(b, &"grosser_heiltrank") and b.items.is_empty(),
+		"was nicht im Vorrat liegt, lässt sich nicht einstecken")
+	_check(not b.item_einstecken(&"heilkraut") and not b.item_einstecken(&"eisenschwert")
+		and not b.item_einstecken(&"") and b.items.is_empty(),
+		"Materialien und Ausrüstung gehören nicht ins Inventar")
+	_check(b.item_einstecken(&"trockentuch") and b.item_einstecken(&"belebungselixier")
+		and b.item_einstecken(&"allheilmittel") and b.items.size() == 3,
+		"jedes Verbrauchsgut der Bibliothek passt hinein")
+
+	# Zwischen Helden verschieben.
+	_check(state.trank_geben(a, 0, b) and a.items.size() == 9 and b.items.size() == 4
+		and b.item_anzahl(&"heiltrank") == 1, "Trank von A an B gegeben")
+	_check(not state.trank_geben(a, 0, a) and not state.trank_geben(a, 99, b) and a.items.size() == 9,
+		"an sich selbst oder von einem leeren Platz: nichts passiert")
+	while b.items_frei() > 0:
+		b.item_einstecken(&"manatrank")
+	_check(not state.trank_geben(a, 0, b) and a.items.size() == 9 and b.items.size() == 10,
+		"volles Inventar nimmt nichts an")
+	# Zurück in den Vorrat.
+	_check(state.in_vorrat_legen(a, 0) and a.items.size() == 8 and state.consumable_count(&"heiltrank") == 3,
+		"Trank zurück in den Vorrat gelegt")
+
+	# Im Dungeon: der Vorrat ist nicht erreichbar, Verschieben zwischen Helden geht.
+	state.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	_check(not state.vorrat_erreichbar(), "im Dungeon ist der Vorrat nicht erreichbar")
+	_check(not state.in_inventar_legen(a, &"heiltrank") and a.items.size() == 8
+		and state.consumable_count(&"heiltrank") == 3, "im Dungeon: nichts aus dem Vorrat ins Inventar")
+	_check(not state.in_vorrat_legen(a, 0) and a.items.size() == 8, "im Dungeon: nichts zurück in den Vorrat")
+	b.item_nehmen(&"manatrank")
+	_check(state.trank_geben(a, 0, b) and a.items.size() == 7 and b.items.size() == 10,
+		"im Dungeon: Verschieben zwischen Helden geht")
+	# Gefallene behalten ihr Inventar und lassen sich umpacken.
+	a.hp = 0
+	b.item_nehmen(&"manatrank")
+	_check(a.items.size() == 7 and state.trank_geben(a, 0, b) and a.items.size() == 6,
+		"gefallener Held behält sein Inventar, es lässt sich umpacken")
+	# Co-op-Gast mit wartendem eigenem Lauf: ebenfalls gesperrt.
+	state.eigener_run = state.current_run
+	state.current_run = {}
+	_check(not state.vorrat_erreichbar(), "wartender eigener Lauf (Co-op-Gast): Vorrat gesperrt")
+	state.eigener_run = {}
+	_check(state.vorrat_erreichbar(), "ohne Lauf wieder erreichbar")
+
+	# Fahrender Händler: Tränke in freie Plätze, Reihenfolge der Party.
+	a.items.clear()
+	b.items.clear()
+	while a.items_frei() > 1:
+		a.item_einstecken(&"heiltrank")
+	_check(state.inventar_frei() == 11, "freie Plätze der Party: 1 + 10")
+	_check(state.trank_einstecken(&"manatrank") and a.items.size() == 10 and a.items[9] == &"manatrank",
+		"erster freier Platz: beim ersten Helden")
+	_check(state.trank_einstecken(&"manatrank") and b.items == [&"manatrank"], "danach beim zweiten")
+	var gast := _fighter(5)
+	gast.set_meta(&"guest_peer", 7)
+	state.party.append(gast)
+	while b.items_frei() > 0:
+		b.item_einstecken(&"heiltrank")
+	_check(state.inventar_frei() == 0 and not state.trank_einstecken(&"manatrank") and gast.items.is_empty(),
+		"alles voll: nichts geht hinein, der Gast-Held zählt nicht mit")
+	state.free()
+
+
+## Startausstattung liegt beim ersten Helden; die Bank und die Wiedergeburt
+## lassen das Inventar unberührt.
+func _test_startausstattung_und_bank() -> void:
+	print("Startausstattung, Bank, Wiedergeburt:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.reset_to_new_game()
+	_check(state.consumables.is_empty(), "neuer Spielstand: der Vorrat ist leer")
+	state.recruit("Erste", &"krieger")
+	var erste: Combatant = state.party[0]
+	_check(erste.item_anzahl(&"heiltrank") == 3 and erste.item_anzahl(&"manatrank") == 1 and erste.items.size() == 4,
+		"der erste Held trägt 3 Heiltränke und 1 Manatrank %s" % [erste.items])
+	state.recruit("Zweiter", &"krieger")
+	_check(state.party[1].items.is_empty() and state.consumables.is_empty(),
+		"ein später rekrutierter Held startet leer")
+	# Bank und zurück.
+	var zweiter: Combatant = state.party[1]
+	zweiter.item_einstecken(&"gegengift")
+	_check(state.bench_hero(zweiter) and zweiter.items == [&"gegengift"], "auf der Bank: Inventar bleibt beim Helden")
+	_check(state.activate_hero(zweiter) and zweiter.items == [&"gegengift"], "zurück in der Party: Inventar unverändert")
+	# Wiedergeburt.
+	erste.level = Combatant.REBIRTH_LEVEL
+	erste.peak_level = erste.level
+	var vorher: Array = erste.items.duplicate()
+	_check(erste.rebirth() and erste.items == vorher, "Wiedergeburt lässt das Inventar unberührt")
 	state.free()

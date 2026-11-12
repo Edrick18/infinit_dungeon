@@ -43,6 +43,13 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   und Werkstatt aus dem Dungeon führen dorthin zurück. Wird das Spiel im Dungeon beendet, bleibt der
   Lauf gespeichert, und der nächste Start führt über die Weiche (`main_menu.gd`) wieder in den
   Dungeon — auch bei alten Ständen mit pausiertem Lauf.
+- Helden-Inventar (Lutz 2026-11-12): Jeder Held (aktiv, Bank, Co-op-Gast) trägt ein eigenes Inventar
+  mit 10 Plätzen (`Combatant.items`, `ITEM_PLAETZE`), 1 Platz = 1 Trank, nur Verbrauchsgüter. Der
+  Vorrat (`GameState.consumables`, unbegrenzt) ist davon getrennt und liegt in der Stadt: Händler und
+  Alchemist füllen ihn, umgepackt wird nur in der Stadt (`vorrat_erreichbar`). Im Dungeon und im Kampf
+  zählen nur die Inventare: Im Kampf nutzt ein Held nur das eigene, außerhalb wirkt ein Trank aus
+  jedem Inventar auf jeden eigenen Helden, und Tränke lassen sich zwischen Helden geben. Der fahrende
+  Händler füllt freie Plätze oder sperrt das Angebot. Nichts füllt sich von selbst auf.
 - Spieltexte nur sachlich: Klötze, Lexikon, Banner sagen, was etwas tut — keine Warnungen, keine Tipps.
 
 ---
@@ -465,7 +472,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - **Seltene Ereignisse (2026-11-02, `scripts/dungeon/dungeon_ereignisse.gd`):** eigener Würfel je Ebene.
   Fahrender Händler (ab Stufe 3, 18 % je Ebene): 3–4 Tauschangebote nach Biom und Kartenstufe
   (Werkstoff 3:2, Veredeln 4:1, Kräuter gegen Tränke, ab 10 manchmal Belebungselixier), je eines
-  einmal. Gefangener Held (ab Stufe 5, 6 % je Ebene): Wächter-Kampf (Gruppe der Ebene), danach
+  einmal; Tränke gehen in freie Plätze der Helden-Inventare, sonst ist das Angebot gesperrt. Gefangener Held (ab Stufe 5, 6 % je Ebene): Wächter-Kampf (Gruppe der Ebene), danach
   prozeduraler Held (Name, Werte nach Loadout, Ausrüstung Magisch–Episch) auf der Bank, Level =
   Kartenstufe ≤ höchstes Party-Level; nicht bei 10 Helden. Beides nur im eigenen Spielstand.
 - **Besondere Dungeons (2026-10-17, `scripts/dungeon/sonderregeln.gd`):** ab Stufe 3 trägt eine Karte mit
@@ -492,6 +499,12 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - **Tränke:** % der Max-HP/MP oder ein Festwert, je nachdem was höher ist. Keine Trank-Drops —
   Tränke kommen vom Händler/Alchemisten. Pro Leiden ein Kur-Trank, Allheilmittel aus allen fünf.
   16 Verbrauchsgüter. Start und Ende eines Laufs heilen voll.
+- **Vorrat und Helden-Inventare (2026-11-12):** Kauf und Brauen füllen den Vorrat; mit in den Dungeon
+  kommt nur, was die Helden tragen (10 Plätze je Held, siehe Feste Entscheidungen). Startausstattung
+  (3 Heiltränke, 1 Manatrank) beim ersten Helden. Spielstand: Feld `items` je Held, Dateiversion 2;
+  ältere Stände behalten ihre Tränke im Vorrat, Überschuss und unbekannte IDs gehen in den Vorrat.
+  Co-op: Der Gast-Held bringt sein Inventar mit (Protokoll 3); der Host zieht Kampf-Items an der Kopie
+  ab und meldet es (`item_used`), der Gast zieht beim Original ab.
 - **Werkstoffe:** Erz/Leder/Kristall in 5 Stufen (Eisen, Stahl, Mithril, Adamant, Sternen), Drop-
   Stufe nach Kartenstufe (ab 1/8/18/32/50); Kräuter; Runen (Boss, 25 %) garantieren beim Schmieden
   Selten/Episch/Legendär.
@@ -562,7 +575,7 @@ Klassisches High Fantasy, Story bewusst minimal — der Fokus liegt auf Bauen, B
 - **Keine festen Rekruten.** Helden erstellt der Spieler selbst (Taverne).
 - **Co-op: Gäste gleichgestellt (Lutz 2026-10-18, „sonst fühlen sie sich als Sklaven des Hosts“):**
   Truhen, Schreine, Opfersteine, Risiko-Truhen und Tresore pro Spieler (DQ9-Grotten, eigene Beute);
-  Gäste nehmen Tränke aus dem eigenen Inventar; Flucht nur, wenn ALLE Spieler im selben Zug Fliehen
+  Gäste nehmen Tränke aus dem Inventar ihres Helden; Flucht nur, wenn ALLE Spieler im selben Zug Fliehen
   wählen; eigene Schatz-/Belohnungskarten und Boss-Medaillen; Bereit-Abstimmung für Treppe, Boss
   (Spieler der Ebene) und Verlassen durch den Host (alle im Dungeon). Mehrere Helden pro Gast: nicht gebaut.
 - **Musik bleibt prozedural (Lutz 2026-11):** keine CC0-Tracks. Statt dessen wird das Partitur-System

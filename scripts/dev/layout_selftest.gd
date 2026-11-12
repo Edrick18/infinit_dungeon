@@ -202,8 +202,15 @@ func _stress(gs: Node) -> void:
 	var kits: Array = load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()
 	for i in 10:
 		gs.recruit("Friederike Sonnenwald X%d" % i, kits[i % kits.size()])
-	for def in load("res://scripts/data/consumable_library.gd").all_defs():
+	var sorten: Array = load("res://scripts/data/consumable_library.gd").all_defs()
+	for def in sorten:
 		gs.add_consumable(def.id, 99)
+	# Volle Inventare mit je 10 verschiedenen Sorten (längstes Item-Menü im Kampf).
+	for h in gs.party.size():
+		var held: Combatant = gs.party[h]
+		held.items.clear()
+		for i in Combatant.ITEM_PLAETZE:
+			held.item_einstecken(sorten[(h * 3 + i) % sorten.size()].id)
 
 
 func _test_fenster_rechteck() -> void:
