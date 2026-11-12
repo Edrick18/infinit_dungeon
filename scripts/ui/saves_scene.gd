@@ -22,13 +22,13 @@ func _ready() -> void:
 func _zurueck() -> void:
 	var ziel := GameState.ui_return_scene
 	GameState.ui_return_scene = ""
-	get_tree().change_scene_to_file(MAIN_SCENE if ziel.is_empty() else ziel)
+	Blende.zu(MAIN_SCENE if ziel.is_empty() else ziel, Blende.Art.MENUE)
 
 
 ## Laden oder neues Spiel: immer in den Hub (dort ggf. die Heldenerstellung).
 func _in_den_hub() -> void:
 	GameState.ui_return_scene = ""
-	get_tree().change_scene_to_file(MAIN_SCENE)
+	Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 
 
 func _build_layout() -> void:

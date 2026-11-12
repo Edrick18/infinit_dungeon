@@ -53,6 +53,18 @@ func _bilder(anzahl: int) -> void:
 		await process_frame
 
 
+## Fenster mit Kopfzone (Bildschirm.fenster_titel): Zeilenabstand der Seite
+## unter jedem Titel. Die Kopfzone ragt in diesen Abstand, er muss der des
+## Themes sein (UiTheme.FENSTER_ABSTAND).
+func _kopf_abstaende(fenster: Node) -> Array[int]:
+	var abstaende: Array[int] = []
+	for knoten in fenster.find_children("*", "Label", true, false):
+		var kopf := (knoten as Label).get_theme_stylebox("normal") as StyleBoxTexture
+		if kopf != null and kopf.expand_margin_bottom > 0.0 and knoten.get_parent() is VBoxContainer:
+			abstaende.append((knoten.get_parent() as VBoxContainer).get_theme_constant("separation"))
+	return abstaende
+
+
 func _karte(seed_wert: int, stufe: int, biom := Enums.Biome.CAVE) -> DungeonCard:
 	var karte := DungeonCard.new()
 	karte.seed = seed_wert
@@ -437,6 +449,8 @@ func _test_rastlager(gs: Node) -> void:
 		weiter = _knopf_mit(szene._abschluss, [Loc.pick("Weiter hinab", "Descend further")])
 		var zurueck := _knopf_mit(szene._abschluss, [Loc.pick("Zurück in die Stadt", "Back to town")])
 		_check(weiter != null and zurueck != null, "Wahl: weiter hinab oder zurück in die Stadt")
+		_check(_kopf_abstaende(szene._abschluss) == [load("res://scripts/ui/ui_theme.gd").FENSTER_ABSTAND],
+			"Rastlager: Zeilenabstand des Themes unter dem Fenstertitel %s" % [_kopf_abstaende(szene._abschluss)])
 		_check(weiter != null and weiter.text.contains("7"), "„Weiter hinab“ nennt Ebene 7")
 		_check(root.gui_get_focus_owner() == weiter, "Fokus liegt auf „Weiter hinab“")
 		# Zustand der Party über den Knöpfen, Knöpfe nennen die Folge für die Heilung.

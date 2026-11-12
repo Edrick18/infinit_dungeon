@@ -92,7 +92,7 @@ func _exit_tree() -> void:
 func _zurueck() -> void:
 	var ziel := GameState.ui_return_scene
 	GameState.ui_return_scene = ""
-	get_tree().change_scene_to_file(ziel if not ziel.is_empty() else MAIN_SCENE)
+	Blende.zu(ziel if not ziel.is_empty() else MAIN_SCENE, Blende.Art.MENUE)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -143,7 +143,7 @@ class SocketSlot:
 		label.clip_text = true
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		label.custom_minimum_size = Vector2(76, 0)
-		label.add_theme_font_size_override("font_size", 10)
+		label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		box.add_child(label)
 		# Tastatur (WASD + E): Fokus macht diesen Skill zum Ziel, E leert den Sockel.
@@ -611,7 +611,7 @@ func _build_layout() -> void:
 	var training := Button.new()
 	training.text = Loc.pick("Waffen-Training »", "Weapon training »")
 	training.pressed.connect(func() -> void:
-		get_tree().change_scene_to_file("res://scenes/workshop/training.tscn"))
+		Blende.zu("res://scenes/workshop/training.tscn", Blende.Art.MENUE))
 	b.kopf_info.add_child(training)
 	var main := b.inhalt
 	main.add_theme_constant_override("separation", 8)
@@ -1005,7 +1005,7 @@ func _naechster_sockel(level: int) -> Control:
 	text.text = Loc.pick("+1 Sockel\nab Lv. %d", "+1 socket\nat lv. %d") % level
 	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	text.add_theme_font_size_override("font_size", 11)
+	text.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	kachel.add_child(text)
 	return kachel
@@ -1251,7 +1251,7 @@ func _kategorie_zeigen(category: Array, frei: int, bloecke: Array[SkillBlock]) -
 	kopf.add_child(header)
 	var hint := Label.new()
 	hint.text = category[2]
-	hint.add_theme_font_size_override("font_size", 10)
+	hint.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	hint.modulate = UiTheme.BLASS
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1311,7 +1311,7 @@ func _rebuild_buch() -> void:
 	var hinweis := Label.new()
 	hinweis.text = Loc.pick("Beliebig viele Bauten speichern („Ins Buch“ am Skill). In den Kampf gehen nur die Skills in den Slots — „In Slot %d“ tauscht mit dem gold umrandeten Slot, der alte Skill kommt dafür ins Buch.",
 		"Save as many builds as you like (\"To book\" on a skill). Only the skills in the slots go into battle — \"Into slot %d\" swaps with the gold-framed slot; the old skill goes into the book.") % (_aktiv_index + 1)
-	hinweis.add_theme_font_size_override("font_size", 11)
+	hinweis.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	hinweis.modulate = UiTheme.BLASS
 	hinweis.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_library_list.add_child(hinweis)
@@ -1363,7 +1363,7 @@ func _buch_eintrag(skill: Skill, index: int) -> Control:
 	titel.clip_text = true
 	text.add_child(titel)
 	var status := Label.new()
-	status.add_theme_font_size_override("font_size", 10)
+	status.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	var grund := skill.fehler(_selected)
 	if not grund.is_empty():
 		status.text = "✕ " + grund
@@ -1461,7 +1461,7 @@ func _make_block_card(block: SkillBlock) -> Control:
 	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	texte.add_child(name_label)
 	var info := Label.new()
-	info.add_theme_font_size_override("font_size", 10)
+	info.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Bis zu zwei Zeilen: die Kurzbeschreibung bleibt ganz lesbar.
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1476,7 +1476,7 @@ func _make_block_card(block: SkillBlock) -> Control:
 		if not block.weapon_families.is_empty():
 			var tech := Label.new()
 			tech.text = BlockLibrary.families_label(block.weapon_families)
-			tech.add_theme_font_size_override("font_size", 10)
+			tech.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 			tech.modulate = Color(UiTheme.BELOHNUNG, 0.8)
 			tech.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			tech.clip_text = true

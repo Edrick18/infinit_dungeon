@@ -13,9 +13,9 @@ extends RefCounted
 ##   b.inhalt.add_child(...)
 
 const RAND := 24
-const TITEL_GROESSE := 28
+const TITEL_GROESSE := UiTheme.SCHRIFT_TITEL
 ## Abschluss-/Ergebnisfenster (fenster()): Titel und Mindestbreite.
-const FENSTER_TITEL_GROESSE := 32
+const FENSTER_TITEL_GROESSE := UiTheme.SCHRIFT_FENSTER
 const FENSTER_BREITE := 440
 
 var wurzel: VBoxContainer       ## alles unter der Kulisse
@@ -71,7 +71,7 @@ static func bauen(szene: Control, titel_text: String, ort: StringName,
 	kopf.add_child(b.zurueck)
 
 	b.untertitel = Label.new()
-	b.untertitel.add_theme_font_size_override("font_size", 13)
+	b.untertitel.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
 	# Über der Kulisse: gedämpft, aber mit Kontur — bleibt auf jedem Grund lesbar.
 	b.untertitel.add_theme_color_override("font_color", Color(UiTheme.TEXT, 0.8))
 	b.untertitel.add_theme_color_override("font_outline_color", UiTheme.KERBE)
@@ -101,16 +101,7 @@ func setze_untertitel(text: String) -> void:
 ## damit die Szene den Text später aktualisieren kann.
 func info(text: String, farbe := UiTheme.GOLD) -> Label:
 	var chip := PanelContainer.new()
-	var stil := StyleBoxFlat.new()
-	stil.bg_color = Color(UiTheme.HOLZ_TIEF, 0.9)
-	stil.border_color = Color(farbe.r, farbe.g, farbe.b, 0.7)
-	stil.set_border_width_all(1)
-	stil.set_corner_radius_all(6)
-	stil.content_margin_left = 10
-	stil.content_margin_right = 10
-	stil.content_margin_top = 4
-	stil.content_margin_bottom = 4
-	chip.add_theme_stylebox_override("panel", stil)
+	chip.add_theme_stylebox_override("panel", UiHolz.chip_box(farbe))
 	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var label := Label.new()
 	label.text = text
@@ -347,29 +338,36 @@ class HoehenListe:
 		_rand.add_theme_constant_override("margin_right", _polster + balken)
 
 
-## Titel eines Fensters bzw. einer Fensterseite (gold, mittig).
-static func fenster_titel(text: String) -> Label:
+## Titel eines Fensters bzw. einer Fensterseite (gold, mittig) in seiner
+## Kopfzone: einer Holzleiste, die den Fensterrand oben und seitlich bis an
+## den Messingrahmen füllt. Gehört als erste Zeile in ein fenster() oder eine
+## tafel(…, RAND); `klein` = für Hinweis- und Meldungsfenster in einer Tafel
+## mit dem Innenrand des Themes (kleinere Schrift).
+static func fenster_titel(text: String, klein := false) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", FENSTER_TITEL_GROESSE)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_FENSTER_KLEIN if klein else FENSTER_TITEL_GROESSE)
 	label.add_theme_color_override("font_color", UiTheme.GOLD)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_eingraviert(label)
+	_eingraviert(label, 4 if klein else 6)
+	var innen: Array = UiHolz.ARTEN["tafel"]["innen"]
+	label.add_theme_stylebox_override("normal",
+		UiHolz.kopf_box(innen[0], innen[1]) if klein else UiHolz.kopf_box(RAND, RAND))
 	return label
 
 
 ## Titel wie ins Holz geschnitten: dunkle Kontur in Kerbenfarbe, damit
 ## große Schrift auf Holz und 3D-Kulisse gleich gut steht.
-static func _eingraviert(label: Label) -> void:
+static func _eingraviert(label: Label, kontur := 6) -> void:
 	label.add_theme_color_override("font_outline_color", UiTheme.KERBE)
-	label.add_theme_constant_override("outline_size", 6)
+	label.add_theme_constant_override("outline_size", kontur)
 
 
 ## Überschrift innerhalb des Inhalts (Spalten-Titel).
 static func ueberschrift(text: String) -> Label:
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 18)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_KOPF)
 	label.add_theme_color_override("font_color", UiTheme.GOLD)
 	return label
 

@@ -42,7 +42,7 @@ func _test_generation() -> void:
 		&"level_up", &"gold", &"truhe", &"trank", &"treppe",
 		&"schrein", &"opferstein", &"mimic", &"schmiede", &"kaufen", &"flucht",
 		&"tod", &"gegner_besiegt", &"wiederbelebung", &"pfeil", &"ausruesten",
-		&"widerstand", &"ausweichen"]
+		&"widerstand", &"ausweichen", &"alarm", &"entwarnung", &"boss_auftritt", &"boss_tod"]
 	var all_known := true
 	for name in wired:
 		if not sounds.has(name):
@@ -63,6 +63,23 @@ func _test_generation() -> void:
 	_check(victory.get_length() > click.get_length(),
 		"Fanfare ist länger als ein UI-Klick (%.2fs > %.2fs)"
 		% [victory.get_length(), click.get_length()])
+	# Dungeon-Wachsamkeit: Alarm kurz und zweitönig, Entwarnung noch kürzer als ein Treffer-Nachhall.
+	if sounds.has(&"alarm") and sounds.has(&"entwarnung"):
+		var alarm: AudioStreamWAV = sounds[&"alarm"]
+		var entwarnung: AudioStreamWAV = sounds[&"entwarnung"]
+		_check(alarm.get_length() < 0.3 and entwarnung.get_length() < 0.3,
+			"Alarm und Entwarnung sind kurz (%.2fs, %.2fs)" % [alarm.get_length(), entwarnung.get_length()])
+	# Boss-Inszenierung: Gong mit Nachhall (etwa 1,2 s); der Boss-Tod klingt
+	# deutlich länger nach als das Verpuffen eines gewöhnlichen Gegners.
+	if sounds.has(&"boss_auftritt") and sounds.has(&"boss_tod"):
+		var gong: AudioStreamWAV = sounds[&"boss_auftritt"]
+		var boss_tod: AudioStreamWAV = sounds[&"boss_tod"]
+		var besiegt: AudioStreamWAV = sounds[&"gegner_besiegt"]
+		_check(gong.get_length() >= 1.0 and gong.get_length() <= 1.5,
+			"Boss-Auftritt: Gong mit Nachhall, etwa 1,2 s (%.2fs)" % gong.get_length())
+		_check(boss_tod.get_length() >= besiegt.get_length() * 3.0,
+			"Boss-Tod klingt deutlich länger als ein gewöhnlicher Gegner (%.2fs > %.2fs)"
+			% [boss_tod.get_length(), besiegt.get_length()])
 	sfx.free()
 
 

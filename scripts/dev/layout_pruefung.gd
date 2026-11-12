@@ -21,6 +21,9 @@ extends Node
 ##     [--zeit (Szenenaufbau, Sieg-Fenster-Aufbau und längstes Bild danach)]
 ##     [--live [--bilder=Ordner] [--praefix=kampf_live] [--runden-zeit=s] (Kampfbühne im echten
 ##       Kampfablauf: 6 » Teilung 7 » Verstärkung 8 » Runden » Zerfall 6, je Bild gemessen)]
+##     [--zahlen (Kampf: je eine Schadenszahl jeder Art über den Gegnern, Treffer, Heilung und
+##       Gift-Tick auf den Party-Karten; mit --warte=0.15 fürs Bild)] [--zielwahl (Kampf: Zielwahl
+##       des Basisangriffs, Fokus auf dem ersten Gegner)]
 ## Layout-Pass 2026-11; der Test dazu: layout_selftest.gd.
 
 const TEST_SLOT := 99
@@ -108,6 +111,13 @@ func _ready() -> void:
 		await get_tree().create_timer(float(_wert("vorlauf"))).timeout
 	if _hat("live") and "battle" in szene:
 		await _kampf_live(szene)
+	if _hat("zahlen") and "battle" in szene:
+		await _zahlen_zeigen(szene)
+	if _hat("zielwahl") and "battle" in szene:
+		UiTheme._tastatur = true
+		szene._begin_target_selection(null)
+		for i in 30:
+			await get_tree().process_frame
 	if _hat("sieg") and "battle" in szene:
 		await _sieg(szene)
 	if _hat("coop-sieg") and "_last_gains" in szene:
@@ -356,6 +366,44 @@ func _kampf_vorbereiten(rng: RandomNumberGenerator) -> void:
 		for held: Combatant in GameState.party:
 			held.stat_points = 999
 	GameState.pending_battle = {"enemy_id": -1, "is_boss": boss, "enemies": feinde, "ueberraschung": 0}
+
+
+## --zahlen: spielt Treffer jeder Art als Bühnen-Ereignisse ab (ohne zu
+## rechnen) — Waffe, Feuer kritisch, Eis, Blitz, Gift, Dunkel, Magie auf die
+## Gegner der Reihe nach, ein Hieb auf die erste Party-Karte; dazu Heilung und
+## Gift-Tick, wie sie die Szene selbst setzt.
+func _zahlen_zeigen(szene: Node) -> void:
+	var battle = szene.battle
+	var held: Combatant = battle.players[0]
+	var arten: Array = [
+		{"art": &"waffe", "fern": false, "wert": 48},
+		{"art": &"element", "element": Enums.Element.FIRE, "faktor": 1.0, "krit": true, "wert": 136},
+		{"art": &"element", "element": Enums.Element.ICE, "faktor": 1.0, "wert": 57},
+		{"art": &"element", "element": Enums.Element.LIGHTNING, "faktor": 1.0, "wert": 61},
+		{"art": &"element", "element": Enums.Element.POISON, "faktor": 1.0, "wert": 39},
+		{"art": &"element", "element": Enums.Element.DARK, "faktor": 1.0, "wert": 44},
+		{"art": &"magie", "wert": 52},
+	]
+	var ereignisse: Array = []
+	for i in mini(arten.size(), battle.enemies.size()):
+		var treffer: Dictionary = (arten[i] as Dictionary).duplicate()
+		var ziel: Combatant = battle.enemies[i]
+		var wert := int(treffer["wert"])
+		var krit := bool(treffer.get("krit", false))
+		treffer.erase("wert")
+		treffer.erase("krit")
+		treffer.merge({"von": held, "an": ziel})
+		ereignisse.append(treffer)
+		if krit:
+			ereignisse.append({"art": &"krit", "von": held, "an": ziel})
+		ereignisse.append({"art": &"zahl", "von": held, "an": ziel, "wert": wert})
+	ereignisse.append({"art": &"waffe", "von": battle.enemies[0], "an": held, "fern": false})
+	ereignisse.append({"art": &"zahl", "von": battle.enemies[0], "an": held, "wert": 23})
+	await szene._buehne.effekte.abspielen(ereignisse, szene._ort_fuer)
+	if battle.players.size() >= 3:
+		szene._spawn_floating_number(battle.players[1], 64)
+		szene._tick_merkmale[battle.players[2]] = {"element": Enums.Element.POISON}
+		szene._spawn_floating_number(battle.players[2], -12)
 
 
 ## Echter Sieg über die Battle-Signale (Beute, XP, Level-Up wie im Spiel).

@@ -50,7 +50,7 @@ func _ready() -> void:
 
 func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Co-op — gemeinsam in den Dungeon", "Co-op — into the dungeon together"),
-		&"lager", func() -> void: get_tree().change_scene_to_file(MAIN_SCENE), Loc.pick("Menü", "Menu"))
+		&"lager", func() -> void: Blende.zu(MAIN_SCENE, Blende.Art.MENUE), Loc.pick("Menü", "Menu"))
 	b.setze_untertitel(Loc.pick(
 		"Ein Gast bringt seinen eigenen Helden mit und belegt einen freien Party-Slot.\nBeute-Regel: XP, Gold, Items und Materialien nimmt der Gast mit nach Hause — Dungeon-Karten bleiben beim Host.",
 		"A guest brings their own hero and takes a free party slot.\nLoot rule: guests take XP, gold, items and materials home — dungeon maps stay with the host."))

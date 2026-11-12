@@ -7,14 +7,15 @@ extends Node3D
 ##
 ## Boden und Wände sind MultiMeshes (Karten bis 88×76 Felder) mit den
 ## Material-Shadern aus WeltMaterial (Werte je Biom: BiomStil). Verdeckt
-## eine Wand etwas, sinkt ihre Deckkraft (INSTANCE_CUSTOM.a) und der opake
-## Wand-Shader lässt Bildpunkte aus (Glas-Regel, STIL-3D.md Abschnitt 7).
+## eine Wand etwas, senkt sie sich auf einen niedrigen, dunklen Stumpf
+## (Sicht-Regel, WeltBau.STUMPF_HOEHE) — nur Instanzlage und -farbe ändern
+## sich, nichts wird durchsichtig.
 ## Licht: Sonne + warme Laterne über dem Helden + ein kleiner Pool echter
 ## OmniLights, der jedes Bild an die nächsten Lichtquellen wandert (Fackeln,
 ## Treppe, Feuerschalen, Boss).
 ##
 ## Biom-Kulisse (BiomKulisse): Wandkronen und Deko als gebackene MultiMeshes
-## (je Variante Körper + Kontur-Hülle); Kronen dithern mit ihrer Wand.
+## (je Variante Körper + Kontur-Hülle); Kronen sinken mit ihrer Wand ein.
 ## Ziele tragen Lichtsäule und Bodenglühen (nur nahe dem Kamera-Ziel
 ## sichtbar), die Boss-Ebene bekommt Arena, Siegel, Feuerschalen und Banner.
 
@@ -28,12 +29,14 @@ const ZOOM_MAX := 16.0
 ## Oberkante des Wandsockels = Unterkante des Wandkörpers.
 const SOCKEL_OBEN := 0.14
 const DECKEL_HOEHE := 0.12
-const DECKKRAFT_GLAS := 0.25
-const GLAS_TEMPO := 3.0
+## Sicht-Regel: so lange braucht eine Wand zum Absenken bzw. Aufrichten.
+const ABSENK_DAUER := 0.3
+## Bodenfugen: Bodenfarbe, um diesen Anteil abgedunkelt.
+const FUGEN_TIEFE := 0.6
 const FACKEL_CHANCE := 0.05
 const FACKEL_FARBE := Color(1.0, 0.6, 0.3)
 const VERSTECKT := Vector3(0, -100, 0)
-## Glas-Regel: Wand liegt "vor" einem Ziel (Richtung Kamera) und seitlich nah.
+## Sicht-Regel: Wand liegt "vor" einem Ziel (Richtung Kamera) und seitlich nah.
 const HELD_VOR_MAX := 5.0
 const HELD_QUER_MAX := 3.0
 const ZIEL_VOR_MAX := 2.6
@@ -47,6 +50,9 @@ const SAEULE_STAERKE := 1.0
 ## Höhe seiner Lichtsäule (die höchste im Bild, Wegweiser schon im Gang).
 const BOSS_MASSSTAB := 1.5
 const BOSS_SAEULE_HOEHE := 9.0
+## Leidens-Blitz der Heldenfigur und Schein einer geöffneten Truhe (Sekunden).
+const BLITZ_DAUER := 0.45
+const SCHEIN_DAUER := 0.55
 const SCHREIN_FARBEN := {
 	DungeonGenerator.EventType.SHRINE_HEAL: Color("6fe08a"),
 	DungeonGenerator.EventType.SHRINE_MANA: Color("6fb0f0"),
@@ -74,7 +80,8 @@ var _vor := Vector2(-1, -1).normalized()   ## Bodenrichtung "von der Kamera weg"
 var _rechts := Vector2(1, -1).normalized()  ## Bodenrichtung "Bildschirm rechts"
 var _koerper_mm: MultiMesh
 var _deckel_mm: MultiMesh
-## Vector2i » {"i": Instanz-Index, "alpha": float}
+## Vector2i » {"i": Instanz-Index, "stand": 0 abgesenkt … 1 steht, "vor",
+##             "h": Körperhöhe, "mitte", ["krone"], ["anbau"]}
 var _waende: Dictionary = {}
 var _figuren: Dictionary = {}  ## Schlüssel » Node3D
 var _labels: Dictionary = {}   ## Schlüssel » Label3D
@@ -96,6 +103,9 @@ var _untergrund_mat: ShaderMaterial
 var _partikel: CPUParticles3D
 var _blob_mat: ShaderMaterial
 var _ring_mat: ShaderMaterial
+var _blitz_mat: ShaderMaterial  ## Leidens-Blitz der Heldenfigur (held_blitz)
+var _blitz_tween: Tween
+var _scheine := 0  ## gerade laufende Truhen-Scheine (Dev/Selbsttest)
 var _letzte_spielerpos := Vector3.ZERO
 var _hopser := 0.0
 var _zeit := 0.0
@@ -158,6 +168,8 @@ func _vorwaermen() -> void:
 		probe.position = _blickpunkt + Vector3(0, -0.3, 0)
 		add_child(probe)
 		_proben.append(probe)
+	# Leidens-Blitz (held_blitz): der erste Tick käme sonst mit einem Hänger.
+	_proben[0].material_overlay = _blitz_material()
 
 
 func _umgebung() -> void:
@@ -247,8 +259,10 @@ func _boden_bauen() -> void:
 			"biom": int(_stil.get("biom", 0)), "risse": float(_stil.get("risse", 0.28)),
 			"bewuchs": float(_stil.get("bewuchs", 0.0)), "pfuetzen": float(_stil.get("pfuetzen", 0.0)),
 			"pfuetze_farbe": _stil.get("pfuetze_farbe", Stil3D.farbe("wasser"))}), true)
+	# Fugen in abgedunkelter Bodenfarbe statt fast schwarz: das Plattenraster
+	# tritt zurück, den Kontrast tragen Figuren, Ziele und Wände.
 	var sockel := _multimesh(Stil3D.box(1.0, 0.5, 1.0), zellen.size(),
-		_held_mat("fuge", {"farbe": _stil["fuge"], "dunkel": Stil3D.farbe("fuge")}))
+		_held_mat("fuge", {"farbe": _stil["fuge"], "dunkel": (_stil["boden"] as Color).darkened(FUGEN_TIEFE)}))
 	var stein: Color = _stil["boden"]
 	for i in zellen.size():
 		var c := zellen[i]
@@ -287,7 +301,6 @@ func _waende_bauen() -> void:
 	_koerper_mm = _multimesh(Stil3D.box(1.0, 1.0, 1.0), zellen.size(), _held_mat("wand", werte, 1), true)
 	var deckel_werte := werte.duplicate()
 	deckel_werte["gras"] = _stil["moos_deckel"]
-	deckel_werte["halb"] = Vector3(0.5, DECKEL_HOEHE * 0.5, 0.5)
 	_deckel_mm = _multimesh(WeltMaterial.fasen_box(Vector3(1.0, DECKEL_HOEHE, 1.0), 0.035), zellen.size(),
 		_held_mat("wand", deckel_werte), true)
 	var wand: Color = _stil["wand"]
@@ -304,16 +317,13 @@ func _waende_bauen() -> void:
 		var farbe := wand * (0.94 + float(absi(hash(c)) % 9) * 0.012)
 		sockel.set_instance_transform(i, Transform3D(Basis(), mitte + Vector3(0, -0.01, 0)))
 		sockel.set_instance_color(i, farbe * 0.8)
+		# Instanzdaten des Wand-Shaders: r = Abdunklung (_wand_setzen).
 		sockel.set_instance_custom_data(i, Color(0, 0, 0, 1))
-		_koerper_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1, h, 1)),
-			mitte + Vector3(0, SOCKEL_OBEN + h * 0.5, 0)))
 		_koerper_mm.set_instance_color(i, farbe)
-		_koerper_mm.set_instance_custom_data(i, Color(0, 0, 0, 1))
-		_deckel_mm.set_instance_transform(i, Transform3D(Basis(),
-			mitte + Vector3(0, SOCKEL_OBEN + h + DECKEL_HOEHE * 0.5, 0)))
 		_deckel_mm.set_instance_color(i, deckel * (0.96 + float(absi(hash(c * 5)) % 7) * 0.012))
-		_deckel_mm.set_instance_custom_data(i, Color(0, 0, 0, 1))
-		_waende[c] = {"i": i, "alpha": 1.0, "vor": ZIEL_VOR_MAX}
+		var w := {"i": i, "stand": 1.0, "vor": ZIEL_VOR_MAX, "h": h, "mitte": mitte}
+		_waende[c] = w
+		_wand_setzen(w, 1.0)
 		var oben := SOCKEL_OBEN + h + DECKEL_HOEHE
 		if not arten.is_empty() and WeltBau.hat_krone(c, float(kulisse.get("krone_anteil", 0.3))):
 			var art: String = arten[WeltBau.kronen_variante(c, arten.size())]
@@ -355,15 +365,20 @@ func _fackel_setzen(c: Vector2i, richtung: Vector2i, hoehe: float) -> void:
 	f.position = Vector3(c.x + 0.5, SOCKEL_OBEN + hoehe - 0.3, c.y + 0.5) + aussen * 0.58
 	f.rotation.y = atan2(float(richtung.x), float(richtung.y))
 	_fackeln.append(f)
-	# Glas-Regel: wird die Wand durchsichtig, verschwindet ihre Fackel mit —
-	# sonst schwebt die Rückseite einer Fackel an der Gangseite einer
-	# Vorderwand dunkel im Raster (Licht bleibt im Pool).
-	var w: Dictionary = _waende.get(c, {})
-	if not w.is_empty():
-		if not w.has("fackeln"):
-			w["fackeln"] = []
-		w["fackeln"].append(f)
+	_anbau_merken(c, f)
 	_licht_dazu(f.position + aussen * 0.32 + Vector3(0, 0.22, 0), FACKEL_FARBE, FACKEL_ENERGIE, 4.2, true)
+
+
+## Sicht-Regel: Fackeln und Banner hängen an ihrer Wand — senkt sie sich,
+## verschwinden sie mit, sonst schweben sie über dem Stumpf (das Licht einer
+## Fackel bleibt im Pool).
+func _anbau_merken(c: Vector2i, teil: Node3D) -> void:
+	var w: Dictionary = _waende.get(c, {})
+	if w.is_empty():
+		return
+	if not w.has("anbau"):
+		w["anbau"] = []
+	w["anbau"].append(teil)
 
 
 ## Lichtquelle für den Pool (Fackel, Treppe, Feuerschale, Boss); Index zurück.
@@ -387,18 +402,18 @@ func _kronen_lage(c: Vector2i, art: String, oben: Vector3) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, winkel).scaled(Vector3.ONE * skala), oben)
 
 
-## Eine Kronen-Variante als zwei MultiMeshes (Körper + Kontur-Hülle), beide
-## mit Instanz-Deckkraft — sie dithern zusammen mit ihrer Wand (Glas-Regel).
+## Eine Kronen-Variante als zwei MultiMeshes (Körper + Kontur-Hülle); die
+## Lage je Wand merkt sich die Wand — die Krone sinkt und schrumpft mit ihr
+## (Sicht-Regel, _wand_setzen).
 func _kronen_bauen(art: String, lagen: Array) -> void:
 	var bausatz := BiomKulisse.krone(art, _stil)
-	var koerper_mat := WeltMaterial.material("kulisse_glas")
 	var koerper_mesh := bausatz.mesh()
-	var koerper := _multimesh(koerper_mesh, lagen.size(), koerper_mat, true)
+	var koerper := _multimesh(koerper_mesh, lagen.size(), WeltMaterial.material("kulisse"))
 	var huelle: MultiMesh = null
 	if bausatz.hat_huelle():
-		var rand := Stil3D.kontur(0, true)
+		var rand := Stil3D.kontur(0)
 		rand.set_shader_parameter("dicke", 0.0)
-		huelle = _multimesh(bausatz.huelle(), lagen.size(), rand, true, false)
+		huelle = _multimesh(bausatz.huelle(), lagen.size(), rand, false, false)
 	var hoehe := koerper_mesh.get_aabb().end.y
 	for i in lagen.size():
 		var c: Vector2i = lagen[i][0]
@@ -409,10 +424,9 @@ func _kronen_bauen(art: String, lagen: Array) -> void:
 				continue
 			mm.set_instance_transform(i, t)
 			mm.set_instance_color(i, Color(ton, ton, ton))
-			mm.set_instance_custom_data(i, Color(0, 0, 0, 1))
 		var w: Dictionary = _waende[c]
-		w["krone"] = [koerper, huelle, i]
-		# Höhere Silhouette verdeckt weiter nach hinten: Glas früher auslösen.
+		w["krone"] = [koerper, huelle, i, t]
+		# Höhere Silhouette verdeckt weiter nach hinten: früher absenken.
 		w["vor"] = maxf(ZIEL_VOR_MAX, (t.origin.y + hoehe * t.basis.get_scale().y) * 1.25 + 0.2)
 
 
@@ -600,6 +614,7 @@ func _boss_gang_schmuck(c: Vector2i, hoehe: float) -> void:
 			var aussen := Vector3(richtung.x, 0, richtung.y)
 			banner.position = Vector3(c.x + 0.5, SOCKEL_OBEN + hoehe - 0.06, c.y + 0.5) + aussen * 0.5
 			banner.rotation.y = atan2(float(richtung.x), float(richtung.y))
+			_anbau_merken(c, banner)
 			return
 		if takt == 2:
 			_fackel_setzen(c, richtung, hoehe)
@@ -718,7 +733,9 @@ func aktualisieren(delta: float, szene: Node) -> void:
 	_lebendigkeit()
 	_kamera_folgen(delta, spieler)
 	_licht_aktualisieren(spieler)
-	_glas_aktualisieren(delta, Vector2(spieler.x, spieler.z), ziele)
+	# Erstes Bild (Ebene betreten, Rückkehr aus dem Kampf): Wände stehen
+	# sofort richtig, statt vor dem Helden erst abzusinken.
+	_sicht_aktualisieren(INF if _bilder == 1 else delta, Vector2(spieler.x, spieler.z), ziele)
 
 
 func _welt(px: Vector2) -> Vector3:
@@ -741,6 +758,95 @@ func _figur(key: String, bauen: Callable, pos: Vector3, gesehen: Dictionary, am_
 		fig.set_meta("phase", float(absi(hash(key)) % 628) / 100.0)
 	fig.set_meta("boden", pos)
 	return fig
+
+
+## Brand, Gift oder Blutung haben beim Laufen getickt: die eigene
+## Heldenfigur blitzt kurz in der Farbe des Leidens auf — derselbe farbige
+## Fresnel-Rand wie beim Treffer im Kampf (KampfBuehne3D.BLITZ_CODE), die
+## Figur bleibt lesbar. Ein Material für alle Blitze; Kontur-Hüllen,
+## Schatten und Bodenring blitzen nicht mit.
+func held_blitz(farbe: Color) -> void:
+	var held: Node3D = _figuren.get("spieler")
+	if held == null or not is_inside_tree():
+		return
+	if not held.has_meta("blitz_teile"):
+		var sammeln: Array[MeshInstance3D] = []
+		var ohne := [held.get_meta("blob", null), held.get_meta("ring", null)]
+		for mi: MeshInstance3D in held.find_children("*", "MeshInstance3D", true, false):
+			if mi not in ohne and not Stil3D.ist_kontur(mi.material_override):
+				sammeln.append(mi)
+		held.set_meta("blitz_teile", sammeln)
+	var teile: Array[MeshInstance3D] = held.get_meta("blitz_teile")
+	var mat := _blitz_material()
+	if _blitz_tween != null and _blitz_tween.is_valid():
+		_blitz_tween.kill()
+	for mi in teile:
+		mi.material_overlay = mat
+	var setzen := func(a: float) -> void:
+		mat.set_shader_parameter("farbe", Color(farbe.r, farbe.g, farbe.b, a))
+	var aufraeumen := func() -> void:
+		for mi in teile:
+			if is_instance_valid(mi):
+				mi.material_overlay = null
+	setzen.call(1.0)
+	_blitz_tween = create_tween()
+	_blitz_tween.tween_method(setzen, 1.0, 0.0, BLITZ_DAUER)
+	_blitz_tween.tween_callback(aufraeumen)
+
+
+## Läuft gerade ein Leidens-Blitz an der Heldenfigur? (Dev/Selbsttest)
+func held_blitzt() -> bool:
+	return _blitz_tween != null and _blitz_tween.is_valid() and _blitz_tween.is_running()
+
+
+func _blitz_material() -> ShaderMaterial:
+	if _blitz_mat == null:
+		var s := Shader.new()
+		s.code = KampfBuehne3D.BLITZ_CODE
+		_blitz_mat = ShaderMaterial.new()
+		_blitz_mat.shader = s
+		_blitz_mat.set_shader_parameter("farbe", Color(0, 0, 0, 0))
+	return _blitz_mat
+
+
+## Truhe ab „Selten“ geöffnet: Bodenschein, kurze Lichtsäule und ein
+## Funkenstoß in der Seltenheitsfarbe. Kein echtes Licht — der Licht-Pool ist
+## mit Laterne und Fackeln ausgeschöpft (WeltBau.POOL_GROESSE); alles additiv,
+## einmalig, und nach dem Ausbrennen wieder weg.
+func truhen_schein(karten_pos: Vector2, farbe: Color) -> void:
+	if not is_inside_tree():
+		return
+	var ort := _welt(karten_pos)
+	var schein := WeltMaterial.bodenbild("lichtfleck", 3.4, {"farbe": farbe, "staerke": 1.5, "tempo": 0.0})
+	schein.position += ort
+	var saeule := WeltMaterial.lichtsaeule(farbe, 2.8, 0.42, SAEULE_STAERKE * 1.6)
+	saeule.position += ort
+	var funken := WeltMaterial.funken(farbe.lightened(0.3), 16, Vector3(0.2, 0.1, 0.2), 0.4, 0.75, 1.5)
+	funken.one_shot = true
+	funken.preprocess = 0.0
+	funken.explosiveness = 0.92
+	funken.spread = 55.0
+	funken.initial_velocity_min = 0.9
+	funken.initial_velocity_max = 2.0
+	funken.position = ort + Vector3(0, 0.4, 0)
+	var teile: Array[Node3D] = [schein, saeule, funken]
+	for teil in teile:
+		add_child(teil)
+	var schein_mat := schein.material_override as ShaderMaterial
+	var saeule_mat := saeule.material_override as ShaderMaterial
+	schein.scale = Vector3.ONE * 0.4
+	var tween := create_tween()
+	tween.tween_property(schein, ^"scale", Vector3.ONE, SCHEIN_DAUER) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.parallel().tween_method(func(s: float) -> void:
+		schein_mat.set_shader_parameter("staerke", 1.5 * s)
+		saeule_mat.set_shader_parameter("staerke", SAEULE_STAERKE * 1.6 * s), 1.0, 0.0, SCHEIN_DAUER)
+	tween.tween_interval(0.4)  # die Funken brennen noch aus
+	tween.tween_callback(func() -> void:
+		for teil in teile:
+			teil.queue_free())
+	_scheine += 1
+	tween.finished.connect(func() -> void: _scheine -= 1)
 
 
 ## Bodenring unter dem eigenen Helden: wo bin ich — auch im Gewimmel.
@@ -1065,9 +1171,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom = minf(ZOOM_MAX, _zoom + 0.8)
 
 
-# --- Glas-Regel ----------------------------------------------------------------
+# --- Sicht-Regel: verdeckende Wände senken sich ab ---------------------------------
 
-func _glas_aktualisieren(delta: float, held: Vector2, ziele: Array[Vector2]) -> void:
+func _sicht_aktualisieren(delta: float, held: Vector2, ziele: Array[Vector2]) -> void:
 	var bereich := sichtbarer_bereich(2)
 	# Nur Ziele nahe dem Bild können eine sichtbare Wand verdecken lassen
 	# (vorher: jede Wand gegen ALLE Ziele der Karte, jedes Bild).
@@ -1084,13 +1190,13 @@ func _glas_aktualisieren(delta: float, held: Vector2, ziele: Array[Vector2]) -> 
 			if w == null:
 				continue
 			var p := Vector2(x + 0.5, y + 0.5)
-			var ziel_alpha := DECKKRAFT_GLAS if _verdeckt(p, held, nah, w["vor"]) else 1.0
-			var alt: float = w["alpha"]
-			if is_equal_approx(alt, ziel_alpha):
+			var ziel_stand := 0.0 if _verdeckt(p, held, nah, w["vor"]) else 1.0
+			var alt: float = w["stand"]
+			if is_equal_approx(alt, ziel_stand):
 				continue
-			var neu := move_toward(alt, ziel_alpha, delta * GLAS_TEMPO)
-			w["alpha"] = neu
-			_glas_setzen(w, neu)
+			var neu := move_toward(alt, ziel_stand, delta / ABSENK_DAUER)
+			w["stand"] = neu
+			_wand_setzen(w, neu)
 
 
 ## vor_max = wie weit die Wand (samt Krone) nach hinten verdeckt.
@@ -1109,20 +1215,37 @@ func _liegt_vor(p: Vector2, ziel: Vector2, vor_max: float, quer_max: float) -> b
 	return vor > 0.3 and vor < vor_max and absf(d.dot(_rechts)) < quer_max
 
 
-## Deckkraft in die Instanzdaten: der opake Wand-Shader (und seine Kontur)
-## lässt danach Bildpunkte aus — kein Milchglas, der Held bleibt farbecht.
-func _glas_setzen(w: Dictionary, alpha: float) -> void:
+## Stand einer Wand (0 abgesenkt … 1 steht) in Lage und Instanzdaten: der
+## Körper schrumpft auf den Stumpf, der Deckel fährt mit hinunter, beide
+## dunkeln ab (niedrige, dunkle Mauer statt heller Fläche — nicht mit Boden
+## zu verwechseln). Die Abdunklung läuft über INSTANCE_CUSTOM.r statt über die
+## Instanzfarbe, damit auch die Grasnarbe des Deckels mitdunkelt. Die Krone
+## sinkt mit ein und schrumpft weg, Fackeln und Banner blenden aus. Das
+## Mauerwerk hängt an der Weltposition, die Wand taucht also in den Boden,
+## statt gestaucht zu werden.
+func _wand_setzen(w: Dictionary, stand: float) -> void:
 	var i: int = w["i"]
-	var deck := Color(0, 0, 0, 1.0 if alpha >= 0.999 else alpha)
-	_koerper_mm.set_instance_custom_data(i, deck)
-	_deckel_mm.set_instance_custom_data(i, deck)
+	var weich := WeltBau.stand_weich(stand)
+	var h := WeltBau.stand_hoehe(stand, w["h"])
+	var daten := Color((1.0 - WeltBau.STUMPF_TON) * (1.0 - weich), 0, 0, 1)
+	var mitte: Vector3 = w["mitte"]
+	_koerper_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1, h, 1)),
+		mitte + Vector3(0, SOCKEL_OBEN + h * 0.5, 0)))
+	_koerper_mm.set_instance_custom_data(i, daten)
+	_deckel_mm.set_instance_transform(i, Transform3D(Basis(),
+		mitte + Vector3(0, SOCKEL_OBEN + h + DECKEL_HOEHE * 0.5, 0)))
+	_deckel_mm.set_instance_custom_data(i, daten)
 	if w.has("krone"):
 		var krone: Array = w["krone"]
+		var lage: Transform3D = krone[3]
+		# Skala nie 0: eine entartete Basis lässt sich nicht invertieren.
+		var neu := Transform3D(lage.basis.scaled(Vector3.ONE * maxf(weich, 0.001)),
+			Vector3(lage.origin.x, SOCKEL_OBEN + h + DECKEL_HOEHE, lage.origin.z))
 		for mm in [krone[0], krone[1]]:
 			if mm != null:
-				(mm as MultiMesh).set_instance_custom_data(krone[2], deck)
-	for f in w.get("fackeln", []):
-		(f as Node3D).visible = alpha > 0.6
+				(mm as MultiMesh).set_instance_transform(krone[2], neu)
+	for teil in w.get("anbau", []):
+		(teil as Node3D).visible = stand > 0.5
 
 
 # --- Abfragen für die Spiellogik ------------------------------------------------

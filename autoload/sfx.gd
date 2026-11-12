@@ -219,6 +219,16 @@ func generate_all() -> Dictionary:
 	s[&"boss_phase"] = _stream([_mix(_mix(_tone(70, 30, 0.9, Wave.SINE, 0.7),
 		_lp(_noise(0.6, 0.45, 0.12), 0.35)), _echo(_cat([_stille(0.12),
 		_akkord([311, 392, 466], 0.5, Wave.PULSE, 0.12)]), 0.14, 0.35, 0.35))])
+	# Boss-Auftritt: tiefer Gong (Grundton mit Quinte darüber, dumpfer Anschlag)
+	# mit Nachhall — begleitet das Banner beim Kampfbeginn.
+	s[&"boss_auftritt"] = _stream([_echo(_mix(_mix(_ring_ton(82, 0.9, 0.75), _ring_ton(123, 0.8, 0.3)),
+		_lp(_noise(0.09, 0.4, 0.3), 0.3)), 0.08, 0.4, 0.3)])
+	# Boss-Tod: schwerer Einschlag, der Körper sackt tief ab, darüber steigt ein
+	# heller Schimmer auf (der Ring der Inszenierung) — deutlich länger als das
+	# Verpuffen eines gewöhnlichen Gegners.
+	s[&"boss_tod"] = _stream([_echo(_mix(_mix(_tone(160, 28, 1.0, Wave.SINE, 0.75),
+		_lp(_noise(0.7, 0.5, 0.18), 0.4)), _cat([_stille(0.25), _mix(_ring_ton(660, 0.8, 0.2),
+		_tone(440, 1320, 0.7, Wave.SINE, 0.14))])), 0.12, 0.4, 0.3)])
 	s[&"flucht"] = _stream([_noise_sweep(0.3, 0.25, 0.2, 0.6)])
 	s[&"sieg"] = _stream([_echo(_cat([_tone(392, 392, 0.09, Wave.PULSE, 0.26, 0.25),
 		_tone(523, 523, 0.09, Wave.PULSE, 0.26, 0.25), _tone(659, 659, 0.09, Wave.PULSE, 0.26, 0.25),
@@ -248,6 +258,11 @@ func generate_all() -> Dictionary:
 	s[&"mimic"] = _stream([_mix(_lp(_tone(300, 110, 0.25, Wave.SQUARE, 0.35), 0.3), _noise(0.12, 0.3, 0.4))])
 	s[&"schmiede"] = _stream([_mix(_mix(_ring_ton(880, 0.3, 0.3), _ring_ton(1320, 0.22, 0.15)),
 		_noise(0.05, 0.35, 0.6))])
+	# Ein Gegner hat den Helden bemerkt: zwei kurze, aufsteigende Töne (Quarte).
+	s[&"alarm"] = _stream([_lp(_cat([_tone(660, 660, 0.07, Wave.PULSE, 0.26, 0.25), _stille(0.03),
+		_tone(880, 880, 0.11, Wave.PULSE, 0.26, 0.25)]), 0.6)])
+	# Der Gegner gibt die Verfolgung auf: ein leiser, abfallender Ton.
+	s[&"entwarnung"] = _stream([_lp(_tone(520, 330, 0.22, Wave.TRIANGLE, 0.2), 0.45)])
 	return s
 
 

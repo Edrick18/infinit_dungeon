@@ -219,10 +219,10 @@ static func party_karte(portrait: Control, name: String, name_farbe := UiTheme.T
 	var mp := balken(12, MP_FARBE)
 	box.add_child(mp)
 	var status_label := Label.new()
-	status_label.add_theme_font_size_override("font_size", 11)
+	status_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	box.add_child(status_label)
 	var plan_label := Label.new()
-	plan_label.add_theme_font_size_override("font_size", 11)
+	plan_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	plan_label.add_theme_color_override("font_color", UiTheme.GOLD)
 	plan_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(plan_label)
@@ -231,9 +231,12 @@ static func party_karte(portrait: Control, name: String, name_farbe := UiTheme.T
 
 
 ## Balken mit eigener Füllfarbe und mittiger Zahl („156/156"); HP-Balken
-## (nach_fuellstand) wechseln unter 50 % zu Gold, unter 25 % zu Rot.
-static func balken(hoehe: int, farbe: Color, nach_fuellstand := false, mit_zahl := true) -> ProgressBar:
-	return Balken.new(hoehe, farbe, nach_fuellstand, mit_zahl)
+## (nach_fuellstand) wechseln unter 50 % zu Gold, unter 25 % zu Rot. Mit
+## `rahmen` zieht sich ein Messingfaden um den ganzen Balken — auch der leere
+## Teil bleibt vor dunklem Grund zu sehen (Gegner-Schilder).
+static func balken(hoehe: int, farbe: Color, nach_fuellstand := false, mit_zahl := true,
+		rahmen := false) -> ProgressBar:
+	return Balken.new(hoehe, farbe, nach_fuellstand, mit_zahl, rahmen)
 
 
 class Balken:
@@ -242,6 +245,7 @@ class Balken:
 	var _zahl: Label
 	var _fuellung: StyleBoxFlat
 	var _nach_fuellstand: bool
+	var _rahmen: StyleBoxFlat
 	## Schild-HP (Status SHIELD): hellblaues Segment hinter den HP, bei
 	## voller Leiste von rechts darübergelegt; Zahl „+N“.
 	var schild := 0:
@@ -252,8 +256,14 @@ class Balken:
 			_neu(0.0)
 			queue_redraw()
 
-	func _init(hoehe: int, farbe: Color, nach_fuellstand: bool, mit_zahl: bool) -> void:
+	func _init(hoehe: int, farbe: Color, nach_fuellstand: bool, mit_zahl: bool, rahmen := false) -> void:
 		_nach_fuellstand = nach_fuellstand
+		if rahmen:
+			_rahmen = StyleBoxFlat.new()
+			_rahmen.draw_center = false
+			_rahmen.border_color = Color(UiTheme.MESSING, 0.85)
+			_rahmen.set_border_width_all(1)
+			_rahmen.set_corner_radius_all(4)
 		show_percentage = false
 		custom_minimum_size = Vector2(0, hoehe)
 		var hintergrund := StyleBoxFlat.new()
@@ -269,7 +279,10 @@ class Balken:
 		_zahl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		_zahl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_zahl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_zahl.add_theme_font_size_override("font_size", maxi(9, hoehe - 4))
+		# Die Zeile ist höher als ein schmaler Balken: nach oben und unten
+		# gleich überstehen lassen, sonst sitzt die Zahl unter der Mitte.
+		_zahl.grow_vertical = Control.GROW_DIRECTION_BOTH
+		_zahl.add_theme_font_size_override("font_size", maxi(UiTheme.SCHRIFT_MARKE, hoehe - 4))
 		_zahl.add_theme_constant_override("outline_size", 3)
 		_zahl.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.8))
 		_zahl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -297,6 +310,8 @@ class Balken:
 		_fuellung.border_color = farbe.lightened(0.3)
 
 	func _draw() -> void:
+		if _rahmen != null:
+			draw_style_box(_rahmen, Rect2(Vector2.ZERO, size))
 		if schild <= 0 or max_value <= 0.0:
 			return
 		var breite := size.x
@@ -353,10 +368,137 @@ static func chip(text: String, farbe: Color) -> Control:
 	var label := Label.new()
 	label.text = text
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 	label.add_theme_color_override("font_color", farbe.lightened(0.35))
 	panel.add_child(label)
 	return panel
+
+
+## Schild unter einer Gegner-Figur (Host + Co-op-Gast): eine kompakte
+## Rauchglas-Plakette mit Name, HP-Balken im Rahmen, einer Wertzeile (Rüstung,
+## Magie) und einer Chip-Zeile (Lücke der Rüstung, Typen, entdeckte Schwächen).
+## Vorher standen diese Zeilen klein und ohne Grund auf dem Hallenboden.
+## Liefert {"root", "name", "hp", "werte", "ruestung", "magie", "chips",
+## "luecke", "wissen"}; Wert- und Chip-Zeile brechen um, wenn der Platz bei
+## vielen Gegnern eng wird.
+static func gegner_schild(name: String, boss := false) -> Dictionary:
+	var tafel := PanelContainer.new()
+	var stil := UiTheme.glas_tafel()
+	stil.content_margin_left = 4
+	stil.content_margin_right = 4
+	stil.content_margin_top = 3
+	stil.content_margin_bottom = 5
+	if boss:
+		stil.border_color = Color(Stil3D.PAL["boss_siegel"], 0.85)
+	tafel.add_theme_stylebox_override("panel", stil)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	tafel.add_child(box)
+	var name_label := Label.new()
+	name_label.text = name
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name_label.add_theme_font_size_override("font_size", 13)
+	name_label.add_theme_color_override("font_color",
+		(Stil3D.PAL["boss_siegel"] as Color).lerp(UiTheme.TEXT_HELL, 0.55) if boss else UiTheme.TEXT_HELL)
+	box.add_child(name_label)
+	var hp := balken(12, HP_GUT, true, false, true)
+	box.add_child(hp)
+	var werte := HFlowContainer.new()
+	werte.alignment = FlowContainer.ALIGNMENT_CENTER
+	werte.add_theme_constant_override("h_separation", 8)
+	werte.add_theme_constant_override("v_separation", 0)
+	werte.visible = false  # erst mit Werten (schild_werte); der Gast kennt keine
+	box.add_child(werte)
+	var zellen: Array[Label] = []
+	for i in 2:
+		var zelle := Label.new()
+		zelle.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
+		zelle.add_theme_color_override("font_color", UiTheme.TEXT)
+		werte.add_child(zelle)
+		zellen.append(zelle)
+	var chips := HFlowContainer.new()
+	chips.alignment = FlowContainer.ALIGNMENT_CENTER
+	chips.add_theme_constant_override("h_separation", 4)
+	chips.add_theme_constant_override("v_separation", 2)
+	chips.visible = false
+	box.add_child(chips)
+	var luecke := chip("", SCHWACH_FARBE)
+	luecke.visible = false
+	chips.add_child(luecke)
+	var wissen := HBoxContainer.new()
+	wissen.add_theme_constant_override("separation", 4)
+	wissen.visible = false
+	chips.add_child(wissen)
+	return {"root": tafel, "name": name_label, "hp": hp, "werte": werte, "ruestung": zellen[0],
+		"magie": zellen[1], "chips": chips, "luecke": luecke, "wissen": wissen}
+
+
+## Wertzeile eines Gegner-Schilds setzen: Minderung durch Rüstung und Magie,
+## dazu als Chip die Schadensart, die am besten durch die Rüstung geht (leer =
+## keine Lücke).
+static func schild_werte(schild: Dictionary, ruestung: String, magie: String, luecke: String) -> void:
+	(schild["ruestung"] as Label).text = ruestung
+	(schild["magie"] as Label).text = magie
+	(schild["werte"] as Control).visible = true
+	var chip_luecke: Control = schild["luecke"]
+	(chip_luecke.get_child(0) as Label).text = "▲ " + luecke
+	chip_luecke.visible = not luecke.is_empty()
+	schild_chips(schild)
+
+
+## Die Chip-Zeile eines Gegner-Schilds zeigt sich nur, wenn sie etwas enthält
+## (Typ-Chips der Szene, Lücke, entdeckte Schwächen) — sonst bliebe ein leerer
+## Streifen. Nach jeder Änderung an den Chips aufrufen.
+static func schild_chips(schild: Dictionary) -> void:
+	var chips: Control = schild["chips"]
+	var etwas := false
+	for kind in chips.get_children():
+		etwas = etwas or ((kind as Control).visible and not kind.is_queued_for_deletion())
+	chips.visible = etwas
+
+
+## Zugfolge-Leiste (Host + Co-op-Gast): Bildgröße der Felder und feste Höhe
+## der Leiste — sie springt nicht mehr, wenn das Feld des Handelnden größer
+## wird (Befehls- gegen Rundenphase).
+const ZUG_BILD := 30
+const ZUG_BILD_AKTIV := 40
+const ZUG_HOEHE := ZUG_BILD_AKTIV + 12
+
+
+## Ein Feld der Zugfolge-Leiste: dunkel hinterlegtes Porträt im Rahmen der
+## Seite (Party/Gegner); wer gerade handelt, steht größer in einem kräftigen
+## Goldrahmen mit Lichtsaum.
+static func zug_feld(bild: Control, seite: Color, aktiv: bool) -> PanelContainer:
+	var feld := PanelContainer.new()
+	feld.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var stil := StyleBoxFlat.new()
+	stil.bg_color = Color(UiTheme.KERBE, 0.72)
+	stil.border_color = UiTheme.GOLD if aktiv else seite
+	stil.set_border_width_all(3 if aktiv else 2)
+	stil.set_corner_radius_all(5)
+	stil.set_content_margin_all(3 if aktiv else 2)
+	if aktiv:
+		stil.shadow_color = Color(UiTheme.GOLD, 0.4)
+		stil.shadow_size = 6
+	feld.add_theme_stylebox_override("panel", stil)
+	feld.add_child(bild)
+	return feld
+
+
+## Boss-Sieg (Host + Co-op-Gast): wartet, bis der Boss auf der Bühne
+## zerfallen ist (KampfBuehne3D.boss_tod_rest) — erst dann zeigt die Szene ihr
+## Ergebnisfenster. Grenze in Echtzeit: Steht die Boss-Figur nicht im Bild,
+## läuft ihr Tod nie ab. Endet auch, wenn das Fenster inzwischen weg ist.
+const BOSS_TOD_FRIST_MS := 4000
+
+
+static func boss_tod_abwarten(buehne: KampfBuehne3D, fenster: Control) -> void:
+	var baum := fenster.get_tree()
+	var frist := Time.get_ticks_msec() + BOSS_TOD_FRIST_MS
+	while is_instance_valid(fenster) and fenster.is_inside_tree() and is_instance_valid(buehne) \
+			and buehne.boss_tod_rest() > 0.0 and Time.get_ticks_msec() < frist:
+		await baum.process_frame
 
 
 ## Großes, ausblendendes Banner in der Bildmitte (Erstschlag/Hinterhalt).

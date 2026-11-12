@@ -23,7 +23,7 @@ func _ready() -> void:
 
 func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Lexikon", "Encyclopedia"), &"lager",
-		func() -> void: get_tree().change_scene_to_file(MAIN_SCENE),
+		func() -> void: Blende.zu(MAIN_SCENE, Blende.Art.MENUE),
 		# Das alte Hub leitet in die Stadt weiter (auch Co-op-Gäste).
 		Loc.pick("Stadt", "Town"))
 	var root := b.inhalt

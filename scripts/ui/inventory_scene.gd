@@ -153,7 +153,7 @@ func _go_back() -> void:
 	GameState.ui_return_scene = ""
 	if target.is_empty():
 		target = MAIN_SCENE
-	get_tree().change_scene_to_file(target)
+	Blende.zu(target, Blende.Art.MENUE)
 
 
 func _input(event: InputEvent) -> void:
@@ -1072,7 +1072,7 @@ func _kachel(item: ItemInstance, leer_text: String, groesse: int) -> PanelContai
 	else:
 		var text := Label.new()
 		text.text = leer_text
-		text.add_theme_font_size_override("font_size", 10)
+		text.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 		text.add_theme_color_override("font_color", Color(UiTheme.TEXT, 0.45))
 		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -1483,7 +1483,7 @@ func _info_mit_grund(info: Label, grund: String) -> Control:
 	spalte.add_child(info)
 	var zeile := Label.new()
 	zeile.text = grund
-	zeile.add_theme_font_size_override("font_size", 11)
+	zeile.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	zeile.modulate = UiTheme.BLASS
 	spalte.add_child(zeile)
 	return spalte

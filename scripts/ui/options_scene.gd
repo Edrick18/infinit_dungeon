@@ -30,7 +30,7 @@ func _ready() -> void:
 func _zurueck() -> void:
 	var ziel := GameState.ui_return_scene
 	GameState.ui_return_scene = ""
-	get_tree().change_scene_to_file(MAIN_SCENE if ziel.is_empty() else ziel)
+	Blende.zu(MAIN_SCENE if ziel.is_empty() else ziel, Blende.Art.MENUE)
 
 
 static func _zurueck_name() -> String:
@@ -173,7 +173,7 @@ func _baue_anzeige() -> void:
 	embed_hint.text = Loc.pick("Im eingebetteten Editor-Fenster wirken Fenstermodus und Auflösung nicht.",
 		"Window mode and resolution have no effect in the embedded editor window.")
 	embed_hint.modulate = UiTheme.BLASS
-	embed_hint.add_theme_font_size_override("font_size", 11)
+	embed_hint.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	embed_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_inhalt.add_child(embed_hint)
 
@@ -184,7 +184,7 @@ func _baue_spiel() -> void:
 	language_button.text = Loc.language_name()
 	language_button.pressed.connect(func() -> void:
 		GameState.sprache_wechseln()
-		get_tree().reload_current_scene())
+		Blende.neu_laden(Blende.Art.MENUE))
 	_zeile("Sprache / Language", language_button)
 
 	var tempo := OptionButton.new()

@@ -1,45 +1,63 @@
 class_name UiHolz
 extends RefCounted
-## Oberflächen-Material (STIL-3D.md 7e): Tafeln und Knöpfe aus dunklem Holz
-## mit Messing, Tooltips aus Pergament. Alles prozedural als ImageTexture und
-## StyleBoxTexture (9-Slice) — KEIN Shader auf Knöpfen (ein CanvasItem-Shader
-## färbte auch den Text). Jede Art entsteht EINMAL und bleibt gecacht.
+## Oberflächen-Material (STIL-3D.md 7e): Holz und Messing sind RAHMEN und
+## Knopf-Material, der Inhalt steht auf ruhigem Grund. Alles prozedural als
+## ImageTexture und StyleBoxTexture (9-Slice) — KEIN Shader auf Knöpfen (ein
+## CanvasItem-Shader färbte auch den Text). Jede Art entsteht EINMAL und
+## bleibt gecacht.
 ##
 ## Die Maserung ist in der Mitte periodisch (Periode = Bildgröße minus
 ## 2 × Rand): Mitte und Kantenstreifen werden gekachelt statt gestreckt, die
-## Holzlinien bleiben auf jeder Knopf- und Tafelgröße gleich fein.
+## Holzlinien bleiben auf jeder Knopf- und Tafelgröße gleich fein. Deshalb
+## liegt jeder Verlauf (Innenschatten, Lichtkante) im Rand, nie in der Mitte.
 ##
-## Arten (ARTEN): tafel (Messingrahmen, Nieten), tafel_aktiv (Glut-Rahmen —
-## Held am Zug), fach (eingelassene Zeile in einer Tafel), feld
+## Arten (ARTEN): tafel (Messingrahmen, Nieten, ruhiger Grund), tafel_aktiv
+## (Glut-Rahmen — Held am Zug), fach (eingelassene Zeile in einer Tafel), feld
 ## (Eingabefeld), pergament (Tooltip), knopf / knopf_hover / knopf_druck /
-## knopf_aus / knopf_aktiv (gewählter Reiter).
+## knopf_aus / knopf_aktiv (gewählter Reiter), kopf (Kopfzone eines Fensters).
 ## "schein" = Glutschein außen herum (Bildpunkte, als expand_margin — die
 ## Tafel selbst behält ihre Größe), z. B. die Karte des Helden am Zug.
 
-## w, h = Bildgröße; rand = 9-Slice-Rand; holz = [dunkel, hell] (PAL);
-## rahmen: messing | gold | kerbe | knopf | pergament; innen = Innenrand
-## des Inhalts [links/rechts, oben, unten]; alpha = Deckkraft des Holzes.
+## w, h = Bildgröße; rand = 9-Slice-Rand; holz = [dunkel, hell] (PAL oder
+## MISCHUNG); korn = Stärke der Maserung (1 = volle Spanne zwischen dunkel und
+## hell, 0 = glatt), wellen = wie stark die Jahresringe verbogen sind;
+## rahmen: messing | gold | kerbe | knopf | pergament | kopf; innen = Innenrand
+## des Inhalts [links/rechts, oben, unten]; alpha = Deckkraft der Fläche.
+## Knöpfe: saum = Rahmenlinie, auf = Holz aufgehellt (Hover), gedrueckt =
+## eingesunken, flach = ohne Licht und Tiefe (gesperrt), grau = entsättigt,
+## gefuellt = golden getönt (gewählt).
 const ARTEN := {
-	"tafel": {"w": 152, "h": 152, "rand": 14, "holz": ["ui_holz_tief", "ui_holz"], "rahmen": "messing",
+	"tafel": {"w": 152, "h": 152, "rand": 14, "holz": ["grund_tief", "grund"], "korn": 0.4, "rahmen": "messing",
 		"fase": 6.0, "innen": [16, 12, 12], "alpha": 0.97},
-	"tafel_aktiv": {"w": 168, "h": 168, "rand": 14, "holz": ["ui_holz", "ui_holz_hell"], "rahmen": "gold",
+	"tafel_aktiv": {"w": 168, "h": 168, "rand": 14, "holz": ["grund", "grund_hell"], "korn": 0.5, "rahmen": "gold",
 		"fase": 6.0, "innen": [16, 12, 12], "alpha": 0.98, "schein": 10},
-	"fach": {"w": 104, "h": 72, "rand": 8, "holz": ["ui_kerbe", "ui_holz_tief"], "rahmen": "kerbe",
+	"fach": {"w": 104, "h": 72, "rand": 8, "holz": ["ui_kerbe", "ui_holz_tief"], "korn": 0.5, "rahmen": "kerbe",
 		"fase": 4.0, "innen": [12, 8, 8], "alpha": 0.92},
 	"feld": {"w": 104, "h": 56, "rand": 8, "holz": ["ui_kerbe", "ui_kerbe"], "rahmen": "kerbe",
 		"fase": 3.0, "innen": [10, 6, 6], "alpha": 0.96},
 	"pergament": {"w": 128, "h": 96, "rand": 10, "holz": ["pergament_dunkel", "pergament"], "rahmen": "pergament",
 		"fase": 3.0, "innen": [12, 8, 8], "alpha": 1.0},
-	"knopf": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz", "ui_holz_hell"], "rahmen": "knopf",
-		"fase": 3.0, "innen": [14, 6, 9], "alpha": 1.0},
-	"knopf_hover": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz_hell", "holz"], "rahmen": "knopf",
-		"fase": 3.0, "innen": [14, 6, 9], "alpha": 1.0, "saum": "messing_hell"},
-	"knopf_druck": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz_tief", "ui_holz"], "rahmen": "knopf",
-		"fase": 3.0, "innen": [14, 9, 6], "alpha": 1.0, "gedrueckt": true, "saum": "gold"},
-	"knopf_aus": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz_tief", "ui_holz"], "rahmen": "knopf",
-		"fase": 3.0, "innen": [14, 6, 9], "alpha": 0.82, "grau": 0.55},
-	"knopf_aktiv": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz_tief", "ui_holz"], "rahmen": "knopf",
-		"fase": 3.0, "innen": [14, 7, 8], "alpha": 1.0, "saum": "gold", "gefuellt": true},
+	"knopf": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz", "ui_holz_hell"], "korn": 0.55, "wellen": 0.7,
+		"rahmen": "knopf", "fase": 3.0, "innen": [14, 6, 9], "alpha": 1.0},
+	"knopf_hover": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz", "ui_holz_hell"], "korn": 0.55, "wellen": 0.7,
+		"rahmen": "knopf", "fase": 3.0, "innen": [14, 6, 9], "alpha": 1.0, "saum": "messing", "auf": 0.1},
+	"knopf_druck": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz_tief", "ui_holz"], "korn": 0.55, "wellen": 0.7,
+		"rahmen": "knopf", "fase": 3.0, "innen": [14, 9, 6], "alpha": 1.0, "gedrueckt": true, "saum": "messing"},
+	"knopf_aus": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz", "ui_holz"], "korn": 0.0, "wellen": 0.7,
+		"rahmen": "knopf", "fase": 3.0, "innen": [14, 6, 9], "alpha": 0.8, "grau": 0.75, "flach": true},
+	"knopf_aktiv": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz_tief", "ui_holz"], "korn": 0.55, "wellen": 0.7,
+		"rahmen": "knopf", "fase": 3.0, "innen": [14, 7, 8], "alpha": 1.0, "saum": "gold", "gefuellt": true},
+	"kopf": {"w": 112, "h": 56, "rand": 8, "holz": ["ui_holz", "ui_holz_hell"], "korn": 0.5, "wellen": 0.7,
+		"rahmen": "kopf", "fase": 0.0, "innen": [0, 0, 0], "alpha": 1.0},
+}
+
+## Abgeleitete Töne: Mischung zweier PAL-Farben [von, nach, Anteil]. Der
+## ruhige Grund der Tafeln liegt zwischen den Holztönen der Palette — dunkel
+## und warm, damit Text ohne Maserung dahinter steht.
+const MISCHUNG := {
+	"grund_tief": ["ui_kerbe", "ui_holz_tief", 0.75],
+	"grund": ["ui_holz_tief", "ui_holz", 0.3],
+	"grund_hell": ["ui_holz_tief", "ui_holz", 0.7],
 }
 
 static var _boxen: Dictionary = {}     ## Art » StyleBoxTexture
@@ -49,6 +67,9 @@ static var _schalter: Dictionary = {}  ## "an|gesperrt" » ImageTexture (CheckBu
 
 
 static func _p(name: String) -> Color:
+	if MISCHUNG.has(name):
+		var m: Array = MISCHUNG[name]
+		return Stil3D.farbe(m[0]).lerp(Stil3D.farbe(m[1]), m[2])
 	return Stil3D.farbe(name)
 
 
@@ -82,6 +103,87 @@ static func box(art: String) -> StyleBoxTexture:
 static func box_mit_rand(art: String, innen: int) -> StyleBoxTexture:
 	var stil := box(art).duplicate() as StyleBoxTexture
 	stil.set_content_margin_all(innen)
+	return stil
+
+
+## Kopfzone eines Fenstertitels (Label-StyleBox „normal“): eine Holzleiste,
+## die den Innenrand des Fensters (`seite`, `oben`) bis an den Rahmen füllt
+## und unter dem Titel mit einem Messingfaden endet. Sie liegt ganz im Rand
+## und im Zeilenabstand (expand_margin): Der Titel bleibt so groß wie vorher,
+## kein Fenster ändert seine Maße. Je Randpaar einmal gebaut.
+const RAHMEN_BREITE := 6  ## Messing und Kerbe der Tafel (bis zur inneren Kante)
+const KOPF_UNTEN := 8     ## so weit ragt die Leiste in den Abstand unter dem Titel
+static var _kopf: Dictionary = {}  ## Vector2i(seite, oben) » StyleBoxTexture
+
+
+static func kopf_box(seite: int, oben: int) -> StyleBoxTexture:
+	var key := Vector2i(seite, oben)
+	if not _kopf.has(key):
+		var stil := box("kopf").duplicate() as StyleBoxTexture
+		stil.expand_margin_left = maxi(0, seite - RAHMEN_BREITE)
+		stil.expand_margin_right = maxi(0, seite - RAHMEN_BREITE)
+		stil.expand_margin_top = maxi(0, oben - RAHMEN_BREITE)
+		stil.expand_margin_bottom = KOPF_UNTEN
+		_kopf[key] = stil
+	return _kopf[key]
+
+
+## Trennlinie (HSeparator, `senkrecht` = VSeparator): Messingfaden mit dunkler
+## Fuge daneben, an beiden Enden auslaufend. Je Richtung einmal gemalt.
+static var _linien: Dictionary = {}
+
+
+static func linie(senkrecht := false) -> StyleBoxTexture:
+	if _linien.has(senkrecht):
+		return _linien[senkrecht]
+	var lang := 96
+	var messing := _p("messing")
+	var fuge := _p("ui_kerbe")
+	var img := Image.create(2 if senkrecht else lang, lang if senkrecht else 2, false, Image.FORMAT_RGBA8)
+	for i in lang:
+		# Auslauf über das äußere Sechstel jeder Seite.
+		var kraft := clampf(minf(i, lang - 1 - i) / (lang / 6.0), 0.0, 1.0)
+		var hell := Color(messing, 0.85 * kraft)
+		var dunkel := Color(fuge, 0.8 * kraft)
+		if senkrecht:
+			img.set_pixel(0, i, hell)
+			img.set_pixel(1, i, dunkel)
+		else:
+			img.set_pixel(i, 0, hell)
+			img.set_pixel(i, 1, dunkel)
+	var stil := StyleBoxTexture.new()
+	stil.texture = ImageTexture.create_from_image(img)
+	# Zwei Bildpunkte stark (der Separator zeichnet in der Mindestgröße).
+	if senkrecht:
+		stil.content_margin_left = 1
+		stil.content_margin_right = 1
+	else:
+		stil.content_margin_top = 1
+		stil.content_margin_bottom = 1
+	_linien[senkrecht] = stil
+	return stil
+
+
+## Plakette für kleine Angaben (Info-Chips der Kopfzeile, Item-Level auf der
+## Kachel): ruhiger Grund mit feinem Rand in `farbe`. `klein` = ohne Luft
+## (Zahl auf der Kachel). Je Farbe und Größe einmal.
+static var _chips: Dictionary = {}
+
+
+static func chip_box(farbe: Color, klein := false) -> StyleBoxFlat:
+	var key := "%s|%s" % [farbe.to_html(), klein]
+	if _chips.has(key):
+		return _chips[key]
+	var stil := StyleBoxFlat.new()
+	stil.bg_color = Color(_p("grund_tief"), 0.94)
+	stil.border_color = Color(farbe, 0.75)
+	stil.set_border_width_all(1)
+	stil.set_corner_radius_all(4 if klein else 5)
+	stil.content_margin_left = 4 if klein else 10
+	stil.content_margin_right = 4 if klein else 10
+	stil.content_margin_top = 0 if klein else 4
+	stil.content_margin_bottom = 0 if klein else 4
+	_chips[key] = stil
 	return stil
 
 
@@ -144,7 +246,7 @@ static func _l8_tabelle() -> PackedFloat32Array:
 
 ## Holzmaserung 0..1, periodisch in (px, py): Jahresringe als Sinus über y,
 ## verbogen von nahtlosem Rauschen, dazu feine Fasern (in x gestreckt).
-static func maserung(px: int, py: int, saat: int) -> PackedFloat32Array:
+static func maserung(px: int, py: int, saat: int, wellen := 1.6) -> PackedFloat32Array:
 	var grob := FastNoiseLite.new()
 	grob.seed = saat
 	grob.frequency = 0.035
@@ -173,7 +275,7 @@ static func maserung(px: int, py: int, saat: int) -> PackedFloat32Array:
 			else:
 				verbiegen = bild_grob.get_pixel(x, y).r
 				faser = bild_fein.get_pixel(x, (y * 3) % py).r
-			var ring := 0.5 + 0.5 * sin(TAU * (basis + verbiegen * 1.6))
+			var ring := 0.5 + 0.5 * sin(TAU * (basis + verbiegen * wellen))
 			werte[zeile + x] = clampf(ring * ring * 0.55 + faser * 0.45, 0.0, 1.0)
 	return werte
 
@@ -189,7 +291,7 @@ static func _abstand(x: float, y: float, w: float, h: float, fase: float) -> flo
 	return minf(d, (rechts + unten - fase) * 0.7071)
 
 
-const _RAHMEN_ART := {"messing": 1, "gold": 1, "kerbe": 2, "pergament": 3, "knopf": 4}
+const _RAHMEN_ART := {"messing": 1, "gold": 1, "kerbe": 2, "pergament": 3, "knopf": 4, "kopf": 5}
 
 
 static func _malen(d: Dictionary) -> Image:
@@ -201,7 +303,8 @@ static func _malen(d: Dictionary) -> Image:
 	var py := h - 2 * rand
 	var tw := float(w - 2 * schein)  # Tafel ohne Schein
 	var th := float(h - 2 * schein)
-	var holz := maserung(px, py, int(hash(d["holz"])) % 997)
+	var holz := maserung(px, py, int(hash(d["holz"])) % 997, d.get("wellen", 1.6))
+	var staerke: float = d.get("korn", 1.0)
 	var dunkel := _p(d["holz"][0])
 	var hell := _p(d["holz"][1])
 	var rahmen: String = d["rahmen"]
@@ -212,6 +315,9 @@ static func _malen(d: Dictionary) -> Image:
 	var saum: Color = _p(d["saum"]) if d.has("saum") else Color.TRANSPARENT
 	var gedrueckt: bool = d.get("gedrueckt", false)
 	var gefuellt: bool = d.get("gefuellt", false)
+	var flach: bool = d.get("flach", false)
+	var auf: float = d.get("auf", 0.0)
+	var kante := _p("messing_dunkel")
 	var kerbe := _p("ui_kerbe")
 	var glut := _p("glut")
 	var tinte := _p("tinte")
@@ -233,22 +339,28 @@ static func _malen(d: Dictionary) -> Image:
 				c = Color(glut, g * g * 0.95)
 			if dist >= 0.0:
 				var korn := holz[korn_zeile + ((x - rand + px * 4) % px)]
-				c = dunkel.lerp(hell, korn)
+				c = dunkel.lerp(hell, 0.5 + (korn - 0.5) * staerke)
+				if auf > 0.0:
+					c = c.lightened(auf)
 				c.a = alpha
 				match rahmen_art:
 					1:
-						c = _tafel_rand(c, dist, _naechste_seite(x - schein, y - schein, tw_i, th_i), messing, kerbe)
+						c = _tafel_rand(c, dist, _naechste_seite(x - schein, y - schein, tw_i, th_i), messing, kerbe, kante)
 					2:
 						c = _kerbe_rand(c, dist, _naechste_seite(x - schein, y - schein, tw_i, th_i), kerbe)
 					3:
 						c = _pergament_rand(c, dist, korn, hell, dunkel, tinte)
 					4:
-						c = _knopf_rand(c, dist, y, h, saum, gedrueckt, kerbe, gefuellt, knopf_farben)
+						c = _knopf_rand(c, dist, y, h, saum, gedrueckt, kerbe, gefuellt, knopf_farben, flach)
+					5:
+						c = _kopf_rand(c, y, h, kerbe, messing)
 				if grau > 0.0:
 					var l := c.get_luminance()
 					c = Color(lerpf(c.r, l, grau), lerpf(c.g, l, grau), lerpf(c.b, l, grau), c.a)
-				# Kantenglättung der Fase (halber Bildpunkt).
-				c.a *= clampf(dist + 0.5, 0.0, 1.0)
+				# Kantenglättung der Fase (halber Bildpunkt); die Kopfzone liegt
+				# bündig im Rahmen und bleibt bis an den Rand deckend.
+				if rahmen_art != 5:
+					c.a *= clampf(dist + 0.5, 0.0, 1.0)
 			var i := (y * w + x) * 4
 			daten[i] = clampi(roundi(c.r * 255.0), 0, 255)
 			daten[i + 1] = clampi(roundi(c.g * 255.0), 0, 255)
@@ -258,6 +370,12 @@ static func _malen(d: Dictionary) -> Image:
 	if rahmen == "messing" or rahmen == "gold":
 		var o := schein + 8
 		for p in [Vector2i(o, o), Vector2i(w - 1 - o, o), Vector2i(o, h - 1 - o), Vector2i(w - 1 - o, h - 1 - o)]:
+			_niete(img, p, messing)
+	elif rahmen == "kopf":
+		# Die Leiste verdeckt die oberen Nieten der Tafel: an derselben Stelle
+		# neu setzen (Leiste beginnt RAHMEN_BREITE innerhalb der Tafel).
+		var o := 8 - RAHMEN_BREITE
+		for p in [Vector2i(o, o), Vector2i(w - 1 - o, o)]:
 			_niete(img, p, messing)
 	return img
 
@@ -284,9 +402,10 @@ static func _naechste_seite(x: int, y: int, w: int, h: int) -> int:
 const KANTEN_LICHT := [0.22, 0.0, -0.2, 0.06]
 
 
-## Tafel: dunkle Außenkante, Messingrahmen mit Licht von oben, Kerbe,
-## Schattenfuge auf dem Holz.
-static func _tafel_rand(c: Color, dist: float, seite: int, messing: Color, kerbe: Color) -> Color:
+## Tafel: dunkle Außenkante, Messingrahmen mit Licht von oben, Kerbe, dann
+## die klare innere Kante (feine Bronzelinie) und ein Innenschatten auf dem
+## ruhigen Grund — der Inhalt liegt sichtbar vertieft im Rahmen.
+static func _tafel_rand(c: Color, dist: float, seite: int, messing: Color, kerbe: Color, kante: Color) -> Color:
 	if dist < 1.0:
 		return Color(kerbe, 0.95)
 	if dist < 4.5:
@@ -299,8 +418,10 @@ static func _tafel_rand(c: Color, dist: float, seite: int, messing: Color, kerbe
 		return Color(m, 1.0)
 	if dist < 5.5:
 		return Color(kerbe, 1.0)
-	if dist < 11.0:
-		return Color(c.darkened(0.45 * (1.0 - (dist - 5.5) / 5.5)), c.a)
+	if dist < 6.5:
+		return Color(c.lerp(kante, 0.6), 1.0)
+	if dist < 13.0:
+		return Color(c.darkened(0.45 * (1.0 - (dist - 6.5) / 6.5)), c.a)
 	return c
 
 
@@ -322,28 +443,56 @@ static func _pergament_rand(_c: Color, dist: float, korn: float, hell: Color, du
 		tinte: Color) -> Color:
 	if dist < 1.2:
 		return Color(tinte, 1.0)
-	return Color(hell.lerp(dunkel, korn * 0.45 + (1.0 - minf(dist / 9.0, 1.0)) * 0.5), 1.0)
+	return Color(hell.lerp(dunkel, korn * 0.3 + (1.0 - minf(dist / 9.0, 1.0)) * 0.5), 1.0)
 
 
 ## Knopf: Holzklotz mit dunkler Kontur, Lichtkante oben, Messing-Unterkante
-## (Tiefe) — gedrückt ohne Unterkante; saum = Rahmenlinie (Hover/Aktiv).
+## (Tiefe) — gedrückt eingesunken (Schatten oben, keine Unterkante), gesperrt
+## flach (weder Licht noch Tiefe); saum = Rahmenlinie (Hover/Aktiv); gefüllt =
+## gewählter Reiter: das ganze Holz golden getönt, Unterkante in Gold.
 ## farben = PAL [messing_dunkel, ui_kerbe, gold] (vorab gelesen, nicht je Punkt).
 static func _knopf_rand(c: Color, dist: float, y: int, h: int, saum: Color, gedrueckt: bool,
-		kerbe: Color, gefuellt: bool, farben: Array) -> Color:
+		kerbe: Color, gefuellt: bool, farben: Array, flach: bool) -> Color:
 	var unten := float(h - 1 - y)
-	var kante := 2.0 if gedrueckt else 5.0
+	var eben := gedrueckt or flach
+	var kante := 2.0 if eben else 4.0
 	if dist < 1.0:
 		return Color(kerbe, maxf(c.a, 0.95))
 	if unten < kante:
-		var m: Color = farben[0] if not gedrueckt else farben[1]
+		var m: Color = farben[1] if eben else (farben[2].darkened(0.25) if gefuellt else farben[0])
 		return Color(m.lightened(0.15 * (unten / kante)), c.a)
+	if gefuellt:
+		c = Color(c.lerp(farben[2], 0.1), c.a)
 	if saum.a > 0.0 and dist < 2.6:
 		return Color(saum, c.a)
 	var top := float(y)
-	if top < 3.0 and not gedrueckt:
-		return Color(c.lightened(0.16), c.a)
-	if gefuellt and dist < 6.0:
-		return Color(c.lerp(farben[2], 0.22 * (1.0 - (dist - 2.6) / 3.4)), c.a)
+	if gedrueckt:
+		if top < 4.0:
+			return Color(c.darkened(0.3 * (1.0 - top / 4.0)), c.a)
+	elif not flach:
+		if top < 2.6:
+			return Color(c.lightened(0.2), c.a)
+		if top < 6.0:
+			c = Color(c.lightened(0.09 * (1.0 - (top - 2.6) / 3.4)), c.a)
+		elif unten < kante + 3.0:
+			c = Color(c.darkened(0.16 * (1.0 - (unten - kante) / 3.0)), c.a)
+	if gefuellt and dist < 9.0:
+		return Color(c.lerp(farben[2], 0.32 * (1.0 - (dist - 2.6) / 6.4)), c.a)
+	return c
+
+
+## Kopfzone eines Fensters: Holzleiste bis an den Rahmen, Lichtkante oben,
+## nach unten dunkler, darunter Kerbe und Messingfaden.
+static func _kopf_rand(c: Color, y: int, h: int, kerbe: Color, messing: Color) -> Color:
+	var unten := h - 1 - y
+	if unten < 2:
+		return Color(messing.lightened(0.15) if unten == 1 else messing.darkened(0.3), 1.0)
+	if unten < 3:
+		return Color(kerbe, 1.0)
+	if y < 1:
+		return Color(c.lightened(0.14), c.a)
+	if unten < 8:
+		return Color(c.darkened(0.3 * (1.0 - (unten - 3.0) / 5.0)), c.a)
 	return c
 
 
@@ -510,26 +659,19 @@ static func icon_im_text(label: Label, groesse := 28) -> TextureRect:
 
 ## Kleiner Chip für das Item-Level (unten rechts auf der Kachel): dunkle
 ## Messingplakette, die Zahl liegt nie direkt auf dem Icon.
-static var _chip_stil: StyleBoxFlat
+## MARKE_SCHRIFT ist die Schriftstufe „Marke“ (UiTheme.SCHRIFT_MARKE liest sie
+## von hier: UiHolz bleibt ohne UiTheme und dessen Autoloads ladbar).
+const MARKE_SCHRIFT := 11
 
 
 static func level_chip(stufe: int) -> PanelContainer:
 	var chip := PanelContainer.new()
 	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	if _chip_stil == null:  # eine StyleBox für alle Chips (Inventar: 60+ je Seite)
-		_chip_stil = StyleBoxFlat.new()
-		_chip_stil.bg_color = Color(_p("ui_holz_tief"), 0.92)
-		_chip_stil.border_color = _p("messing")
-		_chip_stil.set_border_width_all(1)
-		_chip_stil.set_corner_radius_all(4)
-		_chip_stil.content_margin_left = 4
-		_chip_stil.content_margin_right = 4
-		_chip_stil.content_margin_top = 0
-		_chip_stil.content_margin_bottom = 0
-	chip.add_theme_stylebox_override("panel", _chip_stil)
+	# Eine StyleBox für alle Chips (Inventar: 60+ je Seite).
+	chip.add_theme_stylebox_override("panel", chip_box(_p("messing"), true))
 	var zahl := Label.new()
 	zahl.text = str(stufe)
-	zahl.add_theme_font_size_override("font_size", 10)
+	zahl.add_theme_font_size_override("font_size", MARKE_SCHRIFT)
 	zahl.add_theme_color_override("font_color", _p("messing_hell"))
 	zahl.add_theme_constant_override("shadow_offset_y", 0)
 	zahl.add_theme_constant_override("shadow_offset_x", 0)

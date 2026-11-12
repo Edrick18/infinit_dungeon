@@ -88,6 +88,18 @@ func _bilder(anzahl: int) -> void:
 		await process_frame
 
 
+## Fenster mit Kopfzone (Bildschirm.fenster_titel): Zeilenabstand der Seite
+## unter jedem Titel. Die Kopfzone ragt in diesen Abstand, er muss der des
+## Themes sein (UiTheme.FENSTER_ABSTAND).
+func _kopf_abstaende(fenster: Node) -> Array[int]:
+	var abstaende: Array[int] = []
+	for knoten in fenster.find_children("*", "Label", true, false):
+		var kopf := (knoten as Label).get_theme_stylebox("normal") as StyleBoxTexture
+		if kopf != null and kopf.expand_margin_bottom > 0.0 and knoten.get_parent() is VBoxContainer:
+			abstaende.append((knoten.get_parent() as VBoxContainer).get_theme_constant("separation"))
+	return abstaende
+
+
 ## Wartet die Verzögerung der Tooltip-Tafel ab (echte Zeit, wie die Tafel).
 func _tafel_abwarten(ui_theme: Variant) -> void:
 	await create_timer(ui_theme.FOKUS_TAFEL_VERZUG + 0.2, true, false, true).timeout
@@ -266,6 +278,13 @@ func _test_haendler_fenster(gs: Node) -> void:
 	await _bilder(5)
 	var raus := _ausserhalb(layer)
 	_check(angebote.size() == 4 and raus.is_empty(), "4 Angebote, alle Zeilen und Knöpfe im Bild %s" % [raus])
+	# Titel wie in jedem Meldungsfenster: zentraler Fenstertitel mit Kopfzone.
+	var abstand: int = load("res://scripts/ui/ui_theme.gd").FENSTER_ABSTAND
+	var kopf_abstaende := _kopf_abstaende(layer)
+	var erste: Node = (layer.get_meta(&"box") as Node).get_child(0)
+	_check(kopf_abstaende == [abstand] and erste is Label and (erste as Label).text == Loc.pick("Fahrender Händler", "Travelling merchant")
+		and (erste as Label).get_theme_font_size("font_size") == load("res://scripts/ui/ui_theme.gd").SCHRIFT_FENSTER_KLEIN,
+		"Titel in der Kopfzone (kleiner Fenstertitel), Zeilenabstand des Themes %s" % [kopf_abstaende])
 	var fokus := root.gui_get_focus_owner()
 	_check(fokus is Button and not (fokus as Button).disabled and layer.is_ancestor_of(fokus), "Fokus auf dem ersten Angebot")
 	var naechster: Control = fokus.find_valid_focus_neighbor(SIDE_BOTTOM) if fokus != null else null
@@ -434,6 +453,8 @@ func _test_kampf_figuren(gs: Node) -> void:
 				% [name, raus, rand])
 			_check(ueber <= 0.06, "%s: Nachbarn überlappen höchstens geringfügig (%.0f %%)" % [name, ueber * 100.0])
 		_check(unter_panel, "%s: jede Figur steht über ihrem Panel" % name)
+		var schilder := _schilder_frei(szene, feinde)
+		_check(schilder.is_empty(), "%s: Gegner-Schilder im Bild, keines überlappt den Nachbarn %s" % [name, schilder])
 		if mit_boss and feinde.size() >= ab:
 			var boss_r := rechtecke[0]
 			var hoch := 0.0
@@ -473,6 +494,27 @@ func _test_kampf_figuren(gs: Node) -> void:
 		figur.free()
 
 
+## Gegner-Schilder (Plaketten unter den Figuren): jedes ganz im Bild, keines
+## überlappt das des Nachbarn. Liefert die Verstöße (leer = alles frei).
+func _schilder_frei(szene: Node, feinde: Array[Combatant]) -> Array[String]:
+	var verstoesse: Array[String] = []
+	var bild := root.get_visible_rect().grow(1.0)
+	var vorher := Rect2()
+	for i in feinde.size():
+		var schild: Dictionary = szene._panels[feinde[i]].get("schild", {})
+		var tafel := schild.get("root") as Control
+		if tafel == null:
+			verstoesse.append("#%d ohne Schild" % i)
+			continue
+		var r := tafel.get_global_rect()
+		if not bild.encloses(r):
+			verstoesse.append("#%d ragt hinaus %s" % [i, r])
+		if i > 0 and r.intersects(vorher):
+			verstoesse.append("#%d überlappt #%d" % [i, i - 1])
+		vorher = r
+	return verstoesse
+
+
 func _test_kampf_und_sieg(gs: Node) -> void:
 	print("Kampf mit 8 Gegnern, allen Tränken und allen Skill-Slots:")
 	var card: DungeonCard = load("res://scripts/dungeon/card_factory.gd").make_card(60, _rng)
@@ -499,6 +541,8 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 	await _bilder(8)
 	var raus := _ausserhalb(szene)
 	_check(raus.is_empty(), "Befehlsmenü, Gegnerreihe und Party-Karten im Bild %s" % [raus.slice(0, 4)])
+	var schilder := _schilder_frei(szene, feinde)
+	_check(schilder.is_empty(), "8 Gegner mit langen Namen: Schilder im Bild, keines überlappt den Nachbarn %s" % [schilder])
 	szene._show_item_menu()
 	await _bilder(4)
 	raus = _ausserhalb(szene)
@@ -587,6 +631,9 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 	if fenster != null:
 		raus = _ausserhalb(fenster)
 		_check(raus.is_empty(), "Seite 1: Beute und „Weiter“ im Bild %s" % [raus.slice(0, 4)])
+		var seiten_abstaende := _kopf_abstaende(fenster)
+		_check(seiten_abstaende.size() >= 2 and seiten_abstaende.all(func(a: int) -> bool: return a == ui_theme.FENSTER_ABSTAND),
+			"Ergebnisfenster: jede Seite mit Titel hält den Zeilenabstand des Themes %s" % [seiten_abstaende])
 		# Beute-Icons: Gold + jedes Item + jedes Material (Texturen kommen im
 		# nächsten Bild, verteilt) — alle gesetzt, keins ragt heraus.
 		var icons := _zeilen_icons(fenster)

@@ -20,4 +20,5 @@ static func weiche_ziel(party_leer: bool, _gast := false) -> String:
 
 func _ready() -> void:
 	theme = UiTheme.get_theme()
-	get_tree().change_scene_to_file.call_deferred(weiche_ziel(GameState.party.is_empty()))
+	# Weiche ohne eigenen Übergang: die Blende, die hierher führte, läuft weiter.
+	Blende.zu.call_deferred(weiche_ziel(GameState.party.is_empty()), Blende.Art.OHNE)

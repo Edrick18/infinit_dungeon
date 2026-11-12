@@ -8,7 +8,9 @@ extends Node3D
 ## scale-Puls » Ausfallschritt Richtung Kamera, rotation » Taumeln.
 ## Die Halle selbst (Säulen, Kulisse, Boden, Licht) baut KampfHalle; die
 ## Bühne tweent ihre Stimmung (Boss-Auftritt, Phasen) und spielt das
-## Treffer-Feedback (Fresnel-Blitz, Squash, Hit-Stop, Kamera-Ruck).
+## Treffer-Feedback (Fresnel-Blitz, Squash, Hit-Stop, Kamera-Ruck). Jede
+## Figur steht auf einem weichen Kontaktschatten; das Ziel der Zielwahl trägt
+## einen Ring am Boden. Der Boss stirbt mit eigener Inszenierung.
 
 const FOV := 38.0
 ## Steil genug, dass die Gegner-Panels (oberes Bilddrittel) den Boden VOR
@@ -18,6 +20,20 @@ const KAMERA_ZIEL := Vector3(0.0, 0.2, -1.5)
 ## Treffer: kurzer Hit-Stop (nur Krit/Volltreffer) und Squash der Figur.
 const HIT_STOP := 0.06
 const QUETSCH_DAUER := 0.4
+## Boss-Tod statt des schnellen Verpuffens: Der Boss steht noch einen
+## Augenblick (der tödliche Treffer schlägt erst ein), wankt und glüht auf,
+## dann zerfällt er langsam. Erst danach zeigt die Kampfszene das Ergebnis
+## (boss_tod_rest).
+const BOSS_TOD_VORLAUF := 0.25
+const BOSS_TOD_WANKEN := 0.95
+const BOSS_TOD_ZERFALL := 0.75
+## Kontaktschatten und Zielring liegen knapp über den Bodenplatten und dem
+## Siegel (KampfHalle._boden); Durchmesser je Einheit Körperbreite.
+const BODEN_HOEHE := 0.125
+const SCHATTEN_BREITE := 1.35
+const ZIELRING_BREITE := 1.2
+## Der Zielring bleibt dezent: nie größer, auch unter breiten Schwingen.
+const ZIELRING_MAX := 1.9
 
 ## Treffer-Blitz: farbiger Fresnel-Rand statt Vollfarbe (die Figur bleibt
 ## lesbar), dazu ein schwacher Kern. Ein Material je Figur, wiederverwendet.
@@ -78,6 +94,11 @@ var _boss_schluessel: Variant = null
 var _boss_phase := 0
 var _stimmung_tween: Tween
 var _proben: Array[Node] = []
+## Ein Schatten-Material für alle Figuren; der Zielring (ein Knoten) wandert
+## unter das gewählte Ziel (ziel_markieren).
+var _schatten_mat: ShaderMaterial
+var _zielring: MeshInstance3D
+var _ziel: Variant = null
 
 
 ## stil = BiomStil.fuer(biom) (leer = Wald).
@@ -98,6 +119,10 @@ func aufbauen(stil: Dictionary = {}) -> void:
 	effekte.kamera = _kamera
 	effekte.buehne = self
 	add_child(effekte)
+	_schatten_mat = WeltMaterial.material("blob", {"deckkraft": 0.5})
+	_zielring = WeltMaterial.blob(1.0, WeltMaterial.material("blob", {"deckkraft": 0.8, "ring": 1.0}))
+	_zielring.visible = false
+	add_child(_zielring)
 	_vorwaermen()
 
 
@@ -156,6 +181,11 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 	var hoehe := maxf(0.3, PortraitStudio._umriss(figur).end.y)  # bei Skala 1
 	var koerper := koerper_umriss(figur)
 	figur.visible = false  # erst zeigen, wenn der Platzhalter Layout hat
+	# Kontaktschatten: eigener Knoten am Boden (die Figur wippt, schwebt und
+	# dreht sich darüber), so breit wie der Körper.
+	var schatten := WeltMaterial.blob(1.0, _schatten_mat)
+	schatten.visible = false
+	add_child(schatten)
 	# Teile für den Treffer-Blitz einmal merken (ohne Kontur-Hüllen; Status-
 	# Teile kommen später dazu und blitzen nicht mit).
 	var teile: Array[MeshInstance3D] = []
@@ -164,7 +194,7 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 		if not Stil3D.ist_kontur((mi as MeshInstance3D).material_override):
 			teile.append(mi)
 			vorher.append((mi as MeshInstance3D).material_overlay)
-	_eintraege[schluessel] = {"ph": platzhalter, "fig": figur, "hoehe": hoehe,
+	_eintraege[schluessel] = {"ph": platzhalter, "fig": figur, "hoehe": hoehe, "schatten": schatten,
 		"basis": figur.scale, "koerper": koerper, "breite_faktor": 1.0, "platz_glatt": -1.0, "lebt": lebt, "tot": 0.0,
 		"rueck": 0.0, "status": {},
 		"phase": float(absi(hash(str(schluessel))) % 628) / 100.0, "teile": teile, "overlay": vorher,
@@ -174,9 +204,12 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 
 func abmelden(schluessel: Variant) -> void:
 	if _eintraege.has(schluessel):
-		var fig: Variant = _eintraege[schluessel]["fig"]
-		if is_instance_valid(fig):
-			(fig as Node).queue_free()
+		for teil in ["fig", "schatten"]:
+			var knoten: Variant = _eintraege[schluessel][teil]
+			if is_instance_valid(knoten):
+				(knoten as Node).queue_free()
+		if _ziel != null and is_same(schluessel, _ziel):
+			ziel_markieren(null)
 		_eintraege.erase(schluessel)
 
 
@@ -206,18 +239,71 @@ func boss_phase(schluessel: Variant, phase: int) -> void:
 	_boss_schluessel = schluessel
 	_boss_phase = maxi(_boss_phase, maxi(2, phase))
 	_eintraege[schluessel]["phase_t"] = 0.0  # Gliederpuppe: Phasen-Pose (nur Optik)
-	if not _halle.is_empty():
-		var env: Environment = _halle["env"]
-		var spot: SpotLight3D = _halle["spot"]
-		if _stimmung_tween != null and _stimmung_tween.is_valid():
-			_stimmung_tween.kill()
-		var aufschlag := create_tween().set_parallel(true)
-		aufschlag.tween_property(spot, "light_energy", 5.5, 0.06)
-		aufschlag.tween_property(spot, "light_color", Color(1.0, 0.8, 0.75), 0.06)
-		aufschlag.tween_property(env, "ambient_light_energy", 1.0, 0.06)
-		aufschlag.chain().tween_callback(func() -> void:
-			_stimmung(KampfHalle.stimmung(_stil, _boss_phase), 0.8))
+	_lichtblitz(Color(1.0, 0.8, 0.75), 0.8)
 	_aufgluehen(schluessel)
+
+
+## Lichtblitz der Halle (Phasenwechsel, Boss-Tod): Spot und Umgebung schlagen
+## kurz hell auf, dann blendet die Halle in `dauer` s in die Stimmung der
+## aktuellen Phase (_boss_phase; 0 = gewöhnliche Halle).
+func _lichtblitz(farbe: Color, dauer: float) -> void:
+	if _halle.is_empty():
+		return
+	var env: Environment = _halle["env"]
+	var spot: SpotLight3D = _halle["spot"]
+	if _stimmung_tween != null and _stimmung_tween.is_valid():
+		_stimmung_tween.kill()
+	var aufschlag := create_tween().set_parallel(true)
+	aufschlag.tween_property(spot, "light_energy", 5.5, 0.06)
+	aufschlag.tween_property(spot, "light_color", farbe, 0.06)
+	aufschlag.tween_property(env, "ambient_light_energy", 1.0, 0.06)
+	aufschlag.chain().tween_callback(func() -> void:
+		_stimmung(KampfHalle.stimmung(_stil, _boss_phase), dauer))
+
+
+## Stirbt diese Figur mit der Boss-Inszenierung (statt zu verpuffen)? Dann
+## spielt die Bühne Klang und Effekte selbst, sobald sie fällt.
+func stirbt_als_boss(schluessel: Variant) -> bool:
+	return _boss_schluessel != null and is_same(schluessel, _boss_schluessel) and _eintraege.has(schluessel)
+
+
+## Sekunden, bis der gefallene Boss zerfallen ist (0 = kein Boss, er lebt,
+## oder alles vorbei) — so lange wartet das Ergebnisfenster.
+func boss_tod_rest() -> float:
+	if _boss_schluessel == null or not _eintraege.has(_boss_schluessel):
+		return 0.0
+	var e: Dictionary = _eintraege[_boss_schluessel]
+	if e["lebt"].call():
+		return 0.0
+	return maxf(0.0, BOSS_TOD_WANKEN + BOSS_TOD_ZERFALL - float(e.get("abgang", -BOSS_TOD_VORLAUF)))
+
+
+## Ein Bild des Boss-Tods; liefert den Zerfall (0 = steht noch, 1 = weg).
+## Beim Start: Klang, Lichtblitz und Effekte (KampfEffekte.boss_tod), die
+## Halle kehrt aus der Boss-Stimmung zurück, die Figur glüht zweimal auf.
+func _boss_tod_takt(schluessel: Variant, e: Dictionary, figur: Node3D, delta: float) -> float:
+	var vorher := float(e.get("abgang", -BOSS_TOD_VORLAUF))
+	var t := vorher + delta
+	e["abgang"] = t
+	if vorher < 0.0 and t >= 0.0:
+		_boss_phase = 0
+		_lichtblitz(Color(1.0, 0.92, 0.82), BOSS_TOD_WANKEN + BOSS_TOD_ZERFALL)
+		_aufgluehen(schluessel)
+		effekte.boss_tod(figur.global_position + Vector3(0, float(e["hoehe"]) * figur.scale.y * 0.5, 0),
+			BOSS_TOD_WANKEN)
+	# Langsam anlaufender Zerfall: erst sackt die Figur, dann löst sie sich auf.
+	var zerfall := clampf((t - BOSS_TOD_WANKEN) / BOSS_TOD_ZERFALL, 0.0, 1.0)
+	return zerfall * zerfall
+
+
+## Markiert das Ziel der Zielwahl mit einem Ring am Boden unter seiner Figur
+## (null = kein Ziel). farbe: Paletten-Name (Tastatur-Fokus bzw. Maus).
+func ziel_markieren(schluessel: Variant, farbe := "fokus") -> void:
+	_ziel = schluessel
+	if schluessel != null:
+		(_zielring.material_override as ShaderMaterial).set_shader_parameter("farbe", Stil3D.farbe(farbe))
+	else:
+		_zielring.visible = false
 
 
 ## Sonderpose einer Fähigkeit (KampfEffekte, Battle-Ereignis "faehigkeit"):
@@ -518,12 +604,10 @@ func _process(delta: float) -> void:
 			e["stopp"] = float(e["stopp"]) - delta  # Hit-Stop: Figur steht still
 			continue
 		var rect := ph.get_global_rect()
-		if rect.size.y < 2.0 or not ph.is_visible_in_tree():
-			figur.visible = false
-			continue
-		var grund := _grund_skala(e, figur, rect, true)
+		var grund := _grund_skala(e, figur, rect, true) if rect.size.y >= 2.0 and ph.is_visible_in_tree() else []
 		if grund.is_empty():
 			figur.visible = false
+			(e["schatten"] as Node3D).visible = false
 			continue
 		var boden: Vector3 = grund[0]
 		var skala: float = grund[1]
@@ -539,13 +623,23 @@ func _process(delta: float) -> void:
 		e["rueck"] = maxf(0.0, float(e["rueck"]) - delta * 4.0)
 		var pos := boden + zur_kamera * ((puls - 1.0) * 2.4 - float(e["rueck"]) * 0.35)
 		var lebendig: bool = e["lebt"].call()
-		e["tot"] = 0.0 if lebendig else minf(1.0, float(e["tot"]) + delta * 3.0)
+		var wanken := 0.0
+		if not lebendig and (e.has("abgang") or stirbt_als_boss(schluessel)):
+			e["tot"] = _boss_tod_takt(schluessel, e, figur, delta)
+			# Wanken: schwillt an, solange der Boss noch steht, und legt sich im Zerfall.
+			var t := float(e["abgang"])
+			if t > 0.0:
+				wanken = sin(_zeit * 41.0) * 0.05 * skala * minf(1.0, t / BOSS_TOD_WANKEN) * (1.0 - float(e["tot"]))
+		else:
+			e["tot"] = 0.0 if lebendig else minf(1.0, float(e["tot"]) + delta * 3.0)
+			e.erase("abgang")
 		var rest := 1.0 - float(e["tot"])
 		figur.visible = rest > 0.01
 		var phase: float = e["phase"]
 		var hoehe := (float(figur.get_meta("schwebt", 0.0))
 			+ sin(_zeit * 2.2 + phase) * float(figur.get_meta("wippen", 0.0))) * skala
-		figur.position = pos + Vector3(0, hoehe, 0)
+		figur.position = pos + Vector3(wanken, hoehe, 0)
+		_boden_zeichen(schluessel, e, figur, pos, skala * rest)
 		var basis: Vector3 = e["basis"]
 		var s := basis * skala * puls * rest
 		var quetsch := float(figur.get_meta("quetschen", 0.0))
@@ -586,6 +680,23 @@ func _process(delta: float) -> void:
 		licht.light_energy = 0.55 * Stil3D.PUNKTLICHT_AUSGLEICH * _fackel_faktor \
 			* (1.0 - unruhe + unruhe * sin(_zeit * 13.0 + i) * sin(_zeit * 7.3 + i * 2.0))
 	_boss_spot_folgen(delta)
+
+
+## Kontaktschatten unter der Figur (so breit wie ihr Körper; schwebende
+## Figuren werfen ihn kleiner) und — ist sie das Ziel der Zielwahl — der Ring.
+func _boden_zeichen(schluessel: Variant, e: Dictionary, figur: Node3D, pos: Vector3, skala: float) -> void:
+	var koerper: AABB = e["koerper"]
+	var basis: Vector3 = e["basis"]
+	var breite := maxf(koerper.size.x, koerper.size.z) * basis.x * skala
+	var ort := Vector3(pos.x, BODEN_HOEHE, pos.z)
+	var schatten: MeshInstance3D = e["schatten"]
+	schatten.visible = figur.visible
+	schatten.position = ort
+	schatten.scale = Vector3.ONE * breite * SCHATTEN_BREITE / (1.0 + float(figur.get_meta("schwebt", 0.0)))
+	if _ziel != null and is_same(schluessel, _ziel):
+		_zielring.visible = figur.visible and bool(e["lebt"].call())
+		_zielring.position = ort + Vector3(0, 0.005, 0)
+		_zielring.scale = Vector3.ONE * clampf(breite * ZIELRING_BREITE, 0.9, ZIELRING_MAX)
 
 
 ## Fußpunkt des Platzhalters » Strahl » Arena-Boden, dazu die Grundskala

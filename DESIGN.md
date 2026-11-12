@@ -50,6 +50,16 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
 - **Grafik:** 3D-Spielzeug-Diorama aus Code-Grundkörpern (Kugel, Box, Zylinder/Kegel, Kapsel,
   Prisma) — keine Modelle, Bilddateien oder Sprites (Bilder wie die Minimap entstehen zur Laufzeit im
   Code). Verbindliche Regeln in `STIL-3D.md`.
+  - **Optik-Runde 2026-11:** Wände, die den Helden oder ein Ziel verdecken, senken sich auf einen
+    dunklen Stumpf (vorher Punktraster-Glas; STIL-3D.md 7). Tafeln haben einen ruhigen Grund, Fenster
+    eine Kopfzone für den Titel, die Schrift feste Stufen ab 11 px — auch im Kampf- und Dungeon-HUD
+    (STIL-3D.md 7e).
+- **Szenenübergänge:** Jeder Szenenwechsel läuft über das Autoload `Blende` (`Blende.zu(pfad, art)`,
+  `Blende.neu_laden(art)`). Der Wechsel selbst bleibt sofort; darüber blendet ein Standbild der
+  alten Szene ab und die neue ein: Menü-Bildschirme 0,12 s + 0,15 s, Titel/Stadt/Dungeon/
+  Ebenenwechsel/Kampfende 0,25 s + 0,25 s, Kampfbeginn als Irisblende zur Bildmitte (0,22 s + 0,2 s).
+  Echtzeit unabhängig vom Kampftempo; während der Blende kommen keine Eingaben in der neuen Szene an.
+  Kein Schalter in den Optionen. Headless und in Selbsttests ohne Blende. Details: STIL-3D.md 7l.
 - **Audio:** komplett prozedural, keine Audio-Dateien.
   - Musik = Partituren in `autoload/music.gd` (Tonart, Modus, Akkordfolgen A/B, Form, Instrumente,
     Schlagzeug; Melodie aus einem Motiv je Formteil), Stereo mit Hall + Echo, im Hintergrund-Thread
@@ -76,7 +86,7 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   `tooltip_text`. Wunschplatz der Tafel je Bereich: `UiTheme.fokus_tafel_platz`.
 - **Spielstände:** 5 Slots, Autosave an vielen Punkten (Menü, Ebenenwechsel, Hub-Aktionen).
 - **Co-op:** LAN/IP über ENet (`autoload/net.gd`), Karten-Beitritt, Welt- und Kampf-Sync.
-- **Tests:** 41 Headless-Selbsttests (`scripts/dev/*_selftest.gd`, Stand 2026-11-10) + Skript-Check
+- **Tests:** 42 Headless-Selbsttests (`scripts/dev/*_selftest.gd`, Stand 2026-11-10) + Skript-Check
   (`scripts/dev/skript_check.tscn`, lädt alle Skripte mit Autoloads) + Balance-Simulation
   (`scripts/dev/balance_sim.gd`, Modi per Umgebungsvariable).
   - **Testlauf:** `tests-laufen.bat` (Doppelklick) ruft `tests-laufen.ps1`. Das Skript findet die

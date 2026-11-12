@@ -65,7 +65,7 @@ func _ready() -> void:
 		var back := Button.new()
 		back.text = Loc.pick("Zurück", "Back")
 		back.pressed.connect(func() -> void:
-			get_tree().change_scene_to_file(MAIN_SCENE))
+			Blende.zu(MAIN_SCENE, Blende.Art.ORT))
 		_action_box.add_child(back)
 		return
 	_my_name = Net.my_hero_name()
@@ -118,7 +118,7 @@ func _on_net_message(_peer_id: int, type: String, data: Dictionary) -> void:
 func _on_new_battle(data: Dictionary) -> void:
 	if Net.my_hero_name() not in data.get("fighters", []):
 		# Diesmal nicht dabei (andere Ebene) » zurück in den Dungeon.
-		get_tree().change_scene_to_file(DUNGEON_SCENE)
+		Blende.zu(DUNGEON_SCENE, Blende.Art.ORT)
 		return
 	GameState.coop_battle = data
 	_host_name = String(data.get("host", "?"))
@@ -195,7 +195,8 @@ func _apply_state(data: Dictionary) -> void:
 		if _buehne.hat(id):
 			var lebt := bool(unit.get("alive", true))
 			_buehne.status_setzen(id, unit.get("sid", []) if lebt else [])
-			if war_lebendig and not lebt:
+			# Der Boss fällt mit eigener Inszenierung (Klang, Effekte: die Bühne).
+			if war_lebendig and not lebt and not _buehne.stirbt_als_boss(id):
 				var mitte: Variant = _buehne.figur_mitte(id)
 				if mitte != null:
 					_buehne.effekte.tod(mitte)
@@ -218,6 +219,7 @@ func _apply_state(data: Dictionary) -> void:
 				for eintrag in unit.get("sw", []):
 					GameState.entdecke_element(schluessel, int(eintrag[0]))
 			KampfUi.wissen_chips(panel["wissen"], unit.get("sw", []))
+			KampfUi.schild_chips(panel["schild"])
 		panel["root"].modulate = Color.WHITE if bool(unit.get("alive", true)) \
 			else UiTheme.INAKTIV
 	for id in _panels.keys():
@@ -256,21 +258,11 @@ func _apply_order(order: Array, active_id: int) -> void:
 			continue
 		var unit: Dictionary = _units[id]
 		var is_current := first and id == active_id
-		var slot := PanelContainer.new()
-		var style := StyleBoxFlat.new()
-		var side_color := UiTheme.HP_FILL \
-			if String(unit.get("side", "")) == "p" else UiTheme.ACCENT
-		if is_current:
-			side_color = UiTheme.GOLD
-		style.bg_color = Color(side_color.r, side_color.g, side_color.b, 0.13)
-		style.border_color = side_color
-		style.set_border_width_all(2 if is_current else 1)
-		style.set_corner_radius_all(4)
-		style.set_content_margin_all(2)
-		slot.add_theme_stylebox_override("panel", style)
+		var slot := KampfUi.zug_feld(
+			_unit_sprite(unit, KampfUi.ZUG_BILD_AKTIV if is_current else KampfUi.ZUG_BILD),
+			UiTheme.HP_FILL if String(unit.get("side", "")) == "p" else UiTheme.ACCENT, is_current)
 		slot.tooltip_text = String(unit.get("name", "?")) \
 			+ (Loc.pick("  (am Zug)", "  (acting)") if is_current else "")
-		slot.add_child(_unit_sprite(unit, 30 if is_current else 22))
 		_turn_bar.add_child(slot)
 		first = false
 	for id in _panels:
@@ -293,8 +285,6 @@ func _on_battle_ended(data: Dictionary) -> void:
 	Settings.kampf_tempo_anwenden(false)
 	if fled:
 		Sfx.play(&"flucht")
-	else:
-		Music.play(&"sieg" if victory else &"niederlage", 0.25)
 
 	# Ergebnis-Panel wie beim Host: Ausgang + Beute + Level-Up-Punkte.
 	# Ergebnisfenster der Bildschirm-Vorlage (wie beim Host).
@@ -303,9 +293,10 @@ func _on_battle_ended(data: Dictionary) -> void:
 	_result_overlay = center
 	var panel: PanelContainer = fenster["tafel"]
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(box)
 
+	var levels := 0  # Aufstiege des eigenen Helden (seine Karte leuchtet auf)
 	var titel := Loc.pick("Niederlage …", "Defeat …")
 	if fled:
 		titel = Loc.pick("Geflohen!", "Fled!")
@@ -357,7 +348,7 @@ func _on_battle_ended(data: Dictionary) -> void:
 			mat_label.modulate = UiTheme.WERKSTOFF
 			mat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(mat_label)
-		var levels := int(_last_gains.get("levels_gained", 0))
+		levels = int(_last_gains.get("levels_gained", 0))
 		var local_hero := Net.my_local_hero()
 		if levels > 0:
 			var level_label := Label.new()
@@ -383,18 +374,35 @@ func _on_battle_ended(data: Dictionary) -> void:
 	var back := Button.new()
 	back.text = Loc.pick("Zurück in den Dungeon", "Back to the dungeon")
 	back.pressed.connect(func() -> void:
-		get_tree().change_scene_to_file(DUNGEON_SCENE))
+		Blende.zu(DUNGEON_SCENE, Blende.Art.ORT))
 	box.add_child(back)
 	var fokus := get_viewport().gui_get_focus_owner()
 	if fokus != null and not center.is_ancestor_of(fokus):
 		fokus.release_focus()
+	# Boss besiegt: Das Fenster wartet, bis die Bühne seinen Tod gespielt hat
+	# (wie beim Host); die Beute liegt längst im eigenen Spielstand.
+	if victory and _buehne.boss_tod_rest() > 0.0:
+		center.visible = false
+		await KampfUi.boss_tod_abwarten(_buehne, center)
+		# Inzwischen ein neuer Kampf oder die Szene verlassen: Fenster ist weg.
+		if not is_instance_valid(center) or center.is_queued_for_deletion() or not is_inside_tree():
+			return
+		center.visible = true
+	if not fled:
+		Music.play(&"sieg" if victory else &"niederlage", 0.25)
 	_ergebnis_freigeben = UiTheme.fokus_einsperren(center)
 	back.grab_focus.call_deferred()
+	# Level-Up: der Klang einmal, die eigene Karte leuchtet golden auf.
+	if levels > 0:
+		Sfx.play(&"level_up")
+		var mein := int(_my_unit().get("id", -1))
+		if _panels.has(mein):
+			_buehne.effekte.aufstieg((_panels[mein]["root"] as Control).get_global_rect(), center)
 
 
 func _on_session_ended() -> void:
 	GameState.koop_lauf_beenden()  # eigener Run (falls einer lief) zurück
-	get_tree().change_scene_to_file(MAIN_SCENE)
+	Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 
 
 ## Beute-Paket (XP/Gold/Items/Materialien) ist im eigenen Spielstand gelandet —
@@ -781,6 +789,7 @@ func _build_layout() -> void:
 	main.add_child(turn_center)
 	_turn_bar = HBoxContainer.new()
 	_turn_bar.add_theme_constant_override("separation", 6)
+	_turn_bar.custom_minimum_size.y = KampfUi.ZUG_HOEHE
 	turn_center.add_child(_turn_bar)
 
 	var enemy_center := CenterContainer.new()
@@ -825,32 +834,24 @@ func _make_panel(unit: Dictionary) -> void:
 	panel.set_meta(&"figur_platz", platz)  # KampfUi.gegnerreihe_einpassen
 	_buehne.anmelden(id, platz, _figur_fuer(unit),
 		func() -> bool: return bool(_units.get(id, {}).get("alive", true)))
-	var name_label := Label.new()
-	name_label.text = String(unit.get("name", "?"))
-	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	name_label.add_theme_font_size_override("font_size", 13)
-	box.add_child(name_label)
-
-	var wissen := HBoxContainer.new()
-	wissen.alignment = BoxContainer.ALIGNMENT_CENTER
-	wissen.add_theme_constant_override("separation", 4)
-	wissen.visible = false
-	box.add_child(wissen)
-
-	var hp_bar := KampfUi.balken(10, KampfUi.HP_GUT, true, false)
-	box.add_child(hp_bar)
+	# Schild unter der Figur wie beim Host (Name, HP, entdeckte Schwächen);
+	# die Abwehrwerte rechnet nur der Host.
+	var schild := KampfUi.gegner_schild(String(unit.get("name", "?")), bool(unit.get("boss", false)))
+	box.add_child(schild["root"])
 	var status_label := Label.new()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status_label.add_theme_font_size_override("font_size", 11)
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+	status_label.add_theme_constant_override("outline_size", 4)
+	status_label.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.9))
 	box.add_child(status_label)
-	_panels[id] = {"root": panel, "hp": hp_bar, "status": status_label, "wissen": wissen,
-		"sw": ""}
+	_panels[id] = {"root": panel, "hp": schild["hp"], "status": status_label, "wissen": schild["wissen"],
+		"schild": schild, "sw": ""}
 	_enemy_row.add_child(panel)
 
 
-## Boss-Auftritt wie beim Host (Halle dunkelt ab, roter Spot) — einmal je
-## Boss, sobald seine Figur nach dem ersten Layout steht.
+## Boss-Auftritt wie beim Host (Gong, Halle dunkelt ab, roter Spot) — einmal
+## je Boss, sobald seine Figur nach dem ersten Layout steht.
 func _boss_stimmung() -> void:
 	for id in _units:
 		var unit: Dictionary = _units[id]
@@ -861,6 +862,7 @@ func _boss_stimmung() -> void:
 				await get_tree().process_frame
 			if is_inside_tree():
 				_buehne.boss_intro(id)
+				Sfx.play(&"boss_auftritt")
 			return
 
 

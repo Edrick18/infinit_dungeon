@@ -35,7 +35,7 @@ func _ready() -> void:
 func _zurueck() -> void:
 	if GameState.party.is_empty():
 		GameState.ui_return_scene = ""
-		get_tree().change_scene_to_file(TITLE_SCENE)
+		Blende.zu(TITLE_SCENE, Blende.Art.ORT)
 	else:
 		StadtSzene.zurueck(get_tree(), &"taverne")
 

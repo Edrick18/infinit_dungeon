@@ -9,8 +9,8 @@ extends RefCounted
 ## Farben stehen als sRGB in der Vertexfarbe — Godot wandelt COLOR selbst
 ## nach linear (Testbild 2026-11-01: vorab linearisiert wurde Holz rot),
 ## Vertex-Alpha < 1 heißt Leuchten (1 - Alpha = Stärke). Der
-## Körper-Shader ist WeltMaterial "kulisse" (Toon-Licht, optional Screen-Door
-## aus INSTANCE_CUSTOM.a), die Hülle Stil3D.kontur(0, dither) mit Dicke 0.
+## Körper-Shader ist WeltMaterial "kulisse" (Toon-Licht), die Hülle
+## Stil3D.kontur(0) mit Dicke 0.
 
 var _ecken := PackedVector3Array()
 var _normalen := PackedVector3Array()

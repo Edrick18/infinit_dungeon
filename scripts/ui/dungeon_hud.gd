@@ -85,7 +85,7 @@ func _init() -> void:
 		_tasten.add_child(_taste(paar[0]))
 		var text := Label.new()
 		text.text = paar[1] + "   "
-		text.add_theme_font_size_override("font_size", 12)
+		text.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		text.modulate = UiTheme.HALB
 		_tasten.add_child(text)
 
@@ -305,7 +305,7 @@ func _party_karte(held: Combatant) -> Dictionary:
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kopf.add_child(name_label)
 	var stufe := Label.new()
-	stufe.add_theme_font_size_override("font_size", 12)
+	stufe.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	stufe.modulate = UiTheme.HALB
 	kopf.add_child(stufe)
 	var punkte := Label.new()
@@ -349,7 +349,7 @@ func _chip(schluessel: String) -> Control:
 	stil.content_margin_bottom = 1
 	chip.add_theme_stylebox_override("panel", stil)
 	var label := Label.new()
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	chip.add_child(label)
 	_chips[schluessel] = label
 	return chip
@@ -371,7 +371,7 @@ func _taste(text: String) -> Control:
 	kappe.add_theme_stylebox_override("panel", stil)
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	label.add_theme_color_override("font_color", UiTheme.GOLD)
 	kappe.add_child(label)
 	return kappe

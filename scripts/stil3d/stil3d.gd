@@ -139,21 +139,14 @@ void fragment() {
 }
 """ + TOON_LICHT
 
-## Kontur (Inverted Hull). Mit DITHER liest sie die Deckkraft aus
-## INSTANCE_CUSTOM.a (MultiMesh-Wände) und lässt dieselben Bildpunkte aus wie
-## der Wand-Shader (Glas-Regel per Screen-Door) — sonst bliebe eine dunkle
-## Hülle stehen.
-static func kontur_code(dither := false) -> String:
-	return """
+## Kontur (Inverted Hull).
+const KONTUR_CODE := """
 shader_type spatial;
 render_mode unshaded, cull_front, shadows_disabled;
 uniform vec4 farbe : source_color = vec4(0.078, 0.078, 0.122, 1.0);
 uniform float dicke = 0.022;
 uniform int modus = 0;  // 0 = glatte Form, 1 = Box/Prisma, 2 = Zylinder/Kegel
-varying float deck;
-""" + BAYER + """
 void vertex() {
-	deck = %s;
 	vec3 richtung = NORMAL;
 	if (modus == 1) {
 		richtung = sign(VERTEX);
@@ -167,29 +160,12 @@ void vertex() {
 }
 
 void fragment() {
-	if (deck < 0.999 && deck < bayer4(FRAGCOORD.xy)) {
-		discard;
-	}
 	ALBEDO = farbe.rgb;
-}
-""" % ("INSTANCE_CUSTOM.a" if dither else "1.0")
-
-
-## Geordnetes 4×4-Bayer-Muster (0..1) für Screen-Door-Transparenz: opake
-## Shader lassen Bildpunkte aus, statt in die Transparenz-Pipeline zu gehen.
-const BAYER := """
-float bayer2(vec2 a) {
-	a = floor(a);
-	return fract(a.x * 0.5 + a.y * a.y * 0.75);
-}
-float bayer4(vec2 a) {
-	return bayer2(a * 0.5) * 0.25 + bayer2(a) + 0.03125;
 }
 """
 
 static var _toon: Shader
 static var _kontur: Shader
-static var _kontur_dither: Shader
 static var _cache: Dictionary = {}
 
 
@@ -215,17 +191,13 @@ static func material(grundfarbe: Color, modus := -1, leuchten := Color.BLACK) ->
 	return mat
 
 
-## Kontur-Pass für einen Formtyp (modus 0/1/2), optional mit Screen-Door-
-## Dithering aus INSTANCE_CUSTOM.a (MultiMesh mit use_custom_data).
-static func kontur(modus: int, dither := false) -> ShaderMaterial:
-	if dither and _kontur_dither == null:
-		_kontur_dither = Shader.new()
-		_kontur_dither.code = kontur_code(true)
-	elif not dither and _kontur == null:
+## Kontur-Pass für einen Formtyp (modus 0/1/2).
+static func kontur(modus: int) -> ShaderMaterial:
+	if _kontur == null:
 		_kontur = Shader.new()
-		_kontur.code = kontur_code(false)
+		_kontur.code = KONTUR_CODE
 	var rand := ShaderMaterial.new()
-	rand.shader = _kontur_dither if dither else _kontur
+	rand.shader = _kontur
 	rand.set_shader_parameter("modus", modus)
 	rand.set_shader_parameter("dicke", KONTUR_DICKE)
 	rand.set_shader_parameter("farbe", KONTUR)
@@ -291,7 +263,7 @@ static func ist_kontur(mat: Material) -> bool:
 	if not (mat is ShaderMaterial):
 		return false
 	var s := (mat as ShaderMaterial).shader
-	return s != null and (s == _kontur or s == _kontur_dither)
+	return s != null and s == _kontur
 
 
 ## Gold-Gegenstück eines Toon-Materials (je Ausgangsmaterial einmal, gecacht).

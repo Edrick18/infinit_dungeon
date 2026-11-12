@@ -83,7 +83,7 @@ func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Waffen-Training", "Weapon training"), &"lager",
 		func() -> void:
 			if _verwerfen_ok("zurueck"):
-				get_tree().change_scene_to_file(WORKSHOP_SCENE), Loc.pick("Werkstatt", "Workshop"))
+				Blende.zu(WORKSHOP_SCENE, Blende.Art.MENUE), Loc.pick("Werkstatt", "Workshop"))
 	_studio = PortraitStudio.new()
 	add_child(_studio)
 	b.setze_untertitel(Loc.pick("Jeder Level-Up gibt %d Skillpunkte (Level 50 und 100 einen mehr). Investieren ist unumkehrbar. Ein Baum auf 100 schaltet seine Meisterschaft frei: eine Rolle, die mit jeder Waffe wirkt.",

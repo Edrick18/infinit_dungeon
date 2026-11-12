@@ -210,9 +210,9 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   um die Konturdicke aufgeblähten Grundkörpern (Kontur-Shader mit Dicke 0) —
   gleiche Optik wie Inverted Hull je Teil, aber ein Zeichenaufruf.
 - Bodenplatten ohne Kontur — die dunklen Fugen übernehmen das.
-- Wände mit Screen-Door-Glas: Kontur über `Stil3D.kontur(modus, true)` —
-  sie liest dieselbe Deckkraft (INSTANCE_CUSTOM.a) und lässt dieselben
-  Bildpunkte aus, sonst bliebe eine dunkle Hülle stehen.
+- Wände: Kontur über `Stil3D.kontur(modus)` wie jede Box (Sockel und
+  Körper; der Deckel hat keine). Sie skaliert mit dem Körper mit, wenn sich
+  die Wand absenkt (Sicht-Regel, Abschnitt 7).
 
 ## 7. Kameras
 - **Erkunden:** orthografisch, 45°-Diorama-Blick (Position ~(11, 12.5, 11)
@@ -220,20 +220,27 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
 - **Kein Fog of War:** Alles auf dem Bildschirm ist sichtbar, keine
   Überraschungen. Wände blockieren nur die Sicht der GEGNER auf den
   Spieler, nie die Sicht des Spielers.
-- **Wände (Glas-Regel):** Jede Wand = fester dunkler **Sockel** (0.3 hoch,
+- **Wände (Sicht-Regel):** Jede Wand = fester dunkler **Sockel** (0.3 hoch,
   mit Kontur — zeigt IMMER, wo die Wand steht) + Körper und Deckel. Eine
-  Wand wird in ~0.3 s **durchsichtig** (Deckkraft 0.25), sobald sie im
-  45°-Blick den Helden **oder** einen Gegner, eine Truhe, die Treppe oder
-  ein Event verdeckt (Wand liegt auf deren x+z-Diagonale davor und
-  seitlich nah). **Kein Milchglas:** Der opake Wand-Shader lässt Bildpunkte
-  nach einem 4×4-Bayer-Muster aus (Screen-Door, Deckkraft je Instanz in
-  `INSTANCE_CUSTOM.a`); Kanten bleiben deutlich dichter, die Kontur
-  dithert mit. Was dahinter steht, erscheint in voller Farbe — der Held
-  wird nie ausgewaschen. Alle anderen Wände bleiben massiv. Nie Wände ganz
-  ausblenden — Gänge und Durchgänge müssen lesbar bleiben.
-  **Wandkronen dithern mit ihrer Wand** (eigene Instanz-Deckkraft, auch
-  ihre Kontur-Hülle); weil eine Krone weiter nach hinten verdeckt, reicht
-  der Glas-Abstand dieser Wand entsprechend weiter (Höhe × 1.25).
+  Wand **senkt sich** in 0,3 s (`DungeonWelt3D.ABSENK_DAUER`, weich an- und
+  abgebremst: `WeltBau.stand_weich`) auf einen niedrigen, abgedunkelten
+  **Stumpf** (`WeltBau.STUMPF_HOEHE` 0.1, Farbton × `STUMPF_TON` 0.55),
+  sobald sie im 45°-Blick den Helden **oder** einen Gegner, eine Truhe, die
+  Treppe oder ein Event verdeckt (Wand liegt auf deren x+z-Diagonale davor
+  und seitlich nah: Held 5.0/3.0 Felder, Ziele 2.6/1.1). Der Körper
+  schrumpft, der Deckel fährt mit hinunter, das Mauerwerk hängt an der
+  Weltposition — die Wand taucht in den Boden, statt gestaucht zu werden.
+  Abgedunkelt wird je Instanz über `INSTANCE_CUSTOM.r`, damit auch die
+  Grasnarbe des Deckels mitdunkelt: eine niedrige, dunkle Mauer, nicht mit
+  Boden zu verwechseln. **Nichts wird durchsichtig, kein Punktraster:** Was
+  dahinter steht, ist ganz und farbecht zu sehen. Alle anderen Wände
+  bleiben stehen. Nie Wände ganz ausblenden — Gänge und Durchgänge müssen
+  lesbar bleiben.
+  **Wandkronen sinken mit ihrer Wand ein** und schrumpfen dabei weg; weil
+  eine Krone weiter nach hinten verdeckt, senkt sich diese Wand
+  entsprechend früher (Höhe × 1.25). Bis 2026-11 wurden verdeckende Wände
+  stattdessen per Screen-Door (Bayer-Raster) durchsichtig; das Raster ist
+  aus Wand- und Kontur-Shader entfernt, auch der Stil-Showcase senkt ab.
 - **Kampf:** Perspektive, FOV 38, leicht erhöht. Monster in
   **3/4-Ansicht zur Bildmitte gedreht** (JRPG-Klassiker) — frontal wirken
   Schnauzen-Figuren wie Masken.
@@ -249,8 +256,9 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
 - Boden und Wände als **MultiMesh** (Instanzfarbe über `COLOR`,
   Zusatzdaten über `INSTANCE_CUSTOM`) mit den Shadern aus `WeltMaterial`
   (`scripts/stil3d/welt_material.gd`); nur Wände an Bodengrenzen werden
-  gebaut — Räume schweben über dem Sternen-Nebel. Glas-Wände: nur die
-  Instanz-Deckkraft ändert sich (keine Extra-Nodes, keine Transparenz).
+  gebaut — Räume schweben über dem Sternen-Nebel. Abgesenkte Wände: nur
+  Instanzlage und Instanzdaten ändern sich (keine Extra-Nodes, keine
+  Transparenz).
 - Figuren je Archetyp aus `FigurenBau.fuer_archetyp()` (Baukästen
   zweibeiner/vierbeiner/schleim/krabbler/golem/…), Truhenbänder in
   Raritätsfarbe, Schreine je Typ eingefärbt. Jede Figur am Boden hat einen
@@ -264,12 +272,12 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   lebende Boss — je mit eigener Farbe, Energie, Reichweite und Flackern. So bleiben es 7 Punktlichter — unter den Compatibility-
   Grenzen 8 pro Objekt (der Boden ist EIN Objekt) und 32 gesamt, egal wie
   viele Fackeln die Karte hat. Fackeln hängen in einem Wandhalter
-  (`FigurenBau.fackel(false, true)`); wird ihre Wand Glas, wird die Fackel
-  ausgeblendet (ihr Licht bleibt) — sonst schwebt die Rückseite einer
-  Fackel an der Gangseite einer Vorderwand im Raster. Keine Uniform-Arrays,
-  keine Licht-Schleifen im Shader.
+  (`FigurenBau.fackel(false, true)`); senkt sich ihre Wand, verschwinden
+  Fackel und Banner mit ihr (das Licht der Fackel bleibt im Pool) — sonst
+  schwebten sie über dem Stumpf. Keine Uniform-Arrays, keine
+  Licht-Schleifen im Shader.
 - Wandkronen und Deko: je Variante ein MultiMesh (Körper, Shader
-  `WeltMaterial` „kulisse“/„kulisse_glas“) + eines für die Kontur-Hülle.
+  `WeltMaterial` „kulisse“) + eines für die Kontur-Hülle.
   Lichtsäulen, Bodenglühen und örtliche Funken (Treppe, Feuerschalen,
   Boss) nur im Umkreis des Kamera-Ziels sichtbar (`LOKAL_REICHWEITE`,
   wächst mit dem Zoom — herausgezoomt geht am Bildrand nichts aus).
@@ -498,7 +506,9 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
 ## 7e. Oberfläche, Menü-Kulisse & Icons (`scripts/ui/`, `menue_kulisse.gd`, Grafik-Paket 5)
 Leitbild: **Spielbrett-Zubehör aus dunklem Holz mit Messing** über dem
 Diorama — Grundhelligkeit gut lesbar, Laternen-Wärme nur als Akzent.
-Lesbarkeit und Kontrast gehen vor jeder Zierde.
+Lesbarkeit und Kontrast gehen vor jeder Zierde. Seit der Optik-Runde
+2026-11 sind Holz und Messing **Rahmen und Knopf-Material**; der Inhalt
+einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
 - **Material ohne Shader** (`UiHolz`, `scripts/ui/ui_holz.gd`): Tafeln,
   Knöpfe, Fächer, Eingabefelder und Tooltips sind prozedurale
   `ImageTexture`s in einer `StyleBoxTexture` (9-Slice). Ein CanvasItem-
@@ -517,13 +527,37 @@ Lesbarkeit und Kontrast gehen vor jeder Zierde.
     werden gekachelt (`TILE_FIT`), nie gestreckt — gleich feine Linien auf
     jeder Größe. Licht der Rahmen nach der **nächsten Kante** (oben hell,
     unten dunkel), nie nach der Bildhälfte (sonst Stufe im Kachelstreifen).
-  - Arten: `tafel` (Messingrahmen mit Glanzkante, Kerbe, Schattenfuge,
-    Nieten), `tafel_aktiv` (Rahmen und Schein in PAL `glut` — heller als
+  - Arten: `tafel` (dunkle Außenkante, Messingrahmen mit Licht von oben,
+    Kerbe, klare innere Kante als feine Bronzelinie, Innenschatten, Nieten;
+    die Fläche ist der ruhige Grund: Maserung nur noch mit `korn` 0.4
+    zwischen den abgeleiteten Tönen `grund_tief` und `grund` —
+    `UiHolz.MISCHUNG`, je eine Mischung zweier Palettenfarben, keine eigene
+    Farbe), `tafel_aktiv` (Rahmen und Schein in PAL `glut` — heller als
     Messing, Gold läge zu nah dran; Schein als `expand_margin`: Held am Zug), `fach` (eingelassene Zeile), `feld` (Eingabe, Log),
-    `pergament` (Tooltip, Tinte als Schrift), `knopf` / `knopf_hover`
-    (Messingsaum) / `knopf_druck` (sinkt ein, Inhalt rutscht) / `knopf_aus`
-    (ergraut) / `knopf_aktiv` (gewählter Reiter: dunkles Holz, Goldsaum,
-    Goldschrift — `UiTheme.als_aktiv`).
+    `pergament` (Tooltip, Tinte als Schrift), `knopf` (Holz, heller als der
+    Grund, Maserung gedämpft) / `knopf_hover` (etwas helleres Holz,
+    Messingsaum) / `knopf_druck` (sinkt ein, Inhalt rutscht) / `knopf_aus`
+    (ergraut, leicht durchscheinend und flach: keine Lichtkante) /
+    `knopf_aktiv` (gewählter Reiter: dunkleres Holz, Goldrahmen ringsum,
+    Goldschrift — `UiTheme.als_aktiv`), `kopf` (Kopfzone eines Fensters).
+    Jeder Verlauf (Innenschatten, Lichtkante) liegt im Rand, nie in der
+    gekachelten Mitte.
+  - **Kopfzone** (`Bildschirm.fenster_titel(text, klein)`,
+    `UiHolz.kopf_box`): Der Titel eines Fensters steht auf einer Holzleiste,
+    die den Innenrand des Fensters oben und seitlich bis an den Messingrahmen
+    füllt und unten mit Kerbe und Messingfaden endet. Sie liegt ganz im Rand
+    und im Zeilenabstand (`expand_margin`, unten `KOPF_UNTEN` 8 px): Der
+    Titel bleibt so groß wie vorher, kein Fenster ändert seine Maße. `klein`
+    = Hinweis- und Meldungsfenster mit dem Innenrand des Themes (Hinweise,
+    „Taschen voll“, Fahrender Händler). Die Seite unter dem Titel hält
+    `UiTheme.FENSTER_ABSTAND` (12) als Zeilenabstand — auch Sieg-/
+    Ergebnisfenster (Host + Gast) und das Rastlager.
+  - **Trennlinie** (`UiHolz.linie`, HSeparator/VSeparator des Themes): ein
+    2 px starker Messingfaden mit dunkler Fuge, an den Enden auslaufend.
+    **Chips** (`UiHolz.chip_box`: Info-Chips der Kopfzeile, Item-Level) sind
+    Plaketten auf dem Grundton mit feinem Rand in ihrer Farbe.
+    **Scrollbalken** schlank (`UiTheme.SCROLL_BREITE` 12), Griff in Messing,
+    beim Greifen Gold.
   - Schalter (`CheckButton`): eigene Icons `UiHolz.schalter(an, gesperrt)`
     — Messing-Schiene mit Kerbe, „an“ in Gold gefüllt mit Knauf rechts.
     Godots Standard-Schalter (dunkle Schiene) verschwand auf dem Holz,
@@ -541,7 +575,14 @@ Lesbarkeit und Kontrast gehen vor jeder Zierde.
   eigener Messingtafeln. Freistehende Panels (Fenster, Hinweise, Party-
   Karten im Kampf) bleiben Messingtafeln. Rauchglas (`glas_tafel`, Holzton
   mit Messingfaden) nur für Text direkt über 3D (Kampflog, Dungeon-HUD).
-- **Schrift:** Standardschrift; Titel „eingraviert“ (Kontur in Kerbenfarbe,
+- **Schrift:** Standardschrift in wenigen festen **Stufen** (`UiTheme`):
+  Fenstertitel 32 (`SCHRIFT_FENSTER`, klein 22), Bildschirmtitel 28,
+  Überschrift 18, Menü 16, Text 14 (Standard des Themes), Untertitel 13,
+  Nebentext 12 (kleinste Stufe für ganze Sätze), Marke 11 (Kurzangaben in
+  festen Kacheln und Chips). Keine feste Schrift darunter — Menüs wie
+  Kampf- und Dungeon-HUD (`oberflaeche_selftest`); auch die Zahlen in den
+  HP-/MP-Balken (`KampfUi.balken`) haben mindestens 11 px und stehen mittig
+  im Balken. Titel „eingraviert“ (Kontur in Kerbenfarbe,
   `Bildschirm._eingraviert`), Knopftext mit dünner Kontur, Untertitel über
   der Kulisse mit Kontur statt bloßer Transparenz. Gefahr-Knöpfe (Löschen)
   mit Schrift in Warnrot (`UiTheme.gefahr`, auch mit Fokus; Kartenlager und
@@ -1259,6 +1300,42 @@ weiter (Host und Koop-Gast: das Ereignis geht mit den übrigen Effekten
   --szene=res://scenes/battle/battle_scene.tscn --feinde=verfluchtigel,…
   --posetest=Stachelpanzer [--fxzeit=0.55]`.
 
+## 7l. Szenenübergänge (`autoload/blende.gd`)
+- **Ein Helfer für alle Wechsel:** `Blende.zu(pfad, art)` und
+  `Blende.neu_laden(art)` ersetzen `change_scene_to_file` /
+  `reload_current_scene` im ganzen Spiel (Test: kein Spielskript wechselt am
+  Helfer vorbei).
+- **Der Wechsel bleibt sofort**, weich wird es nur fürs Auge: Die Blende
+  nimmt das letzte Bild als **Standbild**, legt es auf Ebene 120 über alles
+  und dunkelt es ab (Phase AUS); darunter steht schon die neue Szene. Dann
+  gibt der Schleier sie frei (Phase EIN). Spielstand, Kampfstart und die
+  Reihenfolge der Netz-Meldungen hängen so nicht an der Blende.
+- **Arten und Dauer** (aus/ein, Echtzeit): `MENUE` 0,12/0,15 s
+  (Menü-Bildschirme), `ORT` 0,25/0,25 s (Titel, Stadt, Dungeon,
+  Ebenenwechsel, Kampfende), `KAMPF` 0,22/0,2 s (Kampfbeginn: **Irisblende**
+  zur Bildmitte in Kerbenfarbe, das Standbild rückt um 8 % heran; dazu der
+  Klang `kampf_start` der Kampfszene), `OHNE` (Weiche des alten Hauptmenüs:
+  kein eigener Übergang, eine laufende Blende läuft weiter). Beim Spielstart
+  kommt der Titelbildschirm in 0,35 s aus dem Dunkel. Farbe: PAL `ui_kerbe`.
+- **Echtzeit:** gezählt wird über `Time.get_ticks_usec`, nicht über `delta`
+  — das Kampftempo (`Engine.time_scale` bis 3×) ändert die Dauer nicht. Ein
+  Bild zählt höchstens 0,05 s: nach einem Laderuckler läuft die Blende
+  sichtbar weiter, statt ans Ende zu springen.
+- **Eingaben:** Solange die Blende deckt, sind die Eingaben des Fensters
+  abgestellt (`Viewport.gui_disable_input`), frei ab 60 % der Phase EIN.
+  Der Startfokus der neuen Szene (WASD + E) sitzt trotzdem sofort.
+  Gehaltene Lauftasten wirken weiter (sie werden abgefragt, nicht gemeldet).
+- **Zweiter Wunsch:** derselbe Pfad zweimal im selben Bild baut die Szene
+  einmal; ein neuer Wunsch in der Phase AUS läuft unter dem Standbild mit,
+  einer in der Phase EIN startet vom aktuellen Bild neu (kein Sprung).
+- **Tests und headless:** ohne Blende und ohne Sperre (`Blende.sofort`,
+  automatisch bei `--headless` und wenn die Hauptschleife ein Skript trägt).
+  Kosten: ein Auslesen des Bildes je Wechsel (1280×720 ≈ 4 ms), ein
+  Vollbild-Rechteck mit kleinem Shader, nichts im Ruhezustand.
+- Bild mitten im Übergang: `res://scripts/dev/blende_shot.tscn -- --von=…
+  --nach=… --art=menue|ort|kampf --halt=0.25 --shot=<pfad.png>`.
+  Selbsttest: `blende_selftest`.
+
 ## 8. Lebendigkeit
 Keine Skelett-Animationen. Bewegung entsteht aus Transform-Tweens:
 Idle-Wippen (Meta `wippen`), Schleim-Quetschen (Meta `quetschen`),
@@ -1297,7 +1374,8 @@ Moos/Schleim, Eis = Kristall). „Güldene" Gegner: Gold-Palette.
 ## 10. Technik-Fallen
 - Renderer bleibt **Compatibility** (läuft überall); MSAA 4×, Glow an.
   Grenzen: 8 Punktlichter pro Objekt, 32 gesamt; globale Shader-Uniforms
-  ohne Arrays. Transparenz nur, wo nötig — Wände dithern opak.
+  ohne Arrays. Transparenz nur, wo nötig — Wände bleiben opak (verdeckende
+  senken sich ab, Abschnitt 7).
 - Tonemapping: überall Filmic über `Stil3D.umgebung` — Dungeon, Kampfhalle,
   Menü-Kulisse, Porträts, Icons und FigurenVorschau.
 - UI-Texturen: Bilder in `UiHolz` in der Mitte periodisch malen und

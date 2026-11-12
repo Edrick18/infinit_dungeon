@@ -7,7 +7,8 @@ extends SceneTree
 ## Fenster), Icons in der Dungeon-Meldung und in der Neu-würfeln-Liste,
 ## Party-Zustand im Dungeon (Party-Karte mit MP, Level, Leiden, offenen
 ## Punkten; Segen-Chip; Schaden beim Laufen an der Karte statt in der
-## Meldungszeile).
+## Meldungszeile), Rückmeldung an der Dungeon-Figur (Leidens-Blitz, Alarm,
+## Truhen-Schein) und die Sicht-Regel (Wände senken sich vor dem Helden).
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/feinschliff_selftest.gd
 ##
 ## Szenen greifen auf Autoloads zu: sie werden erst nach dem ersten Bild per
@@ -42,6 +43,7 @@ func _initialize() -> void:
 		await _test_meldung_icons()
 		await _test_party_karten()
 		await _test_laufschaden(gs)
+		await _test_dungeon_rueckmeldung(gs)
 		await _test_schmiede_icons(gs)
 		_test_quelltext()
 	Loc.set_language(sprache_vorher)
@@ -494,6 +496,138 @@ func _test_laufschaden(gs: Node) -> void:
 	await _bilder(2)  # erst weg, dann den Lauf zurücksetzen
 	gs.current_run = run_vorher
 	gs.party = party_vorher
+
+
+## Echte Dungeon-Szene (Optik-Runde 2026-11-10): Rückmeldung an der Figur —
+## Leidens-Blitz und leiser Klang beim Tick, Alarm und Entwarnung an den
+## Markern, Truhen-Klang und Schein ab „Selten“ — und die Sicht-Regel: Wände
+## zwischen Held und Kamera senken sich ab (statt durchsichtig zu werden) und
+## stehen wieder auf, sobald er weg ist.
+func _test_dungeon_rueckmeldung(gs: Node) -> void:
+	print("Dungeon: Rückmeldung an der Figur, Wände senken sich vor dem Helden:")
+	var sfx: Node = root.get_node(^"Sfx")
+	var card := DungeonCard.new()
+	card.seed = 777
+	card.tier = 8
+	gs.first_time("dungeon")
+	var run_vorher: Dictionary = gs.current_run
+	var party_vorher: Array[Combatant] = gs.party
+	var gold_vorher: int = gs.gold
+	var medaillen_vorher: int = gs.medals
+	var taschen_vorher: Array[ItemInstance] = gs.inventory.duplicate()
+	var warteliste_vorher: Array[ItemInstance] = gs.beute_warteliste.duplicate()
+	var material_vorher: Dictionary = gs.materials.duplicate()
+	gs.party = TestContent.make_party()
+	gs.start_run(card)
+	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(szene)
+	szene._enemies.clear()
+	szene._gegner_max = 0  # kein Kampf, kein Nachschub
+	await _bilder(3)
+	# Ohne Typ und per load(): die Klassen hängen an Autoloads (siehe Kopf).
+	var welt: Node3D = szene._welt
+
+	# Brand/Gift/Blutung ticken: Figur blitzt in der Farbe des Leidens, leiser Klang.
+	var held: Combatant = gs.party[0]
+	held.add_status(Enums.Status.POISON_DOT, -1, 5)
+	_check(not welt.held_blitzt(), "ohne Tick blitzt die Heldenfigur nicht")
+	sfx._zuletzt.erase(&"dot")
+	szene._dots_beim_laufen(szene.DOT_TAKT + 0.1)
+	var gift: Color = load("res://scripts/ui/party_zustand.gd").LEIDEN_FARBEN[Enums.Status.POISON_DOT]
+	var blitz: Color = welt._blitz_mat.get_shader_parameter("farbe")
+	_check(welt.held_blitzt() and blitz.is_equal_approx(Color(gift.r, gift.g, gift.b, 1.0)),
+		"Gift tickt: die Heldenfigur blitzt in der Farbe des Leidens auf (%s)" % blitz.to_html())
+	var kampf_blitz: String = load("res://scripts/stil3d/kampf_buehne_3d.gd").BLITZ_CODE
+	_check("uniform vec4 farbe" in kampf_blitz and (welt._blitz_mat.shader as Shader).code == kampf_blitz,
+		"der Blitz ist der Fresnel-Rand aus dem Kampf")
+	var held_figur: Node3D = welt._figuren["spieler"]
+	var mit_blitz := 0
+	var falsch := 0
+	for mi: MeshInstance3D in held_figur.find_children("*", "MeshInstance3D", true, false):
+		if mi.material_overlay == welt._blitz_mat:
+			mit_blitz += 1
+			var schmuck: bool = mi == held_figur.get_meta("blob") or mi == held_figur.get_meta("ring")
+			if schmuck or Stil3D.ist_kontur(mi.material_override):
+				falsch += 1
+	_check(mit_blitz > 0 and falsch == 0,
+		"der Blitz liegt auf den Figurteilen (%d), nicht auf Kontur, Schatten und Bodenring" % mit_blitz)
+	_check(sfx._zuletzt.has(&"dot"), "der Tick spielt den Klang „dot“")
+	held.statuses.clear()
+	sfx._zuletzt.erase(&"dot")
+	szene._dots_beim_laufen(szene.DOT_TAKT + 0.1)
+	_check(not sfx._zuletzt.has(&"dot"), "ohne Leiden kein Klang")
+
+	# Marker: „!“ Alarm, „?“ Entwarnung.
+	var gegner := {"id": 99}
+	sfx._zuletzt.erase(&"alarm")
+	sfx._zuletzt.erase(&"entwarnung")
+	szene._setze_marker(gegner, "!")
+	_check(sfx._zuletzt.has(&"alarm") and not sfx._zuletzt.has(&"entwarnung"), "„!“ spielt den Alarm")
+	szene._setze_marker(gegner, "?")
+	_check(sfx._zuletzt.has(&"entwarnung"), "„?“ spielt die Entwarnung")
+	var fehlend: Array[StringName] = []
+	for klang: StringName in [&"dot", &"alarm", &"entwarnung", &"truhe"]:
+		if not sfx.hat(klang):
+			fehlend.append(klang)
+	_check(fehlend.is_empty(), "die Klänge der Rückmeldung existieren %s" % [fehlend])
+
+	# Truhen: Klang immer, Schein erst ab „Selten“.
+	var gewoehnlich := {"id": 900, "gold": 5, "rarity": Enums.Rarity.COMMON, "pos": szene.player_pos}
+	var selten := {"id": 901, "gold": 5, "rarity": Enums.Rarity.RARE, "pos": szene.player_pos}
+	szene._chests.append(gewoehnlich)
+	szene._chests.append(selten)
+	sfx._zuletzt.erase(&"truhe")
+	szene._open_chest(gewoehnlich)
+	_check(sfx._zuletzt.has(&"truhe") and welt._scheine == 0, "gewöhnliche Truhe: Klang „truhe“, kein Schein")
+	szene._open_chest(selten)
+	_check(welt._scheine == 1, "seltene Truhe: Schein in der Seltenheitsfarbe")
+
+	# Sicht-Regel: nur Wände zwischen Held und Kamera senken sich.
+	var zelle := Vector2i(-1, -1)
+	for c in szene.map.floor_cells():
+		if welt._waende.has(c + Vector2i(1, 1)):
+			zelle = c
+			break
+	_check(zelle.x >= 0, "Bodenzelle mit einer Wand davor gefunden")
+	if zelle.x >= 0:
+		var ort := Vector2(zelle.x + 0.5, zelle.y + 0.5)
+		var keine: Array[Vector2] = []
+		welt._kamera_folgen(100.0, Vector3(ort.x, 0.0, ort.y))
+		welt._sicht_aktualisieren(1.0, ort, keine)
+		var vorn: Dictionary = welt._waende[zelle + Vector2i(1, 1)]
+		var bereich: Array[int] = welt.sichtbarer_bereich(2)
+		var gesenkt := 0
+		var stehend := 0
+		var hinten_gesenkt := 0
+		for y in range(bereich[1], bereich[3]):
+			for x in range(bereich[0], bereich[2]):
+				var w = welt._waende.get(Vector2i(x, y))
+				if w == null:
+					continue
+				if w["stand"] == 0.0:
+					gesenkt += 1
+					if (Vector2(x + 0.5, y + 0.5) - ort).dot(welt._vor) > 0.0:
+						hinten_gesenkt += 1
+				elif w["stand"] == 1.0:
+					stehend += 1
+		_check(vorn["stand"] == 0.0, "die Wand zwischen Held und Kamera ist abgesenkt")
+		_check(gesenkt >= 1 and stehend > gesenkt and hinten_gesenkt == 0,
+			"nur Wände vor dem Helden sinken (%d gesenkt, %d stehen, %d hinter ihm)" % [gesenkt, stehend,
+			hinten_gesenkt])
+		welt._sicht_aktualisieren(welt.ABSENK_DAUER * 0.5, Vector2(-100, -100), keine)
+		_check(vorn["stand"] > 0.4 and vorn["stand"] < 0.6, "sie richtet sich weich wieder auf (Stand %.2f)" % vorn["stand"])
+		welt._sicht_aktualisieren(1.0, Vector2(-100, -100), keine)
+		_check(vorn["stand"] == 1.0, "Held weg: die Wand steht wieder")
+
+	szene.queue_free()
+	await _bilder(2)  # erst weg, dann den Lauf zurücksetzen
+	gs.current_run = run_vorher
+	gs.party = party_vorher
+	gs.gold = gold_vorher
+	gs.medals = medaillen_vorher
+	gs.inventory = taschen_vorher
+	gs.beute_warteliste = warteliste_vorher
+	gs.materials = material_vorher
 
 
 func _test_schmiede_icons(gs: Node) -> void:

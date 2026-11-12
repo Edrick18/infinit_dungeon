@@ -29,6 +29,7 @@ func _initialize() -> void:
 	var waechter := FehlerWaechter.anmelden()
 	await _test_buehne_direkt()
 	await _test_buehne_gliederpuppe()
+	await _test_buehne_boss_tod()
 	_test_boss_saeule()
 	await _test_kampfszene(gs)
 	await _test_gast_niederlage()
@@ -37,6 +38,9 @@ func _initialize() -> void:
 	await _test_kampfende_taste(gs)
 	await _test_fokus_tafel(gs)
 	await _test_gast_menue(gs)
+	await _test_schild_und_zugleiste(gs)
+	await _test_gast_boss_tod()
+	await _test_boss_sieg(gs)
 	failures += waechter.fehler_melden()
 	_ende()
 
@@ -61,6 +65,18 @@ func _check(condition: bool, label: String) -> void:
 func _bilder(anzahl: int) -> void:
 	for i in anzahl:
 		await process_frame
+
+
+## Fenster mit Kopfzone (Bildschirm.fenster_titel): Zeilenabstand der Seite
+## unter jedem Titel. Die Kopfzone ragt in diesen Abstand, er muss der des
+## Themes sein (UiTheme.FENSTER_ABSTAND).
+func _kopf_abstaende(fenster: Node) -> Array[int]:
+	var abstaende: Array[int] = []
+	for knoten in fenster.find_children("*", "Label", true, false):
+		var kopf := (knoten as Label).get_theme_stylebox("normal") as StyleBoxTexture
+		if kopf != null and kopf.expand_margin_bottom > 0.0 and knoten.get_parent() is VBoxContainer:
+			abstaende.append((knoten.get_parent() as VBoxContainer).get_theme_constant("separation"))
+	return abstaende
 
 
 ## Bühne allein: Platzhalter A wird freigegeben, OHNE abzumelden.
@@ -237,6 +253,102 @@ func _test_buehne_gliederpuppe() -> void:
 
 ## Boss-Lichtsäule: Kern und Mantel bleiben unterhalb des Boss-Scheitels
 ## ganz aus (sonst additiver Schleier VOR der Figur in der Schrägsicht).
+## Boss-Tod auf der Bühne: eigene Inszenierung statt des schnellen Verpuffens.
+## Der Boss steht noch (der tödliche Treffer schlägt erst ein), wankt und
+## zerfällt dann langsam — ein gewöhnlicher Gegner ist da längst weg. Der
+## Kamerastoß beachtet den Schalter Bildschirm-Wackeln. Dazu die beiden
+## Bodenzeichen: Kontaktschatten unter jeder Figur, Ring unter dem Ziel.
+func _test_buehne_boss_tod() -> void:
+	print("Kampfbühne: Kontaktschatten, Zielring, Boss-Tod:")
+	var einstellungen: Node = root.get_node(^"Settings")
+	var wackeln_vorher: bool = einstellungen.bildschirm_wackeln
+	var buehne = load("res://scripts/stil3d/kampf_buehne_3d.gd").new()
+	root.add_child(buehne)
+	buehne.aufbauen()
+	var ui := Control.new()
+	ui.size = Vector2(1280, 720)
+	root.add_child(ui)
+	var plaetze: Array[Control] = []
+	for i in 2:
+		var platz := Control.new()
+		platz.position = Vector2(400 + i * 300, 300)
+		platz.size = Vector2(100, 100)
+		ui.add_child(platz)
+		plaetze.append(platz)
+	var lebt := {"boss": true, "wolf": true}
+	buehne.anmelden(&"boss", plaetze[0], FigurenBau.truhe(), func() -> bool: return lebt["boss"])
+	buehne.anmelden(&"wolf", plaetze[1], FigurenBau.truhe(), func() -> bool: return lebt["wolf"])
+	buehne._process(0.016)
+	var boss_fig: Node3D = buehne._eintraege[&"boss"]["fig"]
+	var wolf_fig: Node3D = buehne._eintraege[&"wolf"]["fig"]
+	var schatten: MeshInstance3D = buehne._eintraege[&"boss"]["schatten"]
+	_check(boss_fig.visible and schatten.visible and absf(schatten.position.x - boss_fig.position.x) < 0.01
+		and absf(schatten.position.z - boss_fig.position.z) < 0.01 and schatten.position.y < 0.2 and schatten.scale.x > 0.2,
+		"Kontaktschatten liegt am Boden unter der Figur (Breite %.2f)" % schatten.scale.x)
+	var ring: MeshInstance3D = buehne._zielring
+	_check(not ring.visible, "ohne Zielwahl kein Zielring")
+	buehne.ziel_markieren(&"wolf")
+	buehne._process(0.016)
+	_check(ring.visible and absf(ring.position.x - wolf_fig.position.x) < 0.01
+		and ring.scale.x <= float(buehne.ZIELRING_MAX) + 0.001, "Zielring liegt unter dem gewählten Ziel")
+	buehne.ziel_markieren(&"boss", "gold")
+	buehne._process(0.016)
+	_check(ring.visible and absf(ring.position.x - boss_fig.position.x) < 0.01, "der Ring wandert mit der Wahl")
+	buehne.ziel_markieren(null)
+	_check(not ring.visible, "Zielwahl vorbei: der Ring ist weg")
+
+	_check(not buehne.stirbt_als_boss(&"boss") and buehne.boss_tod_rest() == 0.0,
+		"ohne Boss-Auftritt stirbt niemand als Boss")
+	buehne.boss_intro(&"boss")
+	_check(buehne.stirbt_als_boss(&"boss") and not buehne.stirbt_als_boss(&"wolf") and buehne.boss_tod_rest() == 0.0,
+		"nach dem Auftritt: nur der Boss, und solange er lebt, wartet nichts")
+	var gesamt: float = float(buehne.BOSS_TOD_VORLAUF) + float(buehne.BOSS_TOD_WANKEN) + float(buehne.BOSS_TOD_ZERFALL)
+	# Ohne Bildschirm-Wackeln: kein Kamerastoß (der Auftritt hat davor einen gesetzt).
+	einstellungen.bildschirm_wackeln = false
+	buehne._stoss = 0.0
+	lebt["boss"] = false
+	lebt["wolf"] = false
+	_check(is_equal_approx(buehne.boss_tod_rest(), gesamt), "der Boss fällt: %.2f s bis zum Ergebnis" % gesamt)
+	var effekte_vorher: int = buehne.effekte.get_child_count()
+	for i in 10:
+		buehne._process(0.05)  # 0,5 s
+	_check(float(buehne._eintraege[&"wolf"]["tot"]) == 1.0 and not wolf_fig.visible,
+		"ein gewöhnlicher Gegner ist nach 0,5 s verpufft")
+	_check(float(buehne._eintraege[&"boss"]["tot"]) == 0.0 and boss_fig.visible
+		and float(buehne._eintraege[&"boss"]["abgang"]) > 0.0,
+		"der Boss steht nach 0,5 s noch (er wankt, statt zu verpuffen)")
+	_check(buehne.effekte.get_child_count() > effekte_vorher and buehne._boss_phase == 0,
+		"Boss-Tod spielt eigene Effekte, die Halle verlässt die Boss-Stimmung (%d neue Effektteile)"
+		% (buehne.effekte.get_child_count() - effekte_vorher))
+	_check(buehne._stoss == 0.0, "Bildschirm-Wackeln aus: kein Kamerastoß")
+	_check(buehne.boss_tod_rest() > 0.0 and buehne.boss_tod_rest() < gesamt, "das Ergebnis wartet noch (%.2f s)" % buehne.boss_tod_rest())
+	for i in 20:
+		buehne._process(0.05)  # bis 1,5 s: mitten im Zerfall
+	var mitten := float(buehne._eintraege[&"boss"]["tot"])
+	_check(mitten > 0.0 and mitten < 1.0 and boss_fig.visible, "nach 1,5 s zerfällt er (%.0f %%)" % (mitten * 100.0))
+	for i in 12:
+		buehne._process(0.05)
+	_check(float(buehne._eintraege[&"boss"]["tot"]) == 1.0 and not boss_fig.visible and buehne.boss_tod_rest() == 0.0
+		and not (buehne._eintraege[&"boss"]["schatten"] as Node3D).visible,
+		"nach %.2f s ist der Boss zerfallen, das Ergebnis darf kommen" % gesamt)
+	# Mit Bildschirm-Wackeln stößt die Kamera (zweiter Boss).
+	einstellungen.bildschirm_wackeln = true
+	lebt["boss"] = true
+	buehne._process(0.016)
+	_check(not buehne._eintraege[&"boss"].has("abgang"), "lebt der Boss wieder (neuer Kampf), beginnt sein Tod von vorn")
+	buehne._stoss = 0.0
+	lebt["boss"] = false
+	for i in 8:
+		buehne._process(0.05)
+	_check(buehne._stoss > 0.0, "Bildschirm-Wackeln an: der Boss-Tod stößt die Kamera")
+	einstellungen.bildschirm_wackeln = wackeln_vorher
+	buehne.abmelden(&"boss")
+	_check(not is_instance_valid(schatten) or schatten.is_queued_for_deletion(), "abgemeldet: der Schatten geht mit der Figur")
+	buehne.queue_free()
+	ui.queue_free()
+	await _bilder(2)
+
+
 func _test_boss_saeule() -> void:
 	print("Boss-Lichtsäule (Dungeon):")
 	var welt = load("res://scripts/dungeon/dungeon_welt_3d.gd").new()
@@ -495,6 +607,240 @@ func _test_gast_niederlage() -> void:
 	_check(not "\n".join(texte).contains(Loc.pick("XP und Beute bleiben.", "XP and loot are kept.")),
 		"nach einer Flucht steht die Zeile nicht da")
 	szene.queue_free()
+	await _bilder(2)
+
+
+## Gegner-Schilder und Zugleiste: Name, HP-Balken und Werte stehen in einer
+## dunklen Plakette (vorher frei und kontrastarm auf dem Hallenboden), die
+## Rüstungslücke als Chip; die Zugleiste hebt den Handelnden hervor, ohne
+## zwischen Befehls- und Rundenphase zu springen.
+func _test_schild_und_zugleiste(gs: Node) -> void:
+	print("Kampfszene: Gegner-Schilder und Zugleiste:")
+	Loc.set_language("de")
+	var party: Array[Combatant] = TestContent.make_party()
+	var szene := _menue_kampf(gs, party)
+	await _bilder(4)
+	var kui: GDScript = load("res://scripts/ui/kampf_ui.gd")
+	var gegner: Array[Combatant] = szene.battle.enemies
+	var plaketten := true
+	var werte_ok := true
+	var rechtecke: Array[Rect2] = []
+	for wolf in gegner:
+		var panel: Dictionary = szene._panels[wolf]
+		var schild: Dictionary = panel.get("schild", {})
+		var tafel := schild.get("root") as PanelContainer
+		var stil := tafel.get_theme_stylebox("panel") as StyleBoxFlat if tafel != null else null
+		plaketten = plaketten and stil != null and stil.bg_color.a >= 0.6 and stil.bg_color.get_luminance() < 0.2 \
+			and tafel.is_ancestor_of(panel["name"]) and tafel.is_ancestor_of(panel["hp"]) \
+			and (panel["hp"] as Control).get("_rahmen") != null and tafel.mouse_filter == Control.MOUSE_FILTER_IGNORE
+		var werte: Dictionary = szene.abwehr_werte(wolf)
+		var text: String = werte["ruestung"] + ((" (%s ▲)" % werte["luecke"]) if werte["luecke"] != "" else "") \
+			+ "\n" + werte["magie"]
+		werte_ok = werte_ok and (schild["ruestung"] as Label).text == werte["ruestung"] \
+			and (schild["magie"] as Label).text == werte["magie"] and (schild["werte"] as Control).visible \
+			and (schild["luecke"] as Control).visible == (werte["luecke"] != "") and szene.abwehr_text(wolf) == text
+		if tafel != null:
+			rechtecke.append(tafel.get_global_rect())
+	_check(plaketten, "Name und HP-Balken (mit Rahmen) stehen in einer dunklen Plakette, Klicks gehen durch")
+	_check(werte_ok and String(szene.abwehr_werte(gegner[0])["ruestung"]).begins_with("Rüstung −"),
+		"Wertzeile im Schild = Abwehrwerte, der Tooltip-Text bleibt „Rüstung … (Art ▲)⏎Magie …“")
+	var frei := rechtecke.size() == gegner.size()
+	for i in rechtecke.size() - 1:
+		frei = frei and not rechtecke[i].intersects(rechtecke[i + 1])
+	_check(frei, "die Schilder benachbarter Gegner überlappen nicht")
+	# Lücke der Rüstung: als Chip, sobald eine Schadensart klar besser durchgeht.
+	var chip_schild: Dictionary = szene._panels[gegner[0]]["schild"]
+	kui.schild_werte(chip_schild, "Rüstung −4-8 %", "Magie −17 %", "Stich")
+	var chip: Control = chip_schild["luecke"]
+	_check(chip.visible and (chip.get_child(0) as Label).text == "▲ Stich" and (chip_schild["chips"] as Control).visible,
+		"Rüstungslücke steht als Chip „▲ Stich“ in der Chip-Zeile")
+	kui.schild_werte(chip_schild, "Rüstung −4 %", "Magie −17 %", "")
+	var andere := (chip_schild["chips"] as Control).get_children().any(func(k: Node) -> bool:
+		return k != chip and (k as Control).visible)
+	_check(not chip.visible and (chip_schild["chips"] as Control).visible == andere,
+		"ohne Lücke verschwindet der Chip; eine leere Chip-Zeile bleibt weg")
+
+	# Zielwahl: Fokusrahmen und Tooltip wie zuvor, dazu der Ring am Boden.
+	szene._begin_target_selection(null)
+	await _bilder(3)
+	var fokus := root.gui_get_focus_owner()
+	_check(fokus == szene._enemy_buttons[gegner[0]] and not (fokus as Button).tooltip_text.is_empty(),
+		"Zielwahl: Fokus auf dem ersten Gegner, sein Tooltip steht")
+	_check(is_same(szene._buehne._ziel, gegner[0]), "Zielwahl: der Bodenring markiert den Gegner mit dem Fokus")
+	(szene._enemy_buttons[gegner[1]] as Button).grab_focus()
+	_check(is_same(szene._buehne._ziel, gegner[1]), "der Ring folgt dem Fokus")
+	var zurueck: Button = kui.zurueck_knopf(szene._action_box)
+	zurueck.pressed.emit()
+	await _bilder(2)
+	_check(szene._buehne._ziel == null, "Zielwahl verlassen: kein Ring mehr")
+
+	# Zugleiste.
+	var leiste: HBoxContainer = szene._turn_bar
+	var hoehe_befehl := leiste.size.y
+	var felder := leiste.get_children().filter(func(k: Node) -> bool: return k is PanelContainer and not k.is_queued_for_deletion())
+	_check(felder.size() == party.size() + gegner.size() and is_equal_approx(hoehe_befehl, float(kui.ZUG_HOEHE)),
+		"Zugleiste: ein Feld je Kämpfer (%d), feste Höhe %d px" % [felder.size(), int(hoehe_befehl)])
+	var bild_klein: float = (felder[0] as Control).get_child(0).custom_minimum_size.x
+	_check(bild_klein >= 28.0, "Porträts der Zugleiste sind größer als früher (%d px, vorher 22)" % int(bild_klein))
+	# Rundenphase: der Handelnde vorn, dahinter der Rest der Runde.
+	szene.battle._queue.assign(gegner)
+	szene._resolving = true
+	szene._refresh_turn_bar()
+	await _bilder(2)
+	felder = leiste.get_children().filter(func(k: Node) -> bool: return k is PanelContainer and not k.is_queued_for_deletion())
+	var erstes := felder[0] as PanelContainer
+	var zweites := felder[1] as PanelContainer
+	var rahmen := erstes.get_theme_stylebox("panel") as StyleBoxFlat
+	var rahmen_2 := zweites.get_theme_stylebox("panel") as StyleBoxFlat
+	_check(erstes.size.x > zweites.size.x and rahmen.border_color == Stil3D.PAL["gold"]
+		and rahmen.border_width_left > rahmen_2.border_width_left and rahmen_2.border_color != Stil3D.PAL["gold"],
+		"wer handelt, steht größer im Goldrahmen (%d px gegen %d px)" % [int(erstes.size.x), int(zweites.size.x)])
+	_check(is_equal_approx(leiste.size.y, hoehe_befehl), "die Leiste springt zwischen Befehls- und Rundenphase nicht (%d px)" % int(leiste.size.y))
+	szene._resolving = false
+	szene.battle._queue.clear()
+	szene.queue_free()
+	gs.pending_battle = {}
+	await _bilder(2)
+
+
+## Co-op-Gast: Der Boss-Tod läuft auch bei ihm (die Bühne spielt ihn, sobald
+## der Zustand des Hosts den Boss als gefallen meldet), sein Ergebnisfenster
+## wartet ebenso; der Aufstieg des eigenen Helden lässt dessen Karte aufleuchten.
+func _test_gast_boss_tod() -> void:
+	print("Co-op-Kampfansicht: Boss-Tod und Level-Up beim Gast:")
+	var sfx: Node = root.get_node(^"Sfx")
+	var szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._my_name = "Gastheld"
+	var zustand := func(boss_lebt: bool) -> Dictionary:
+		return {"round": 1, "order": [], "active": -1, "units": [
+			{"id": 0, "side": "p", "name": "Gastheld", "hp": 50, "maxhp": 50, "mp": 9, "maxmp": 9, "alive": true},
+			{"id": 1, "side": "e", "name": "Boss: Wolf", "hp": 40 if boss_lebt else 0, "maxhp": 40, "alive": boss_lebt,
+				"boss": true, "arch": "wolf"},
+			{"id": 2, "side": "e", "name": "Wolf", "hp": 20 if boss_lebt else 0, "maxhp": 20, "alive": boss_lebt, "arch": "wolf"}]}
+	szene._apply_state(zustand.call(true))
+	await _bilder(8)  # Boss-Stimmung folgt drei Bilder nach dem ersten Zustand
+	var buehne = szene._buehne
+	_check(buehne.stirbt_als_boss(1) and not buehne.stirbt_als_boss(2), "Gast: der Boss ist für den Boss-Tod vorgemerkt")
+	var schild: Dictionary = szene._panels[1].get("schild", {})
+	_check(schild.has("root") and (schild["root"] as Control).is_ancestor_of(szene._panels[1]["hp"])
+		and not (schild["werte"] as Control).visible,
+		"Gast: Gegner-Schild wie beim Host, ohne Wertzeile (die rechnet nur der Host)")
+	sfx._zuletzt.erase(&"level_up")
+	var effekte_vorher: int = buehne.effekte.get_child_count()
+	szene._apply_state(zustand.call(false))
+	_check(buehne.effekte.get_child_count() - effekte_vorher >= 6 and buehne.boss_tod_rest() > 0.0,
+		"Gast: der Begleiter verpufft wie gehabt, der Boss nicht (er bekommt seine Inszenierung)")
+	_check(buehne.effekte.get_child_count() - effekte_vorher < 12, "Gast: keine zweite Rauchwolke für den Boss")
+	szene._last_gains = {"xp": 10, "gold": 5, "levels_gained": 1, "hero_level": 2}
+	var start := Time.get_ticks_msec()
+	szene._on_battle_ended({"victory": true})
+	var fenster: Control = szene._result_overlay
+	_check(fenster != null and not fenster.visible and not sfx._zuletzt.has(&"level_up"),
+		"Gast: das Ergebnisfenster wartet auf den Zerfall des Bosses")
+	while not fenster.visible and Time.get_ticks_msec() - start < 6000:
+		await process_frame
+	var dauer := (Time.get_ticks_msec() - start) / 1000.0
+	await _bilder(2)
+	var fokus := root.gui_get_focus_owner()
+	_check(fenster.visible and dauer >= 1.0 and buehne.boss_tod_rest() == 0.0 and fokus is Button
+		and fenster.is_ancestor_of(fokus), "Gast: Fenster nach dem Zerfall (%.1f s), Fokus auf seinem Knopf" % dauer)
+	_check(_kopf_abstaende(fenster) == [load("res://scripts/ui/ui_theme.gd").FENSTER_ABSTAND],
+		"Gast: Ergebnisfenster hält den Zeilenabstand des Themes %s" % [_kopf_abstaende(fenster)])
+	var blitze: Array = szene.get_children().filter(func(k: Node) -> bool:
+		return k is ColorRect and k.get_index() < fenster.get_index())
+	_check(sfx._zuletzt.has(&"level_up") and blitze.size() == 1
+		and (blitze[0] as ColorRect).get_global_rect().is_equal_approx((szene._panels[0]["root"] as Control).get_global_rect()),
+		"Gast: Level-Up-Klang, die eigene Karte leuchtet unter dem Fenster auf")
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Boss-Sieg in der Kampfszene: Der Abschluss steht sofort (Beute, Lauf-Stand,
+## Fenster-X), das Ergebnisfenster kommt erst nach dem Zerfall des Bosses und
+## sperrt dann die Bestätigen-Taste kurz. Level-Up: der Klang einmal, die
+## Karten der aufgestiegenen Helden leuchten auf.
+func _test_boss_sieg(gs: Node) -> void:
+	print("Kampfszene: Boss-Sieg — Ergebnis nach dem Zerfall, Level-Up-Leuchten:")
+	var sfx: Node = root.get_node(^"Sfx")
+	var party: Array[Combatant] = TestContent.make_party()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 17
+	gs.party = party
+	gs.start_run(CardFactory.make_card(5, rng))
+	var level_vorher := {}
+	for held in party:
+		held.xp = held.xp_to_next() - 1  # steigt mit dem Sieg auf
+		level_vorher[held] = held.level
+	var boss := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 3, rng)
+	boss.is_boss = true
+	var gegner: Array[Combatant] = [boss, EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 3, rng)]
+	# Als gewöhnlicher Kampf verbucht (kein Kartenabschluss im Test), mit einer
+	# Boss-Figur auf der Bühne.
+	gs.pending_battle = {"enemy_id": 5, "is_boss": false, "enemies": gegner, "ueberraschung": 0}
+	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(8)  # Boss-Auftritt: die Bühne kennt den Boss nach drei Bildern
+	var buehne = szene._buehne
+	_check(buehne.stirbt_als_boss(boss) and sfx._zuletzt.has(&"boss_auftritt"),
+		"Boss-Auftritt: Gong gespielt, der Boss ist für den Boss-Tod vorgemerkt")
+	var battle: Battle = szene.battle
+	var vorher: Dictionary = szene._snapshot_hp()
+	for f in battle.enemies:
+		f.hp = 0
+	battle.is_over = true
+	sfx._zuletzt.erase(&"level_up")
+	sfx._zuletzt.erase(&"gegner_besiegt")
+	sfx._zuletzt.erase(&"boss_tod")
+	szene._bestaetigen_gesperrt_bis = 0
+	var start := Time.get_ticks_msec()
+	battle.battle_ended.emit(true)
+	var fenster: CenterContainer = null
+	for kind in szene.get_children():
+		if kind is CenterContainer:
+			fenster = kind
+	_check(fenster != null and not fenster.visible and float(szene._ergebnis_verzug) > 1.0,
+		"das Ergebnisfenster ist gebaut, bleibt aber bis zum Zerfall verborgen (%.2f s)" % float(szene._ergebnis_verzug))
+	_check(gs.kampf_abschluss.is_valid() and (gs.current_run["defeated"] as Array).has(5),
+		"der Abschluss steht sofort: Gegner als besiegt verbucht, Fenster-X sichert den Sieg")
+	_check(party.all(func(held: Combatant) -> bool: return held.level > int(level_vorher[held]))
+		and not sfx._zuletzt.has(&"level_up"),
+		"die Helden sind aufgestiegen, der Level-Up-Klang wartet auf das Fenster")
+	var sperre_anfang: int = szene._bestaetigen_gesperrt_bis
+	# Wie die Rundenauflösung nach dem tödlichen Treffer: der Boss bekommt
+	# weder den gewöhnlichen Besiegt-Klang noch die Rauchwolke.
+	var effekte_vorher: int = buehne.effekte.get_child_count()
+	szene._animate_hp_changes(vorher)
+	_check(buehne.effekte.get_child_count() - effekte_vorher < 12,
+		"nur der Begleiter verpufft mit Rauch — der Boss hat seine eigene Inszenierung")
+	await create_timer(0.6).timeout
+	_check(sfx._zuletzt.has(&"boss_tod") and not fenster.visible and (buehne._eintraege[boss]["fig"] as Node3D).visible,
+		"gut eine halbe Sekunde später: Boss-Tod-Klang gespielt, der Boss wankt noch, kein Fenster")
+	_check(root.gui_get_focus_owner() == null, "solange hält nichts den Tastatur-Fokus")
+	while not fenster.visible and Time.get_ticks_msec() - start < 6000:
+		await process_frame
+	var dauer := (Time.get_ticks_msec() - start) / 1000.0
+	_check(fenster.visible and dauer >= 1.5 and buehne.boss_tod_rest() == 0.0
+		and not (buehne._eintraege[boss]["fig"] as Node3D).visible,
+		"das Fenster erscheint, sobald der Boss zerfallen ist (%.1f s)" % dauer)
+	_check(int(szene._bestaetigen_gesperrt_bis) > sperre_anfang
+		and int(szene._bestaetigen_gesperrt_bis) >= Time.get_ticks_msec() + int(szene.BESTAETIGEN_SPERRE_MS) - 100,
+		"mit dem Fenster beginnt die kurze Sperre der Bestätigen-Taste neu")
+	var blitze: Array = szene.get_children().filter(func(k: Node) -> bool:
+		return k is ColorRect and k.get_index() < fenster.get_index())
+	var auf_karten: bool = blitze.size() == party.size()
+	for i in mini(blitze.size(), party.size()):
+		auf_karten = auf_karten and (blitze[i] as ColorRect).get_global_rect().is_equal_approx(
+			(szene._panels[party[i]]["root"] as Control).get_global_rect())
+	_check(sfx._zuletzt.has(&"level_up") and auf_karten,
+		"Level-Up: Klang gespielt, die Karte jedes aufgestiegenen Helden leuchtet unter dem Fenster auf (%d)" % blitze.size())
+	await _bilder(2)
+	var fokus := root.gui_get_focus_owner()
+	_check(fokus is Button and fenster.is_ancestor_of(fokus), "Fokus im Ergebnisfenster")
+	szene.queue_free()
+	gs.pending_battle = {}
+	gs.clear_run()
 	await _bilder(2)
 
 

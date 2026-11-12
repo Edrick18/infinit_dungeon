@@ -36,6 +36,7 @@ func _init() -> void:
 func _initialize() -> void:
 	await process_frame
 	_test_treffer_schritte()
+	_test_zahlen_stil()
 	await _test_schrift_rueckmeldung()
 	if failures == 0:
 		print("SELFTEST OK — alle Kampfsystem-Tests bestanden")
@@ -895,6 +896,96 @@ func _test_treffer_schritte() -> void:
 	_check(ke.in_schritte(ausgewichen).size() == 2 and ke.in_schritte(zweimal).size() == 2,
 		"Doppelhieb, dem das Ziel ausweicht: jeder Hieb ein eigener Schritt (%d, %d)"
 		% [ke.in_schritte(ausgewichen).size(), ke.in_schritte(zweimal).size()])
+
+
+## Schadenszahlen (KampfEffekte.zahl_stil, zahlen_merkmale): Die Farbe nennt
+## die Art des Treffers (Element, Magie, Waffe), ein kritischer Treffer ist
+## größer und trägt ein „!“, Heilung ist grün mit „+“ und eigener Kontur.
+## Vorher hatten alle Zahlen dieselbe helle Farbe, die Größe hing nur am Wert.
+func _test_zahlen_stil() -> void:
+	print("Schadenszahlen (Bühnen-Effekte):")
+	Loc.set_language("de")
+	var ke: GDScript = load("res://scripts/stil3d/kampf_effekte.gd")  # Skript erst zur Laufzeit
+	var waffe: Dictionary = ke.zahl_stil(48)
+	_check(waffe["text"] == "48" and not waffe["krit"], "Waffentreffer: die bloße Zahl (%s)" % waffe["text"])
+	var farben := {}
+	var lesbar := true
+	for element in Stil3D.ELEMENT_FARBEN:
+		var stil: Dictionary = ke.zahl_stil(48, {"element": element})
+		var farbe: Color = stil["farbe"]
+		var grund: Color = Stil3D.ELEMENT_FARBEN[element]
+		farben[farbe.to_html()] = true
+		# Aufgehellt: heller als die Effektfarbe, im selben Farbton, hell genug als Schrift.
+		lesbar = lesbar and farbe != waffe["farbe"] and farbe.get_luminance() > grund.get_luminance() \
+			and farbe.get_luminance() >= 0.5 and absf(farbe.h - grund.h) < 0.02 and stil["groesse"] == waffe["groesse"]
+	_check(farben.size() == Stil3D.ELEMENT_FARBEN.size() and lesbar,
+		"jedes Element färbt seine Zahl in der eigenen, aufgehellten Farbe (%d Farben)" % farben.size())
+	var magie: Dictionary = ke.zahl_stil(48, {"magie": true})
+	var blutung: Dictionary = ke.zahl_stil(48, {"blutung": true})
+	_check(magie["farbe"] != waffe["farbe"] and blutung["farbe"] != waffe["farbe"] and magie["farbe"] != blutung["farbe"],
+		"Magie ohne Element und Blutung haben eigene Farben")
+	var feuer: Dictionary = ke.zahl_stil(136, {"element": Enums.Element.FIRE})
+	var feuer_krit: Dictionary = ke.zahl_stil(136, {"element": Enums.Element.FIRE, "krit": true})
+	var krit: Dictionary = ke.zahl_stil(48, {"krit": true})
+	_check(krit["text"] == "48!" and int(krit["groesse"]) > int(waffe["groesse"]) and krit["krit"]
+		and feuer_krit["text"] == "136!" and int(feuer_krit["groesse"]) > int(feuer["groesse"])
+		and feuer_krit["farbe"] == feuer["farbe"],
+		"kritisch: größer und mit Ausrufezeichen, die Farbe bleibt die des Treffers (%s, %d > %d px)"
+		% [feuer_krit["text"], feuer_krit["groesse"], feuer["groesse"]])
+	_check(int(feuer["groesse"]) > int(waffe["groesse"]), "dreistellige Zahlen bleiben größer als zweistellige")
+	var heilung: Dictionary = ke.zahl_stil(64, {"heilt": true})
+	var gift: Dictionary = ke.zahl_stil(64, {"element": Enums.Element.POISON})
+	_check(heilung["text"] == "+64" and heilung["farbe"] == Stil3D.PAL["ui_gut"]
+		and heilung["kontur"] != gift["kontur"] and heilung["farbe"] != gift["farbe"]
+		and gift["kontur"] == waffe["kontur"] and gift["text"] == "64",
+		"Heilung: grün mit „+“ und eigener Kontur — auch neben einem Gift-Treffer zu unterscheiden")
+	var gesamt: Dictionary = ke.zahl_stil(200, {"gesamt": true, "krit": true})
+	_check(gesamt["text"] == "Gesamt 200" and gesamt["farbe"] == Stil3D.PAL["gold"]
+		and int(gesamt["groesse"]) >= int(feuer["groesse"]), "die Gesamtzahl bleibt golden (%s)" % gesamt["text"])
+	# Vor heller wie dunkler Halle lesbar: dunkle Kontur und weicher Schatten.
+	var label: Label = ke.zahl_label(feuer_krit)
+	_check(label.text == "136!" and label.get_theme_constant("outline_size") >= 7
+		and label.get_theme_color("font_outline_color").get_luminance() < 0.2
+		and label.has_theme_color_override("font_shadow_color") and label.get_theme_constant("shadow_outline_size") > 0
+		and label.get_theme_color("font_color") == feuer_krit["farbe"],
+		"Zahl mit dunkler Kontur und Schatten (lesbar vor heller und dunkler Halle)")
+	label.free()
+
+	# Die Merkmale kommen aus der Ereignisfolge des Kampfs: Art des Treffers,
+	# dann bei einem kritischen "krit", zuletzt die Zahl.
+	var folge := func() -> Array:
+		return [
+			{"art": &"element", "von": 1, "an": 2, "element": Enums.Element.FIRE, "faktor": 1.0},
+			{"art": &"krit", "von": 1, "an": 2}, {"art": &"zahl", "von": 1, "an": 2, "wert": 136},
+			{"art": &"waffe", "von": 1, "an": 3, "fern": false}, {"art": &"zahl", "von": 1, "an": 3, "wert": 20},
+			{"art": &"magie", "von": 1, "an": 4}, {"art": &"krit", "von": 1, "an": 4, "schwach": true},
+			{"art": &"zahl", "von": 1, "an": 4, "wert": 30},
+			{"art": &"zahl", "von": 1, "an": 1, "wert": 5},
+			{"art": &"waffe", "von": 1, "an": 2, "fern": false}, {"art": &"zahl", "von": 1, "an": 2, "wert": 9},
+			{"art": &"element", "von": 1, "an": 5, "element": Enums.Element.HOLY, "heilt": true},
+			{"art": &"zahl", "von": 1, "an": 5, "wert": 7},
+		]
+	var pruefen := func(e: Array) -> bool:
+		return int(e[2].get("element", -1)) == Enums.Element.FIRE and e[2].get("krit", false) \
+			and not e[4].has("element") and not e[4].has("krit") and not e[4].has("magie") \
+			and e[7].get("magie", false) and not e[7].has("krit") \
+			and not e[8].has("element") and not e[8].has("krit") \
+			and not e[10].has("element") and not e[10].has("krit") \
+			and not e[12].has("element")
+	var lokal: Array = folge.call()
+	ke.zahlen_merkmale(lokal)
+	_check(pruefen.call(lokal),
+		"Feuer kritisch, Waffe, Magie mit „Schwachstelle“ (kein Krit), Rückschlag, zweiter Hieb: jede Zahl trägt nur ihre Merkmale")
+	_check(ke.zahl_stil(136, lokal[2])["text"] == "136!" and ke.zahl_stil(136, lokal[2])["farbe"] == feuer["farbe"]
+		and ke.zahl_stil(20, lokal[4]) == ke.zahl_stil(20), "die Zahl des Feuer-Krits erscheint feuerfarben mit „!“")
+	# Koop-Gast: dieselbe Folge als JSON (Art als Text, Zahlen als Kommazahl).
+	var netz: Array = JSON.parse_string(JSON.stringify(folge.call()))
+	ke.zahlen_merkmale(netz)
+	_check(pruefen.call(netz) and ke.zahl_stil(136, netz[2]) == ke.zahl_stil(136, lokal[2]),
+		"Gast: dieselben Farben und Größen aus den Netz-Ereignissen")
+	_check(ke.dot_merkmale({"art": &"dot", "element": Enums.Element.POISON}) == {"element": Enums.Element.POISON}
+		and ke.dot_merkmale({"art": &"dot", "element": -1}) == {"blutung": true},
+		"Brand/Gift ticken in ihrer Elementfarbe, Blutung in Blutrot")
 
 
 ## Schrift an der Figur im Moment des Geschehens: Name eines angelegten

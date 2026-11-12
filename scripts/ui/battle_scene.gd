@@ -99,6 +99,22 @@ var _fx_puffer: Array = []
 var _effekt_klang := false
 ## Ziele, deren Schaden die Kampf-Effekte schon Treffer für Treffer gezeigt haben.
 var _zahl_ziele: Dictionary = {}
+## Ziel » Merkmale seines Brand-/Gift-/Blutungs-Ticks (Farbe der Zahl).
+var _tick_merkmale: Dictionary = {}
+## Gegner unter dem Mauszeiger — für den Ring am Boden während der Zielwahl.
+var _ziel_maus: Combatant = null
+## Boss-Sieg: So viele Sekunden wartet das Ergebnisfenster auf den Zerfall des
+## Bosses (0 = erscheint sofort); Klänge nach der Fanfare rücken mit.
+var _ergebnis_verzug := 0.0
+## Gegner-Panel: Mindestbreite und Höhe unter einer 64 px hohen Figur (Schild,
+## Vorschau, Status). Die Panels sind um SCHILD_ZUGABE breiter als die Figur
+## braucht — im Schild stehen Rüstung und Magie so in einer Zeile — und stehen
+## dafür um denselben Betrag enger (GEGNER_ABSTAND statt 32): Die Figuren
+## bleiben genau, wo sie waren.
+const GEGNER_BREITE := 132.0
+const GEGNER_HOEHE := 185.0
+const GEGNER_ABSTAND := 8
+const SCHILD_ZUGABE := 32.0 - GEGNER_ABSTAND
 var _turn_bar: HBoxContainer
 var _buehne: KampfBuehne3D
 ## Porträt-Renderer für Zugleiste/Party (statisch, weil _make_sprite statisch ist).
@@ -1038,9 +1054,10 @@ func _exit_tree() -> void:
 		held.kosten_mult = 1.0
 
 
-## Klang nach der Sieges-Fanfare (sonst geht er darin unter).
+## Klang nach der Sieges-Fanfare (sonst geht er darin unter); nach einem
+## Boss beginnt sie erst mit dem Ergebnisfenster.
 func _klang_spaeter(name: StringName, sekunden: float) -> void:
-	get_tree().create_timer(sekunden).timeout.connect(Sfx.play.bind(name))
+	get_tree().create_timer(sekunden + _ergebnis_verzug).timeout.connect(Sfx.play.bind(name))
 
 
 func _on_battle_fled() -> void:
@@ -1054,9 +1071,9 @@ func _on_battle_fled() -> void:
 	if not _dungeon_context.is_empty():
 		GameState.flee_grace_enemy = int(_dungeon_context.get("enemy_id", -1))
 		GameState.flee_grace_bis_ms = Time.get_ticks_msec() + GameState.FLUCHT_SCHONFRIST_MS
-		get_tree().change_scene_to_file(DUNGEON_SCENE)
+		Blende.zu(DUNGEON_SCENE, Blende.Art.ORT)
 	else:
-		get_tree().change_scene_to_file(MAIN_SCENE)
+		Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 
 
 ## Item-Menü: Trank wählen » Party-Mitglied als Ziel wählen » Zug verbraucht.
@@ -1201,6 +1218,7 @@ func _on_enemy_clicked(enemy: Combatant) -> void:
 	if not _selecting_target or not enemy.is_alive():
 		return
 	_selecting_target = false
+	_ziel_zeigen()
 	_clear_target_previews()
 	_plan_action(_pending_skill, enemy)
 
@@ -1386,6 +1404,27 @@ func _set_enemy_buttons_enabled(enabled: bool) -> void:
 func _clear_actions() -> void:
 	for child in _action_box.get_children():
 		child.queue_free()
+	# Jeder Menüwechsel räumt den Zielring ab; die Zielwahl setzt ihn neu.
+	if _buehne != null:
+		_buehne.ziel_markieren(null)
+
+
+## Ring am Boden unter dem Ziel der Zielwahl: der Gegner mit dem Tastatur-
+## Fokus (Fokusfarbe), sonst der unter dem Mauszeiger (Gold).
+func _ziel_zeigen() -> void:
+	if _buehne == null:
+		return
+	var ziel: Combatant = null
+	var farbe := "fokus"
+	if _selecting_target:
+		var fokus := get_viewport().gui_get_focus_owner()
+		for enemy in _enemy_buttons:
+			if _enemy_buttons[enemy] == fokus:
+				ziel = enemy
+		if ziel == null and _ziel_maus != null and _enemy_buttons.has(_ziel_maus) and _ziel_maus.is_alive():
+			ziel = _ziel_maus
+			farbe = "gold"
+	_buehne.ziel_markieren(ziel, farbe)
 
 
 # --- Kampfende --------------------------------------------------------------
@@ -1396,6 +1435,11 @@ func _on_battle_ended(victory: bool) -> void:
 	if _pause_abkuerzbar():
 		_bestaetigen_gesperrt_bis = Time.get_ticks_msec() + BESTAETIGEN_SPERRE_MS
 	_clear_actions()
+	# Boss besiegt: Die Bühne spielt seinen Tod (Wanken, Zerfall). Alles, was
+	# das Kampfende ausmacht, geschieht trotzdem sofort — Beute, Lauf-Stand,
+	# Abschluss für das Fenster-X, Meldung an die Mitspieler. Nur das Fenster
+	# selbst erscheint erst danach (ganz unten).
+	_ergebnis_verzug = _buehne.boss_tod_rest() if victory and _buehne != null else 0.0
 	# Ergebnisfenster der Bildschirm-Vorlage (Rand, Tafel, Titel wie überall).
 	var fenster := Bildschirm.fenster(self)
 	var center: CenterContainer = fenster["mitte"]
@@ -1404,13 +1448,13 @@ func _on_battle_ended(victory: bool) -> void:
 	# Seite 1 = Ausgang + Beute · Seite 2 = Level-Ups + Punkte verteilen ·
 	# Seite 3 = Belohnungskarte wählen. Leere Seiten entfallen.
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 16)
+	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(box)
 	var level_box := VBoxContainer.new()
-	level_box.add_theme_constant_override("separation", 12)
+	level_box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(level_box)
 	var reward_box := VBoxContainer.new()
-	reward_box.add_theme_constant_override("separation", 12)
+	reward_box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(reward_box)
 
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Sieg!", "Victory!") if victory
@@ -1422,7 +1466,8 @@ func _on_battle_ended(victory: bool) -> void:
 		dieb_label.text = Loc.pick("Gestohlen: %d Gold", "Stolen: %d gold") % diebesgold
 		dieb_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		box.add_child(dieb_label)
-	Music.play(&"sieg" if victory else &"niederlage", 0.25)
+	# Helden, die mit diesem Sieg aufgestiegen sind (ihre Karten leuchten auf).
+	var aufgestiegen: Array[Combatant] = []
 
 	# Beute und XP gibt es nur für Dungeon-Kämpfe (der Menü-Testkampf wäre
 	# sonst eine kostenlose Farm).
@@ -1482,7 +1527,6 @@ func _on_battle_ended(victory: bool) -> void:
 		xp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		xp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(xp_label)
-		var leveled := false
 		for member in _fighting_party:
 			var peak_vorher := member.peak_level
 			# Vorher merken: Punkte je Stufe steigen ab Level 100, Slots hängen
@@ -1495,9 +1539,7 @@ func _on_battle_ended(victory: bool) -> void:
 				GameState.bilanz_add("xp", int(xp_je_held.get(member, 0)))
 				GameState.bilanz_add("level_auf", gained)
 			if gained > 0:
-				if not leveled:
-					leveled = true
-					Sfx.play(&"level_up")
+				aufgestiegen.append(member)
 				var level_label := Label.new()
 				level_label.text = Loc.pick("%s erreicht Level %d! (+%d Statuspunkte, +%d Skillpunkte)",
 					"%s reaches level %d! (+%d stat points, +%d skill points)") \
@@ -1661,7 +1703,7 @@ func _on_battle_ended(victory: bool) -> void:
 		back.text = Loc.pick("Zurück zum Menü", "Back to menu")
 		GameState.kampf_abschluss = func() -> void: pass  # Ergebnis steht, nichts offen
 		back.pressed.connect(func() -> void:
-			get_tree().change_scene_to_file(MAIN_SCENE))
+			Blende.zu(MAIN_SCENE, Blende.Art.ORT))
 	elif victory:
 		# Gegner im Run als besiegt markieren, dann zurück in den Dungeon.
 		if _dungeon_context["is_boss"]:
@@ -1679,7 +1721,7 @@ func _on_battle_ended(victory: bool) -> void:
 		back.pressed.connect(func() -> void:
 			GameState.kampf_abschluss = Callable()
 			_finalize_reward()
-			get_tree().change_scene_to_file(DUNGEON_SCENE))
+			Blende.zu(DUNGEON_SCENE, Blende.Art.ORT))
 	else:
 		# Wipe: zurück in die Stadt, die Karte bleibt erhalten (siehe Design) —
 		# nur der laufende Besuch (besiegte Gegner etc.) geht verloren. Der
@@ -1696,7 +1738,7 @@ func _on_battle_ended(victory: bool) -> void:
 		back.pressed.connect(func() -> void:
 			GameState.kampf_abschluss = Callable()
 			lauf_ende.call()
-			get_tree().change_scene_to_file(MAIN_SCENE))
+			Blende.zu(MAIN_SCENE, Blende.Art.ORT))
 
 	# Seiten zusammensetzen: nur gefüllte kommen in die Reihenfolge;
 	# „Weiter »“ blättert, der Abschluss-Knopf sitzt auf der letzten Seite.
@@ -1737,8 +1779,42 @@ func _on_battle_ended(victory: bool) -> void:
 	var fokus := get_viewport().gui_get_focus_owner()
 	if fokus != null and not center.is_ancestor_of(fokus):
 		fokus.release_focus()
-	UiTheme.fokus_einsperren(center)
-	UiTheme.focus_first_button(pages[0])
+	var zeigen := func() -> void:
+		center.visible = true
+		Music.play(&"sieg" if victory else &"niederlage", 0.25)
+		UiTheme.fokus_einsperren(center)
+		UiTheme.focus_first_button(pages[0])
+		_aufstieg_feiern(aufgestiegen, center)
+	if _ergebnis_verzug > 0.0:
+		center.visible = false
+		_nach_boss_tod(center, zeigen)
+	else:
+		zeigen.call()
+
+
+## Boss-Sieg: zeigt das Ergebnisfenster, sobald der Boss zerfallen ist. Wer
+## währenddessen die Bestätigen-Taste drückt, löst damit nicht „Weiter“ aus.
+func _nach_boss_tod(fenster: Control, zeigen: Callable) -> void:
+	await KampfUi.boss_tod_abwarten(_buehne, fenster)
+	if not is_inside_tree():
+		return
+	if _pause_abkuerzbar():
+		_bestaetigen_gesperrt_bis = Time.get_ticks_msec() + BESTAETIGEN_SPERRE_MS
+	zeigen.call()
+
+
+## Level-Up im Sieg-Fenster: der Klang einmal, und die Party-Karte jedes
+## aufgestiegenen Helden leuchtet golden auf (unter dem Fenster, das über
+## den Karten liegen kann).
+func _aufstieg_feiern(helden: Array[Combatant], fenster: Control) -> void:
+	if helden.is_empty():
+		return
+	Sfx.play(&"level_up")
+	if _buehne == null:
+		return
+	for held in helden:
+		if _panels.has(held):
+			_buehne.effekte.aufstieg((_panels[held]["root"] as Control).get_global_rect(), fenster)
 
 
 ## Beute-Zeile im Sieg-Fenster: kleines Icon links neben dem Text (Symbol
@@ -1913,12 +1989,13 @@ func _build_layout() -> void:
 	main.add_child(turn_center)
 	_turn_bar = HBoxContainer.new()
 	_turn_bar.add_theme_constant_override("separation", 6)
+	_turn_bar.custom_minimum_size.y = KampfUi.ZUG_HOEHE
 	turn_center.add_child(_turn_bar)
 
 	var enemy_center := CenterContainer.new()
 	enemy_center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main.add_child(enemy_center)
-	_enemy_row = KampfUi.gegnerreihe(32)  # passt sich der Gegnerzahl an (bis 8)
+	_enemy_row = KampfUi.gegnerreihe(GEGNER_ABSTAND)  # passt sich der Gegnerzahl an (bis 8)
 	enemy_center.add_child(_enemy_row)
 
 	var unten := KampfUi.unterer_bereich(main)
@@ -1935,8 +2012,17 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	var button := Button.new()
 	button.flat = true
 	button.disabled = true
-	button.custom_minimum_size = Vector2(132, 185)
 	button.pressed.connect(_on_enemy_clicked.bind(enemy))
+	# Zielwahl: Ring am Boden unter dem Gegner mit Fokus bzw. Mauszeiger.
+	button.focus_entered.connect(_ziel_zeigen)
+	button.focus_exited.connect(_ziel_zeigen)
+	button.mouse_entered.connect(func() -> void:
+		_ziel_maus = enemy
+		_ziel_zeigen())
+	button.mouse_exited.connect(func() -> void:
+		if _ziel_maus == enemy:
+			_ziel_maus = null
+		_ziel_zeigen())
 	_enemy_buttons[enemy] = button
 
 	var box := VBoxContainer.new()
@@ -1948,7 +2034,8 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	var sprite_center := CenterContainer.new()
 	box.add_child(sprite_center)
 	var groesse := roundi(128 * enemy.sprite_scale * (1.2 if enemy.is_boss else 1.0))
-	button.custom_minimum_size = Vector2(maxf(132, groesse + 16), 185 + maxf(0, groesse - 64))
+	button.custom_minimum_size = Vector2(maxf(GEGNER_BREITE, groesse + 16) + SCHILD_ZUGABE,
+		GEGNER_HOEHE + maxf(0, groesse - 64))
 	# Unsichtbarer Platzhalter: hier steht die 3D-Figur der Arena. Puls- und
 	# Wackel-Tweens laufen weiter auf ihm, die Figur übernimmt sie.
 	var sprite := Control.new()
@@ -1960,67 +2047,67 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 		button.set_meta(&"boss_panel", true)  # bei 7–8 Gegnern breiter (KampfUi.BOSS_PANEL_BREITE)
 	_buehne.anmelden(enemy, sprite, FigurenBau.fuer_kaempfer(enemy), enemy.is_alive)
 
-	var name_label := Label.new()
-	name_label.text = enemy.display_name
-	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	name_label.add_theme_font_size_override("font_size", 13)
-	box.add_child(name_label)
+	# Schild unter der Figur (KampfUi.gegner_schild): Name, HP, Werte, Chips.
+	var schild := KampfUi.gegner_schild(enemy.display_name, enemy.is_boss)
+	box.add_child(schild["root"])
+	var hp_bar: ProgressBar = schild["hp"]
+	hp_bar.max_value = enemy.max_hp
+	hp_bar.value = enemy.hp
 
-	# Typ-Chips (Pokémon-Stil): Angriffselemente + Untot auf einen Blick.
-	var chips := HBoxContainer.new()
-	chips.alignment = BoxContainer.ALIGNMENT_CENTER
-	chips.add_theme_constant_override("separation", 4)
+	# Typ-Chips (Pokémon-Stil): Angriffselemente + Untot auf einen Blick —
+	# vor der Rüstungslücke und den entdeckten Schwächen.
+	var chips: Container = schild["chips"]
+	var typen: Array[Control] = []
 	for element in _attack_elements(enemy):
 		var element_block := BlockLibrary.element_block(element)
 		if element_block != null:
-			chips.add_child(_make_type_chip(element_block.display_name,
+			typen.append(_make_type_chip(element_block.display_name,
 				ELEMENT_CHIP_COLORS.get(element, Color.WHITE)))
 	if enemy.is_undead:
-		chips.add_child(_make_type_chip(Loc.pick("Untot", "Undead"), UNDEAD_CHIP_COLOR))
-	if chips.get_child_count() > 0:
-		box.add_child(chips)
+		typen.append(_make_type_chip(Loc.pick("Untot", "Undead"), UNDEAD_CHIP_COLOR))
+	for i in typen.size():
+		chips.add_child(typen[i])
+		chips.move_child(typen[i], i)
 
 	# Entdeckte Schwächen/Resistenzen (▲ schwach · ▼ resistent).
-	var wissen := HBoxContainer.new()
-	wissen.alignment = BoxContainer.ALIGNMENT_CENTER
-	wissen.add_theme_constant_override("separation", 4)
-	box.add_child(wissen)
-	KampfUi.wissen_chips(wissen, KampfUi.element_wissen(enemy))
-
-	var hp_bar := KampfUi.balken(10, KampfUi.HP_GUT, true, false)
-	hp_bar.max_value = enemy.max_hp
-	hp_bar.value = enemy.hp
-	box.add_child(hp_bar)
-
+	KampfUi.wissen_chips(schild["wissen"], KampfUi.element_wissen(enemy))
 	# Verteidigung auf einen Blick: physisch (Rüstung) vs. magisch (Resistenz).
 	# Wird laufend aktualisiert (Haltungswechsel, Steinpanzer-Bruch!).
-	var defense_label := Label.new()
-	defense_label.text = abwehr_text(enemy)
-	defense_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	defense_label.add_theme_font_size_override("font_size", 10)
-	defense_label.modulate = UiTheme.HALB
-	box.add_child(defense_label)
+	_abwehr_zeigen(enemy, schild)
+
+	# Schadensvorschau und Status stehen frei unter dem Schild: mit dunkler
+	# Kontur, damit sie auch auf hellem Hallenboden lesbar bleiben. Die Vorschau
+	# der Zielwahl ("≈24 Schaden !") steht direkt am Schild — die Tooltip-Tafel
+	# unter der Gegnerreihe verdeckt sie nicht.
+	var preview_label := Label.new()
+	preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	preview_label.add_theme_font_size_override("font_size", 13)
+	preview_label.add_theme_constant_override("outline_size", 5)
+	preview_label.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.9))
+	box.add_child(preview_label)
 
 	var status_label := Label.new()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status_label.add_theme_font_size_override("font_size", 11)
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+	status_label.add_theme_constant_override("outline_size", 4)
+	status_label.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.9))
 	box.add_child(status_label)
-
-	# Schadensvorschau während der Zielwahl ("≈24 Schaden !").
-	var preview_label := Label.new()
-	preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	preview_label.add_theme_font_size_override("font_size", 12)
-	box.add_child(preview_label)
 
 	# Ausführliche Infos beim Draufzeigen (auch bei gesperrtem Button sichtbar).
 	button.tooltip_text = _enemy_tooltip(enemy)
 
 	_ignore_mouse_recursive(box)
 	_panels[enemy] = {"root": button, "hp": hp_bar, "status": status_label,
-		"sprite": sprite, "preview": preview_label, "name": name_label,
-		"defense": defense_label, "wissen": wissen}
+		"sprite": sprite, "preview": preview_label, "name": schild["name"],
+		"schild": schild, "wissen": schild["wissen"]}
 	return button
+
+
+## Wertzeile und Rüstungslücke im Schild eines Gegners (abwehr_werte).
+func _abwehr_zeigen(gegner: Combatant, schild: Dictionary) -> void:
+	var werte := abwehr_werte(gegner)
+	KampfUi.schild_werte(schild, werte["ruestung"], werte["magie"], werte["luecke"])
 
 
 ## Alle Elemente, mit denen dieser Gegner angreift (aus seinem Skill-Pool).
@@ -2048,7 +2135,7 @@ func _make_type_chip(text: String, color: Color) -> Control:
 	chip.add_theme_stylebox_override("panel", style)
 	var label := Label.new()
 	label.text = text
-	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 	label.add_theme_color_override("font_color", color.lightened(0.35))
 	chip.add_child(label)
 	return chip
@@ -2135,8 +2222,8 @@ func _refresh_all() -> void:
 			panel["mp"].value = combatant.mp
 		if panel.has("name"):
 			panel["name"].text = combatant.display_name
-		if panel.has("defense"):
-			panel["defense"].text = abwehr_text(combatant)
+		if panel.has("schild"):
+			_abwehr_zeigen(combatant, panel["schild"])
 		var names: Array[String] = []
 		if combatant.charge_active:
 			names.append(Loc.pick("⚡ LÄDT AUF", "⚡ CHARGING"))
@@ -2155,8 +2242,9 @@ func _refresh_all() -> void:
 			else UiTheme.INAKTIV
 
 
-## Zugreihenfolge-Leiste: aktueller Kämpfer (groß, gelber Rahmen) und die
-## nächsten Züge als Mini-Porträts — grün umrandet = Party, rot = Gegner.
+## Zugreihenfolge-Leiste: aktueller Kämpfer (groß, Goldrahmen) und die
+## nächsten Züge als Porträts — grün umrandet = Party, rot = Gegner
+## (KampfUi.zug_feld).
 func _refresh_turn_bar() -> void:
 	if _turn_bar == null:
 		return
@@ -2166,21 +2254,11 @@ func _refresh_turn_bar() -> void:
 	for i in order.size():
 		var combatant := order[i]
 		var is_current := i == 0 and combatant == _active and _resolving
-		var slot := PanelContainer.new()
-		var style := StyleBoxFlat.new()
-		var side_color := UiTheme.HP_FILL if combatant.is_player \
-			else UiTheme.ACCENT
-		if is_current:
-			side_color = UiTheme.GOLD
-		style.bg_color = Color(side_color.r, side_color.g, side_color.b, 0.13)
-		style.border_color = side_color
-		style.set_border_width_all(2 if is_current else 1)
-		style.set_corner_radius_all(4)
-		style.set_content_margin_all(2)
-		slot.add_theme_stylebox_override("panel", style)
+		var slot := KampfUi.zug_feld(
+			_make_sprite(combatant, KampfUi.ZUG_BILD_AKTIV if is_current else KampfUi.ZUG_BILD),
+			UiTheme.HP_FILL if combatant.is_player else UiTheme.ACCENT, is_current)
 		slot.tooltip_text = combatant.display_name \
 			+ ("  (am Zug)" if is_current else "  (Tempo %d)" % combatant.effective_speed())
-		slot.add_child(_make_sprite(combatant, 30 if is_current else 22))
 		_turn_bar.add_child(slot)
 		if is_current and order.size() > 1:
 			var arrow := Label.new()
@@ -2231,6 +2309,7 @@ func _on_log(text: String) -> void:
 ## danach erst die Zahlen. Co-op-Mitkämpfer bekommen dieselben Ereignisse.
 func _effekte_abspielen() -> void:
 	_zahl_ziele.clear()
+	_tick_merkmale.clear()
 	if _fx_puffer.is_empty() or _buehne == null:
 		return
 	var ereignisse := _fx_puffer.duplicate()
@@ -2238,6 +2317,8 @@ func _effekte_abspielen() -> void:
 	for e: Dictionary in ereignisse:
 		if e.get("art") == &"zahl" and e.get("an") != null:
 			_zahl_ziele[e.get("an")] = true
+		elif e.get("art") == &"dot" and e.get("an") != null:
+			_tick_merkmale[e.get("an")] = KampfEffekte.dot_merkmale(e)
 	_effekt_klang = true
 	var netz: Array = []
 	for e: Dictionary in ereignisse:
@@ -2273,6 +2354,7 @@ func _on_element_reaktion(target: Combatant, element: Enums.Element, _faktor: fl
 		if _panels[combatant].has("wissen") \
 				and combatant.wissens_schluessel() == target.wissens_schluessel():
 			KampfUi.wissen_chips(_panels[combatant]["wissen"], KampfUi.element_wissen(combatant))
+			KampfUi.schild_chips(_panels[combatant]["schild"])
 			_panels[combatant]["root"].tooltip_text = _enemy_tooltip(combatant)
 	_broadcast_state()
 
@@ -2394,7 +2476,9 @@ func _animate_hp_changes(before: Dictionary) -> void:
 		any_heal = any_heal or diff > 0
 		if diff > 0 or not _zahl_ziele.has(combatant):
 			_spawn_floating_number(combatant, diff)
-		if combatant.hp <= 0 and before[combatant] > 0:
+		# Der Boss fällt mit eigener Inszenierung (Klang, Effekte: die Bühne).
+		var boss_tod := _buehne != null and _buehne.stirbt_als_boss(combatant)
+		if combatant.hp <= 0 and before[combatant] > 0 and not boss_tod:
 			Sfx.play(&"gegner_besiegt" if not combatant.is_player else &"tod")
 			# Chronik: gefallene eigene Helden (Dungeon-Kämpfe).
 			if combatant.is_player and not combatant.is_summon \
@@ -2403,7 +2487,7 @@ func _animate_hp_changes(before: Dictionary) -> void:
 		elif combatant.hp > 0 and before[combatant] <= 0:
 			Sfx.play(&"wiederbelebung")
 		# Gefallen: Rauchwolke an der 3D-Figur.
-		if combatant.hp <= 0 and before[combatant] > 0 and _buehne != null:
+		if combatant.hp <= 0 and before[combatant] > 0 and _buehne != null and not boss_tod:
 			var mitte: Variant = _buehne.figur_mitte(combatant)
 			if mitte != null:
 				_buehne.effekte.tod(mitte)
@@ -2459,19 +2543,15 @@ func _flash_sprite(combatant: Combatant, is_heal: bool) -> void:
 	tween.tween_callback(overlay.queue_free)
 
 
-## Aufsteigende Schadens-/Heilzahl über dem betroffenen Kämpfer.
+## Aufsteigende Schadens-/Heilzahl über dem betroffenen Kämpfer — dieselbe
+## Schrift wie die Treffer-Zahlen der Kampf-Effekte (KampfEffekte.zahl_stil):
+## Heilung grün mit „+“, Brand/Gift/Blutung in ihrer Farbe.
 func _spawn_floating_number(combatant: Combatant, diff: int) -> void:
 	if not _panels.has(combatant):
 		return
 	var sprite: Control = _panels[combatant]["sprite"]
-	var label := Label.new()
-	label.text = ("+%d" % diff) if diff > 0 else str(-diff)
-	label.add_theme_font_size_override("font_size", 28 if absi(diff) >= 100 else 24)
-	label.add_theme_color_override("font_color", UiTheme.GUT if diff > 0 else UiTheme.TEXT_HELL)
-	label.add_theme_constant_override("outline_size", 6)
-	label.add_theme_color_override("font_outline_color",
-		Color(Stil3D.PAL["ui_heil_tief"], 0.95) if diff > 0 else Color(Stil3D.PAL["ui_schaden_tief"], 0.95))
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var merkmale: Dictionary = {"heilt": true} if diff > 0 else _tick_merkmale.get(combatant, {})
+	var label := KampfEffekte.zahl_label(KampfEffekte.zahl_stil(absi(diff), merkmale))
 	label.z_index = 44
 	add_child(label)
 	label.reset_size()
@@ -2498,8 +2578,10 @@ func _gast_held(peer_id: int) -> Combatant:
 
 ## Verteidigung eines Gegners als Minderung gegen die eigene Party (Ø-Level):
 ## „Rüstung −17 % · Magie −6 %“ — Rüstungsriss, Durchschlag und Haltungs-
-## wechsel sind so direkt ablesbar.
-static func abwehr_text(gegner: Combatant) -> String:
+## wechsel sind so direkt ablesbar. In Teilen (für das Schild des Gegners):
+## "ruestung", "magie" und "luecke" — die Schadensart, die am besten durch die
+## Rüstung geht (leer, wenn alle etwa gleich gut treffen).
+static func abwehr_werte(gegner: Combatant) -> Dictionary:
 	var level := maxi(1, roundi(GameState.average_party_level()))
 	var magisch := Combatant.minderung(gegner.total_magic_resist(), level)
 	# Je Schadensart (Hieb/Stich/Stumpf): Rüstungsklasse zeigt, was durchgeht.
@@ -2508,14 +2590,27 @@ static func abwehr_text(gegner: Combatant) -> String:
 		werte[art] = roundi(100.0 * Combatant.minderung(gegner.armor_against(art), level))
 	var tiefst: int = werte.values().min()
 	var hoechst: int = werte.values().max()
-	var text := Loc.pick("Rüstung −%d %%", "Armor −%d%%") % werte[Enums.PhysicalSubtype.SLASH]
+	var ruestung := Loc.pick("Rüstung −%d %%", "Armor −%d%%") % werte[Enums.PhysicalSubtype.SLASH]
+	var luecke := ""
 	if hoechst - tiefst >= 3:
 		var gut: Array[String] = []
 		for art in werte:
 			if werte[art] == tiefst:
 				gut.append(Enums.physical_subtype_name(art))
-		text = Loc.pick("Rüstung −%d-%d %% (%s ▲)", "Armor −%d-%d%% (%s ▲)") % [tiefst, hoechst, "/".join(gut)]
-	return text + Loc.pick("\nMagie −%d %%", "\nMagic −%d%%") % roundi(magisch * 100.0)
+		ruestung = Loc.pick("Rüstung −%d-%d %%", "Armor −%d-%d%%") % [tiefst, hoechst]
+		luecke = "/".join(gut)
+	return {"ruestung": ruestung, "magie": Loc.pick("Magie −%d %%", "Magic −%d%%") % roundi(magisch * 100.0),
+		"luecke": luecke}
+
+
+## Dieselben Werte als Text für den Gegner-Tooltip:
+## „Rüstung −4-8 % (Stich ▲)“ und darunter „Magie −17 %“.
+static func abwehr_text(gegner: Combatant) -> String:
+	var werte := abwehr_werte(gegner)
+	var text: String = werte["ruestung"]
+	if not String(werte["luecke"]).is_empty():
+		text += " (%s ▲)" % werte["luecke"]
+	return text + "\n" + String(werte["magie"])
 
 
 ## Eigenheit des Bosses (fürs Boss-Banner, rein beschreibend).
@@ -2549,6 +2644,7 @@ func _boss_auftritt() -> void:
 	# Name ohne Modifikator-Liste — die stehen als Hinweis darunter.
 	var boss_name := boss.display_name.trim_prefix("Boss: ").get_slice(" [", 0)
 	KampfUi.boss_banner(self, boss_name, "\n".join(hinweise), _buehne)
+	Sfx.play(&"boss_auftritt")
 	# Figuren-Positionen stehen erst nach dem ersten Layout fest.
 	for i in 3:
 		await get_tree().process_frame

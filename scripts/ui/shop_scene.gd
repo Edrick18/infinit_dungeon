@@ -476,7 +476,7 @@ func _make_craft_row(def: ConsumableDef) -> Control:
 	info.add_child(name_label)
 	var recipe_label := Label.new()
 	recipe_label.text = Loc.pick("Rezept: ", "Recipe: ") + _recipe_text(def)
-	recipe_label.add_theme_font_size_override("font_size", 11)
+	recipe_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	recipe_label.modulate = UiTheme.BLASS
 	info.add_child(recipe_label)
 

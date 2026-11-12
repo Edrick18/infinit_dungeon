@@ -31,10 +31,10 @@ extends Node3D
 ## --pose = Gliederpuppen fest in einer Angriffs-/Treffer-Pose (Sekunden).
 
 
-## Verdeckende Wände werden zu Glas (Screen-Door-Deckkraft wie im Dungeon),
-## der Sockel bleibt immer fest.
-const DECKKRAFT_GLAS := 0.3
-const GLAS_TEMPO := 3.0  ## Überblenden pro Sekunde
+## Verdeckende Wände senken sich wie im Dungeon auf einen dunklen Stumpf
+## (Sicht-Regel: WeltBau.stand_hoehe, STUMPF_TON), der Sockel bleibt fest.
+const SOCKEL_OBEN := DungeonWelt3D.SOCKEL_OBEN
+const DECKEL_HOEHE := DungeonWelt3D.DECKEL_HOEHE
 
 var _figuren: Array[Node3D] = []
 var _fackeln: Array[Node3D] = []
@@ -172,7 +172,7 @@ func _dungeon_bauen() -> void:
 			var hell := 0.96 + rng.randf() * 0.08
 			var grund: Color = Stil3D.farbe("stein") * (1.0 if (gx + gz) % 2 == 0 else 0.93)
 			Stil3D.teil(self, Stil3D.box(0.94, 0.16, 0.94), grund * hell, Vector3(gx, -0.08, gz), Vector3.ZERO, false)
-	# Rundum Wände; die vor dem Helden werden zu Glas (siehe _waende_aktualisieren)
+	# Rundum Wände; die vor dem Helden senken sich ab (siehe _waende_aktualisieren)
 	for i in range(-6, 5):
 		_wandblock(Vector3(i, 0, -6), rng)
 		_wandblock(Vector3(i, 0, 4), rng)
@@ -220,10 +220,10 @@ func _dungeon_bauen() -> void:
 
 
 ## Wandblock = fester Sockel (zeigt IMMER, wo die Wand steht) + Körper und
-## Deckel, die per Screen-Door durchsichtig werden, wenn sie den Helden
-## verdecken. Gebaut wird gesammelt in _waende_bauen (MultiMesh wie im Dungeon).
+## Deckel, die sich absenken, wenn sie den Helden verdecken. Gebaut wird
+## gesammelt in _waende_bauen (MultiMesh wie im Dungeon).
 func _wandblock(pos: Vector3, rng: RandomNumberGenerator) -> void:
-	_waende.append({"pos": pos, "alpha": 1.0, "h": 1.2 + (0.12 if rng.randf() < 0.2 else 0.0),
+	_waende.append({"pos": pos, "stand": 1.0, "h": 1.2 + (0.12 if rng.randf() < 0.2 else 0.0),
 		"hell": 0.94 + rng.randf() * 0.08})
 
 
@@ -231,26 +231,21 @@ func _waende_bauen() -> void:
 	var stil := BiomStil.fuer(Enums.Biome.FOREST)
 	var werte := {"moos_farbe": stil["moos"], "moos": stil["moos_wand"], "stein": stil["stein"],
 		"fuge_farbe": stil["fuge"], "held_pos": Vector3(-1.0, 0, 1.8)}
-	var deckel_werte := werte.duplicate()
-	deckel_werte["halb"] = Vector3(0.5, 0.06, 0.5)
 	var sockel := _mm(Stil3D.box(1.0, 0.3, 1.0), WeltMaterial.material("wand", werte, 1))
 	_koerper_mm = _mm(Stil3D.box(1.0, 1.0, 1.0), WeltMaterial.material("wand", werte, 1))
-	_deckel_mm = _mm(WeltMaterial.fasen_box(Vector3(1.0, 0.12, 1.0), 0.035),
-		WeltMaterial.material("wand", deckel_werte))
+	_deckel_mm = _mm(WeltMaterial.fasen_box(Vector3(1.0, DECKEL_HOEHE, 1.0), 0.035),
+		WeltMaterial.material("wand", werte))
 	for i in _waende.size():
 		var w := _waende[i]
 		var pos: Vector3 = w["pos"]
-		var h: float = w["h"]
 		var farbe: Color = stil["wand"] * float(w["hell"])
 		sockel.set_instance_transform(i, Transform3D(Basis(), pos + Vector3(0, -0.01, 0)))
 		sockel.set_instance_color(i, farbe * 0.8)
 		sockel.set_instance_custom_data(i, Color(0, 0, 0, 1))
-		_koerper_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(1, h, 1)),
-			pos + Vector3(0, 0.14 + h * 0.5, 0)))
 		_koerper_mm.set_instance_color(i, farbe)
-		_deckel_mm.set_instance_transform(i, Transform3D(Basis(), pos + Vector3(0, 0.2 + h, 0)))
 		_deckel_mm.set_instance_color(i, stil["deckel"])
 		w["i"] = i
+		_wand_setzen(w, 1.0)
 
 
 func _mm(mesh: Mesh, mat: Material) -> MultiMesh:
@@ -267,8 +262,23 @@ func _mm(mesh: Mesh, mat: Material) -> MultiMesh:
 	return mm
 
 
+## Stand einer Wand (0 abgesenkt … 1 steht) wie DungeonWelt3D._wand_setzen:
+## der Körper schrumpft auf den Stumpf, der Deckel fährt mit hinunter, beide
+## dunkeln über INSTANCE_CUSTOM.r ab.
+func _wand_setzen(w: Dictionary, stand: float) -> void:
+	var pos: Vector3 = w["pos"]
+	var h := WeltBau.stand_hoehe(stand, w["h"])
+	var daten := Color((1.0 - WeltBau.STUMPF_TON) * (1.0 - WeltBau.stand_weich(stand)), 0, 0, 1)
+	_koerper_mm.set_instance_transform(w["i"], Transform3D(Basis.from_scale(Vector3(1, h, 1)),
+		pos + Vector3(0, SOCKEL_OBEN + h * 0.5, 0)))
+	_koerper_mm.set_instance_custom_data(w["i"], daten)
+	_deckel_mm.set_instance_transform(w["i"], Transform3D(Basis(),
+		pos + Vector3(0, SOCKEL_OBEN + h + DECKEL_HOEHE * 0.5, 0)))
+	_deckel_mm.set_instance_custom_data(w["i"], daten)
+
+
 ## Wände, die im 45°-Blick VOR dem Helden liegen (größere x+z-Diagonale) und
-## seitlich in seiner Nähe, werden durchsichtig; alle anderen bleiben fest.
+## seitlich in seiner Nähe, senken sich ab; alle anderen bleiben stehen.
 func _waende_aktualisieren(delta: float, sofort := false) -> void:
 	if _held == null or _koerper_mm == null:
 		return
@@ -278,15 +288,13 @@ func _waende_aktualisieren(delta: float, sofort := false) -> void:
 		var p: Vector3 = w["pos"]
 		var vor := (p.x + p.z) - held_diag
 		var quer := absf((p.x - p.z) - held_quer)
-		var ziel := DECKKRAFT_GLAS if vor > -0.5 and vor < 8.0 and quer < 5.0 else 1.0
-		var alt: float = w["alpha"]
-		var neu := ziel if sofort else move_toward(alt, ziel, delta * GLAS_TEMPO)
+		var ziel := 0.0 if vor > -0.5 and vor < 8.0 and quer < 5.0 else 1.0
+		var alt: float = w["stand"]
+		var neu := ziel if sofort else move_toward(alt, ziel, delta / DungeonWelt3D.ABSENK_DAUER)
 		if neu == alt and not sofort:
 			continue
-		w["alpha"] = neu
-		var deck := Color(0, 0, 0, neu)
-		_koerper_mm.set_instance_custom_data(w["i"], deck)
-		_deckel_mm.set_instance_custom_data(w["i"], deck)
+		w["stand"] = neu
+		_wand_setzen(w, neu)
 
 
 # --- Ansicht 2: Kampf (DQ-Frontalblick) ------------------------------------------

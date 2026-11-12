@@ -470,7 +470,9 @@ func _apply_map_state(data: Dictionary) -> void:
 	coop_run_closed = false
 	map_joined.emit()
 	if is_inside_tree():
-		get_tree().change_scene_to_file("res://scenes/dungeon/dungeon_scene.tscn")
+		# Die Blende wie GameState über den Baum geholt, nicht beim Autoload-Namen genannt.
+		var blende := get_node("/root/Blende")
+		blende.zu("res://scenes/dungeon/dungeon_scene.tscn", blende.Art.ORT)
 
 
 func _apply_run_state(data: Dictionary) -> void:

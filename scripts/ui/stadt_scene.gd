@@ -56,9 +56,10 @@ var _fenster_freigeben: Callable
 
 
 ## Aus einem Stadt-Menü zurück auf den Platz, vor die Tür von `von`.
-static func zurueck(baum: SceneTree, von: StringName) -> void:
+## `_baum` bleibt für Aufrufer erhalten; den Wechsel macht die Blende.
+static func zurueck(_baum: SceneTree, von: StringName) -> void:
 	herkunft = von
-	baum.change_scene_to_file(STADT_SCENE)
+	Blende.zu(STADT_SCENE, Blende.Art.MENUE)
 
 
 func _ready() -> void:
@@ -442,7 +443,7 @@ func _wechseln(pfad: String, von: StringName) -> void:
 		_koop_praesenz(0.0, String(von))
 	herkunft = von
 	GameState.ui_return_scene = ""
-	get_tree().change_scene_to_file(pfad)
+	Blende.zu(pfad, Blende.Art.ORT if pfad == DUNGEON_SCENE else Blende.Art.MENUE)
 
 
 # --- Fenster: Wahl und Stadt-Menü ------------------------------------------------
@@ -500,7 +501,7 @@ func wahl_zeigen(titel: String, optionen: Array, zeilen: Array[String] = []) -> 
 	_fenster.anchor_left = FENSTER_ANKER_LINKS
 	_fenster.offset_left = 0.0
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	fenster["tafel"].add_child(box)
 	box.add_child(Bildschirm.fenster_titel(titel))
 	for zeile in zeilen:
@@ -565,4 +566,4 @@ func _hauptmenue() -> void:
 	GameState.ui_return_scene = ""
 	if Net.is_online():
 		Net.update_presence(Vector2.ZERO, -1)  # vom Platz abmelden
-	get_tree().change_scene_to_file(TITLE_SCENE)
+	Blende.zu(TITLE_SCENE, Blende.Art.ORT)

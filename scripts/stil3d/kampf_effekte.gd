@@ -178,6 +178,7 @@ func abspielen(ereignisse: Array, ort_fuer: Callable) -> void:
 			rest.append(e)
 	ereignisse = rest
 	verfehlte_markieren(ereignisse)
+	zahlen_merkmale(ereignisse)
 	var schritte := in_schritte(ereignisse)
 	var summen := {}  # Ziel » [Summe, Treffer]
 	var gezeigt := {}  # Ziel » Popups dieser Aktion (für nachgereichte Schrift)
@@ -270,7 +271,7 @@ func _schritt(ereignisse: Array, ort_fuer: Callable, summen: Dictionary, gezeigt
 			var wert := int(e.get("wert", 0))
 			var bisher: Array = summen.get(e.get("an"), [0, 0])
 			summen[e.get("an")] = [int(bisher[0]) + wert, int(bisher[1]) + 1]
-			_zahl(ort_fuer.call(e.get("an")), wert, int(bisher[1]), false)
+			_zahl(ort_fuer.call(e.get("an")), wert, int(bisher[1]), false, e)
 			continue
 		var hoehe := _popup_stufe(e, stapel, gezeigt)
 		var klang: StringName = Sfx.klang_fuer(e)
@@ -280,8 +281,9 @@ func _schritt(ereignisse: Array, ort_fuer: Callable, summen: Dictionary, gezeigt
 
 
 ## Schadenszahl über dem Ziel: je Treffer leicht versetzt; die Gesamtzahl
-## größer und golden, etwas später und höher.
-func _zahl(ort: Variant, wert: int, nummer: int, gesamt: bool) -> void:
+## größer und golden, etwas später und höher. `merkmale` (zahlen_merkmale)
+## bestimmt Farbe und Größe (zahl_stil).
+func _zahl(ort: Variant, wert: int, nummer: int, gesamt: bool, merkmale: Dictionary = {}) -> void:
 	if ui == null or not (ort is Dictionary):
 		return
 	var punkt: Vector2
@@ -292,14 +294,8 @@ func _zahl(ort: Variant, wert: int, nummer: int, gesamt: bool) -> void:
 		punkt = Vector2(r.get_center().x, r.position.y + 10.0)
 	else:
 		return
-	var label := Label.new()
-	label.text = (Loc.pick("Gesamt %d", "Total %d") % wert) if gesamt else str(wert)
-	label.add_theme_font_size_override("font_size", 32 if gesamt else (26 if wert >= 100 else 22))
-	label.add_theme_color_override("font_color", UiTheme.GOLD if gesamt else Color(1.0, 0.92, 0.85))
-	label.add_theme_constant_override("outline_size", 7)
-	label.add_theme_color_override("font_outline_color", Color(0.45, 0.05, 0.08, 0.95)
-		if not gesamt else Color(0.03, 0.03, 0.08, 0.95))
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var stil := zahl_stil(wert, {"gesamt": true} if gesamt else merkmale)
+	var label := zahl_label(stil)
 	label.z_index = 46 if gesamt else 44
 	ui.add_child(label)
 	label.reset_size()
@@ -313,12 +309,102 @@ func _zahl(ort: Variant, wert: int, nummer: int, gesamt: bool) -> void:
 	var tween := label.create_tween()
 	if gesamt:
 		tween.tween_interval(0.15)
-	tween.tween_property(label, "scale", Vector2.ONE * 1.2, 0.1).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	# Ein kritischer Treffer springt weiter auf, bevor er sich setzt.
+	tween.tween_property(label, "scale", Vector2.ONE * (1.5 if stil["krit"] else 1.2), 0.1) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tween.tween_property(label, "scale", Vector2.ONE, 0.08)
 	tween.set_parallel(true)
 	tween.tween_property(label, "global_position", start + Vector2(0, -36), 0.9 if gesamt else 0.7)
 	tween.tween_property(label, "modulate:a", 0.0, 0.6).set_delay(0.6 if gesamt else 0.3)
 	tween.chain().tween_callback(label.queue_free)
+
+
+## Füllfarbe der Zahlen ohne Element (Waffentreffer), Aufhellung der Element-
+## und Magiefarben (die satten Effektfarben wären als Schrift zu dunkel) und
+## Vergrößerung eines kritischen Treffers.
+const ZAHL_FARBE := Color(1.0, 0.92, 0.85)
+const ZAHL_AUFHELLUNG := 0.3
+const ZAHL_KRIT_FAKTOR := 1.35
+## Kontur: Schaden immer dunkelrot, Heilung dunkelgrün — so bleibt auch ein
+## Gift-Treffer (grüne Füllung) von einer Heilung zu unterscheiden. Dazu ein
+## weicher Schatten, damit die Zahl vor heller wie dunkler Halle steht.
+const ZAHL_SCHATTEN := Color(0.0, 0.0, 0.0, 0.6)
+
+
+## Aussehen einer Kampfzahl (reine Funktion, testbar): {"text", "farbe",
+## "kontur", "groesse", "krit"}. merkmale: "element" (Enums.Element, sonst
+## -1), "magie", "blutung", "krit", "heilt", "gesamt". Die Farbe nennt die Art
+## des Treffers, die Größe seine Wucht (dreistellig, kritisch mit „!“).
+static func zahl_stil(wert: int, merkmale: Dictionary = {}) -> Dictionary:
+	if merkmale.get("gesamt", false):
+		return {"text": Loc.pick("Gesamt %d", "Total %d") % wert, "farbe": Stil3D.PAL["gold"],
+			"kontur": Color(Stil3D.PAL["nacht"], 0.95), "groesse": 32, "krit": false}
+	if merkmale.get("heilt", false):
+		return {"text": "+%d" % wert, "farbe": Stil3D.PAL["ui_gut"],
+			"kontur": Color(Stil3D.PAL["ui_heil_tief"], 0.95), "groesse": 28 if wert >= 100 else 24, "krit": false}
+	var farbe := ZAHL_FARBE
+	var element := int(merkmale.get("element", -1))
+	if ELEMENT_FARBEN.has(element):
+		farbe = (ELEMENT_FARBEN[element] as Color).lerp(Color.WHITE, ZAHL_AUFHELLUNG)
+	elif merkmale.get("magie", false):
+		farbe = MAGIE_FARBE.lerp(Color.WHITE, ZAHL_AUFHELLUNG)
+	elif merkmale.get("blutung", false):
+		farbe = BLUT_FARBE.lerp(Color.WHITE, ZAHL_AUFHELLUNG)
+	var krit := bool(merkmale.get("krit", false))
+	var groesse := 26 if wert >= 100 else 22
+	if krit:
+		groesse = roundi(groesse * ZAHL_KRIT_FAKTOR)
+	return {"text": str(wert) + ("!" if krit else ""), "farbe": farbe,
+		"kontur": Color(Stil3D.PAL["ui_schaden_tief"], 0.95), "groesse": groesse, "krit": krit}
+
+
+## Label zu einem zahl_stil — auch für die Zahlen, die die Kampfszene selbst
+## setzt (Heilung, Brand/Gift/Blutung am Zugbeginn): eine Schrift für alle.
+static func zahl_label(stil: Dictionary) -> Label:
+	var label := Label.new()
+	label.text = stil["text"]
+	label.add_theme_font_size_override("font_size", int(stil["groesse"]))
+	label.add_theme_color_override("font_color", stil["farbe"])
+	label.add_theme_constant_override("outline_size", 9 if stil["krit"] else 7)
+	label.add_theme_color_override("font_outline_color", stil["kontur"])
+	label.add_theme_color_override("font_shadow_color", ZAHL_SCHATTEN)
+	label.add_theme_constant_override("shadow_offset_x", 0)
+	label.add_theme_constant_override("shadow_offset_y", 3)
+	label.add_theme_constant_override("shadow_outline_size", 11 if stil["krit"] else 9)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return label
+
+
+## Trägt an jeder Zahl ein, was für ein Treffer sie war (statisch, testbar):
+## Battle meldet erst die Art des Treffers (waffe/magie/element), bei einem
+## kritischen dann "krit", zuletzt die Zahl. „Schwachstelle“ kommt als krit
+## mit Flag schwach und ist keiner; ein heilender Heilig-Treffer färbt nicht.
+static func zahlen_merkmale(ereignisse: Array) -> void:
+	var offen := {}  # Ziel » Merkmale des laufenden Treffers
+	for e: Dictionary in ereignisse:
+		var ziel: Variant = e.get("an")
+		match StringName(str(e.get("art", ""))):  # übers Netz kommt String
+			&"waffe":
+				offen[ziel] = {}
+			&"magie":
+				offen[ziel] = {"magie": true}
+			&"element":
+				if not e.get("heilt", false):
+					offen[ziel] = {"element": int(e.get("element", -1))}
+			&"krit":
+				if not e.get("schwach", false):
+					var merkmale: Dictionary = offen.get(ziel, {})
+					merkmale["krit"] = true
+					offen[ziel] = merkmale
+			&"zahl":
+				e.merge(offen.get(ziel, {}))
+				offen.erase(ziel)
+
+
+## Merkmale der Zahl eines Brand-, Gift- oder Blutungs-Ticks ("dot"-Ereignis).
+static func dot_merkmale(e: Dictionary) -> Dictionary:
+	var element := int(e.get("element", -1))
+	return {"element": element} if element >= 0 else {"blutung": true}
 
 
 
@@ -530,6 +616,47 @@ func tod(pos: Vector3) -> void:
 		tween.tween_property(mi, "global_position", pos + versatz + Vector3(0, 0.8, 0), 0.6)
 		_verblassen(mi, 0.6)
 	_funken(pos, Color("ffd25a"), 14, 2.5)
+
+
+## Licht des Boss-Tods (Ringe, Säule, Funken): warmes Gold nach dem Rot des Kampfs.
+const BOSS_TOD_FARBE := Color("ffd9a0")
+## So oft steigt ein Ring auf, während der Boss noch wankt.
+const BOSS_TOD_RINGE := 3
+
+
+## Boss-Tod: eigene Inszenierung statt der Rauchwolke (die Bühne lässt die
+## Figur dazu wanken und lange zerfallen, KampfBuehne3D._boss_tod_takt).
+## Zum Schlag Lichtblitz und Bodenwelle; während der Boss wankt, steigen
+## Ringe und Funken auf; zum Zerfall (nach `zerfall_nach` s) Lichtsäule,
+## Funkenregen und Rauch. Dieselben Bausteine wie beim Phasenwechsel; die
+## Kamerastöße beachten Settings.bildschirm_wackeln (KampfBuehne3D.stoss).
+func boss_tod(pos: Vector3, zerfall_nach: float) -> void:
+	var boden := Vector3(pos.x, 0.05, pos.z)
+	Sfx.play(&"boss_tod")
+	_licht(pos, Color(1.0, 0.9, 0.8), 6.0, 0.5)
+	_kugel(pos, Color(1.0, 0.95, 0.85), 2.4, 0.22)
+	_bodenwelle(boden, PHASE_FARBE)
+	_funken(pos, PHASE_FARBE, 30, 3.5)
+	if buehne != null:
+		buehne.stoss(2.4)
+	var schritt := zerfall_nach / (BOSS_TOD_RINGE + 1)
+	var ablauf := create_tween()
+	for i in BOSS_TOD_RINGE:
+		ablauf.tween_interval(schritt)
+		ablauf.tween_callback(func() -> void:
+			_ring(boden, BOSS_TOD_FARBE, 2.0 + 0.5 * i, true)
+			_funken(pos, BOSS_TOD_FARBE, 14, 2.0, Vector3(0, 2.5, 0))
+			_licht(pos, PHASE_FARBE, 2.5, 0.25))
+	ablauf.tween_interval(schritt)
+	ablauf.tween_callback(func() -> void:
+		_licht(pos, BOSS_TOD_FARBE, 6.0, 0.7)
+		_saeule(boden, BOSS_TOD_FARBE, 1.3)
+		_saeule(boden, Color.WHITE, 0.6)
+		_bodenwelle(boden, BOSS_TOD_FARBE)
+		_funken(pos, BOSS_TOD_FARBE, 40, 4.5, Vector3(0, 1.5, 0), 0.06)
+		tod(pos)
+		if buehne != null:
+			buehne.stoss(1.8))
 
 # --- Bausteine (alle selbst-aufräumend) -------------------------------------------
 
@@ -809,6 +936,15 @@ func _karten_effekt(ort: Dictionary, e: Dictionary, farbe: Color, stufe := 0) ->
 		var karte: Control = ort.get("karte")
 		if karte != null and is_instance_valid(karte):
 			_karte_wackeln(karte, 1.6 if art == &"krit" else 1.0)
+	_karten_funken(rect, farbe, e.get("art") == &"heilung")
+	karten_blitz(rect, farbe)
+	_popup(e, schrift_punkt)
+
+
+## Funken über einer Party-Karte: fallen nach einem Treffer, steigen bei
+## Heilung und Level-Up. `unter`: liegen unter diesem Knoten der Ebene (dem
+## Ergebnisfenster) statt über allem.
+func _karten_funken(rect: Rect2, farbe: Color, steigt: bool, unter: Node = null) -> void:
 	var p := CPUParticles2D.new()
 	p.one_shot = true
 	p.explosiveness = 0.9
@@ -820,7 +956,7 @@ func _karten_effekt(ort: Dictionary, e: Dictionary, farbe: Color, stufe := 0) ->
 	p.spread = 70.0
 	p.initial_velocity_min = 60.0
 	p.initial_velocity_max = 160.0
-	p.gravity = Vector2(0, 220) if e.get("art") != &"heilung" else Vector2(0, -60)
+	p.gravity = Vector2(0, -60) if steigt else Vector2(0, 220)
 	p.texture = _punkt_textur()
 	p.scale_amount_min = 0.25
 	p.scale_amount_max = 0.5
@@ -828,22 +964,50 @@ func _karten_effekt(ort: Dictionary, e: Dictionary, farbe: Color, stufe := 0) ->
 	verlauf.set_color(0, Color(farbe, 1.0))
 	verlauf.set_color(1, Color(farbe, 0.0))
 	p.color_ramp = verlauf
-	p.z_index = 40
-	ui.add_child(p)
+	_auf_ebene(p, 40, unter)
 	p.global_position = rect.get_center()
 	p.emitting = true
 	get_tree().create_timer(p.lifetime + 0.2).timeout.connect(p.queue_free)
+
+
+## Kurzes farbiges Aufleuchten über einer Party-Karte (Treffer, Heilung,
+## Level-Up).
+func karten_blitz(rect: Rect2, farbe: Color, dauer := 0.3, deckkraft := 0.28, unter: Node = null) -> void:
+	if ui == null:
+		return
 	var blitz := ColorRect.new()
-	blitz.color = Color(farbe, 0.28)
+	blitz.color = Color(farbe, deckkraft)
 	blitz.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	blitz.z_index = 39
-	ui.add_child(blitz)
+	_auf_ebene(blitz, 39, unter)
 	blitz.global_position = rect.position
 	blitz.size = rect.size
 	var tween := blitz.create_tween()
-	tween.tween_property(blitz, "color:a", 0.0, 0.3)
+	tween.tween_property(blitz, "color:a", 0.0, dauer)
 	tween.tween_callback(blitz.queue_free)
-	_popup(e, schrift_punkt)
+
+
+## Hängt einen 2D-Effekt in die Ebene: über der Kampf-Oberfläche (z) oder —
+## steht ein Fenster darüber — direkt unter diesem Fenster.
+func _auf_ebene(knoten: CanvasItem, z: int, unter: Node) -> void:
+	ui.add_child(knoten)
+	if unter != null and is_instance_valid(unter) and unter.get_parent() == ui:
+		ui.move_child(knoten, unter.get_index())
+	else:
+		knoten.z_index = z
+
+
+## Level-Up (Sieg-Fenster): die Karte des aufgestiegenen Helden leuchtet
+## zweimal golden auf, Funken steigen auf — unter dem Ergebnisfenster `unter`.
+func aufstieg(rect: Rect2, unter: Node = null) -> void:
+	if ui == null:
+		return
+	var gold: Color = Stil3D.PAL["glut"]
+	karten_blitz(rect, gold, 0.45, 0.5, unter)
+	_karten_funken(rect, gold, true, unter)
+	var zweites := create_tween()
+	zweites.tween_interval(0.45)
+	zweites.tween_callback(func() -> void:
+		karten_blitz(rect, gold, 0.7, 0.4, unter))
 
 
 ## Drei Krallenspuren quer über die Karte (Nahkampftreffer auf Helden).

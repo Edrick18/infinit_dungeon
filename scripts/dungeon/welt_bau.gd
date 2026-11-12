@@ -13,6 +13,27 @@ const POOL_REICHWEITE := 13.0  ## weiter vom Kamera-Ziel entfernt bleibt eine Fa
 const HOPSER_TEMPO := 3.4
 const HOPSER_HOEHE := 0.06
 
+## Sicht-Regel: Verdeckt eine Wand den Helden oder ein Ziel, senkt sie sich
+## auf einen niedrigen, abgedunkelten Stumpf — was dahinter steht, ist ganz
+## und farbecht zu sehen, und die Wand bleibt als Mauer lesbar (kein
+## Punktraster, keine Transparenz). Körperhöhe des Stumpfs unter dem Deckel
+## und sein Farbton gegenüber der stehenden Wand.
+const STUMPF_HOEHE := 0.1
+const STUMPF_TON := 0.55
+
+
+## Weicher Verlauf des Wand-Stands (0 = abgesenkt, 1 = steht): die Mauer
+## fährt an und bremst ab, statt mit festem Tempo zu rucken.
+static func stand_weich(stand: float) -> float:
+	var s := clampf(stand, 0.0, 1.0)
+	return s * s * (3.0 - 2.0 * s)
+
+
+## Körperhöhe einer Wand der Höhe `hoehe` beim Stand 0..1.
+static func stand_hoehe(stand: float, hoehe: float) -> float:
+	return lerpf(minf(STUMPF_HOEHE, hoehe), hoehe, stand_weich(stand))
+
+
 ## Wandhöhe je Zelle (Körper ohne Sockel/Deckel): leichter Jitter,
 ## vereinzelt ein höherer Mauerzahn — deterministisch aus der Zelle.
 ## zacken (BiomStil "wand_zacken", Karten-Variante „Zerklüfteter“) streut

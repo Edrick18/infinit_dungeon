@@ -2,7 +2,7 @@ extends SceneTree
 ## Headless-Selbsttest der Dungeon-Grafik (STIL-3D.md 5b/7b):
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/grafik_selftest.gd
 ## Prüft Datensätze und reine Funktionen — Biom-Stil, Wandhöhe, Licht-Pool,
-## Lauf-Hopser, Fasen-Box, Fackel ohne Eigenlicht, Screen-Door-Shader;
+## Lauf-Hopser, Fasen-Box, Fackel ohne Eigenlicht, Wand- und Kontur-Shader;
 ## Paket 2: Bausatz (gebackene Grundkörper), Biom-Kulisse (Kronen, Deko,
 ## Hallen-Säule), Kronen-Auswahl, Boss-Arena aus dem Grundriss, Ziel-Modelle;
 ## Paket 3: Kampfhalle (Stellen, Licht-Budget, Boss-Stimmung, Kulisse),
@@ -249,6 +249,19 @@ func _test_wand_hoehe() -> void:
 	_check(verschieden.size() >= 5, "Höhen-Jitter erzeugt mehrere Stufen (%d)" % verschieden.size())
 	_check(is_equal_approx(WeltBau.wand_hoehe(Vector2i(7, 3)), WeltBau.wand_hoehe(Vector2i(7, 3))),
 		"Höhe deterministisch je Zelle")
+	# Sicht-Regel: verdeckende Wände senken sich auf einen dunklen Stumpf.
+	var voll := WeltBau.wand_hoehe(Vector2i(7, 3))
+	_check(is_equal_approx(WeltBau.stand_hoehe(1.0, voll), voll)
+		and is_equal_approx(WeltBau.stand_hoehe(0.0, voll), WeltBau.STUMPF_HOEHE),
+		"Wand steht in voller Höhe, abgesenkt bleibt ein Stumpf (%.2f » %.2f)" % [voll, WeltBau.STUMPF_HOEHE])
+	var steigt := true
+	for k in 10:
+		steigt = steigt and WeltBau.stand_hoehe(k / 10.0, voll) < WeltBau.stand_hoehe((k + 1) / 10.0, voll)
+	_check(steigt and WeltBau.stand_weich(0.5) == 0.5 and WeltBau.stand_weich(0.1) < 0.1,
+		"Absenken läuft stetig und fährt weich an")
+	_check(WeltBau.STUMPF_HOEHE >= 0.05 and WeltBau.STUMPF_HOEHE <= 0.25 and WeltBau.STUMPF_TON < 0.85
+		and "1.0 - dunkel" in WeltMaterial.WAND_CODE and "dunkel = INSTANCE_CUSTOM.r" in WeltMaterial.WAND_CODE,
+		"Stumpf bleibt als niedrige, dunklere Mauer stehen (nie ganz weg; Abdunklung je Instanz)")
 
 
 func _test_licht_pool() -> void:
@@ -314,12 +327,17 @@ func _test_fackel() -> void:
 
 
 func _test_shader_code() -> void:
-	print("Screen-Door-Shader:")
-	_check("INSTANCE_CUSTOM.a" in Stil3D.kontur_code(true) and "discard" in Stil3D.kontur_code(true),
-		"Kontur dithert mit (liest INSTANCE_CUSTOM.a)")
-	_check(not "INSTANCE_CUSTOM" in Stil3D.kontur_code(false), "normale Kontur ohne Instanzdaten")
-	_check("discard" in WeltMaterial.WAND_CODE and "bayer4" in WeltMaterial.WAND_CODE
-		and not "ALPHA" in WeltMaterial.WAND_CODE, "Wand bleibt opak (Screen-Door statt ALPHA)")
+	print("Wand- und Kontur-Shader:")
+	# Verdeckende Wände senken sich ab (Sicht-Regel) — das frühere Punktraster
+	# (Screen-Door) ist aus Wand und Kontur verschwunden, auch im Schaukasten.
+	_check(not "INSTANCE_CUSTOM" in Stil3D.KONTUR_CODE and not "discard" in Stil3D.KONTUR_CODE,
+		"Kontur ohne Instanzdaten und ohne Punktraster")
+	_check(not "discard" in WeltMaterial.WAND_CODE and not "bayer" in WeltMaterial.WAND_CODE
+		and not "ALPHA" in WeltMaterial.WAND_CODE and not "INSTANCE_CUSTOM.a" in WeltMaterial.WAND_CODE,
+		"Wand bleibt opak: kein Punktraster, keine Transparenz")
+	var schaukasten := FileAccess.get_file_as_string("res://scripts/stil3d/stil_showcase.gd")
+	_check(schaukasten.contains("WeltBau.stand_hoehe") and schaukasten.contains("WeltBau.STUMPF_TON")
+		and not schaukasten.contains("DECKKRAFT"), "Schaukasten: Wände senken sich wie im Dungeon")
 	_check("ATTENUATION" in Stil3D.TOON_LICHT and "stufe * ATTENUATION" in Stil3D.TOON_LICHT,
 		"Toon-Stufen nur auf N·L, Abschwächung weich")
 
@@ -462,9 +480,10 @@ func _test_ziel_modelle() -> void:
 	var schrein := FigurenBau.schrein(Color.BLUE)
 	_check(schrein.has_meta("kristall"), "Schrein trägt einen schwebenden Kristall")
 	schrein.free()
-	_check("INSTANCE_CUSTOM.a" in WeltMaterial.kulisse_code(true) and "discard" in WeltMaterial.kulisse_code(true),
-		"Kronen dithern mit ihrer Wand (Instanz-Deckkraft)")
-	_check(not "INSTANCE_CUSTOM" in WeltMaterial.kulisse_code(false), "Einzelobjekte ohne Instanzdaten")
+	# Kronen sinken mit ihrer Wand ein (Sicht-Regel), statt zu dithern: die
+	# Kulisse braucht weder Instanzdaten noch ausgelassene Bildpunkte.
+	_check(not "INSTANCE_CUSTOM" in WeltMaterial.KULISSE_CODE and not "discard" in WeltMaterial.KULISSE_CODE,
+		"Kulisse (Deko, Wandkronen) ohne Instanzdaten und ohne Punktraster")
 	_check("blend_add" in WeltMaterial.SAEULE_CODE and "rausch" in WeltMaterial.SAEULE_CODE,
 		"Lichtsäule additiv mit Dither gegen Banding")
 

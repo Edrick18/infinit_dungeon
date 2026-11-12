@@ -56,8 +56,8 @@ float zell_kante(vec2 p) {
 ## muster 0 Ziegel, 1 Bruchstein, 2 Gruftquader. Moos kriecht von unten,
 ## der Deckel ist grober Deckstein (bzw. bewachsen) und bleibt dunkler als
 ## der Boden. Fugen glimmen in Heldennähe in Biomfarbe.
-## Glas-Regel: INSTANCE_CUSTOM.a = Deckkraft; unter 1 lässt der opake Shader
-## Bildpunkte nach Bayer-Muster aus (Screen-Door), Kanten bleiben dichter.
+## Verdeckende Wände senken sich ab (DungeonWelt3D._wand_setzen) und dunkeln
+## über INSTANCE_CUSTOM.r ab (0 = unverändert). Die Wand bleibt immer opak.
 const WAND_CODE := """
 shader_type spatial;
 uniform vec4 farbe : source_color = vec4(1.0);
@@ -68,29 +68,17 @@ uniform int muster = 0;
 uniform vec2 stein = vec2(0.40, 0.19);
 uniform vec4 fuge_farbe : source_color = vec4(0.6, 0.9, 0.4, 1.0);
 uniform vec3 held_pos = vec3(0.0);
-uniform vec3 halb = vec3(0.5);
 varying vec3 wpos;
 varying vec3 wnorm;
-varying vec3 lokal;
-varying float deck;
-""" + RAUSCHEN + Stil3D.BAYER + """
+varying float dunkel;
+""" + RAUSCHEN + """
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnorm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	lokal = VERTEX / halb;
-	deck = INSTANCE_CUSTOM.a;
+	dunkel = INSTANCE_CUSTOM.r;
 }
 
 void fragment() {
-	if (deck < 0.999) {
-		// Kanten (zwei Achsen am Rand) dichter: die Wandform bleibt lesbar.
-		vec3 a = abs(lokal);
-		vec3 rand_band = vec3(1.0) - vec3(0.07) / halb;
-		float kanten = step(rand_band.x, a.x) + step(rand_band.y, a.y) + step(rand_band.z, a.z);
-		if (deck + step(1.5, kanten) * 0.4 < bayer4(FRAGCOORD.xy)) {
-			discard;
-		}
-	}
 	vec3 grund = farbe.rgb * COLOR.rgb;
 	vec3 col;
 	float fuge = 0.0;
@@ -134,6 +122,7 @@ void fragment() {
 		// Umgebungsverdeckung am Wandfuß.
 		col *= mix(0.6, 1.0, smoothstep(-0.12, 0.5, wpos.y));
 	}
+	col *= 1.0 - dunkel;
 	ALBEDO = col;
 	float abstand = distance(wpos.xz, held_pos.xz);
 	float glimm = 0.04 + 0.5 * exp(-abstand * abstand / 9.0);
@@ -357,31 +346,23 @@ void fragment() {
 """
 
 ## Gebackene Objekte (Bausatz): Grundkörper mit Vertexfarbe im Toon-Licht,
-## Vertex-Alpha < 1 = Eigenleuchten (Flammen, Kristalle, Runen). Die
-## Glas-Variante liest INSTANCE_CUSTOM.a (MultiMesh-Wandkronen) und lässt
-## wie die Wand Bildpunkte nach Bayer-Muster aus.
-static func kulisse_code(dither: bool) -> String:
-	return """
+## Vertex-Alpha < 1 = Eigenleuchten (Flammen, Kristalle, Runen).
+const KULISSE_CODE := """
 shader_type spatial;
 uniform vec4 farbe : source_color = vec4(1.0);
-varying float deck;
 varying float leucht;
-""" + Stil3D.BAYER + """
+
 void vertex() {
-	deck = %s;
 	leucht = 1.0 - COLOR.a;
 }
 
 void fragment() {
-	if (deck < 0.999 && deck < bayer4(FRAGCOORD.xy)) {
-		discard;
-	}
 	vec3 grund = farbe.rgb * COLOR.rgb;
 	ALBEDO = grund;
 	float rand = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	EMISSION = grund * leucht * 1.1 + grund * smoothstep(0.62, 0.70, rand) * 0.10;
 }
-""" % ("INSTANCE_CUSTOM.a" if dither else "1.0") + Stil3D.TOON_LICHT
+""" + Stil3D.TOON_LICHT
 
 ## Lichtsäule über Zielen (Truhe, Treppe, Tresor, Schrein, Boss): offener
 ## Zylinder, additiv, unten weich angesetzt, nach oben ausblendend, langsam
@@ -577,8 +558,7 @@ static func shader(art: String) -> Shader:
 		"blob": s.code = BLOB_CODE
 		"funke": s.code = FUNKE_CODE
 		"vignette": s.code = VIGNETTE_CODE
-		"kulisse": s.code = kulisse_code(false)
-		"kulisse_glas": s.code = kulisse_code(true)
+		"kulisse": s.code = KULISSE_CODE
 		"saeule": s.code = SAEULE_CODE
 		"lichtfleck": s.code = LICHTFLECK_CODE
 		"siegel": s.code = SIEGEL_CODE
@@ -589,14 +569,14 @@ static func shader(art: String) -> Shader:
 
 
 ## Neues Material aus einem WeltMaterial-Shader; kontur_modus >= 0 hängt
-## eine mitdithernde Kontur an (Wände mit INSTANCE_CUSTOM.a).
+## die Kontur des Formtyps an (Wände).
 static func material(art: String, werte: Dictionary = {}, kontur_modus := -1) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = shader(art)
 	for k in werte:
 		mat.set_shader_parameter(k, werte[k])
 	if kontur_modus >= 0:
-		mat.next_pass = Stil3D.kontur(kontur_modus, true)
+		mat.next_pass = Stil3D.kontur(kontur_modus)
 	return mat
 
 

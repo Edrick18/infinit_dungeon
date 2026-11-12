@@ -86,10 +86,6 @@ func _init(p_ort: StringName = &"lager", ruhig := false) -> void:
 	add_child(vignette)
 
 
-func _ready() -> void:
-	UiTheme.szene_einblenden(get_parent())
-
-
 func _szene_bauen() -> void:
 	var welt := WorldEnvironment.new()
 	var env := Environment.new()

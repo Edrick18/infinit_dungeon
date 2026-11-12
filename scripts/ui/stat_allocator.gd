@@ -124,7 +124,7 @@ func _build() -> void:
 	var hint := Label.new()
 	hint.text = Loc.pick("W/S: Attribut  ·  A/D: Punkt − / +  ·  Halten wiederholt",
 		"W/S: attribute  ·  A/D: point − / +  ·  holding repeats")
-	hint.add_theme_font_size_override("font_size", 10)
+	hint.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	hint.modulate = UiTheme.BLASS
 	add_child(hint)
 

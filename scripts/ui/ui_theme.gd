@@ -37,6 +37,24 @@ const INAKTIV := Color(1, 1, 1, 0.4)
 ## Tastenkappen im HUD (Knopf-Look ohne Knopf).
 const BUTTON: Color = Stil3D.PAL["ui_holz"]
 const BUTTON_KANTE: Color = Stil3D.PAL["messing_dunkel"]
+## Schriftstufen: wenige klare Größen statt vieler Einzelwerte. Fenstertitel
+## (Kopfzone eines Fensters; klein = Hinweis- und Meldungsfenster),
+## Bildschirmtitel, Überschrift (Spalten, Abschnitte), Menü (große Knöpfe in
+## Hauptmenü und Fenstern), Text (Standard des Themes), Untertitel (Erklärzeile
+## unter dem Bildschirmtitel, Zeilen in Meldungsfenstern), Nebentext (Hinweise
+## — die kleinste Stufe für ganze Sätze) und Marke (Kurzangaben in festen
+## Kacheln: Item-Level, Sockel).
+const SCHRIFT_FENSTER := 32
+const SCHRIFT_FENSTER_KLEIN := 22
+const SCHRIFT_TITEL := 28
+const SCHRIFT_KOPF := 18
+const SCHRIFT_MENUE := 16
+const SCHRIFT_TEXT := 14
+const SCHRIFT_UNTER := 13
+const SCHRIFT_NEBEN := 12
+const SCHRIFT_MARKE := UiHolz.MARKE_SCHRIFT
+## Zeilenabstand in Fenstern (Titel, Zeilen, Knöpfe untereinander).
+const FENSTER_ABSTAND := 12
 
 static var _theme: Theme = null
 static var _innen: Theme = null
@@ -50,11 +68,12 @@ static func get_theme() -> Theme:
 	UiHolz.vorbereiten()
 	_tooltip_haken_setzen()
 	var theme := Theme.new()
-	theme.default_font_size = 14
+	theme.default_font_size = SCHRIFT_TEXT
 
-	# Knöpfe = Holzklötze mit Messing-Unterkante; Hover = Messingsaum, Drücken
-	# sinkt ein (Kante weg, Inhalt rutscht), gesperrt = ergraut, Fokus = der
-	# kühle Leuchtrahmen über allem.
+	# Knöpfe = Holzklötze mit Messing-Unterkante; Hover = etwas helleres Holz
+	# mit Messingsaum, Drücken sinkt ein (Kante weg, Inhalt rutscht), gesperrt =
+	# flach und ergraut, Fokus = der kühle Leuchtrahmen über allem. Gewählt
+	# (als_aktiv) = dunkles Holz mit Goldrahmen und Goldschein.
 	for typ in ["Button", "OptionButton", "MenuButton"]:
 		theme.set_stylebox("normal", typ, UiHolz.box("knopf"))
 		theme.set_stylebox("hover", typ, UiHolz.box("knopf_hover"))
@@ -99,7 +118,7 @@ static func get_theme() -> Theme:
 	theme.set_color("font_hover_color", "PopupMenu", TEXT_HELL)
 	theme.set_color("font_separator_color", "PopupMenu", MESSING)
 
-	# Tafeln: dunkles Holz mit Messingrahmen und Nieten. Innerhalb einer
+	# Tafeln: ruhiger dunkler Grund im Messingrahmen mit Nieten. Innerhalb einer
 	# Inhaltstafel (Bildschirm.tafel) werden Zeilen zu eingelassenen Fächern
 	# (innen_theme) — sonst stapelten sich Messingrahmen.
 	theme.set_stylebox("panel", "PanelContainer", UiHolz.box("tafel"))
@@ -141,22 +160,18 @@ static func get_theme() -> Theme:
 	theme.set_color("font_color", "TooltipLabel", TINTE)
 	theme.set_color("font_shadow_color", "TooltipLabel", Color(0, 0, 0, 0))
 
-	# Trennlinien als Messingfaden.
-	var linie := StyleBoxLine.new()
-	linie.color = Color(MESSING, 0.6)
-	linie.thickness = 2
-	theme.set_stylebox("separator", "HSeparator", linie)
+	# Trennlinien als Messingfaden, der an den Enden ausläuft.
+	theme.set_stylebox("separator", "HSeparator", UiHolz.linie())
 	theme.set_constant("separation", "HSeparator", 8)
+	theme.set_stylebox("separator", "VSeparator", UiHolz.linie(true))
 
-	# Scrollbereiche unauffällig, Scrollbalken schlank in Messing.
+	# Scrollbereiche unauffällig; Scrollbalken schlank: dunkle Rille, Griff in
+	# gedämpftem Messing, unter der Maus heller, gegriffen Gold.
 	theme.set_stylebox("panel", "ScrollContainer", StyleBoxEmpty.new())
-	var griff := _box(Color(MESSING, 0.75))
-	griff.content_margin_left = 3
-	griff.content_margin_right = 3
-	theme.set_stylebox("grabber", "VScrollBar", griff)
-	theme.set_stylebox("grabber_highlight", "VScrollBar", _box(GOLD))
-	theme.set_stylebox("grabber_pressed", "VScrollBar", _box(GOLD))
-	theme.set_stylebox("scroll", "VScrollBar", _box(Color(KERBE, 0.8)))
+	theme.set_stylebox("grabber", "VScrollBar", _balken(MESSING.lerp(BUTTON_KANTE, 0.45)))
+	theme.set_stylebox("grabber_highlight", "VScrollBar", _balken(MESSING))
+	theme.set_stylebox("grabber_pressed", "VScrollBar", _balken(GOLD))
+	theme.set_stylebox("scroll", "VScrollBar", _balken(Color(KERBE, 0.75)))
 
 	_theme = theme
 	return _theme
@@ -493,6 +508,22 @@ static func _box(color: Color, bordered := false, border_color := MESSING) -> St
 	return box
 
 
+## Scrollbalken-Teil (Rille oder Griff): SCROLL_BREITE breit, ganz rund.
+const SCROLL_BREITE := 12
+
+
+static func _balken(color: Color) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	var halb := SCROLL_BREITE * 0.5
+	box.bg_color = color
+	box.set_corner_radius_all(int(halb))
+	box.content_margin_left = halb
+	box.content_margin_right = halb
+	box.content_margin_top = 2
+	box.content_margin_bottom = 2
+	return box
+
+
 ## Gefahr-Knopf (Löschen): Schrift in Warnrot in jedem Zustand, auch mit
 ## Tastatur-Fokus — nie mit „Laden“/„Betreten“ zu verwechseln.
 static func gefahr(button: Button) -> void:
@@ -539,22 +570,6 @@ static func make_background(ort: StringName = &"lager", ruhig := false, versatz 
 	return bg
 
 
-## Sanfter Szenen-Übergang: ein Overlay über der ganzen Szene blendet beim
-## Betreten aus — jede Szene mit Kulisse bekommt das gratis.
-static func szene_einblenden(szene: Node) -> void:
-	if szene == null or not szene.is_inside_tree():
-		return
-	var overlay := ColorRect.new()
-	overlay.color = Color(KERBE, 1.0)
-	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overlay.z_index = 100
-	szene.add_child.call_deferred(overlay)
-	var fade := szene.get_tree().create_tween().bind_node(overlay)
-	fade.tween_interval(0.05)
-	fade.tween_property(overlay, "color:a", 0.0, 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	fade.tween_callback(overlay.queue_free)
-
 ## Einmaliger Onboarding-Hinweis: abgedunkeltes Overlay mit Titel, Text
 ## und OK — der Aufrufer prüft GameState.first_time() selbst.
 ## Merksatz: Anker VOR dem Einhängen setzen.
@@ -577,14 +592,9 @@ static func show_hint(parent: Node, title: String, text: String) -> void:
 	var panel := PanelContainer.new()
 	center.add_child(panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", FENSTER_ABSTAND)
 	panel.add_child(box)
-	var head := Label.new()
-	head.text = title
-	head.add_theme_font_size_override("font_size", 22)
-	head.add_theme_color_override("font_color", GOLD)
-	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(head)
+	box.add_child(Bildschirm.fenster_titel(title, true))
 	var body := Label.new()
 	body.text = text
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -729,7 +739,8 @@ static func _find_first_button(node: Node) -> BaseButton:
 
 
 ## Reiter/Auswahlknopf als „gerade gewählt" zeigen: gesperrt (kein erneutes
-## Anklicken), aber golden hervorgehoben statt ausgegraut.
+## Anklicken), aber mit Goldrahmen und Goldschein statt ausgegraut — warm und
+## gefüllt, nie mit dem kühlen Fokusring zu verwechseln.
 static func als_aktiv(button: Button, aktiv: bool) -> void:
 	button.disabled = aktiv
 	if aktiv:

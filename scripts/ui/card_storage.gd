@@ -60,7 +60,7 @@ func _on_enter(card: DungeonCard, ab_ebene := 0) -> void:
 		_refresh()
 		return
 	GameState.start_run(card, ab_ebene)
-	get_tree().change_scene_to_file(DUNGEON_SCENE)
+	Blende.zu(DUNGEON_SCENE, Blende.Art.ORT)
 
 
 ## Streifzug: würfelt erst beim Betreten — jede Runde eine neue Karte. Ein
@@ -77,7 +77,7 @@ func _on_streifzug() -> void:
 		return
 	_betreten_streifzug = false
 	GameState.start_run(CardFactory.make_streifzug_card(GameState.average_party_level()))
-	get_tree().change_scene_to_file(DUNGEON_SCENE)
+	Blende.zu(DUNGEON_SCENE, Blende.Art.ORT)
 
 
 func _streifzug_fokus() -> void:
@@ -177,7 +177,7 @@ func _on_expand() -> void:
 
 func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Kartenlager", "Map storage"), &"lager",
-		func() -> void: get_tree().change_scene_to_file(MAIN_SCENE), Loc.pick("Stadt", "Town"))
+		func() -> void: Blende.zu(MAIN_SCENE, Blende.Art.MENUE), Loc.pick("Stadt", "Town"))
 	_gold_label = b.info("")
 	_capacity_label = b.info("", UiTheme.TEXT)
 	_expand_button = Button.new()
@@ -281,7 +281,7 @@ func _make_streifzug_row() -> Control:
 	var detail := Label.new()
 	detail.text = Loc.pick("Jedes Betreten würfelt eine neue Karte. Belegt keinen Lagerplatz, kann nicht gelöscht werden.",
 		"Every entry rolls a new map. Uses no storage slot, can't be deleted.")
-	detail.add_theme_font_size_override("font_size", 11)
+	detail.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	detail.modulate = UiTheme.BLASS
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_child(detail)
@@ -350,7 +350,7 @@ func _make_card_row(card: DungeonCard) -> Control:
 	if card.fortschritt_ebene > 0:
 		detail_parts.append(Loc.pick("Fortschritt: Ebene %d", "Progress: floor %d") % (card.fortschritt_ebene + 1))
 	detail.text = "  ·  ".join(detail_parts) if not detail_parts.is_empty() else Loc.pick("Noch unerkundet", "Unexplored")
-	detail.add_theme_font_size_override("font_size", 11)
+	detail.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	detail.modulate = UiTheme.BLASS
 	info.add_child(detail)
 
@@ -358,7 +358,7 @@ func _make_card_row(card: DungeonCard) -> Control:
 	# Boss-Kandidaten und welche Themen-Materialien hier warten.
 	var preview := Label.new()
 	preview.text = _card_preview(card)
-	preview.add_theme_font_size_override("font_size", 11)
+	preview.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	preview.modulate = Color(UiTheme.INFO, 0.85)
 	preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_child(preview)
@@ -371,7 +371,7 @@ func _make_card_row(card: DungeonCard) -> Control:
 		legend.text = Loc.pick("LEGENDÄR — erster Boss Lv %d (+2 pro besiegtem Boss, mehr Beute & XP)",
 			"LEGENDARY — first boss Lv %d (+2 per boss defeated, more loot & XP)") \
 			% CardFactory.legacy_boss_level(card)
-		legend.add_theme_font_size_override("font_size", 11)
+		legend.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		legend.modulate = LootGenerator.RARITY_COLORS[Enums.Rarity.LEGENDARY]
 		info.add_child(legend)
 
@@ -379,13 +379,13 @@ func _make_card_row(card: DungeonCard) -> Control:
 	if not card.card_affix_ids.is_empty():
 		var affix_label := Label.new()
 		affix_label.text = "  ·  ".join(CardFactory.affix_texte(card))
-		affix_label.add_theme_font_size_override("font_size", 11)
+		affix_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		affix_label.modulate = UiTheme.BELOHNUNG
 		info.add_child(affix_label)
 	if card.sonderregel != &"":
 		var regel_label := Label.new()
 		regel_label.text = Sonderregeln.zeile(card)
-		regel_label.add_theme_font_size_override("font_size", 11)
+		regel_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		regel_label.modulate = UiTheme.INFO
 		regel_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		info.add_child(regel_label)
@@ -480,7 +480,7 @@ static func _notiz_chip(text: String) -> Control:
 	if kurz.length() > 40:
 		kurz = kurz.left(38) + "…"
 	label.text = Loc.pick("Notiz: %s", "Note: %s") % kurz
-	label.add_theme_font_size_override("font_size", 11)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	label.add_theme_color_override("font_color", UiTheme.GOLD)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	chip.add_child(label)

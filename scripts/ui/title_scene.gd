@@ -6,6 +6,7 @@ extends Control
 ## den Hub (scenes/main.tscn), der alle Spiel-Bildschirme bündelt.
 
 const SPALTE_BREITE := 470
+const SCHRIFTZUG_GROESSE := 52
 const KULISSE_VERSATZ := -1.75
 
 const HUB_SCENE := "res://scenes/main.tscn"
@@ -31,7 +32,7 @@ func _ready() -> void:
 	# Fußzeile wie im Hub: Version unten links.
 	var version := Label.new()
 	version.text = "v" + str(ProjectSettings.get_setting("application/config/version", "dev"))
-	version.add_theme_font_size_override("font_size", 11)
+	version.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 	version.add_theme_color_override("font_color", Color(UiTheme.TEXT, 0.5))
 	version.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)  # vor add_child
 	version.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -63,10 +64,19 @@ func _spalte_bauen() -> void:
 	box.custom_minimum_size = Vector2(SPALTE_BREITE - 2 * Bildschirm.RAND, 0)
 	spalte.add_child(Bildschirm.tafel(box, Bildschirm.RAND))
 
+	# Schriftzug in der Kopfzone der Tafel (Holzleiste mit Messingfaden), mit
+	# tiefem Schatten unter der Kontur: Er steht plastisch vor dem Holz.
 	var title := Bildschirm.fenster_titel("Infinit Dungeon")
-	title.add_theme_font_size_override("font_size", 52)
+	title.add_theme_font_size_override("font_size", SCHRIFTZUG_GROESSE)
+	title.add_theme_color_override("font_shadow_color", Color(UiTheme.KERBE, 0.85))
+	title.add_theme_constant_override("shadow_offset_x", 0)
+	title.add_theme_constant_override("shadow_offset_y", 5)
+	title.add_theme_constant_override("shadow_outline_size", 10)
 	box.add_child(title)
-	box.add_child(HSeparator.new())
+	# Luft zwischen Kopfzone und erstem Knopf (dessen Fokusschein).
+	var luft := Control.new()
+	luft.custom_minimum_size.y = 4
+	box.add_child(luft)
 
 	# Fortsetzen nur mit vorhandenem Helden — sonst wartet im Hub erst die
 	# Heldenerstellung, und das ist „Neues Spiel“.
@@ -77,7 +87,7 @@ func _spalte_bauen() -> void:
 		info.text = _slot_zeile()
 		info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		info.add_theme_font_size_override("font_size", 12)
+		info.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		info.add_theme_color_override("font_color", Color(UiTheme.TEXT, 0.6))
 		box.add_child(info)
 
@@ -101,7 +111,7 @@ func _spalte_bauen() -> void:
 	_sprach_knopf.text = SPRACHEN
 	_sprach_knopf.custom_minimum_size = Vector2(200, 32)
 	_sprach_knopf.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_sprach_knopf.add_theme_font_size_override("font_size", 13)
+	_sprach_knopf.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
 	_sprach_knopf.pressed.connect(_sprache_wechseln, CONNECT_DEFERRED)
 	box.add_child(_sprach_knopf)
 
@@ -142,7 +152,8 @@ func _slot_zeile() -> String:
 ## Szene wechseln; Spielstände und Optionen kehren hierher zurück.
 func _wechseln(pfad: String, zurueck_zum_titel := false) -> void:
 	GameState.ui_return_scene = TITLE_SCENE if zurueck_zum_titel and pfad != HUB_SCENE else ""
-	get_tree().change_scene_to_file(pfad)
+	# Ins Spiel (Stadt) etwas länger, Spielstände und Optionen kurz wie jedes Menü.
+	Blende.zu(pfad, Blende.Art.ORT if pfad == HUB_SCENE else Blende.Art.MENUE)
 
 
 ## Spiel beenden: speichert vorher wie der Fenster-X (Co-op-Gast nie).
@@ -167,6 +178,6 @@ func _knopf(box: VBoxContainer, label: String) -> Button:
 	var button := Button.new()
 	button.text = label
 	button.custom_minimum_size = Vector2(340, 50)
-	button.add_theme_font_size_override("font_size", 16)
+	button.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MENUE)
 	box.add_child(button)
 	return button

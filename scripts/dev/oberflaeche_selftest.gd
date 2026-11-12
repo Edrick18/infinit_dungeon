@@ -49,6 +49,7 @@ func _initialize() -> void:
 	await _test_kampf_knoepfe()
 	await _test_fenster()
 	_test_holz_theme()
+	_test_ruhiger_grund()
 	_test_icons()
 	await _test_icon_pass()
 	_test_kulisse()
@@ -437,6 +438,151 @@ func _test_holz_theme() -> void:
 	var glanz_a: Texture2D = holz.glanz(loot.RARITY_COLORS[Enums.Rarity.EPIC])
 	_check(glanz_a == holz.glanz(loot.RARITY_COLORS[Enums.Rarity.EPIC])
 		and glanz_a != holz.glanz(loot.RARITY_COLORS[Enums.Rarity.RARE]), "Seltenheits-Schein je Farbe gecacht")
+
+
+## Mittelwert und größte Abweichung der Helligkeit in der gekachelten Mitte
+## einer Holz-Art (die Fläche hinter dem Inhalt).
+func _mitte_helligkeit(holz: Variant, art: String) -> Vector2:
+	var bild: Image = holz.bild(art)
+	var d: Dictionary = holz.ARTEN[art]
+	var r: int = int(d["rand"]) + int(d.get("schein", 0))
+	var summe := 0.0
+	var kleinste := 1.0
+	var groesste := 0.0
+	var anzahl := 0
+	for y in range(r, bild.get_height() - r):
+		for x in range(r, bild.get_width() - r):
+			var l := bild.get_pixel(x, y).get_luminance()
+			summe += l
+			kleinste = minf(kleinste, l)
+			groesste = maxf(groesste, l)
+			anzahl += 1
+	return Vector2(summe / anzahl, groesste - kleinste)
+
+
+## Optik-Runde 2026-11: Der Inhalt steht auf ruhigem Grund (Holz und Messing
+## sind Rahmen und Knopf-Material), Fenstertitel haben eine Kopfzone, die
+## Knopfzustände sind auf einen Blick verschieden, Schrift in wenigen Stufen.
+func _test_ruhiger_grund() -> void:
+	print("Optik: ruhiger Grund, Kopfzone, Knopfzustände, Schriftstufen:")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var holz = load("res://scripts/ui/ui_holz.gd")
+	var bildschirm = load("res://scripts/ui/bildschirm.gd")
+	var theme: Theme = ui_theme.get_theme()
+	# Ruhiger Grund: kaum Maserung hinter dem Text, Rahmen bleibt Messing.
+	for art in ["tafel", "tafel_aktiv", "fach"]:
+		var h := _mitte_helligkeit(holz, art)
+		_check(h.y < 0.035, "%s: ruhiger Grund (Helligkeit schwankt um %.3f, Grenze 0.035)" % [art, h.y])
+	var grund: Color = holz._p("grund")
+	_check(_kontrast(ui_theme.TEXT, grund) >= 12.0 and _kontrast(grund.lerp(ui_theme.TEXT, ui_theme.BLASS.a), grund) >= 5.5,
+		"Text auf dem Grund %.1f:1, Nebentext %.1f:1" % [_kontrast(ui_theme.TEXT, grund),
+		_kontrast(grund.lerp(ui_theme.TEXT, ui_theme.BLASS.a), grund)])
+	var tafel: Image = holz.bild("tafel")
+	var mitte_x := tafel.get_width() / 2
+	_check(_farbabstand(tafel.get_pixel(mitte_x, 1), ui_theme.MESSING.lightened(0.22).lightened(0.18)) < 0.05
+		and tafel.get_pixel(mitte_x, 6).get_luminance() > tafel.get_pixel(mitte_x, 7).get_luminance() + 0.02,
+		"Tafel: Messingrahmen, dahinter eine klare innere Kante")
+	_check(holz._p("grund") == Stil3D.PAL["ui_holz_tief"].lerp(Stil3D.PAL["ui_holz"], 0.3),
+		"der Grund ist eine Mischung zweier Palettenfarben (keine eigene Farbe)")
+	# Knöpfe bleiben Holz, heller als der Grund; die Zustände unterscheiden sich
+	# in Helligkeit, Sättigung und Rahmen — nicht nur im Text.
+	var normal := _mitte_helligkeit(holz, "knopf")
+	_check(normal.x > _mitte_helligkeit(holz, "tafel").x + 0.06 and normal.y < 0.12,
+		"Knopf: Holz hebt sich vom Grund ab (%.2f gegen %.2f), Maserung gedämpft (%.3f)" % [
+		normal.x, _mitte_helligkeit(holz, "tafel").x, normal.y])
+	var knopf: Image = holz.bild("knopf")
+	var aus: Image = holz.bild("knopf_aus")
+	var aktiv: Image = holz.bild("knopf_aktiv")
+	var hover: Image = holz.bild("knopf_hover")
+	var m := Vector2i(knopf.get_width() / 2, knopf.get_height() / 2)
+	_check(aus.get_pixel(m.x, m.y).s < 0.25 and knopf.get_pixel(m.x, m.y).s > 0.45 and aus.get_pixel(m.x, m.y).a < 0.85
+		and _farbabstand(aus.get_pixel(m.x, 2), aus.get_pixel(m.x, m.y)) < 0.02,
+		"gesperrt: ergraut, durchscheinend und flach (keine Lichtkante)")
+	_check(_farbabstand(aktiv.get_pixel(m.x, 2), ui_theme.GOLD) < 0.02 and _farbabstand(aktiv.get_pixel(2, m.y), ui_theme.GOLD) < 0.02
+		and _farbabstand(knopf.get_pixel(2, m.y), ui_theme.GOLD) > 0.4
+		and _mitte_helligkeit(holz, "knopf_aktiv").x < normal.x,
+		"gewählt: Goldrahmen ringsum auf dunklerem Holz — anders als normal")
+	_check(_farbabstand(ui_theme.GOLD, ui_theme.FOKUS) > 0.6 and theme.get_stylebox("focus", "Button") is StyleBoxFlat
+		and not (theme.get_stylebox("focus", "Button") as StyleBoxFlat).draw_center,
+		"gewählt (Gold, gefüllt) und Fokus (kühler Ring ohne Füllung) sind nicht zu verwechseln")
+	var hover_h := _mitte_helligkeit(holz, "knopf_hover").x
+	_check(hover_h > normal.x + 0.01 and hover_h < normal.x + 0.12
+		and _farbabstand(hover.get_pixel(2, m.y), ui_theme.MESSING) < 0.02,
+		"Maus darüber: etwas helleres Holz mit Messingsaum (dezent, %.2f gegen %.2f)" % [hover_h, normal.x])
+	# Kopfzone: Holzleiste hinter dem Fenstertitel, ganz im Rand — der Titel
+	# und damit jedes Fenster behalten ihre Maße.
+	var titel: Label = bildschirm.fenster_titel("Sieg!")
+	var kopf := titel.get_theme_stylebox("normal") as StyleBoxTexture
+	var aus_rand: float = bildschirm.RAND - holz.RAHMEN_BREITE
+	_check(kopf != null and kopf == holz.kopf_box(bildschirm.RAND, bildschirm.RAND)
+		and is_equal_approx(kopf.expand_margin_left, aus_rand) and is_equal_approx(kopf.expand_margin_top, aus_rand)
+		and is_equal_approx(kopf.expand_margin_right, aus_rand) and kopf.expand_margin_bottom > 0.0,
+		"Fenstertitel: Kopfzone füllt den Fensterrand bis an den Rahmen (gecacht)")
+	_check(kopf != null and kopf.get_minimum_size() == Vector2.ZERO, "Kopfzone ändert die Größe des Titels nicht")
+	titel.free()
+	var klein: Label = bildschirm.fenster_titel("Hinweis", true)
+	var innen: Array = holz.ARTEN["tafel"]["innen"]
+	_check(klein.get_theme_font_size("font_size") == ui_theme.SCHRIFT_FENSTER_KLEIN
+		and klein.get_theme_stylebox("normal") == holz.kopf_box(innen[0], innen[1]),
+		"kleiner Fenstertitel (Hinweise): eigene Stufe, Kopfzone für den Innenrand der Tafel")
+	klein.free()
+	var kopf_bild: Image = holz.bild("kopf")
+	_check(_farbabstand(kopf_bild.get_pixel(kopf_bild.get_width() / 2, kopf_bild.get_height() - 2), ui_theme.MESSING.lightened(0.15)) < 0.02,
+		"Kopfzone endet unten mit einem Messingfaden")
+	# Schriftstufen: wenige, klar gestaffelt; das Theme und die Vorlage nutzen sie.
+	var stufen: Array = [ui_theme.SCHRIFT_FENSTER, ui_theme.SCHRIFT_TITEL, ui_theme.SCHRIFT_FENSTER_KLEIN, ui_theme.SCHRIFT_KOPF,
+		ui_theme.SCHRIFT_MENUE, ui_theme.SCHRIFT_TEXT, ui_theme.SCHRIFT_UNTER, ui_theme.SCHRIFT_NEBEN, ui_theme.SCHRIFT_MARKE]
+	var fallend := true
+	for i in range(1, stufen.size()):
+		fallend = fallend and stufen[i] < stufen[i - 1]
+	_check(fallend and ui_theme.SCHRIFT_MARKE >= 11 and theme.default_font_size == ui_theme.SCHRIFT_TEXT
+		and bildschirm.TITEL_GROESSE == ui_theme.SCHRIFT_TITEL and bildschirm.FENSTER_TITEL_GROESSE == ui_theme.SCHRIFT_FENSTER,
+		"Schriftstufen fallend von %d bis %d, kleinste nicht unter 11" % [stufen[0], stufen[-1]])
+	# Kein Bildschirm setzt eine feste Schrift unter der kleinsten Stufe —
+	# Menüs wie Kampf- und Dungeon-HUD.
+	var winzig := RegEx.create_from_string("font_size\", *([0-9]+)\\)")
+	var zu_klein: Array[String] = []
+	for datei in ["ui_holz.gd", "ui_theme.gd", "bildschirm.gd", "title_scene.gd", "card_storage.gd", "inventory_scene.gd",
+			"options_scene.gd", "shop_scene.gd", "skill_workshop.gd", "stat_allocator.gd", "smith_scene.gd", "tavern_scene.gd",
+			"saves_scene.gd", "lexicon_scene.gd", "stadt_scene.gd", "training_scene.gd", "item_info.gd", "taschen_voll.gd",
+			"battle_scene.gd", "coop_battle_scene.gd", "kampf_ui.gd", "dungeon_hud.gd", "party_zustand.gd", "haendler_fenster.gd"]:
+		var zeilen := FileAccess.get_file_as_string("res://scripts/ui/" + datei).split("\n")
+		for i in zeilen.size():
+			var treffer := winzig.search(zeilen[i])
+			if treffer != null and int(treffer.get_string(1)) < ui_theme.SCHRIFT_MARKE:
+				zu_klein.append("%s:%d" % [datei, i + 1])
+	_check(zu_klein.is_empty(), "Menüs, Kampf und Dungeon-HUD: keine feste Schrift unter %d px %s" % [ui_theme.SCHRIFT_MARKE, zu_klein])
+	# Zahlen in den HP-/MP-Balken (Kampf 16/12 px hoch, Dungeon-HUD 14/10):
+	# nie unter der kleinsten Stufe, und mittig auch im schmalen Balken.
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var schmal := true
+	for hoehe: int in [10, 12, 14, 16]:
+		var leiste: ProgressBar = kampf_ui.balken(hoehe, ui_theme.HP_FILL)
+		var zahl := leiste.get_child(0) as Label
+		schmal = schmal and zahl != null and zahl.get_theme_font_size("font_size") >= ui_theme.SCHRIFT_MARKE \
+			and zahl.grow_vertical == Control.GROW_DIRECTION_BOTH
+		leiste.free()
+	_check(schmal, "Balken-Zahlen: mindestens %d px, mittig im Balken" % ui_theme.SCHRIFT_MARKE)
+	# Trennlinie, Scrollbalken, Chips: je einmal gebaut und geteilt.
+	_check(theme.get_stylebox("separator", "HSeparator") == holz.linie() and holz.linie() is StyleBoxTexture
+		and theme.get_stylebox("separator", "VSeparator") == holz.linie(true)
+		and is_equal_approx(holz.linie().get_minimum_size().y, 2.0),
+		"Trennlinien: ein geteilter Messingfaden, 2 px stark")
+	var enden: Image = (holz.linie() as StyleBoxTexture).texture.get_image()
+	_check(enden.get_pixel(0, 0).a < 0.05 and enden.get_pixel(enden.get_width() / 2, 0).a > 0.8, "Trennlinie läuft an den Enden aus")
+	_check(is_equal_approx(theme.get_stylebox("scroll", "VScrollBar").get_minimum_size().x, ui_theme.SCROLL_BREITE)
+		and is_equal_approx(theme.get_stylebox("grabber", "VScrollBar").get_minimum_size().x, ui_theme.SCROLL_BREITE)
+		and theme.get_stylebox("grabber", "VScrollBar") != theme.get_stylebox("grabber_pressed", "VScrollBar"),
+		"Scrollbalken: schlank (%d px), Griff ändert sich beim Greifen" % ui_theme.SCROLL_BREITE)
+	_check(holz.chip_box(ui_theme.GOLD) == holz.chip_box(ui_theme.GOLD) and holz.chip_box(ui_theme.GOLD) != holz.chip_box(ui_theme.INFO)
+		and holz.chip_box(ui_theme.GOLD).bg_color.a > 0.9
+		and _farbabstand(holz.chip_box(ui_theme.GOLD).bg_color, holz._p("grund_tief")) < 0.001,
+		"Chips: Plakette auf dem Grundton, je Farbe eine geteilte StyleBox")
+	var chip: PanelContainer = holz.level_chip(7)
+	_check(chip.get_theme_stylebox("panel") == holz.chip_box(ui_theme.MESSING, true)
+		and (chip.get_child(0) as Label).get_theme_font_size("font_size") == ui_theme.SCHRIFT_MARKE,
+		"Item-Level-Chip: dieselbe Plakette, Schriftstufe Marke")
+	chip.free()
 
 
 func _test_icons() -> void:

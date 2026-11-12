@@ -53,7 +53,7 @@ static func pruefen(parent: Node, aufraeumen: Callable) -> CanvasLayer:
 	var panel := PanelContainer.new()
 	center.add_child(panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(box)
 	layer.set_meta(&"box", box)
 	layer.set_meta(&"aufraeumen", aufraeumen)
@@ -64,9 +64,10 @@ static func pruefen(parent: Node, aufraeumen: Callable) -> CanvasLayer:
 
 
 ## Inventar öffnen; „Zurück“ führt nach `zurueck` (Szenenpfad).
-static func inventar_oeffnen(baum: SceneTree, zurueck: String) -> void:
+## `_baum` bleibt für Aufrufer erhalten; den Wechsel macht die Blende.
+static func inventar_oeffnen(_baum: SceneTree, zurueck: String) -> void:
 	GameState.ui_return_scene = zurueck
-	baum.change_scene_to_file(INVENTORY_SCENE)
+	Blende.zu(INVENTORY_SCENE, Blende.Art.MENUE)
 
 
 ## Inhalt (neu) aufbauen. `ergebnis` = sachliche Zeile nach dem Verkaufen.
@@ -77,13 +78,8 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 		kind.hide()
 		kind.queue_free()
 	var wartend := GameState.beute_warteliste
-	var titel := Label.new()
-	titel.text = Loc.pick("Taschen voll", "Bags full") if not wartend.is_empty() \
-		else Loc.pick("Taschen", "Bags")
-	titel.add_theme_font_size_override("font_size", 22)
-	titel.add_theme_color_override("font_color", UiTheme.GOLD)
-	titel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(titel)
+	box.add_child(Bildschirm.fenster_titel(Loc.pick("Taschen voll", "Bags full") if not wartend.is_empty()
+		else Loc.pick("Taschen", "Bags"), true))
 	if not ergebnis.is_empty():
 		box.add_child(_zeile(ergebnis, UiTheme.WERKSTOFF))
 	var stand := _zeile(Loc.pick("Taschen: %d/%d", "Bags: %d/%d")

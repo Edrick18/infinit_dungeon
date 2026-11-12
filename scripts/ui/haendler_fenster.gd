@@ -26,7 +26,7 @@ static func oeffnen(parent: Node, angebote: Array, genutzt: Array, fertig: Calla
 	var panel := PanelContainer.new()
 	center.add_child(panel)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
+	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(box)
 	layer.set_meta(&"box", box)
 	layer.set_meta(&"angebote", angebote)
@@ -66,12 +66,7 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 		kind.queue_free()
 	var angebote: Array = layer.get_meta(&"angebote")
 	var genutzt: Array = layer.get_meta(&"genutzt")
-	var titel := Label.new()
-	titel.text = Loc.pick("Fahrender Händler", "Travelling merchant")
-	titel.add_theme_font_size_override("font_size", 22)
-	titel.add_theme_color_override("font_color", UiTheme.GOLD)
-	titel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(titel)
+	box.add_child(Bildschirm.fenster_titel(Loc.pick("Fahrender Händler", "Travelling merchant"), true))
 	box.add_child(_zeile(Loc.pick("Jedes Angebot gilt einmal.", "Each offer can be taken once."), UiTheme.TEXT_DIM))
 	if not ergebnis.is_empty():
 		box.add_child(_zeile(ergebnis, UiTheme.WERKSTOFF))
@@ -97,8 +92,12 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 			Sfx.play(&"gold")
 			_fuellen(layer, Loc.pick("Erhalten: %d× %s", "Received: %d× %s")
 				% [int(angebot["gibt"][1]), DungeonEreignisse.teil_name(angebot["gibt"][0])]))
-		box.add_child(knopf)
-		box.add_child(_zeile(_vorrat_text(angebot), UiTheme.TEXT_DIM))
+		# Angebot und sein Vorrat gehören zusammen: enger als der Fensterabstand.
+		var paar := VBoxContainer.new()
+		paar.add_theme_constant_override("separation", 4)
+		paar.add_child(knopf)
+		paar.add_child(_zeile(_vorrat_text(angebot), UiTheme.TEXT_DIM))
+		box.add_child(paar)
 		if erster == null and not knopf.disabled:
 			erster = knopf
 	var zu := Button.new()
@@ -121,7 +120,7 @@ static func _zeile(text: String, farbe: Color) -> Label:
 	var label := Label.new()
 	label.text = text
 	label.add_theme_color_override("font_color", farbe)
-	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.custom_minimum_size = Vector2(500, 0)

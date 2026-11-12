@@ -260,7 +260,7 @@ func _process(delta: float) -> void:
 	if GameState.coop_guest_run and (not Net.is_online() or Net.coop_run_closed):
 		GameState.koop_lauf_beenden()  # eigener Run (falls einer lief) zurück
 		Net.coop_run_closed = false
-		get_tree().change_scene_to_file(MAIN_SCENE)
+		Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 		return
 	if Net.is_online():
 		Net.update_presence(player_pos, floor_index)
@@ -341,18 +341,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				_show_message(Loc.pick("Abstimmung: Dungeon verlassen …", "Vote: leave the dungeon …"))
 				return
 			GameState.current_run["player_pos"] = player_pos
-		get_tree().change_scene_to_file(MAIN_SCENE)
+		Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 	elif event.is_action_pressed(&"open_inventory"):
 		# Inventar mitten im Dungeon öffnen — zurück geht es an dieselbe Stelle.
 		# Tränke und Feldzauber (Heilung/Kuren) werden DORT benutzt.
 		GameState.current_run["player_pos"] = player_pos
 		GameState.ui_return_scene = DUNGEON_SCENE_PATH
-		get_tree().change_scene_to_file(INVENTORY_SCENE)
+		Blende.zu(INVENTORY_SCENE, Blende.Art.MENUE)
 	elif event.is_action_pressed(&"open_workshop") and not GameState.coop_guest_run:
 		# Skills umbauen geht überall außer im Kampf — auch mitten im Dungeon.
 		GameState.current_run["player_pos"] = player_pos
 		GameState.ui_return_scene = DUNGEON_SCENE_PATH
-		get_tree().change_scene_to_file(WORKSHOP_SCENE)
+		Blende.zu(WORKSHOP_SCENE, Blende.Art.MENUE)
 	elif event.is_action_pressed(&"interact"):
 		ereignis_benutzen()
 
@@ -522,9 +522,11 @@ func _aufgeben(enemy: Dictionary) -> void:
 	_setze_marker(enemy, "?")
 
 
+## „!“ = bemerkt (einmal je Jagdbeginn), „?“ = Spur verloren — je mit Klang.
 func _setze_marker(enemy: Dictionary, zeichen: String) -> void:
 	enemy["marker"] = zeichen
 	enemy["marker_zeit"] = MARKER_DAUER
+	Sfx.play(&"alarm" if zeichen == "!" else &"entwarnung")
 
 
 ## Ziellos in der Nähe des Spawnpunkts umherlaufen, solange der Spieler
@@ -631,7 +633,7 @@ func _ebene_runter() -> void:
 	Sfx.play(&"treppe")
 	# Die Daten der alten Ebene fallen weg (es geht nie zurück nach oben).
 	GameState.ebene_wechseln(floor_index + 1)
-	get_tree().reload_current_scene()
+	Blende.neu_laden(Blende.Art.ORT)
 
 
 ## Truhen, Tresor, Schreine, Risiko-Truhen, Opferstein — für Host UND Gäste,
@@ -768,7 +770,9 @@ func _open_chest(chest: Dictionary) -> void:
 		GameState.bilanz_add("materialien", amount)
 		message += "  +%d %s!" % [amount, MaterialLibrary.display_name(material)]
 		icons.append({"material": material})
-	Sfx.play(&"gold")
+	Sfx.play(&"truhe")
+	if rarity >= Enums.Rarity.RARE:
+		_welt.truhen_schein(chest["pos"], LootGenerator.RARITY_COLORS[rarity])
 	_show_message(message, icons)
 	_taschen_pruefen()
 
@@ -878,7 +882,7 @@ func _on_coop_battle_started(data: Dictionary) -> void:
 		# die Aktionen seines Helden selbst (Kommandophase beim Host).
 		GameState.current_run["player_pos"] = player_pos
 		GameState.coop_battle = data
-		get_tree().change_scene_to_file(COOP_BATTLE_SCENE)
+		Blende.zu(COOP_BATTLE_SCENE, Blende.Art.KAMPF)
 	else:
 		_show_message(Loc.pick("%s kämpft auf einer anderen Ebene — du bist nicht dabei.",
 			"%s is fighting on another floor — you are not part of it.") % host_name)
@@ -978,7 +982,7 @@ func _start_mimic_battle(event: Dictionary) -> void:
 		"is_boss": false, "enemies": foes,
 		"ueberraschung": Battle.HINTERHALT,  # die Truhe schnappt zu
 	}
-	get_tree().change_scene_to_file(BATTLE_SCENE)
+	Blende.zu(BATTLE_SCENE, Blende.Art.KAMPF)
 
 
 # --- Seltene Ereignisse: Händler und Gefangener (DungeonEreignisse) -----------------
@@ -1031,7 +1035,7 @@ func _waechter_kampf(event: Dictionary) -> void:
 		"enemy_id": _waechter_id(event), "is_boss": false, "enemies": foes,
 		"ueberraschung": Battle.KEINE_UEBERRASCHUNG,
 	}
-	get_tree().change_scene_to_file(BATTLE_SCENE)
+	Blende.zu(BATTLE_SCENE, Blende.Art.KAMPF)
 
 
 ## Nach dem Sieg über die Wächter (Rückkehr aus dem Kampf): befreien.
@@ -1106,7 +1110,7 @@ func _start_battle(enemy_id: int, is_boss: bool,
 		"enemy_id": _floor_id(enemy_id) if enemy_id >= 0 else -1,
 		"is_boss": is_boss, "enemies": foes, "ueberraschung": ueberraschung,
 	}
-	get_tree().change_scene_to_file(BATTLE_SCENE)
+	Blende.zu(BATTLE_SCENE, Blende.Art.KAMPF)
 
 
 ## Sichtfeld/Rücken-Geometrie: siehe Anschleichen (headless getestet).
@@ -1371,7 +1375,7 @@ func _show_completion() -> void:
 	var center: CenterContainer = fenster["mitte"]
 	_abschluss = center
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 16)
+	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	fenster["tafel"].add_child(box)
 
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Rastlager", "Rest camp")))
@@ -1449,7 +1453,7 @@ func _show_completion() -> void:
 		back.text += Loc.pick(", Einstieg ab Ebene %d", ", entry from floor %d") % (einstieg + 1)
 	back.pressed.connect(func() -> void:
 		GameState.clear_run()
-		get_tree().change_scene_to_file(MAIN_SCENE))
+		Blende.zu(MAIN_SCENE, Blende.Art.ORT))
 	knoepfe.add_child(back)
 	UiTheme.fokus_einsperren(center)
 	# Tastatur: sofort bestätigbar
@@ -1462,7 +1466,7 @@ func _weiter_hinab() -> void:
 	Sfx.play(&"treppe")
 	GameState.ebene_wechseln(floor_index + 1)
 	GameState.save_game()
-	get_tree().reload_current_scene()
+	Blende.neu_laden(Blende.Art.ORT)
 
 
 # --- Darstellung: siehe DungeonWelt3D ---------------------------------------
@@ -1535,12 +1539,25 @@ func _dots_beim_laufen(delta: float) -> void:
 		return
 	_dot_zeit = 0.0
 	var teile: Array[String] = []
+	var staerkstes := 0
+	var leiden := Enums.Status.BURN
 	for held in GameState.eigene_helden():
+		# Vor dem Tick: welches Leiden gleich am meisten kostet (Brand halbiert sich danach).
+		if held.is_alive():
+			for eintrag in held.statuses:
+				var einzeln := Battle.dot_tick(eintrag, held)
+				if einzeln > staerkstes:
+					staerkstes = einzeln
+					leiden = eintrag["status"]
 		var schaden := Battle.feld_tick(held)
 		if schaden > 0:
 			teile.append("%s −%d" % [held.display_name, schaden])
 			_hud.schaden_zeigen(held, schaden)
 	if not teile.is_empty():
+		# Rückmeldung an der Figur: sie blitzt in der Farbe des stärksten Leidens
+		# auf; der Klang bleibt leise, er kommt alle DOT_TAKT Sekunden.
+		_welt.held_blitz(PartyZustand.LEIDEN_FARBEN.get(leiden, Stil3D.farbe("warnrot")))
+		Sfx.play(&"dot", -8.0)
 		_ki_melden(Loc.pick("Brand/Gift/Blutung: %s", "Burn/poison/bleed: %s") % ", ".join(teile))
 
 
@@ -1740,4 +1757,4 @@ func _abstimmung_ende(daten: Dictionary) -> void:
 				Net.leave_map()
 			else:
 				GameState.current_run["player_pos"] = player_pos
-			get_tree().change_scene_to_file(MAIN_SCENE)
+			Blende.zu(MAIN_SCENE, Blende.Art.ORT)
