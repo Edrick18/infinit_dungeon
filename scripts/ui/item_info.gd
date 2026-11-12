@@ -112,8 +112,9 @@ static func basis_eigenschaften(item: ItemInstance) -> Array[String]:
 		parts.append(klasse)
 	if item.base.hit_count > 1:
 		parts.append(Loc.pick("%d Treffer pro Angriff", "%d hits per attack") % item.base.hit_count)
-	if item.base.armor_pierce > 0.0:
-		parts.append(Loc.pick("ignoriert %d%% Rüstung", "ignores %d%% armor") % roundi(item.base.armor_pierce * 100))
+	var durchschlag := ItemLibrary.durchschlag_prozent(item.base)
+	if durchschlag > 0:
+		parts.append(Loc.pick("ignoriert %d%% Rüstung", "ignores %d%% armor") % durchschlag)
 	return parts
 
 

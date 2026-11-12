@@ -439,7 +439,7 @@ func _show_command_menu() -> void:
 	focus.text = Loc.pick("Konzentrieren", "Focus")
 	focus.tooltip_text = Loc.pick(
 		"Opfert den Zug: nächster Angriff +50% Schaden (stapelbar bis +200%).",
-		"Sacrifices the turn: next attack +50% damage (stacks up to +200%).")
+		"Sacrifices the turn: next attack +50% damage (stacks up to +200%).") + " " + Battle.fokus_regel()
 	focus.pressed.connect(func() -> void:
 		_send_pick({"kind": "focus"}))
 	_action_box.add_child(focus)

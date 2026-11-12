@@ -78,12 +78,12 @@ enum Status {
 	REVIVE,      ## Kein echter Status: belebt beim Anwenden gefallene Verbündete wieder
 	FROZEN,      ## Eingefroren: setzt aus wie Betäubung; physischer Treffer zerschmettert
 	CURSED,      ## Fluch (Dunkel): Ziel nimmt prozentual mehr Schaden
-	FOCUS,       ## Konzentriert (DQ-Psyche-Up): nächster Angriff +%, wird verbraucht
+	FOCUS,       ## Konzentriert (DQ-Psyche-Up): nächster direkter Treffer +%, erst der verbraucht sie
 	# --- Trainings-Zutaten (Waffenbaum-Bausteine) ---
 	BLEED,        ## Blutung: Stacks aus % des Trefferschadens, bis zur Kur
 	COUNTER,      ## Konter-Haltung: physische Angreifer kassieren % Waffenschaden
 	THORNS,       ## Vergeltung: reflektiert % des erlittenen Schadens
-	MARKED,       ## Markiert: Ziel nimmt +% Schaden von ALLEN
+	MARKED,       ## Markiert: Ziel nimmt +% Schaden aus direkten Treffern, egal von wem
 	ARMOR_BREAK,  ## Rüstungsriss: −% Rüstung des Ziels
 	FIRST_STRIKE, ## Erstschlag: handelt nächste Runde garantiert zuerst
 	# --- Skillbau 3.0 ---
@@ -95,9 +95,9 @@ enum Status {
 	ELEMENT_SCHWAECHE, ## Elementschwäche: +% Schaden durch EIN Element (das des Zaubers)
 	ENTZAUBERN,        ## Kein echter Status: entfernt beim Anwenden alle Buffs vom Ziel
 	# --- Körper-Quelle & DQ9-Ergänzungen (2026-10-19) ---
-	DECKUNG,           ## Gedeckt: Angriffe auf dieses Ziel trifft sein Beschützer (bis Rundenende)
+	DECKUNG,           ## Gedeckt: Angriffe auf dieses Ziel trifft sein Beschützer (Einsatzrunde, geplant ab Rundenbeginn)
 	PROVOKATION,       ## Provoziert: Gegner greifen bevorzugt diesen Helden an
-	EISERNE_ABWEHR,    ## −% erlittener physischer Schaden bis Rundenende
+	EISERNE_ABWEHR,    ## −% erlittener physischer Schaden (Einsatzrunde, geplant ab Rundenbeginn)
 	ZORN,              ## jeder erlittene Treffer gibt eine Stufe Stärken
 	SCHWEIGEN,         ## kann keine Zauber-Skills einsetzen
 	EILE,              ## +% Tempo (Stufen)

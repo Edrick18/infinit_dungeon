@@ -25,6 +25,7 @@ func _init() -> void:
 	_test_concentrate()
 	_test_bannwelle()
 	_test_schutzwall_pause()
+	_test_rundenschutz_ausfall()
 	if failures == 0:
 		print("SELFTEST OK — alle Boss-/Mechanik-Tests bestanden")
 		quit(0)
@@ -540,18 +541,133 @@ func _test_schutzwall_pause() -> void:
 	var boss := _make_boss(&"troll", 10)
 	boss.stats.agility = 50
 	var b := _battle([tank] as Array[Combatant], [boss] as Array[Combatant])
-	b.geplanter_schutz.append(tank)
-	var erster := b.next_turn()
-	_check(erster == boss and tank.has_status(Enums.Status.PROTECT),
-		"geplant: Schutz steht schon, wenn der schnellere Boss zuerst handelt")
 	var wall := Skill.new()
 	wall.blocks = [BlockLibrary.get_block(&"src_koerper"), BlockLibrary.get_block(&"form_self"),
 		BlockLibrary.get_block(&"eff_protect")]
+	b.schutz_vormerken(tank, wall, tank)
+	var erster := b.next_turn()
+	_check(erster == boss and tank.has_status(Enums.Status.PROTECT),
+		"geplant: Schutz steht schon, wenn der schnellere Boss zuerst handelt")
 	b._queue.clear()
 	b.next_turn()  # nächste Runde beginnt
 	_check(not tank.has_status(Enums.Status.PROTECT), "nächste Runde: Schutz ist weg")
 	b.use_skill(tank, wall, tank)
 	_check(tank.has_status(Enums.Status.PROTECT), "sofort wieder einsetzbar (keine Abklingzeit)")
+
+
+## Tank (Schild, Schutzwall), langsamerer Magier und ein Boss, der vor
+## beiden handelt: {"b", "tank", "magier", "boss", "wall"}.
+func _schutz_kampf() -> Dictionary:
+	var tank := _hero()
+	tank.equip(ItemLibrary.make_item(&"schild", 1))
+	tank.mp = 999
+	var magier := _hero()
+	magier.stats.agility = 1
+	var boss := _make_boss(&"troll", 10)
+	boss.stats.agility = 50
+	var wall := Skill.new()
+	wall.blocks = [BlockLibrary.get_block(&"src_koerper"), BlockLibrary.get_block(&"form_self"),
+		BlockLibrary.get_block(&"eff_protect")]
+	return {"b": _battle([tank, magier] as Array[Combatant], [boss] as Array[Combatant]),
+		"tank": tank, "magier": magier, "boss": boss, "wall": wall}
+
+
+## Fund kampf-1 (Gegenprüfung): Vorab gestellter Schutz darf nicht gratis
+## wirken. Ohne Aussicht auf den Zug wird er gar nicht erst gestellt; fällt
+## der Zug doch aus oder scheitert der Skill, fällt der Schutz wieder weg.
+func _test_rundenschutz_ausfall() -> void:
+	print("Rundenschutz: kein Schutz ohne Kosten:")
+	var k := _schutz_kampf()
+	var b: Battle = k["b"]
+	var tank: Combatant = k["tank"]
+	var wall: Skill = k["wall"]
+	# Bezahlt: der Schutz bleibt bis zum Rundenende.
+	b.schutz_vormerken(tank, wall, tank)
+	var mp := tank.mp
+	_check(b.next_turn() == k["boss"] and tank.has_status(Enums.Status.PROTECT) and tank.mp == mp,
+		"steht ab Rundenbeginn, bezahlt wird erst im eigenen Zug")
+	_check(b.next_turn() == tank and b.use_skill(tank, wall, tank) and tank.mp == mp - wall.get_mp_cost(tank),
+		"im eigenen Zug kostet der Schutzwall seine MP")
+	_check(b.next_turn() == k["magier"] and tank.has_status(Enums.Status.PROTECT),
+		"bezahlt: der Schutz steht weiter bis zum Rundenende")
+
+	# Betäubt vor dem eigenen Zug: der Schutz fällt weg, MP bleiben.
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	b.schutz_vormerken(tank, k["wall"], tank)
+	mp = tank.mp
+	b.next_turn()
+	tank.add_status(Enums.Status.STUN, 1, 0)  # der Boss betäubt den Tank
+	_check(b.next_turn() == k["magier"] and not tank.has_status(Enums.Status.PROTECT) and tank.mp == mp,
+		"vor dem eigenen Zug betäubt: der Schutz fällt weg, keine MP bezahlt")
+
+	# MP reichen im eigenen Zug nicht mehr: nach dem Zug ist der Schutz weg.
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	b.schutz_vormerken(tank, k["wall"], tank)
+	b.next_turn()
+	tank.mp = 0  # ausgesaugt, bevor er dran ist
+	_check(b.next_turn() == tank and not b.use_skill(tank, k["wall"], tank), "ohne MP scheitert der Schutzwall im eigenen Zug")
+	b.basic_attack(tank, k["boss"])  # Ersatz wie in der Kampfszene
+	_check(b.next_turn() == k["magier"] and not tank.has_status(Enums.Status.PROTECT),
+		"gescheitert: der Schutz fällt nach dem Zug weg")
+
+	# Gefallen vor dem eigenen Zug: der Schutz ist weg, auch nach einer Belebung.
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	b.schutz_vormerken(tank, k["wall"], tank)
+	b.next_turn()
+	tank.hp = 0  # der Boss streckt den Tank nieder
+	_check(b.next_turn() == k["magier"], "der Gefallene wird übersprungen")
+	tank.hp = 1  # wiederbelebt, sein Zug ist vorbei
+	_check(not tank.has_status(Enums.Status.PROTECT), "vor dem eigenen Zug gefallen: der Schutz ist weg")
+
+	# Etwas anderes getan (Plan ersetzt): ebenfalls kein Schutz ohne Kosten.
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	b.schutz_vormerken(tank, k["wall"], tank)
+	b.next_turn()
+	b.next_turn()
+	b.defend(tank)
+	_check(b.next_turn() == k["magier"] and not tank.has_status(Enums.Status.PROTECT),
+		"anderer Befehl im eigenen Zug: der Schutz fällt weg")
+
+	# Schon am Rundenbeginn absehbar: gar nicht erst stellen.
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	tank.mp = 0
+	b.schutz_vormerken(tank, k["wall"], tank)
+	_check(b.next_turn() == k["boss"] and not tank.has_status(Enums.Status.PROTECT),
+		"zu wenig MP am Rundenbeginn: kein Schutz vorab")
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	tank.add_status(Enums.Status.STUN, 1, 0)
+	b.schutz_vormerken(tank, k["wall"], tank)
+	_check(b.next_turn() == k["boss"] and not tank.has_status(Enums.Status.PROTECT),
+		"am Rundenbeginn betäubt: kein Schutz vorab")
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	b.ueberraschung = Battle.HINTERHALT
+	b.schutz_vormerken(tank, k["wall"], tank)
+	_check(b.next_turn() == k["boss"] and not tank.has_status(Enums.Status.PROTECT),
+		"Hinterhalt (kein eigener Zug in Runde 1): kein Schutz vorab")
+	# Aufgeladener Schutzwall wirkt erst im Folgezug — kein Schutz in der Laderunde.
+	k = _schutz_kampf()
+	b = k["b"]
+	tank = k["tank"]
+	var geladen := Skill.new()
+	geladen.blocks = (k["wall"] as Skill).blocks.duplicate()
+	geladen.blocks.append(BlockLibrary.get_block(&"mod_aufladen"))
+	b.schutz_vormerken(tank, geladen, tank)
+	_check(b.next_turn() == k["boss"] and not tank.has_status(Enums.Status.PROTECT),
+		"aufgeladener Schutzwall: in der Laderunde steht noch kein Schutz")
 
 
 ## Boss-Ruf (Lutz 2026-11-02): passende Begleiter aus dem Biom, Gefolge,

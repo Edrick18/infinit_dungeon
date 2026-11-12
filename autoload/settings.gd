@@ -207,7 +207,11 @@ func apply_keybinds() -> void:
 		InputMap.action_add_event(action, event)
 	for action in UI_MIRROR:
 		var ui_action: StringName = UI_MIRROR[action][0]
-		InputMap.action_erase_events(ui_action)
+		# Nur die Tasten ersetzen: Steuerkreuz und Stick (Godot-Standard der
+		# ui_*-Aktionen) bleiben, sonst navigiert ein Gamepad keine Menüs mehr.
+		for vorhanden in InputMap.action_get_events(ui_action):
+			if vorhanden is InputEventKey:
+				InputMap.action_erase_event(ui_action, vorhanden)
 		var arrow := InputEventKey.new()
 		arrow.physical_keycode = UI_MIRROR[action][1]
 		InputMap.action_add_event(ui_action, arrow)
@@ -295,30 +299,61 @@ func to_dict() -> Dictionary:
 	}
 
 
+## Fenstergrößen außerhalb dieser Grenzen (von Hand bearbeitete Datei) gelten
+## als ungültig.
+const AUFLOESUNG_MIN := Vector2i(640, 360)
+const AUFLOESUNG_MAX := Vector2i(7680, 4320)
+
+
+## Zahl aus der Einstellungsdatei. Die Datei kann von Hand bearbeitet oder
+## von einer anderen Version sein: Ein Wert mit falschem Typ wird einzeln
+## durch den Standard ersetzt und bricht das Laden der übrigen nicht ab.
+static func _zahl(data: Dictionary, schluessel: String, standard: float) -> float:
+	var wert: Variant = data.get(schluessel)
+	return float(wert) if wert is float or wert is int else standard
+
+
+static func _schalter(data: Dictionary, schluessel: String, standard: bool) -> bool:
+	var wert: Variant = data.get(schluessel)
+	return bool(wert) if wert is bool or wert is float or wert is int else standard
+
+
+static func _aufloesung(wert: Variant) -> Vector2i:
+	var standard := Vector2i(STANDARD["resolution"][0], STANDARD["resolution"][1])
+	if not (wert is Array) or wert.size() < 2:
+		return standard
+	for achse in 2:
+		var teil: Variant = wert[achse]
+		if not (teil is float or teil is int) or teil < AUFLOESUNG_MIN[achse] or teil > AUFLOESUNG_MAX[achse]:
+			return standard
+	return Vector2i(int(wert[0]), int(wert[1]))
+
+
 func apply_dict(data: Dictionary) -> void:
-	master_volume = clampf(float(data.get("master_volume", 0.8)), 0.0, 1.0)
-	music_volume = clampf(float(data.get("music_volume", 0.7)), 0.0, 1.0)
-	window_mode = clampi(int(data.get("window_mode", 0)), 0, 2) as WindowMode
-	var res: Array = data.get("resolution", [1280, 720])
-	resolution = Vector2i(int(res[0]), int(res[1]))
-	sfx_volume = clampf(float(data.get("sfx_volume", 0.8)), 0.0, 1.0)
-	vsync = bool(data.get("vsync", true))
-	fps_limit = int(data.get("fps_limit", 0))
+	master_volume = clampf(_zahl(data, "master_volume", 0.8), 0.0, 1.0)
+	music_volume = clampf(_zahl(data, "music_volume", 0.7), 0.0, 1.0)
+	window_mode = clampi(int(_zahl(data, "window_mode", 0)), 0, 2) as WindowMode
+	resolution = _aufloesung(data.get("resolution"))
+	sfx_volume = clampf(_zahl(data, "sfx_volume", 0.8), 0.0, 1.0)
+	vsync = _schalter(data, "vsync", true)
+	fps_limit = int(_zahl(data, "fps_limit", 0))
 	if not FPS_GRENZEN.has(fps_limit):
 		fps_limit = 0
-	kampf_tempo = float(data.get("kampf_tempo", 1.0))
+	kampf_tempo = _zahl(data, "kampf_tempo", 1.0)
 	if not KAMPF_TEMPI.has(kampf_tempo):
 		kampf_tempo = 1.0
-	bildschirm_wackeln = bool(data.get("bildschirm_wackeln", true))
-	hintergrund_stumm = bool(data.get("hintergrund_stumm", false))
-	save_slot = clampi(int(data.get("save_slot", 1)), 1, SaveManager.SLOT_COUNT)
-	language = String(data.get("language", ""))
-	if not language in ["", "de", "en"]:
-		language = ""
-	for action_str in data.get("keybinds", {}).keys():
-		var action := StringName(action_str)
-		if ACTIONS.has(action):
-			keybinds[action] = int(data["keybinds"][action_str])
+	bildschirm_wackeln = _schalter(data, "bildschirm_wackeln", true)
+	hintergrund_stumm = _schalter(data, "hintergrund_stumm", false)
+	save_slot = clampi(int(_zahl(data, "save_slot", 1)), 1, SaveManager.SLOT_COUNT)
+	var sprache: Variant = data.get("language")
+	language = String(sprache) if sprache is String and sprache in ["de", "en"] else ""
+	var belegung: Variant = data.get("keybinds")
+	if belegung is Dictionary:
+		for action_str in belegung:
+			var action := StringName(str(action_str))
+			var taste: Variant = belegung[action_str]
+			if ACTIONS.has(action) and (taste is float or taste is int) and taste > 0:
+				keybinds[action] = int(taste)
 
 
 ## Sicher schreiben (wie SaveManager.save): erst .tmp, prüfen, dann tauschen;
@@ -343,15 +378,17 @@ func save_settings() -> bool:
 	return DirAccess.rename_absolute(tmp, SETTINGS_PATH) == OK
 
 
-func load_settings() -> void:
+func load_settings(path := SETTINGS_PATH) -> void:
 	# Fehlt die Datei oder ist sie unlesbar, gilt die Sicherung (.bak).
-	for pfad in [SETTINGS_PATH, SETTINGS_PATH + ".bak"]:
+	for pfad in [path, path + ".bak"]:
 		if not FileAccess.file_exists(pfad):
 			continue
 		var file := FileAccess.open(pfad, FileAccess.READ)
 		if file == null:
 			continue
-		var parsed: Variant = JSON.parse_string(file.get_as_text())
-		if parsed is Dictionary:
-			apply_dict(parsed)
+		# JSON-Instanz statt parse_string (wie SaveManager): eine kaputte Datei
+		# soll still als unlesbar gelten, nicht als Engine-Fehler erscheinen.
+		var json := JSON.new()
+		if json.parse(file.get_as_text()) == OK and json.data is Dictionary:
+			apply_dict(json.data)
 			return

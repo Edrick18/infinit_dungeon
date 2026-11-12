@@ -365,6 +365,36 @@ func _test_lexicon() -> void:
 			all_filled = false
 	_check(all_filled, "keine leere Kategorie")
 
+	# Werte aus dem Spiel stehen als Platzhalter im Text (z. B. der Armbrust-
+	# Durchschlag) und sind beim Abruf in beiden Sprachen eingesetzt.
+	var offen: Array[String] = []
+	var platzhalter := RegEx.create_from_string("\\{[a-z_]+\\}")
+	for sprache in ["de", "en"]:
+		Loc.language = sprache
+		for category in LexiconLibrary.categories():
+			if category["id"] == &"bestiarium" or category["id"] == &"chronik":
+				continue
+			for eintrag in LexiconLibrary.entries(category["id"]):
+				var treffer := platzhalter.search(String(eintrag["body"]))
+				if treffer != null:
+					offen.append("%s: %s" % [eintrag["title"], treffer.get_string()])
+	_check(offen.is_empty(), "kein offener Platzhalter im Lexikon %s" % [offen])
+
+	# Konzentrieren: Die Konzentration verbraucht nur ein direkter Treffer
+	# (Battle.fokus_regel). Der alte Satz „beim nächsten offensiven Einsatz“
+	# stimmt für reine Brand-/Gift-Skills nicht mehr.
+	for sprache in ["de", "en"]:
+		Loc.language = sprache
+		var fokus_text := ""
+		for eintrag in LexiconLibrary.entries(&"kampf"):
+			if eintrag["title"] == Loc.pick("Konzentrieren (Fokus)", "Focus (psyche up)"):
+				fokus_text = String(eintrag["body"])
+		_check(not fokus_text.is_empty()
+			and not fokus_text.contains(Loc.pick("offensiven Einsatz", "offensive action"))
+			and fokus_text.contains(Loc.pick("direktem Treffer", "direct hit"))
+			and fokus_text.contains(Loc.pick("Brand", "burn")),
+			"%s: Lexikon „Konzentrieren“ nennt direkte Treffer und die Brand-/Gift-Ausnahme" % sprache)
+
 	Loc.language = "de"
 	var de_title: String = LexiconLibrary.entries(&"kampf")[0]["title"]
 	Loc.language = "en"

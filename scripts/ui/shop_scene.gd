@@ -319,7 +319,12 @@ func _baue_medaillen_stufen() -> void:
 		if versatz == 0:
 			var knopf := Button.new()
 			knopf.text = Loc.pick("Abholen", "Claim")
-			knopf.disabled = not MedaillenStufen.abholbar(GameState.medaillen_gesamt, index)
+			# Schatzkarte bei vollem Kartenlager: die Stufe wartet, bis Platz ist
+			# (wie die Wunsch-Karte — sonst verfiele die Karte).
+			var wartet := MedaillenStufen.wartet_auf_platz(GameState)
+			knopf.disabled = wartet or not MedaillenStufen.abholbar(GameState.medaillen_gesamt, index)
+			if wartet:
+				knopf.text += Loc.pick("  — Kartenlager voll", "  — map storage full")
 			knopf.pressed.connect(func() -> void:
 				var erhalten := MedaillenStufen.abholen(GameState)
 				if erhalten.is_empty():

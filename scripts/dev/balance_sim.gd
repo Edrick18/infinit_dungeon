@@ -359,8 +359,9 @@ func _runde_planen(battle: Battle, party: Array[Combatant]) -> void:
 	if not noetig:
 		return
 	for held in party:
-		if held.is_alive() and _schutz_skill(held) != null:
-			battle.geplanter_schutz.append(held)
+		var skill: Skill = _schutz_skill(held) if held.is_alive() else null
+		if skill != null:
+			battle.schutz_vormerken(held, skill, held)
 			return
 
 

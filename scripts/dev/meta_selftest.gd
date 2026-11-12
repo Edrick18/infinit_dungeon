@@ -8,6 +8,7 @@ var failures := 0
 func _init() -> void:
 	var waechter := FehlerWaechter.anmelden()
 	_test_stufen()
+	_test_stufe_volles_lager()
 	_test_regelbrecher_rollen()
 	_test_regelbrecher_wirkung()
 	failures += waechter.fehler_melden()
@@ -61,6 +62,32 @@ func _test_stufen() -> void:
 	_check(neu.medaillen_gesamt == 12 and neu.medaillen_stufen == 0, "alter Spielstand: Besitz zählt als gesammelt")
 	state.free()
 	neu.free()
+
+
+## Stufe 20 (Schatzkarte) bei vollem Kartenlager: die Karte verfiel ersatzlos
+## und die Stufe galt trotzdem als abgeholt. Sie muss warten, bis Platz ist.
+func _test_stufe_volles_lager() -> void:
+	print("Medaillen-Stufe Schatzkarte bei vollem Kartenlager:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.medaille(20)
+	MedaillenStufen.abholen(state)
+	MedaillenStufen.abholen(state)
+	_check(state.medaillen_stufen == 2 and MedaillenStufen.belohnung(2) == &"schatzkarte",
+		"nach 5 und 10 ist die Schatzkarte (20) die nächste Stufe")
+	while state.cards.size() < state.card_capacity:
+		state.cards.append(CardFactory.make_starter_card())
+	_check(MedaillenStufen.abholen(state).is_empty() and state.medaillen_stufen == 2
+		and state.cards.size() == state.card_capacity,
+		"volles Lager: nichts abgeholt, die Stufe bleibt offen (Stufen %d)" % state.medaillen_stufen)
+	_check(MedaillenStufen.abholbar(state.medaillen_gesamt, state.medaillen_stufen)
+		and MedaillenStufen.wartet_auf_platz(state) and state.abholbar_anzahl() >= 1,
+		"die Stufe zählt weiter als abholbar (sie wartet auf Platz)")
+	state.cards.pop_back()
+	_check(not MedaillenStufen.wartet_auf_platz(state), "ein Platz frei: die Stufe wartet nicht mehr")
+	var vorher: int = state.cards.size()
+	_check(not MedaillenStufen.abholen(state).is_empty() and state.cards.size() == vorher + 1
+		and state.medaillen_stufen == 3, "mit einem freien Platz: Karte liegt im Lager, Stufe abgeholt")
+	state.free()
 
 
 func _test_regelbrecher_rollen() -> void:

@@ -40,6 +40,7 @@ func _initialize() -> void:
 		await _test_slot_leiste(gs, level)
 	await _test_bibliothek_reiter(gs)
 	await _test_klotz_kette(gs)
+	await _test_protokoll_ueber_zeit(gs)
 	await _test_training(gs)
 	failures += waechter.fehler_melden()
 	_ende()
@@ -396,6 +397,104 @@ func _test_klotz_kette(gs: Node) -> void:
 	szene._geaendert = false
 	szene.queue_free()
 	await _bilder(2)
+
+
+## Test-Protokoll: Brand, Gift und Blutung stapeln ohne Rundenzahl
+## (turns = −1). Vorher stand „für -1 Runden“ da, und die Summe „Schaden über
+## Zeit“ erschien nie (negatives Produkt, Blutung fehlte ganz). Protokoll und
+## Vorschauzeile nennen dieselbe Zahl.
+func _test_protokoll_ueber_zeit(gs: Node) -> void:
+	print("Werkstatt: Schaden über Zeit im Test-Protokoll:")
+	var held: Combatant = gs.party[0]
+	var level_vorher := held.level
+	held.level = 30
+	held.peak_level = 30
+	var szene = load("res://scenes/workshop/skill_workshop.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(4)
+	var b := func(id: StringName) -> SkillBlock: return BlockLibrary.get_block(id)
+	var summe_muster := "(\\d+) (?:Schaden über Zeit|damage over time)"
+	var vorschau_muster := "(\\d+) (?:über Zeit|over time)"
+
+	# Zauber + Feuer (Level-1-Klotz): Brand auf der Puppe.
+	var feuer := Skill.new()
+	feuer.display_name = "Feuerprobe"
+	feuer.blocks = [b.call(&"src_spell"), b.call(&"elem_fire")] as Array[SkillBlock]
+	_check(feuer.is_valid(held), "Zauber + Feuer ist einsatzbereit")
+	szene._run_skill_test(feuer)
+	var protokoll: String = szene._test_log.get_parsed_text()
+	var summen := _zahlen(protokoll, summe_muster)
+	_check(not protokoll.contains("-1 Runde") and not protokoll.contains("-1 round"),
+		"Brand: kein „für -1 Runden“ im Protokoll")
+	_check(summen.size() == 2 and summen.min() > 0,
+		"Brand: beide Puppen mit Summe „Schaden über Zeit“ > 0 %s" % [summen])
+	_check(protokoll.contains(Battle.status_display_name(Enums.Status.BURN) + " ×"),
+		"Brand steht mit seinen Stacks in der Statusliste")
+	var vorschau := _zahlen(szene._vorschau(feuer), vorschau_muster)
+	_check(vorschau.size() == 1 and not summen.is_empty() and vorschau[0] == summen[0],
+		"Brand: Vorschau und Protokoll nennen dieselbe Zahl (%s / %s)" % [vorschau, summen])
+
+	# Waffenangriff + Blutung (Dolch-Training 10): Blutung zählt in der Summe.
+	var alte_waffe: ItemInstance = held.equipment.get(Enums.EquipSlot.WEAPON)
+	var alte_nebenhand: ItemInstance = held.equipment.get(Enums.EquipSlot.OFF_HAND)
+	held.equip(ItemLibrary.make_item(&"dolch", 10))
+	held.weapon_invest[&"dolch"] = 10
+	var stich := Skill.new()
+	stich.display_name = "Blutprobe"
+	stich.blocks = [b.call(&"src_weapon"), b.call(&"tech_blutung")] as Array[SkillBlock]
+	_check(stich.is_valid(held) and stich.usable_with_weapon(held), "Waffe + Blutung ist mit dem Dolch einsatzbereit")
+	szene._run_skill_test(stich)
+	protokoll = szene._test_log.get_parsed_text()
+	summen = _zahlen(protokoll, summe_muster)
+	_check(not protokoll.contains("-1 Runde") and not protokoll.contains("-1 round"),
+		"Blutung: kein „für -1 Runden“ im Protokoll")
+	_check(summen.size() == 2 and summen.min() > 0
+		and protokoll.contains(Battle.status_display_name(Enums.Status.BLEED) + " ×"),
+		"Blutung zählt in der Summe „Schaden über Zeit“ %s" % [summen])
+	vorschau = _zahlen(szene._vorschau(stich), vorschau_muster)
+	_check(vorschau.size() == 1 and not summen.is_empty() and vorschau[0] == summen[0],
+		"Blutung: Vorschau und Protokoll nennen dieselbe Zahl (%s / %s)" % [vorschau, summen])
+
+	# Stacks über dem Tick-Deckel der Puppe (der Testheld erreicht sie nicht,
+	# deshalb direkt über die Rechenfunktionen): Die Summe zählt alle Stacks,
+	# und die Hinweiszeile sagt, dass der Deckel NICHT eingerechnet ist — der
+	# alte Wortlaut „je Zug höchstens 3 %“ las sich wie eine gedeckelte Zahl.
+	var puppe: Combatant = szene._make_dummy(false)
+	var deckel_je_zug := maxi(1, roundi(puppe.max_hp * Battle.DOT_DECKEL_PROZENT / 100.0))
+	var gift: Array = [{"status": Enums.Status.POISON_DOT, "potency": 100, "turns": -1}]
+	var gift_summe: int = szene.ueber_zeit(gift)
+	_check(gift_summe == 300 and gift_summe > deckel_je_zug * szene.UEBER_ZEIT_ZUEGE,
+		"Gift 100 Stacks: Summe 300 liegt über dem Deckel der Puppe (%d je Zug)" % deckel_je_zug)
+	var prozent := "%d" % roundi(Battle.DOT_DECKEL_PROZENT)
+	for sprache in ["de", "en"]:
+		Loc.language = sprache
+		var hinweis: String = szene.ueber_zeit_hinweis(gift)
+		_check(hinweis.contains(Loc.pick("nicht eingerechnet", "not included")) and hinweis.contains(prozent),
+			"%s: Hinweis nennt den Deckel (%s %%) als nicht eingerechnet (%s)" % [sprache, prozent, hinweis])
+		var brand_hinweis: String = szene.ueber_zeit_hinweis(
+			[{"status": Enums.Status.BURN, "potency": 100, "turns": -1}])
+		_check(not brand_hinweis.is_empty() and not brand_hinweis.contains(Loc.pick("Deckel", "cap")),
+			"%s: reiner Brand ohne Deckel-Text (%s)" % [sprache, brand_hinweis])
+	Loc.language = "de"
+
+	held.weapon_invest.erase(&"dolch")
+	if alte_waffe != null:
+		held.equip(alte_waffe)
+	if alte_nebenhand != null:
+		held.equip(alte_nebenhand)
+	held.level = level_vorher
+	held.peak_level = level_vorher
+	szene._geaendert = false  # nie den Spielstand anfassen
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Alle Zahlen, die `muster` (eine Fanggruppe) im Text findet.
+func _zahlen(text: String, muster: String) -> Array[int]:
+	var result: Array[int] = []
+	for treffer in RegEx.create_from_string(muster).search_all(text):
+		result.append(int(treffer.get_string(1)))
+	return result
 
 
 func _bib_karten(szene: Node) -> Array:

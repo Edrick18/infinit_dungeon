@@ -131,6 +131,32 @@ func _test_merchant_orders() -> void:
 	_check(state.merchant_orders.size() == MerchantOrders.ORDER_SLOTS,
 		"ensure_orders füllt auf %d Slots" % MerchantOrders.ORDER_SLOTS)
 
+	# Aufträge entstehen beim Start eines Laufs, nicht erst beim ersten
+	# Händlerbesuch: sonst zählt der erste Lauf eines neuen Spielstands nicht.
+	var gezaehlt := false
+	for versuch in 40:  # Art der Aufträge ist Zufall: bis ein Jagdauftrag dabei ist
+		var neuling: Node = load("res://autoload/game_state.gd").new()
+		neuling.party = TestContent.make_party()
+		var vorher_leer: bool = neuling.merchant_orders.is_empty()
+		neuling.start_run(CardFactory.make_starter_card())
+		if versuch == 0:
+			_check(vorher_leer and neuling.merchant_orders.size() == MerchantOrders.ORDER_SLOTS,
+				"neuer Stand ohne Händlerbesuch: start_run legt %d Aufträge an" % MerchantOrders.ORDER_SLOTS)
+		neuling.note_kills(3)
+		for order in neuling.merchant_orders:
+			gezaehlt = gezaehlt or (order["type"] == "hunt" and int(order["progress"]) == 3)
+		neuling.free()
+		if gezaehlt:
+			break
+	_check(gezaehlt, "erster Lauf ohne Händlerbesuch: Kills zählen auf den Jagdauftrag")
+	# Vorhandene Aufträge samt Fortschritt bleiben; nur freie Slots füllen sich.
+	var begonnen := {"type": "hunt", "count": 9, "progress": 2, "reward": {"kind": "gold", "gold": 50}}
+	state.merchant_orders = [begonnen] as Array[Dictionary]
+	state.start_run(CardFactory.make_starter_card())
+	_check(state.merchant_orders.size() == MerchantOrders.ORDER_SLOTS and state.merchant_orders[0] == begonnen
+		and int(begonnen["progress"]) == 2, "start_run lässt begonnene Aufträge unberührt")
+	state.clear_run()
+
 	# Lieferauftrag: erst unerfüllt, mit Material erfüllbar, Abgabe zieht ein.
 	var deliver := {"type": "deliver", "material": &"heilkraut", "count": 3,
 		"reward": {"kind": "gold", "gold": 80}}

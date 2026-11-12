@@ -3,6 +3,9 @@ extends SceneTree
 ## Feld-Aktionen (Tränke + Heilzauber außerhalb des Kampfs):
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/settings_selftest.gd
 
+## Eigener Testpfad — nie die settings.json des Spielers.
+const TEST_SETTINGS_PATH := "user://selftest_settings.json"
+
 var failures := 0
 
 
@@ -11,6 +14,7 @@ func _init() -> void:
 	_test_neue_einstellungen()
 	_test_keybinds()
 	_test_belegung_und_sprache()
+	_test_falsch_geformte_datei()
 	_test_field_healing_rules()
 	if failures == 0:
 		print("SELFTEST OK — alle Einstellungs-/Feld-Tests bestanden")
@@ -57,8 +61,30 @@ func _test_settings_roundtrip() -> void:
 	restored.free()
 
 
+## Physische Tasten einer Aktion (Gamepad-Ereignisse zählen nicht mit).
+func _tasten(action: StringName) -> Array[int]:
+	var tasten: Array[int] = []
+	for ev in InputMap.action_get_events(action):
+		if ev is InputEventKey:
+			tasten.append(int((ev as InputEventKey).physical_keycode))
+	return tasten
+
+
+## Anzahl der Gamepad-Ereignisse einer Aktion (Steuerkreuz, Stick).
+func _pad_ereignisse(action: StringName) -> int:
+	var anzahl := 0
+	for ev in InputMap.action_get_events(action):
+		if ev is InputEventJoypadButton or ev is InputEventJoypadMotion:
+			anzahl += 1
+	return anzahl
+
+
 func _test_keybinds() -> void:
 	print("Hotkeys » InputMap:")
+	# Belegung ab Werk, unabhängig von früheren apply_keybinds-Läufen.
+	InputMap.load_from_project_settings()
+	var pad_ab_werk := _pad_ereignisse(&"ui_up")
+	_check(pad_ab_werk >= 1, "ab Werk: ui_up hat Steuerkreuz/Stick (%d Ereignisse)" % pad_ab_werk)
 	var settings: Node = _make_settings()
 	for action in settings.ACTIONS:
 		settings.keybinds[action] = settings.ACTIONS[action]["key"]
@@ -74,13 +100,23 @@ func _test_keybinds() -> void:
 	_check(settings.key_name(&"open_inventory") == OS.get_keycode_string(KEY_TAB),
 		"key_name zeigt die neue Taste")
 	# Bewegungs-Tasten spiegeln sich in die UI-Navigation (Menüs mit WASD).
-	var ui_events := InputMap.action_get_events(&"ui_up")
-	_check(ui_events.size() == 2, "ui_up hat Pfeiltaste UND Bewegungs-Taste")
-	var has_w := false
-	for ev in ui_events:
-		if (ev as InputEventKey).physical_keycode == settings.keybinds[&"move_up"]:
-			has_w = true
-	_check(has_w, "die konfigurierte Nach-oben-Taste navigiert auch Menüs")
+	var ui_tasten := _tasten(&"ui_up")
+	_check(ui_tasten.size() == 2 and ui_tasten.has(KEY_UP), "ui_up hat Pfeiltaste UND Bewegungs-Taste")
+	_check(ui_tasten.has(int(settings.keybinds[&"move_up"])),
+		"die konfigurierte Nach-oben-Taste navigiert auch Menüs")
+	# Steuerkreuz und Stick der ui_*-Aktionen bleiben: apply_keybinds ersetzt
+	# nur die Tasten, sonst kann ein Gamepad Menüs nicht mehr navigieren.
+	_check(_pad_ereignisse(&"ui_up") == pad_ab_werk,
+		"ui_up behält die Gamepad-Belegung (%d von %d)" % [_pad_ereignisse(&"ui_up"), pad_ab_werk])
+	settings.keybinds[&"move_up"] = KEY_T
+	settings.apply_keybinds()
+	ui_tasten = _tasten(&"ui_up")
+	_check(ui_tasten.size() == 2 and ui_tasten.has(KEY_UP) and ui_tasten.has(KEY_T),
+		"Neubelegung ersetzt nur die eigenen Tasten (Pfeil + T, kein W mehr)")
+	var richtungen_ok := true
+	for ui_action in [&"ui_up", &"ui_down", &"ui_left", &"ui_right"]:
+		richtungen_ok = richtungen_ok and _tasten(ui_action).size() == 2 and _pad_ereignisse(ui_action) >= 1
+	_check(richtungen_ok, "alle vier Richtungen: zwei Tasten und weiterhin Gamepad")
 	settings.free()
 
 
@@ -105,6 +141,77 @@ func _test_belegung_und_sprache() -> void:
 	_check(t.language == "", "unbekannte Sprache wird verworfen")
 	s.free()
 	t.free()
+
+
+func _schreibe(pfad: String, text: String) -> void:
+	var file := FileAccess.open(pfad, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+
+
+## Eine von Hand bearbeitete oder versionsfremde settings.json bricht das
+## Laden nicht ab. Vorher gingen alle Werte nach der kaputten Stelle verloren,
+## u. a. der aktive Spielstand-Slot.
+func _test_falsch_geformte_datei() -> void:
+	print("Falsch geformte settings.json:")
+	var waechter := FehlerWaechter.anmelden()
+	var rest := {"master_volume": 0.3, "sfx_volume": 0.25, "language": "en", "save_slot": 4,
+		"keybinds": {"interact": KEY_F}}
+	for kaputt in [1920.0, "1920x1080", [], [1920], [1920, "hoch"], null, {"x": 1920}, [0, 0], [-1280, 720]]:
+		var s: Node = _make_settings()
+		for action in s.ACTIONS:
+			s.keybinds[action] = s.ACTIONS[action]["key"]
+		s.resolution = Vector2i(1920, 1080)
+		var daten := rest.duplicate(true)
+		daten["resolution"] = kaputt
+		s.apply_dict(daten)
+		_check(s.resolution == Vector2i(1280, 720) and is_equal_approx(s.master_volume, 0.3)
+			and is_equal_approx(s.sfx_volume, 0.25) and s.language == "en" and s.save_slot == 4
+			and s.keybinds[&"interact"] == KEY_F,
+			"resolution = %s » Standard-Auflösung, der Rest der Datei kommt an" % str(kaputt))
+		s.free()
+
+	# Falscher Typ in jedem Feld: je Feld der Standard, kein Abbruch.
+	var f: Node = _make_settings()
+	for action in f.ACTIONS:
+		f.keybinds[action] = f.ACTIONS[action]["key"]
+	f.apply_dict({"master_volume": "laut", "music_volume": [0.5], "sfx_volume": null,
+		"window_mode": "vollbild", "vsync": "ja", "fps_limit": [60], "kampf_tempo": {},
+		"bildschirm_wackeln": [], "hintergrund_stumm": null, "save_slot": "drei",
+		"language": 5.0, "keybinds": [KEY_F]})
+	_check(is_equal_approx(f.master_volume, 0.8) and is_equal_approx(f.music_volume, 0.7)
+		and is_equal_approx(f.sfx_volume, 0.8), "Lautstärken mit falschem Typ » Standard")
+	_check(int(f.window_mode) == 0 and f.vsync and f.fps_limit == 0 and is_equal_approx(f.kampf_tempo, 1.0)
+		and f.bildschirm_wackeln and not f.hintergrund_stumm, "Anzeige und Spiel mit falschem Typ » Standard")
+	_check(f.save_slot == 1 and f.language == "", "Slot und Sprache mit falschem Typ » Standard")
+	_check(f.keybinds[&"interact"] == KEY_E and f.keybinds.size() == f.ACTIONS.size(),
+		"Tastenbelegung als Liste » die Standard-Tasten bleiben")
+	f.apply_dict({"keybinds": {"interact": "F", "move_up": null, "open_inventory": [KEY_TAB],
+		"unbekannt": KEY_X, "open_workshop": KEY_J}})
+	_check(f.keybinds[&"interact"] == KEY_E and f.keybinds[&"move_up"] == KEY_W
+		and f.keybinds[&"open_inventory"] == KEY_I and f.keybinds[&"open_workshop"] == KEY_J
+		and not f.keybinds.has(&"unbekannt"), "einzelne kaputte Tasten » Standard, gültige kommen an")
+	f.free()
+
+	# Über die echte Datei: Werte nach der kaputten Stelle kommen an.
+	var pfad := TEST_SETTINGS_PATH
+	_schreibe(pfad, JSON.stringify({"resolution": 1920, "music_volume": 0.4, "save_slot": 3, "language": "en"}))
+	var t: Node = _make_settings()
+	t.load_settings(pfad)
+	_check(t.resolution == Vector2i(1280, 720) and is_equal_approx(t.music_volume, 0.4) and t.save_slot == 3
+		and t.language == "en", "Datei mit resolution als Zahl: Slot, Sprache und Lautstärke kommen an")
+	t.free()
+	# Kein JSON-Objekt: die Sicherung gilt, ohne Fehlermeldung der Engine.
+	_schreibe(pfad + ".bak", JSON.stringify({"save_slot": 5, "language": "de"}))
+	for inhalt in ["{\"save_slot\": 2, \"lang", "[1, 2, 3]", ""]:
+		_schreibe(pfad, inhalt)
+		var u: Node = _make_settings()
+		u.load_settings(pfad)
+		_check(u.save_slot == 5 and u.language == "de", "Dateiinhalt „%s“ » die Sicherung (.bak) gilt" % inhalt)
+		u.free()
+	DirAccess.remove_absolute(pfad)
+	DirAccess.remove_absolute(pfad + ".bak")
+	_check(waechter.fehler_melden() == 0, "kein Skript-/Engine-Fehler bei falsch geformten Dateien")
 
 
 func _test_field_healing_rules() -> void:

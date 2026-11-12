@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_deckung()
 	_test_provozieren()
 	_test_eiserne_abwehr()
+	_test_rundenschutz_geplant()
 	_test_zorn()
 	_test_lebensgabe()
 	_test_schweigen()
@@ -207,6 +208,76 @@ func _test_eiserne_abwehr() -> void:
 	var gemindert := held.max_hp - held.hp
 	_check(gemindert <= roundi(ohne_schild_ruestung * 0.3) + 1,
 		"−75 %% physischer Schaden (%d statt %d)" % [gemindert, ohne_schild_ruestung])
+
+
+## Fund kampf-1: Deckung und Eiserne Abwehr stehen wie der Schutzwall ab
+## Rundenbeginn, wenn sie für die Runde geplant sind — sonst zahlt ein
+## Schildträger, der nach den Gegnern zieht, MP und Zug für nichts.
+func _test_rundenschutz_geplant() -> void:
+	print("Deckung / Eiserne Abwehr: geplant ab Rundenbeginn:")
+	var deckung := _skill([&"src_koerper", &"form_ally", &"tech_deckung"])
+	for betaeubt in [false, true]:
+		var tank := _held("Tank")
+		tank.equip(ItemLibrary.make_item(&"schild"))
+		tank.stats.agility = 5
+		var magier := _held("Magier")
+		magier.stats.agility = 1
+		var gegner := _gegner()
+		gegner.stats.agility = 200
+		var battle := _kampf([tank, magier], [gegner])
+		battle.schutz_vormerken(tank, deckung, magier)
+		var mp := tank.mp
+		var erster := battle.next_turn()
+		if not betaeubt:
+			_check(erster == gegner and magier.has_status(Enums.Status.DECKUNG) and tank.mp == mp,
+				"Deckung steht, bevor der schnellere Gegner handelt (bezahlt wird im eigenen Zug)")
+			var tank_hp := tank.hp
+			battle.basic_attack(gegner, magier)
+			_check(magier.hp == magier.max_hp and tank.hp < tank_hp,
+				"der Angriff auf den Magier trifft den langsamen Tank")
+			var zeilen: Array[String] = []
+			battle.log_line.connect(func(text: String) -> void: zeilen.append(text))
+			_check(battle.next_turn() == tank and battle.use_skill(tank, deckung, magier)
+				and tank.mp == mp - deckung.get_mp_cost(tank), "im eigenen Zug bezahlt der Tank die MP")
+			_check(not zeilen.has(Loc.pick("%s deckt %s.", "%s covers %s.") % [tank.display_name, magier.display_name]),
+				"die stehende Deckung wird nicht ein zweites Mal gemeldet")
+			_check(battle.next_turn() == magier and magier.has_status(Enums.Status.DECKUNG),
+				"bezahlt: die Deckung hält bis zum Rundenende")
+			battle.next_turn(true)
+			battle.next_turn()
+			_check(not magier.has_status(Enums.Status.DECKUNG), "nächste Runde: die Deckung ist weg")
+		else:
+			tank.add_status(Enums.Status.STUN, 1, 0)  # der Gegner betäubt den Tank
+			_check(battle.next_turn() == magier and not magier.has_status(Enums.Status.DECKUNG) and tank.mp == mp,
+				"Tank vor seinem Zug betäubt: die Deckung fällt weg, keine MP bezahlt")
+
+	# Eiserne Abwehr: gleicher Kampf mit und ohne Plan (gleicher Zufall — der
+	# Schild würfelt das Blocken), der schnellere Gegner schlägt zuerst zu.
+	var abwehr := _skill([&"src_koerper", &"form_self", &"tech_eiserne_abwehr"])
+	var schaden: Array[int] = []
+	for geplant in [false, true]:
+		var held := _held()
+		held.equip(ItemLibrary.make_item(&"schild"))
+		held.stats.agility = 1
+		var feind := _gegner()
+		feind.stats.strength = 60
+		feind.stats.agility = 200
+		var kampf := _kampf([held], [feind])
+		if geplant:
+			kampf.schutz_vormerken(held, abwehr, held)
+		var zuerst := kampf.next_turn()
+		kampf.basic_attack(feind, held)
+		schaden.append(held.max_hp - held.hp)
+		if geplant:
+			var zeilen: Array[String] = []
+			kampf.log_line.connect(func(text: String) -> void: zeilen.append(text))
+			var mp := held.mp
+			_check(zuerst == feind and kampf.next_turn() == held and kampf.use_skill(held, abwehr, held)
+				and held.mp == mp - abwehr.get_mp_cost(held), "Eiserne Abwehr: der Gegner zieht zuerst, bezahlt wird im eigenen Zug")
+			_check(not zeilen.has(Loc.pick("%s geht in Eiserne Abwehr.", "%s takes up an iron guard.") % held.display_name)
+				and held.has_status(Enums.Status.EISERNE_ABWEHR), "die stehende Abwehr wird nicht ein zweites Mal gemeldet")
+	_check(schaden[1] > 0 and schaden[1] <= roundi(schaden[0] * 0.25) + 1,
+		"geplante Eiserne Abwehr mindert schon den ersten Treffer um 75 %% (%d statt %d)" % [schaden[1], schaden[0]])
 
 
 func _test_zorn() -> void:

@@ -351,14 +351,7 @@ func _resolve_round() -> void:
 	_resolving = true
 	_clear_actions()
 	_flucht_pruefen()
-	# Flinkheit/Wucht der geplanten Skills bestimmen den Platz in der Runde.
-	for member in _plans:
-		var plan: Dictionary = _plans[member]
-		if String(plan.get("kind", "")) == "skill" and plan.get("skill") != null:
-			battle.vorrang[member] = (plan["skill"] as Skill).zeit_vorrang()
-			# Schutzwall steht ab Rundenbeginn, auch wenn der Beschützer langsam ist.
-			if (plan["skill"] as Skill).hat_effekt(Enums.Status.PROTECT):
-				battle.geplanter_schutz.append(member)
+	_plaene_anmelden()
 	var head := Label.new()
 	head.text = Loc.pick("Die Runde läuft …", "The round plays out …")
 	head.modulate = UiTheme.HALB
@@ -409,6 +402,19 @@ func _resolve_round() -> void:
 		await get_tree().create_timer(ACTION_DELAY * 0.6).timeout
 		if is_inside_tree() and not battle.is_over:
 			_begin_command_phase()
+
+
+## Was der Kampf schon vor dem ersten Zug der Runde aus den Plänen braucht.
+func _plaene_anmelden() -> void:
+	for member in _plans:
+		var plan: Dictionary = _plans[member]
+		if String(plan.get("kind", "")) == "skill" and plan.get("skill") != null:
+			var skill: Skill = plan["skill"]
+			# Flinkheit/Wucht der geplanten Skills bestimmen den Platz in der Runde.
+			battle.vorrang[member] = skill.zeit_vorrang()
+			# Schutzwall, Deckung und Eiserne Abwehr stehen ab Rundenbeginn, auch
+			# wenn der Beschützer langsam ist.
+			battle.schutz_vormerken(member, skill, plan.get("target") as Combatant)
 
 
 ## Geplante Aktion ausführen — mit Ersatz, falls das Ziel inzwischen fiel.
@@ -787,6 +793,7 @@ func _show_actions(actor: Combatant) -> void:
 			"Opfert den Zug: nächster Angriff +%d%% Schaden (stapelbar bis +%d%%, Kampfrausch).",
 			"Sacrifices the turn: next attack +%d%% damage (stacks up to +%d%%, battle frenzy).") \
 			% [Sonderregeln.RAUSCH_SCHRITT, Sonderregeln.RAUSCH_MAX]
+	focus.tooltip_text += " " + Battle.fokus_regel()
 	focus.pressed.connect(func() -> void:
 		_set_plan(_active, {"kind": "focus"}))
 	_action_box.add_child(focus)
@@ -1144,6 +1151,8 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 ## Element-Anteil der Vorschau: DoT-Elemente liefern Stacks, Rest Direktschaden.
 ## Gleiche Faktoren wie Battle._apply_elemental_hit: Resistenz, Schwäche des
 ## Grundtyps, Element-Buffs, Signatur, Eis-/Blitz-Faktor (Prüfung 2026-11-09).
+## Stacks rechnen wie im Kampf OHNE Konzentration, Stärken/Schwächen, Fluch
+## und Markiert — die wirken nur auf direkte Treffer (preview_mitigated).
 func _estimate_element(actor: Combatant, target: Combatant, raw: float,
 		element_block: ElementBlock, pierce: float, signatur := 1.0) -> Dictionary:
 	var resist := target.element_resist(element_block.element)

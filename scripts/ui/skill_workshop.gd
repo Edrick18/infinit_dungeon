@@ -422,14 +422,62 @@ func _test_offensive(skill: Skill, armored: bool) -> void:
 		_append_test("  " + line)
 	var direct := hp_before - dummy.hp
 	var summary := Loc.pick("  Direktschaden: %d", "  Direct damage: %d") % direct
-	var dot_total := 0
-	for entry in dummy.statuses:
-		if entry["status"] == Enums.Status.BURN or entry["status"] == Enums.Status.POISON_DOT:
-			dot_total += entry["potency"] * entry["turns"]
+	var dot_total := ueber_zeit(dummy.statuses)
 	if dot_total > 0:
-		summary += Loc.pick("  ·  dazu %d Schaden über Zeit", "  ·  plus %d damage over time") % dot_total
+		summary += Loc.pick("  ·  dazu ≈ %d Schaden über Zeit", "  ·  plus ≈ %d damage over time") % dot_total
 	_append_test(summary)
+	var gezaehlt := ueber_zeit_hinweis(dummy.statuses)
+	if not gezaehlt.is_empty():
+		_append_test("  " + gezaehlt)
 	_append_status_list(dummy, Loc.pick("  Status auf dem Ziel", "  Status on the target"))
+
+
+## Züge, die Gift und Blutung in der Schätzung zählen: sie bleiben bis zur
+## Kur, eine Gesamtsumme haben sie nicht.
+const UEBER_ZEIT_ZUEGE := 3
+
+
+## Schätzung „Schaden über Zeit“ aus den stapelnden Zuständen eines Ziels —
+## EINE Formel für Test-Protokoll und Vorschauzeile. (Das Protokoll rechnete
+## Stacks × Runden; stapelnde Zustände haben turns = −1, die Summe erschien
+## deshalb nie, und Blutung fehlte.) Brand: alle Ticks, bis er erlischt
+## (Schaden = Stacks, danach halbiert). Gift und Blutung: UEBER_ZEIT_ZUEGE
+## Ticks mit allen Stacks. Der Tick-Deckel (Battle.DOT_DECKEL_PROZENT der
+## Max-HP des Ziels) zählt hier nicht: an der Puppe mit ihren wenigen HP
+## griffe er fast immer und sagte nichts über echte Gegner — das Protokoll
+## nennt ihn stattdessen (ueber_zeit_hinweis).
+static func ueber_zeit(statuses: Array) -> int:
+	var summe := 0
+	for entry in statuses:
+		var stacks := int(entry["potency"])
+		match entry["status"]:
+			Enums.Status.BURN:
+				while stacks >= 1:
+					summe += stacks
+					stacks = int(stacks / 2.0)
+			Enums.Status.POISON_DOT, Enums.Status.BLEED:
+				summe += stacks * UEBER_ZEIT_ZUEGE
+	return summe
+
+
+## Was die Summe aus ueber_zeit zählt, als Zeile fürs Protokoll ("" = kein
+## stapelnder Zustand am Ziel).
+static func ueber_zeit_hinweis(statuses: Array) -> String:
+	var teile: Array[String] = []
+	var bleibend: Array[String] = []
+	for entry in statuses:
+		match entry["status"]:
+			Enums.Status.BURN:
+				teile.append(Loc.pick("Brand, bis er erlischt", "burn until it dies out"))
+			Enums.Status.POISON_DOT, Enums.Status.BLEED:
+				bleibend.append(Battle.status_display_name(entry["status"]))
+	if not bleibend.is_empty():
+		teile.append(Loc.pick("%s über %d Züge mit allen Stacks; der Deckel im Kampf (je Zug höchstens %d %% der Max-HP des Ziels) ist nicht eingerechnet",
+			"%s over %d turns at full stacks; the in-combat cap (at most %d%% of the target's max HP per turn) is not included")
+			% ["/".join(bleibend), UEBER_ZEIT_ZUEGE, roundi(Battle.DOT_DECKEL_PROZENT)])
+	if teile.is_empty():
+		return ""
+	return Loc.pick("Über Zeit gezählt: %s", "Counted over time: %s") % "; ".join(teile)
 
 
 ## Support-Test: Wirkung auf die eigene Party (Buffs, Heilung, Wiederbelebung).
@@ -485,6 +533,13 @@ func _append_status_list(target: Combatant, prefix: String) -> void:
 		return
 	var parts: Array[String] = []
 	for entry in target.statuses:
+		# Brand, Gift und Blutung haben keine Rundenzahl (turns = −1, hier
+		# stand „für -1 Runden“): Stacks wie im Kampf, dazu wie sie enden.
+		if entry["status"] in Combatant.STACKING_STATUSES:
+			var ende := Loc.pick("halbiert sich je Zug", "halves every turn") \
+				if entry["status"] == Enums.Status.BURN else Loc.pick("bis zur Kur", "until cured")
+			parts.append("%s (%s)" % [Battle.status_label(entry), ende])
+			continue
 		var text := Battle.status_display_name(entry["status"])
 		if entry["potency"] > 0:
 			text += " (%d)" % entry["potency"]
@@ -1047,15 +1102,13 @@ func _vorschau(skill: Skill) -> String:
 			var vorher := dummy.hp
 			battle.use_skill(caster, skill, dummy)
 			var teile: Array[String] = [Loc.pick("≈ %d Schaden", "≈ %d damage") % (vorher - dummy.hp)]
-			var ueber_zeit := 0
 			var zustaende: Array[String] = []
 			for entry in dummy.statuses:
-				if entry["status"] in [Enums.Status.BURN, Enums.Status.POISON_DOT, Enums.Status.BLEED]:
-					ueber_zeit += int(entry["potency"]) * (3 if entry["status"] != Enums.Status.BURN else 2)
-				else:
+				if not entry["status"] in Combatant.STACKING_STATUSES:
 					zustaende.append(Battle.status_display_name(entry["status"]))
-			if ueber_zeit > 0:
-				teile.append(Loc.pick("+ ≈ %d über Zeit", "+ ≈ %d over time") % ueber_zeit)
+			var dot := ueber_zeit(dummy.statuses)  # dieselbe Zahl wie im Test-Protokoll
+			if dot > 0:
+				teile.append(Loc.pick("+ ≈ %d über Zeit", "+ ≈ %d over time") % dot)
 			if skill.get_form() == Enums.SkillForm.AOE:
 				teile.append(Loc.pick("trifft alle Gegner", "hits all enemies"))
 			if not zustaende.is_empty():

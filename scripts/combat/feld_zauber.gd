@@ -29,7 +29,8 @@ static func ist_feldzauber(skill: Skill, caster: Combatant) -> bool:
 
 
 ## Wen der Zauber trifft: Verbündeter = das gewählte Ziel, Aura = die Party,
-## Selbst = der Wirkende.
+## Selbst = der Wirkende. (Innere Ruhe trifft unabhängig davon immer den
+## Wirkenden, siehe nutzen.)
 static func ziele(skill: Skill, caster: Combatant, gewaehlt: Combatant, party: Array) -> Array[Combatant]:
 	var result: Array[Combatant] = []
 	match skill.get_form():
@@ -46,6 +47,13 @@ static func ziele(skill: Skill, caster: Combatant, gewaehlt: Combatant, party: A
 
 ## Hätte der Zauber auf diese Ziele eine Wirkung? (sonst: nicht wirken)
 static func nutzen(skill: Skill, caster: Combatant, ziel_liste: Array[Combatant]) -> bool:
+	# Innere Ruhe trägt das Effekt-Ziel ANWENDER: Im Kampf trifft sie mit jeder
+	# Form genau einmal den Wirkenden (Battle._gezielte_effekte), nie die Ziele
+	# der Form. Über die Zielliste heilte und reinigte eine Aura draußen sonst
+	# die ganze Party — eine Wirkung, die es im Kampf nicht gibt.
+	if skill.hat_effekt(Enums.Status.INNERE_RUHE) and caster.is_alive() \
+			and (caster.hp < caster.max_hp or _hat_leiden(caster)):
+		return true
 	for ziel in ziel_liste:
 		if ziel.is_alive() and ziel.hp < ziel.max_hp and _heilig(skill):
 			return true
@@ -60,10 +68,20 @@ static func nutzen(skill: Skill, caster: Combatant, ziel_liste: Array[Combatant]
 				Enums.Status.LEBENSGABE:
 					if ziel != caster and ziel.is_alive() and ziel.hp < ziel.max_hp and caster.hp > 1:
 						return true
-				Enums.Status.INNERE_RUHE:
-					if ziel.is_alive() and ziel.hp < ziel.max_hp:
-						return true
 	return false
+
+
+## Wirkt der Zauber draußen nur auf den Wirkenden selbst (Form Selbst, oder
+## Innere Ruhe als einzige Feld-Wirkung)? Für die Anzeige, wen er trifft.
+static func nur_wirkender(skill: Skill) -> bool:
+	if skill.get_form() == Enums.SkillForm.SELF:
+		return true
+	if _heilig(skill):
+		return false
+	for effect in skill.get_effect_blocks():
+		if effect.status in FELD_EFFEKTE and effect.status != Enums.Status.INNERE_RUHE:
+			return false
+	return true
 
 
 ## MP-Kosten für diese Ziele: normal wie im Kampf; Vollheilung nach Bedarf
@@ -131,11 +149,20 @@ static func wirken(skill: Skill, caster: Combatant, ziel_liste: Array[Combatant]
 							caster.hp -= gabe
 							ziel.heal(gabe)
 							teile.append("%s +%d HP" % [ziel.display_name, gabe])
-				Enums.Status.INNERE_RUHE:
-					if ziel.hp < ziel.max_hp:
-						var vorher := ziel.hp
-						ziel.heal(maxi(1, roundi(ziel.max_hp * effect.potency / 100.0 * vit)))
-						teile.append("%s +%d HP" % [ziel.display_name, ziel.hp - vorher])
+	# Innere Ruhe: einmal auf den Wirkenden, nach den Zielen der Form (siehe
+	# nutzen; im Kampf dieselbe Reihenfolge). Wie dort fallen auch die Leiden
+	# ab — Gift, Brand und Blutung ticken draußen weiter, das ist hier der
+	# Hauptnutzen.
+	for effect in skill.get_effect_blocks():
+		if effect.status != Enums.Status.INNERE_RUHE:
+			continue
+		if caster.hp < caster.max_hp:
+			var vorher := caster.hp
+			caster.heal(maxi(1, roundi(caster.max_hp * effect.potency / 100.0 * vit)))
+			teile.append("%s +%d HP" % [caster.display_name, caster.hp - vorher])
+		if _hat_leiden(caster):
+			_leiden_weg(caster)
+			teile.append(Loc.pick("%s gereinigt", "%s cleansed") % caster.display_name)
 	return "%s: %s" % [skill.display_name, ", ".join(teile)] if not teile.is_empty() else skill.display_name
 
 

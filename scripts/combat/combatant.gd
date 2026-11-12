@@ -360,7 +360,9 @@ func weapon_hit_count() -> int:
 	return maxi(1, innate_hit_count)
 
 
-## Rüstungsdurchdringung der Hauptwaffe (Armbrust ignoriert 20% Rüstung).
+## Rüstungsdurchdringung aus dem Feld der Hauptwaffe (Armbrust: 20 %). Die
+## Besonderheit der Gattung (ARMBRUST_DURCHSCHLAG) rechnet der Kampf dazu; den
+## Gesamtwert für Anzeigen bildet ItemLibrary.durchschlag_prozent.
 func weapon_armor_pierce() -> float:
 	if equipment.has(Enums.EquipSlot.WEAPON):
 		return equipment[Enums.EquipSlot.WEAPON].base.armor_pierce
@@ -571,7 +573,7 @@ const BOGEN_SCHWACHSTELLE := 15    ## Schwachstellen-Chance in % (+ Glück)
 ## fiel der Preis weg und der Bogen legte Bosse doppelt so schnell wie jede
 ## andere Waffe (Waffen-Matrix).
 const BOGEN_PFEIL := 0.6
-const ARMBRUST_DURCHSCHLAG := 0.5  ## ignoriert die halbe Rüstung
+const ARMBRUST_DURCHSCHLAG := 0.5  ## +50 % Durchschlag zum Feld der Waffe (20 %) — zusammen 70 %
 const ARMBRUST_NACHTREFFER := 0.4  ## der Bolzen trifft dahinter noch einen Gegner
 const SCHWERT_PARADE := 20         ## % Chance, Nahkampftreffer abzuwehren
 const SCHWERT_RIPOSTE := 0.5       ## Gegenschlag nach Parade (Anteil Waffenschaden)
@@ -592,8 +594,8 @@ const TRAIT_NAMES := {
 		"Heft: double damage, then exhausted — your next own turn is skipped"],
 	&"bogen": ["Schwachstellen: 15% Chance (+ Glück) auf ×2 — zusammen mit einem Krit ein VOLLTREFFER ×4",
 		"Weak spots: 15% chance (+ luck) for ×2 — together with a crit a FULL HIT ×4"],
-	&"armbrust": ["Durchschlag: ignoriert die halbe Rüstung, der Bolzen trifft dahinter noch einen Gegner (40%)",
-		"Punch-through: ignores half the armor, the bolt also hits another enemy behind (40%)"],
+	&"armbrust": ["Durchschlag: ignoriert {durchschlag}% Rüstung, der Bolzen trifft dahinter noch einen Gegner (40%)",
+		"Punch-through: ignores {durchschlag}% armor, the bolt also hits another enemy behind (40%)"],
 	&"schwert": ["Parade: 20% Chance, einen Nahkampftreffer abzuwehren und sofort zurückzuschlagen",
 		"Parry: 20% chance to deflect a melee hit and strike back at once"],
 	&"stumpf": ["Erschütterung: jeder Treffer 15% Betäubung und −5% Rüstung des Ziels (bis −50%)",
@@ -607,9 +609,12 @@ const TRAIT_NAMES := {
 }
 
 
+## {durchschlag} im Text: der gerechnete Wert der Armbrust (Waffe + Gattung)
+## aus derselben Quelle wie Item-Karte und Lexikon.
 static func trait_label(family: StringName) -> String:
 	if TRAIT_NAMES.has(family):
-		return Loc.pick(TRAIT_NAMES[family][0], TRAIT_NAMES[family][1])
+		return Loc.pick(TRAIT_NAMES[family][0], TRAIT_NAMES[family][1]).replace("{durchschlag}",
+			str(ItemLibrary.durchschlag_prozent(ItemLibrary.get_base(&"armbrust"))))
 	return ""
 
 

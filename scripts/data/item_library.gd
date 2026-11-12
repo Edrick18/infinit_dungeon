@@ -61,6 +61,18 @@ static func get_base(id: StringName) -> ItemBase:
 	return null
 
 
+## Rüstungsdurchschlag einer Waffe in Prozent, wie der Kampf ihn rechnet:
+## das Feld am Grund-Item plus die Besonderheit der Gattung (Armbrust:
+## 20 % + 50 % = 70 %). Die EINE Quelle für Item-Karte, Heldenübersicht,
+## Gattungs-Besonderheit und Lexikon — sie nannten 20 %, 20 %, „die halbe“
+## und 50 % für dieselbe Waffe.
+static func durchschlag_prozent(base: ItemBase) -> int:
+	var anteil := base.armor_pierce
+	if base.family == &"armbrust":
+		anteil += Combatant.ARMBRUST_DURCHSCHLAG
+	return roundi(anteil * 100)
+
+
 ## Fertiges, affixfreies Item aus einer Basis-ID (z.B. Startwaffen).
 static func make_item(id: StringName, item_level := 1) -> ItemInstance:
 	var base := get_base(id)
@@ -263,8 +275,9 @@ static func _ensure_built() -> void:
 
 	# --- Prozent-Affixe (ab Kartenstufe 10): teilen sich die Gruppe mit den
 	# festen Affixen derselben Größe (Affix.gruppen) — je Item entweder
-	# „+x Rüstung“ oder „+x % Rüstung“. Drei Stufen je Größe; Spanne je
-	# Grundwert ×1,0–1,6 (4 → 4–6 %, 9 → 9–14 %, 15 → 15–24 %).
+	# „+x Rüstung“ oder „+x % Rüstung“. Drei Stufen je Größe
+	# (_STUFEN_PROZENT: 8/12/16 %); Spanne je Grundwert ×1,0–1,6
+	# (8 → 8–13 %, 12 → 12–19 %, 16 → 16–26 %).
 	for eintrag in PROZENT_AFFIXE:
 		var stufen: Array = eintrag[3]
 		for i in stufen.size():

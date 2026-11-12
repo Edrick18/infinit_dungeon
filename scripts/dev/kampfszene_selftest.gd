@@ -341,6 +341,48 @@ func _test_kampfszene(gs: Node) -> void:
 		_check(false, "Test-Heilskill ist gültig: " + heilung.fehler(held))
 	held.skills.remove_at(0)
 
+	print("Kampfszene: geplanter Rundenschutz wird dem Kampf gemeldet:")
+	var abwehr := Skill.new()
+	abwehr.display_name = "Testabwehr"
+	abwehr.blocks = [BlockLibrary.get_block(&"src_koerper"), BlockLibrary.get_block(&"form_self"),
+		BlockLibrary.get_block(&"tech_eiserne_abwehr")]
+	var deckung := Skill.new()
+	deckung.display_name = "Testdeckung"
+	deckung.blocks = [BlockLibrary.get_block(&"src_koerper"), BlockLibrary.get_block(&"form_ally"),
+		BlockLibrary.get_block(&"tech_deckung")]
+	var gefaehrte: Combatant = battle.players[1]
+	szene._plans[held] = {"kind": "skill", "skill": deckung, "target": gefaehrte}
+	szene._plans[gefaehrte] = {"kind": "skill", "skill": abwehr, "target": gefaehrte}
+	szene._plaene_anmelden()
+	var gemeldet := {}
+	for vormerkung in battle.geplanter_schutz:
+		gemeldet[vormerkung["wirker"]] = vormerkung
+	_check(gemeldet.size() == 2 and gemeldet.has(held) and gemeldet[held]["skill"] == deckung
+		and gemeldet[held]["ziel"] == gefaehrte and gemeldet.has(gefaehrte) and gemeldet[gefaehrte]["skill"] == abwehr,
+		"Deckung (mit Schützling) und Eiserne Abwehr sind für den Rundenbeginn vorgemerkt")
+	battle.geplanter_schutz.clear()
+	battle.vorrang.clear()
+	szene._plans.clear()
+
+	print("Kampfszene: Vorschau der Brand-Stacks passt zum Kampf:")
+	var feuer := Skill.new()
+	feuer.display_name = "Testfeuer"
+	feuer.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(&"elem_fire")]
+	var brand_ziel: Combatant = gegner[3]
+	var vorschau_ohne := String(szene._estimate_action(held, feuer, brand_ziel)["text"])
+	battle.concentrate(held)
+	var vorschau_mit := String(szene._estimate_action(held, feuer, brand_ziel)["text"])
+	_check(vorschau_ohne.begins_with("+") and vorschau_mit == vorschau_ohne,
+		"Konzentration ändert die angezeigten Brand-Stacks nicht (%s)" % vorschau_mit)
+	var brand_vorher := int(brand_ziel.get_status(Enums.Status.BURN).get("potency", 0))
+	held.mp = held.max_mp
+	_check(battle.use_skill(held, feuer, brand_ziel), "Test-Feuerzauber wird gewirkt")
+	var gelegt := int(brand_ziel.get_status(Enums.Status.BURN).get("potency", 0)) - brand_vorher
+	_check(gelegt > 0 and vorschau_mit.begins_with("+%d " % gelegt),
+		"die Vorschau nennt genau die Stacks, die der Kampf legt (%d)" % gelegt)
+	_check(held.has_status(Enums.Status.FOCUS), "die Konzentration steht nach dem reinen Brand-Zauber noch")
+	held.statuses.erase(held.get_status(Enums.Status.FOCUS))
+
 	print("Kampfszene: Host hängt nie an einem abwesenden Mitspieler:")
 	szene._awaiting_remote[held] = 77
 	szene._show_waiting_panel()

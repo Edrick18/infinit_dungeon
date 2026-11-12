@@ -348,6 +348,9 @@ func _build_layout() -> void:
 			if id == _tab or not _wechsel_erlaubt(id):
 				return
 			_tab = id
+			# Die Ergebniszeile gehört zu dem Reiter, in dem sie entstand — sonst
+			# stand das Feldzauber-Ergebnis später veraltet bei der Ausrüstung.
+			_meldung = ""
 			_popup_zeigen(null)
 			_refresh())
 		(eintrag[2] as Control).add_child(knopf)
@@ -868,8 +871,19 @@ func _refresh_aktionen() -> void:
 
 
 func _refresh_traenke() -> void:
+	# Die Zeilen werden neu gebaut: der Fokus bleibt auf dem gedrückten Knopf
+	# (mehrmals E heilt mehrmals, statt dass der Fokus verloren geht).
+	UiTheme.fokus_retten(_inventory_list)
 	for child in _inventory_list.get_children():
 		child.queue_free()
+	# Ergebnis des letzten Feldzaubers oder Tranks: hier, wo gewirkt wurde
+	# (_meldung stand sonst nur in der Aktionszeile der Ausrüstungsseite).
+	if not _meldung.is_empty():
+		var ergebnis := Label.new()
+		ergebnis.text = _meldung
+		ergebnis.add_theme_color_override("font_color", UiTheme.WERKSTOFF)
+		ergebnis.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_inventory_list.add_child(ergebnis)
 	_build_field_skill_section()
 	var header := Label.new()
 	header.text = Loc.pick("Tränke (Ziel: %s)", "Potions (target: %s)") % _selected.display_name
@@ -1281,26 +1295,36 @@ func _use_consumable(def: ConsumableDef) -> void:
 	if not trank_wirkt(def, target):
 		Sfx.play(&"fehler")
 		return
+	# Ergebniszeile wie beim Feldzauber („Heiltrank: Aldric +120 HP“) — mit dem,
+	# was wirklich ankam (Heilung endet bei den Max-HP).
+	var wirkung := ""
 	match def.effect:
 		Enums.ConsumableEffect.HEAL_HP:
 			if not target.is_alive():
 				return
+			var hp_vorher := target.hp
 			target.heal(def.heal_amount(target))
+			wirkung = "+%d HP" % (target.hp - hp_vorher)
 		Enums.ConsumableEffect.RESTORE_MP:
 			if not target.is_alive():
 				return
+			var mp_vorher := target.mp
 			target.mp = mini(target.max_mp, target.mp + def.mana_amount(target))
+			wirkung = "+%d MP" % (target.mp - mp_vorher)
 		Enums.ConsumableEffect.CURE_AILMENTS:
 			if not target.is_alive():
 				return
 			for entry in target.statuses.duplicate():
 				if entry["status"] in def.cures:
 					target.statuses.erase(entry)
+			wirkung = Loc.pick("kuriert", "cured")
 		Enums.ConsumableEffect.REVIVE:
 			if target.is_alive():
 				return
 			target.hp = maxi(1, roundi(target.max_hp * def.potency / 100.0))
+			wirkung = Loc.pick("steht auf", "gets up")
 	GameState.consume(def.id)
+	_meldung = "%s: %s %s" % [def.display_name, target.display_name, wirkung]
 	Sfx.play(&"trank")
 	_refresh()
 
@@ -1349,8 +1373,12 @@ func _make_field_skill_row(caster: Combatant, skill: Skill) -> Control:
 	# es wird nie Mana für nichts verbraucht.
 	cast.disabled = not FeldZauber.wirkbar(skill, caster, ziele)
 	if not FeldZauber.nutzen(skill, caster, ziele):
-		cast.tooltip_text = Loc.pick("Keine Wirkung auf %s", "No effect on %s") \
-			% (_selected.display_name if skill.get_form() == Enums.SkillForm.ALLY else Loc.pick("die Party", "the party"))
+		var wen := Loc.pick("die Party", "the party")
+		if FeldZauber.nur_wirkender(skill):
+			wen = caster.display_name
+		elif skill.get_form() == Enums.SkillForm.ALLY:
+			wen = _selected.display_name
+		cast.tooltip_text = Loc.pick("Keine Wirkung auf %s", "No effect on %s") % wen
 	cast.pressed.connect(_cast_field_skill.bind(caster, skill))
 	row.add_child(cast)
 	return panel

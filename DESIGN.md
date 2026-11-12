@@ -175,9 +175,10 @@ Effekte addieren flach, Eigenschaften multiplizieren und tragen einen Schadensfa
 ### Waffen-Besonderheiten
 Gelten für jeden Waffenangriff: Dolch trifft doppelt (je 60 %) · Axt höchster Grundschaden und ×2,
 danach erschöpft (Klotz „Unermüdlich“ hebt das auf, dann kein ×2) · Bogen 15 % Schwachstelle
-(+Glück/3), Pfeile je 60 % · Armbrust durchschlägt 50 % Rüstung + zweites Ziel mit 40 % · Schwert
-20 % Parade · Hammer 15 % Betäubung · Offensivstab Element-Signaturen +50 % · Heiligstab Heilung
-+50 % · Schild 25 % Block. Dolch-Kern „Serienschlag“: +3 Treffer, jeder aufs selbe Ziel stärker.
+(+Glück/3), Pfeile je 60 % · Armbrust durchschlägt 70 % Rüstung (20 % Waffe + 50 % Gattung) +
+zweites Ziel mit 40 % · Schwert 20 % Parade · Hammer 15 % Betäubung · Offensivstab
+Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch-Kern
+„Serienschlag“: +3 Treffer, jeder aufs selbe Ziel stärker.
 
 ---
 
@@ -220,19 +221,25 @@ Wappnen 100 %, Schilde 50 % (auch der Schild aus Überheilung, seit 2026-10-22).
 
 ### Schutzwall
 Fängt alle Angriffe auf Verbündete ab, bei Flächen jeden Treffer einzeln; der Beschützer kann
-daran sterben. Hält nur die Runde, in der er eingesetzt wird, keine Abklingzeit; geplant steht er
-ab Rundenbeginn, auch wenn der Beschützer langsam ist. Nur mit Körper (früher Zauber).
+daran sterben. Hält nur die Runde, in der er eingesetzt wird, keine Abklingzeit. Nur mit Körper
+(früher Zauber).
+
+**Rundenschutz (Schutzwall, Deckung, Eiserne Abwehr):** In der Befehlsphase geplant, stehen alle
+drei ab Rundenbeginn, auch wenn der Wirker langsam ist. Bezahlt wird im eigenen Zug; fällt der Zug
+aus oder scheitert der Skill (gefallen, betäubt, zu wenig MP, verstummt, etwas anderes getan),
+fällt der vorab gestellte Schutz wieder weg. Aufgeladene Skills stellen ihren Schutz erst im
+Folgezug.
 
 ### DQ9-Körper-Klötze (Stand 2026-10-19)
 | Klotz | Herkunft | Wirkung |
 |---|---|---|
-| Deckung | Schild 8 | fängt bis Rundenende alle Angriffe auf EINEN Verbündeten ab |
+| Deckung | Schild 8 | fängt in der Einsatzrunde alle Angriffe auf EINEN Verbündeten ab (geplant ab Rundenbeginn) |
 | Provozieren | Level 5 | Gegner richten Einzelangriffe (Skills + Standardangriff) auf dich, 2 Runden |
 | Lebensgabe | Level 13 | gibt 25 % deiner Max-HP (×VIT-Faktor) an einen Verbündeten, du behältst ≥ 1 HP |
 | Eile | Level 15 | Stufen-Buff +25 % Tempo (Deckel 50 %), jede Quelle |
 | Innere Ruhe | Level 17 | heilt 20 % Max-HP (×VIT-Faktor) und entfernt Leiden |
 | Schweigen | Level 21 | Ziel kann keine Zauber-Skills einsetzen (Kontrolle: halbe Chance gegen Bosse) |
-| Eiserne Abwehr | Schild 26 | −75 % physischer Schaden bis Rundenende |
+| Eiserne Abwehr | Schild 26 | −75 % physischer Schaden in der Einsatzrunde (geplant ab Rundenbeginn) |
 | Zauberspiegel | Offensivstab 26 | gegnerische Zauber prallen auf den Zaubernden zurück (Effekte entfallen) |
 | Rückschlag | Level 27 | Waffenangriff ×1,5, 25 % des Schadens treffen dich selbst |
 | Manaraub | Bogen 12 | 12 % des Schadens kommen als MP zurück |

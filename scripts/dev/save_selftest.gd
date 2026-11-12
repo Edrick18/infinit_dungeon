@@ -197,8 +197,12 @@ func _test_gamestate_roundtrip() -> void:
 		"geöffnete Tresore überstehen den Rundweg (sonst erneut öffenbar)")
 	_check(restored.current_run.get("hinweise", []) == [0, 1],
 		"gezeigte Ebenen-Hinweise überstehen den Rundweg")
-	_check(restored.merchant_orders.size() == 1
-		and int(restored.merchant_orders[0]["progress"]) == 4,
+	# start_run füllt die freien Auftrags-Slots auf; der begonnene bleibt vorn.
+	var auftraege_gleich: bool = restored.merchant_orders.size() == MerchantOrders.ORDER_SLOTS
+	for i in mini(restored.merchant_orders.size(), original.merchant_orders.size()):
+		auftraege_gleich = auftraege_gleich and MerchantOrders.describe(restored.merchant_orders[i]) \
+			== MerchantOrders.describe(original.merchant_orders[i])
+	_check(auftraege_gleich and int(restored.merchant_orders[0]["progress"]) == 4,
 		"Händler-Aufträge samt Fortschritt überstehen den Rundweg")
 	_check(restored.language == "en", "Sprach-Einstellung übersteht den Rundweg")
 	_check(is_equal_approx(restored.spielzeit_s, 3725.5), "Spielzeit des Slots übersteht den Rundweg")

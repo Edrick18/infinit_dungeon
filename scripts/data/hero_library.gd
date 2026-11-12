@@ -165,9 +165,9 @@ static func _item_facts(item: ItemInstance) -> Array[String]:
 	if item.base.hit_count > 1:
 		facts.append(Loc.pick("%d Treffer pro Angriff", "%d hits per attack")
 			% item.base.hit_count)
-	if item.base.armor_pierce > 0.0:
-		facts.append(Loc.pick("ignoriert %d%% Rüstung", "ignores %d%% armor")
-			% roundi(item.base.armor_pierce * 100))
+	var durchschlag := ItemLibrary.durchschlag_prozent(item.base)
+	if durchschlag > 0:
+		facts.append(Loc.pick("ignoriert %d%% Rüstung", "ignores %d%% armor") % durchschlag)
 	if item.get_total_spell_damage() > 0:
 		facts.append(Loc.pick("+%d Zauberkraft", "+%d spell power")
 			% item.get_total_spell_damage())

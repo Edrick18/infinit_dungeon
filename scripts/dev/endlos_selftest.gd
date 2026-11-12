@@ -25,6 +25,7 @@ func _initialize() -> void:
 	if gs != null:
 		gs.slot_gesperrt = true
 		SaveManager.active_slot = 99
+		await _test_spielzeit(gs)
 		_test_lauf(gs)
 		_test_alte_laeufe(gs)
 		await _test_kartenlager(gs)
@@ -274,6 +275,29 @@ func _test_ereignisse() -> void:
 	_check(oben_sonder == 0 and oben_tresor == 0, "Stufe-1-Karte oben: kein Händler, Gefangener oder Tresor")
 	_check(tief_haendler > 0 and tief_gefangener > 0 and tief_tresor > 0,
 		"Stufe-1-Karte tief unten: Händler %d, Gefangener %d, Tresor %d" % [tief_haendler, tief_gefangener, tief_tresor])
+
+
+## Spielzeit des echten Autoloads über echte Bilder bei Kampftempo 3×,
+## gemessen gegen die Uhr.
+func _test_spielzeit(gs: Node) -> void:
+	print("Spielzeit bei Kampftempo 3× (echte Bilder):")
+	Engine.time_scale = 3.0
+	# Jedes Bild dauert gleich lang, auch die zwei vor der Messung: das delta
+	# eines Bilds ist die Dauer des vorigen.
+	for i in 2:
+		OS.delay_msec(10)
+		await process_frame
+	var start_s: float = gs.spielzeit_s
+	var start_us := Time.get_ticks_usec()
+	for i in 30:
+		OS.delay_msec(10)
+		await process_frame
+	var vergangen := (Time.get_ticks_usec() - start_us) / 1000000.0
+	var gezaehlt: float = gs.spielzeit_s - start_s
+	Engine.time_scale = 1.0
+	# Großzügige Grenze (Rechner unter Last); der Fehler wäre Faktor 3.
+	_check(gezaehlt > vergangen * 0.75 and gezaehlt < vergangen * 1.25,
+		"Spielzeit läuft in Echtzeit (%.3f s gezählt, %.3f s vergangen)" % [gezaehlt, vergangen])
 
 
 func _test_lauf(gs: Node) -> void:

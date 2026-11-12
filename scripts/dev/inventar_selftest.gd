@@ -32,6 +32,8 @@ func _initialize() -> void:
 		await _test_inventar_szene(gs)
 		await _test_gast_helden_gesperrt(gs)
 		await _test_wunschkarte_lager_voll(gs)
+		await _test_stufe_lager_voll(gs)
+		await _test_traenke_ergebnis(gs)
 		await _test_fokus_nach_kauf(gs)
 		await _test_bedienung_pruefung(gs)
 		await _test_kartenlager(gs)
@@ -489,6 +491,169 @@ func _test_wunschkarte_lager_voll(gs: Node) -> void:
 	gs.medals = medaillen_vorher
 	gs.cards.clear()
 	gs.cards.append_array(karten_vorher)
+
+
+## Händler: Medaillen-Stufe „Schatzkarte“ bei vollem Kartenlager — der Knopf
+## ist gesperrt und nennt den Zustand; die Stufe bleibt abholbar und klappt,
+## sobald ein Platz frei ist.
+func _test_stufe_lager_voll(gs: Node) -> void:
+	print("Händler: Stufe „Schatzkarte“ bei vollem Kartenlager:")
+	gs.party = TestContent.make_party()
+	var karten_vorher: Array = gs.cards.duplicate()
+	var gesamt_vorher: int = gs.medaillen_gesamt
+	var stufen_vorher: int = gs.medaillen_stufen
+	gs.cards.clear()
+	while gs.cards.size() < gs.card_capacity:
+		gs.cards.append(CardFactory.make_starter_card())
+	gs.medaillen_gesamt = 20
+	gs.medaillen_stufen = 2
+	var shop: Node = load("res://scenes/hub/shop_scene.tscn").instantiate()
+	root.add_child(shop)
+	await _bilder(3)
+	shop._open_section(&"medaillen")
+	await _bilder(1)
+	# Der erste „Abholen“-Knopf der Medaillen-Liste gehört zu den Medaillen-Stufen.
+	var knopf := _knopf_mit(shop._medal_list, [Loc.pick("Abholen", "Claim")])
+	_check(knopf != null and knopf.disabled and knopf.text.contains(Loc.pick("Kartenlager voll", "map storage full")),
+		"Abholen gesperrt mit Zustandstext (%s)" % [knopf.text if knopf else "-"])
+	if knopf != null:
+		knopf.pressed.emit()  # auch erzwungen: nichts verfällt
+	_check(gs.medaillen_stufen == 2 and gs.cards.size() == gs.card_capacity, "die Stufe bleibt offen, keine Karte verfallen")
+	gs.cards.pop_back()
+	shop._refresh()
+	await _bilder(2)
+	knopf = _knopf_mit(shop._medal_list, [Loc.pick("Abholen", "Claim")])
+	_check(knopf != null and not knopf.disabled and knopf.text == Loc.pick("Abholen", "Claim"),
+		"ein Platz frei: Abholen wieder bedienbar (%s)" % [knopf.text if knopf else "-"])
+	if knopf != null:
+		knopf.pressed.emit()
+		await _bilder(2)
+	_check(gs.medaillen_stufen == 3 and gs.cards.size() == gs.card_capacity, "Schatzkarte liegt im Lager, Stufe abgeholt")
+	shop.queue_free()
+	await _bilder(2)
+	gs.medaillen_gesamt = gesamt_vorher
+	gs.medaillen_stufen = stufen_vorher
+	gs.cards.clear()
+	gs.cards.append_array(karten_vorher)
+
+
+func _label_texte(wurzel: Node) -> String:
+	var texte := ""
+	for knoten in wurzel.find_children("*", "Label", true, false):
+		if not knoten.is_queued_for_deletion():
+			texte += (knoten as Label).text + "\n"
+	return texte
+
+
+## Inventar » Tränke & Feldzauber: das Ergebnis von Feldzauber UND Trank steht
+## im selben Reiter (vorher gar nicht bzw. später veraltet im Ausrüstungs-
+## reiter), der Fokus bleibt auf dem gedrückten Knopf, und beim Reiterwechsel
+## verschwindet die Zeile.
+func _test_traenke_ergebnis(gs: Node) -> void:
+	print("Inventar: Ergebnis von Feldzauber und Trank im Reiter Tränke:")
+	gs.party = TestContent.make_party()
+	gs.beute_warteliste.clear()
+	gs.inventory.clear()
+	gs.current_run = {}
+	gs.ui_return_scene = ""
+	var traenke_vorher: Dictionary = gs.consumables.duplicate()
+	gs.consumables.clear()
+	gs.add_consumable(&"heiltrank", 2)
+	# Patient mit vielen HP: weder Zauber noch Trank heilen ihn voll, die Knöpfe
+	# bleiben bedienbar (der Fokus soll auf DEMSELBEN Knopf wieder landen).
+	var patient: Combatant = gs.party[0]
+	patient.stats.vitality = 400
+	patient.recompute_derived()
+	patient.hp = 1
+	var heiler: Combatant = gs.party[2]
+	heiler.level = 30
+	heiler.peak_level = 30
+	heiler.recompute_derived()
+	heiler.mp = heiler.max_mp
+	var heilung := Skill.new()
+	heilung.display_name = "Probeheilung"
+	heilung.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(&"form_ally"),
+		BlockLibrary.get_block(&"elem_holy")] as Array[SkillBlock]
+	var skills: Array[Skill] = [heilung]
+	heiler.skills = skills
+	var szene = load("res://scenes/inventory/inventory_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._tab_buttons[&"traenke"].pressed.emit()
+	await _bilder(2)
+	_check(szene._tab == &"traenke" and szene._selected == patient, "Reiter Tränke offen, Ziel ist der Patient")
+
+	var wirken := _knopf_mit(szene._inventory_list, ["Wirken", "Cast"])
+	_check(wirken != null and not wirken.disabled, "Feldzauber „Wirken“ bedienbar")
+	if wirken != null:
+		var knopf_text := wirken.text  # der Knopf selbst wird beim Neuaufbau freigegeben
+		wirken.grab_focus()
+		await _bilder(1)
+		var hp_vorher := patient.hp
+		wirken.pressed.emit()
+		await _bilder(2)
+		var zeile := "%s: %s +%d HP" % [heilung.display_name, patient.display_name, patient.hp - hp_vorher]
+		_check(patient.hp > hp_vorher and _label_texte(szene._inventory_list).contains(zeile),
+			"Feldzauber-Ergebnis steht im Reiter Tränke (%s)" % zeile)
+		var fokus := root.get_viewport().gui_get_focus_owner() as Button
+		_check(fokus != null and not fokus.is_queued_for_deletion() and szene._inventory_list.is_ancestor_of(fokus)
+			and fokus.text == knopf_text, "Fokus liegt wieder auf „Wirken“ (%s)" % [fokus.text if fokus else "-"])
+
+	var heil := ConsumableLibrary.get_def(&"heiltrank")
+	var benutzen := _knopf_mit(szene._inventory_list, ["Benutzen", "Use ("])
+	_check(benutzen != null and not benutzen.disabled, "Trank „Benutzen“ bedienbar")
+	var trank_zeile := ""
+	if benutzen != null:
+		var knopf_text := benutzen.text
+		benutzen.grab_focus()
+		await _bilder(1)
+		var hp_vorher := patient.hp
+		benutzen.pressed.emit()
+		await _bilder(2)
+		trank_zeile = "%s: %s +%d HP" % [heil.display_name, patient.display_name, patient.hp - hp_vorher]
+		var texte := _label_texte(szene._inventory_list)
+		_check(patient.hp > hp_vorher and texte.contains(trank_zeile),
+			"Trank-Ergebnis steht im Reiter Tränke (%s)" % trank_zeile)
+		_check(not texte.contains(heilung.display_name + ": "), "die Zeile davor ist ersetzt, nicht angehängt")
+		var fokus := root.get_viewport().gui_get_focus_owner() as Button
+		_check(fokus != null and not fokus.is_queued_for_deletion() and szene._inventory_list.is_ancestor_of(fokus)
+			and fokus.text == knopf_text, "Fokus liegt wieder auf „Benutzen“ (%s)" % [fokus.text if fokus else "-"])
+		_check(gs.consumable_count(&"heiltrank") == 1, "genau ein Trank verbraucht")
+
+	# Reiterwechsel: nichts Veraltetes, weder drüben noch nach der Rückkehr.
+	szene._tab_buttons[&"ausruestung"].pressed.emit()
+	await _bilder(2)
+	_check(not _label_texte(szene._aktion_zeile).contains(" HP"),
+		"Ausrüstungsreiter zeigt kein Ergebnis aus dem Reiter Tränke nachträglich")
+	szene._tab_buttons[&"traenke"].pressed.emit()
+	await _bilder(2)
+	_check(not trank_zeile.is_empty() and not _label_texte(szene._inventory_list).contains(trank_zeile),
+		"zurück im Reiter Tränke: die alte Zeile ist weg")
+
+	# Innere Ruhe mit Form Verbündeter trifft wie im Kampf den Wirkenden, nicht
+	# den gewählten Helden: Ist der Wirkende gesund, bleibt der Knopf gesperrt
+	# und nennt ihn — auch wenn der gewählte Held verwundet ist.
+	var ruhe := Skill.new()
+	ruhe.display_name = "Proberuhe"
+	ruhe.blocks = [BlockLibrary.get_block(&"src_koerper"), BlockLibrary.get_block(&"form_ally"),
+		BlockLibrary.get_block(&"eff_innere_ruhe")] as Array[SkillBlock]
+	var nur_ruhe: Array[Skill] = [ruhe]
+	heiler.skills = nur_ruhe
+	heiler.statuses.clear()
+	heiler.hp = heiler.max_hp
+	patient.hp = 1
+	szene._refresh()
+	await _bilder(2)
+	var ruhe_knopf := _knopf_mit(szene._inventory_list, ["Wirken", "Cast"])
+	_check(ruhe.is_valid(heiler) and szene._selected == patient and ruhe_knopf != null and ruhe_knopf.disabled
+		and ruhe_knopf.tooltip_text.contains(heiler.display_name)
+		and not ruhe_knopf.tooltip_text.contains(patient.display_name),
+		"Innere Ruhe auf Verbündeten, Wirkender gesund: gesperrt, der Hinweis nennt den Wirkenden (%s)"
+		% [ruhe_knopf.tooltip_text if ruhe_knopf else "-"])
+	szene.queue_free()
+	await _bilder(2)
+	gs.consumables.clear()
+	gs.consumables.merge(traenke_vorher)
 
 
 ## Händler: dreimal E auf „Kaufen“ kauft dreimal — der Fokus bleibt nach dem

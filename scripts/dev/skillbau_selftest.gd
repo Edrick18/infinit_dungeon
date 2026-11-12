@@ -344,6 +344,83 @@ func _test_feldzauber() -> void:
 		_check(patient.hp == patient.max_hp and heiler.mp < vorher_mp, "Vollheilung heilt bis voll, MP nach Bedarf (%d MP)" % (vorher_mp - heiler.mp))
 	else:
 		_check(false, "Test-Vollheilung gültig: " + voll.fehler(heiler))
+	# Innere Ruhe (Körper) wirkt draußen wie im Kampf: heilt UND nimmt Leiden —
+	# auch bei vollen HP, wenn nur Gift oder Blutung zu kurieren sind (sie
+	# ticken beim Laufen weiter).
+	var ruhe := Skill.new()
+	ruhe.blocks = [b.call(&"src_koerper"), b.call(&"form_self"), b.call(&"eff_innere_ruhe")] as Array[SkillBlock]
+	if ruhe.is_valid(heiler):
+		var selbst: Array[Combatant] = [heiler]
+		heiler.statuses.clear()
+		heiler.hp = heiler.max_hp
+		heiler.mp = 999
+		_check(not FeldZauber.wirkbar(ruhe, heiler, selbst) and FeldZauber.wirken(ruhe, heiler, selbst) == ""
+			and heiler.mp == 999, "Innere Ruhe: gesund und ohne Leiden nicht wirkbar, kein Mana verbraucht")
+		heiler.add_status(Enums.Status.POISON_DOT, -1, 30)
+		heiler.add_status(Enums.Status.BLEED, -1, 10)
+		_check(FeldZauber.wirkbar(ruhe, heiler, selbst), "Innere Ruhe: volle HP, aber Gift und Blutung — wirkbar")
+		var ruhe_text := FeldZauber.wirken(ruhe, heiler, selbst)
+		_check(heiler.mp == 999 - ruhe.get_mp_cost(heiler) and not heiler.has_status(Enums.Status.POISON_DOT)
+			and not heiler.has_status(Enums.Status.BLEED),
+			"Innere Ruhe kostet die normalen MP, Gift und Blutung sind weg (%s)" % ruhe_text)
+		heiler.hp = maxi(1, heiler.max_hp / 2)
+		heiler.add_status(Enums.Status.BURN, -1, 20)
+		var hp_ruhe := heiler.hp
+		FeldZauber.wirken(ruhe, heiler, selbst)
+		_check(heiler.hp > hp_ruhe and not heiler.has_status(Enums.Status.BURN),
+			"Innere Ruhe: verwundet mit Brand — heilt und nimmt den Brand (%d → %d HP)" % [hp_ruhe, heiler.hp])
+	else:
+		_check(false, "Test-Innere-Ruhe gültig: " + ruhe.fehler(heiler))
+	# Innere Ruhe trägt das Effekt-Ziel ANWENDER: Im Kampf trifft sie mit jeder
+	# Form nur den Wirkenden. Draußen gilt dasselbe — über die Ziele der Form
+	# reinigte eine Aura sonst für den Preis eines Skills die ganze Party.
+	var ruhe_aura := Skill.new()
+	ruhe_aura.blocks = [b.call(&"src_koerper"), b.call(&"form_aura"), b.call(&"eff_innere_ruhe")] as Array[SkillBlock]
+	var ruhe_ally := Skill.new()
+	ruhe_ally.blocks = [b.call(&"src_koerper"), b.call(&"form_ally"), b.call(&"eff_innere_ruhe")] as Array[SkillBlock]
+	if ruhe_aura.is_valid(heiler) and ruhe_ally.is_valid(heiler):
+		var krank := func(held: Combatant) -> void:
+			held.statuses.clear()
+			held.hp = maxi(1, held.max_hp / 2)
+			held.add_status(Enums.Status.POISON_DOT, -1, 30)
+		# Maßstab ist der Kampf: Aura, beide verwundet und vergiftet.
+		krank.call(heiler)
+		krank.call(patient)
+		var kampf := _battle([heiler, patient], [_puppe()])
+		kampf.use_skill(heiler, ruhe_aura, heiler)
+		_check(heiler.hp > heiler.max_hp / 2 and not heiler.has_status(Enums.Status.POISON_DOT)
+			and patient.hp == maxi(1, patient.max_hp / 2) and patient.has_status(Enums.Status.POISON_DOT),
+			"Innere Ruhe als Aura im Kampf: nur der Wirkende wird geheilt und gereinigt")
+		# Feld, Aura: dasselbe Bild.
+		krank.call(heiler)
+		krank.call(patient)
+		heiler.mp = 999
+		var beide: Array[Combatant] = [heiler, patient]
+		var aura_text := FeldZauber.wirken(ruhe_aura, heiler, beide)
+		_check(heiler.hp > heiler.max_hp / 2 and not heiler.has_status(Enums.Status.POISON_DOT),
+			"Innere Ruhe als Aura im Feld: der Wirkende wird geheilt und gereinigt (%s)" % aura_text)
+		_check(patient.hp == maxi(1, patient.max_hp / 2) and patient.has_status(Enums.Status.POISON_DOT),
+			"Innere Ruhe als Aura im Feld: der Zweitheld bleibt verwundet und vergiftet (%d/%d HP)" % [patient.hp, patient.max_hp])
+		# Feld, Verbündeter: Der gewählte Held zählt nicht — ist der Wirkende
+		# gesund, gibt es nichts zu wirken.
+		heiler.statuses.clear()
+		heiler.hp = heiler.max_hp
+		heiler.mp = 999
+		var nur_patient: Array[Combatant] = [patient]
+		_check(not FeldZauber.wirkbar(ruhe_ally, heiler, nur_patient) and FeldZauber.wirken(ruhe_ally, heiler, nur_patient) == ""
+			and heiler.mp == 999 and patient.has_status(Enums.Status.POISON_DOT) and patient.hp == maxi(1, patient.max_hp / 2),
+			"Innere Ruhe auf Verbündeten, Wirkender gesund: nicht wirkbar, kein Mana, Zweitheld bleibt vergiftet")
+		heiler.add_status(Enums.Status.BLEED, -1, 10)
+		FeldZauber.wirken(ruhe_ally, heiler, nur_patient)
+		_check(heiler.mp == 999 - ruhe_ally.get_mp_cost(heiler) and not heiler.has_status(Enums.Status.BLEED)
+			and patient.has_status(Enums.Status.POISON_DOT),
+			"Innere Ruhe auf Verbündeten, Wirkender blutet: reinigt den Wirkenden, nicht den Gewählten")
+		patient.statuses.clear()
+		patient.hp = patient.max_hp
+		heiler.hp = heiler.max_hp
+		heiler.mp = 999
+	else:
+		_check(false, "Test-Innere-Ruhe mit Aura/Verbündeter gültig: %s / %s" % [ruhe_aura.fehler(heiler), ruhe_ally.fehler(heiler)])
 
 
 func _test_zeitpunkt() -> void:

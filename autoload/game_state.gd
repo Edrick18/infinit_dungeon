@@ -293,8 +293,10 @@ const KAMPF_SZENEN := ["res://scenes/battle/battle_scene.tscn",
 	"res://scenes/battle/coop_battle_scene.tscn"]
 
 
+## Zählt echte Sekunden: Godot skaliert delta mit Engine.time_scale, das
+## Kampftempo (bis 3×) ließe die Spielzeit sonst entsprechend schneller laufen.
 func _process(delta: float) -> void:
-	spielzeit_s += delta
+	spielzeit_s += delta / maxf(Engine.time_scale, 0.001)
 
 
 func _ready() -> void:
@@ -714,7 +716,8 @@ func expand_storage() -> bool:
 
 # --- Händler-Aufträge ----------------------------------------------------------
 
-## Freie Auftrags-Slots nachfüllen (beim Betreten des Händlers).
+## Freie Auftrags-Slots nachfüllen (beim Betreten des Händlers und beim
+## Start eines Laufs).
 func ensure_orders() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -850,6 +853,8 @@ const EBENEN_VERSION := 2
 func start_run(card: DungeonCard, ab_ebene := 0) -> void:
 	# Das Hub heilt: Jeder Run startet mit frischer Party (HP und MP voll).
 	heal_party()
+	# Aufträge zählen ab dem ersten Lauf mit, auch ohne Händlerbesuch davor.
+	ensure_orders()
 	card.tiefen_regel = &""
 	current_run = {
 		"card": card,

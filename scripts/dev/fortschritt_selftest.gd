@@ -11,6 +11,7 @@ func _init() -> void:
 	var waechter := FehlerWaechter.anmelden()
 	_test_bilanz()
 	_test_bilanz_alter_stand()
+	_test_spielzeit_kampftempo()
 	_test_chronik()
 	_test_chronik_alter_stand()
 	_test_bestiarium_stufen()
@@ -105,6 +106,30 @@ func _test_bilanz_alter_stand() -> void:
 	_check(int(alt.current_run["bilanz"]["gold"]) == 5, "fehlende Bilanz wird beim ersten Zählen angelegt")
 	state.free()
 	alt.free()
+
+
+## Godot skaliert das delta von _process mit Engine.time_scale (Kampftempo
+## bis 3×). Spielzeit und Bilanz-Minuten zählen trotzdem echte Sekunden.
+func _test_spielzeit_kampftempo() -> void:
+	print("Spielzeit bei Kampftempo:")
+	var state := _state()
+	state.start_run(CardFactory.make_starter_card())
+	Engine.time_scale = 3.0
+	for i in 23 * 60:
+		state._process(3.0)  # eine echte Sekunde bei 3×
+	_check(is_equal_approx(state.spielzeit_s, 23 * 60.0),
+		"23 echte Minuten bei 3×: Spielzeit %.0f s (nicht das Dreifache)" % state.spielzeit_s)
+	Loc.set_language("de")
+	var zeilen: Array[String] = state.bilanz_zeilen(state.current_run["bilanz"], state.spielzeit_s)
+	_check("\n".join(zeilen).contains("23 Min."), "Bilanz nennt die echte Dauer (%s)" % zeilen[2])
+	Engine.time_scale = 1.0
+	state._process(0.5)
+	_check(is_equal_approx(state.spielzeit_s, 23 * 60.0 + 0.5), "bei 1× unverändert: delta zählt voll")
+	Engine.time_scale = 0.0
+	state._process(0.0)
+	_check(is_equal_approx(state.spielzeit_s, 23 * 60.0 + 0.5), "angehaltene Zeit: nichts zählt, keine Division durch 0")
+	Engine.time_scale = 1.0
+	state.free()
 
 
 func _test_chronik() -> void:

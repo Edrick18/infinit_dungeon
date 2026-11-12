@@ -46,14 +46,6 @@ const NAME_SUFFIXES_EN: Array[String] = [
 	"of Ruin", "of Fear", "of Darkness", "of Embers", "of Hunger",
 ]
 
-const BIOME_CARD_NAMES := {
-	Enums.Biome.FOREST: "Waldkarte",
-	Enums.Biome.CAVE: "Höhlenkarte",
-	Enums.Biome.RUINS: "Ruinenkarte",
-	Enums.Biome.CRYPT: "Kryptakarte",
-	Enums.Biome.INFERNAL: "Höllenkarte",
-}
-
 const BIOME_NAMES := {
 	Enums.Biome.FOREST: "Wald",
 	Enums.Biome.CAVE: "Höhle",

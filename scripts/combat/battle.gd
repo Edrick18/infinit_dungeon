@@ -99,6 +99,9 @@ var _erschoepfen: Dictionary = {}
 var _kontext: Dictionary = {}
 ## Schaden über die Rest-HP hinaus beim letzten Treffer (Überschlag).
 var _ueberschuss := 0
+## Hat der laufende Skill einen direkten Treffer gesetzt (_deal_damage)? Nur
+## dann verbraucht er die Konzentration — reine Brand-/Gift-Stacks nicht.
+var _direkt_getroffen := false
 
 var players: Array[Combatant] = []
 var enemies: Array[Combatant] = []
@@ -144,6 +147,8 @@ func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
 	_serie.clear()
 	_bannwelle_pause.clear()
 	geplanter_schutz.clear()
+	_schutz_offen.clear()
+	_am_zug = null
 	_erschoepfen.clear()
 	vorrang.clear()
 	_pending_echoes.clear()
@@ -160,6 +165,10 @@ func next_turn(nur_laufende_runde := false) -> Combatant:
 	while true:
 		if is_over:
 			return null
+		# Der vorige Zug ist vorbei (gespielt, ausgesetzt oder gefallen): vorab
+		# gestellter Schutz, den sein Wirker dabei nicht bezahlt hat, fällt weg.
+		_schutz_verfaellt(_am_zug)
+		_am_zug = null
 		if _queue.is_empty():
 			if nur_laufende_runde:
 				return null
@@ -168,6 +177,7 @@ func next_turn(nur_laufende_runde := false) -> Combatant:
 				is_over = true
 				return null
 		var actor: Combatant = _queue.pop_front()
+		_am_zug = actor
 		if not actor.is_alive():
 			continue
 		# Beschwörungen laufen nach einer festen Zahl eigener Züge ab.
@@ -224,6 +234,9 @@ func use_skill(actor: Combatant, skill: Skill, primary_target: Combatant) -> boo
 			log_line.emit(Loc.pick("%s hat nicht genug MP für %s.", "%s does not have enough MP for %s.") % [actor.display_name, skill.display_name])
 			return false
 		actor.mp -= cost
+	# Vorab gestellter Rundenschutz dieses Skills ist damit bezahlt.
+	if _schutz_offen.has(actor) and _schutz_offen[actor]["skill"] == skill:
+		_schutz_offen.erase(actor)
 	# Aufladen: jetzt bezahlen, im nächsten eigenen Zug entfesseln.
 	if skill.hat(Enums.SkillModifier.AUFLADEN):
 		_aufladungen[actor] = {"skill": skill, "ziel": primary_target}
@@ -337,6 +350,7 @@ static func einsatz_zeile(actor: Combatant, skill: Skill) -> String:
 
 func _skill_wirken_innen(actor: Combatant, skill: Skill, primary_target: Combatant, entfesselt := false) -> void:
 	var form := skill.get_form()
+	_direkt_getroffen = false
 	if not entfesselt:
 		log_line.emit(einsatz_zeile(actor, skill))
 	# Reine Anzeige: welche Fähigkeit läuft (Sonderpose der Figur auf der
@@ -394,7 +408,10 @@ func _skill_wirken_innen(actor: Combatant, skill: Skill, primary_target: Combata
 					"target": last_target, "power": mod.magnitude / 100.0})
 				break
 
-	if not _is_friendly_form(form):
+	# Konzentration wirkt nur auf direkte Treffer. Ein Skill, der ausschließlich
+	# Brand-/Gift-Stacks legt, verstärkt sie nicht — und verbraucht sie darum
+	# auch nicht; sie bleibt für den nächsten Angriff, auf den sie wirkt.
+	if not _is_friendly_form(form) and _direkt_getroffen:
 		_consume_focus(actor)
 	_check_battle_end()
 
@@ -635,8 +652,9 @@ func use_consumable(actor: Combatant, item: ConsumableDef, target: Combatant) ->
 
 
 ## Konzentrieren (DQ-Psyche-Up): opfert den Zug — der nächste Angriff macht
-## +50% Schaden, stapelbar bis +200%. Wird beim nächsten offensiven Einsatz
-## verbraucht.
+## +50% Schaden, stapelbar bis +200%. Wird beim nächsten Angriff mit direktem
+## Treffer verbraucht (Brand-/Gift-Stacks verstärkt sie nicht, siehe
+## _direkt_getroffen).
 const FOCUS_STEP := 50
 const FOCUS_MAX := 200
 
@@ -653,7 +671,13 @@ func concentrate(actor: Combatant) -> void:
 		"%s focuses — next attack +%d%%!") % [actor.display_name, potency])
 
 
-## Verbraucht die Konzentration nach einer offensiven Aktion.
+## Regelzeile für die Tooltips von „Konzentrieren“ (Kampfszene, Koop-Gast).
+static func fokus_regel() -> String:
+	return Loc.pick("Gilt für direkte Treffer; Brand- und Gift-Stacks bleiben unverändert und verbrauchen die Konzentration nicht.",
+		"Applies to direct hits; burn and poison stacks stay unchanged and do not consume the focus.")
+
+
+## Verbraucht die Konzentration nach einem Angriff mit direktem Treffer.
 func _consume_focus(actor: Combatant) -> void:
 	var focus := actor.get_status(Enums.Status.FOCUS)
 	if not focus.is_empty():
@@ -1307,7 +1331,6 @@ func _start_new_round() -> void:
 	_initiative_wurf.clear()  # nächste Runde wird neu gewürfelt
 	vorrang.clear()
 	_getroffen.clear()
-	_schutz_zum_rundenbeginn()
 	# Erstschlag (Dolch-Zutat): handelt garantiert zuerst, wird verbraucht.
 	var first: Array[Combatant] = []
 	for combatant in all.duplicate():
@@ -1316,6 +1339,7 @@ func _start_new_round() -> void:
 			all.erase(combatant)
 			first.append(combatant)
 	_queue = first + all
+	_schutz_zum_rundenbeginn()  # braucht die Zugfolge: Schutz nur für Wirker mit Zug
 	log_line.emit(Loc.pick("— Runde %d —", "— Round %d —") % round_number)
 
 
@@ -1470,8 +1494,9 @@ static func dot_tick(entry: Dictionary, traeger: Combatant) -> int:
 ## Befehlsphase keinen Schutz anzeigt, der nicht mehr gilt (Spieltest
 ## 2026-10-23: „Beschützer“ stand da, der Tank griff aber an).
 func runden_schutz_aufheben() -> void:
+	_schutz_offen.clear()
 	for kaempfer in _living(players) + _living(enemies):
-		for runden_status in [Enums.Status.PROTECT, Enums.Status.DECKUNG, Enums.Status.EISERNE_ABWEHR]:
+		for runden_status in RUNDENSCHUTZ:
 			var alt := kaempfer.get_status(runden_status)
 			if not alt.is_empty():
 				kaempfer.statuses.erase(alt)
@@ -1651,9 +1676,12 @@ func _summon(actor: Combatant, skill: Skill) -> void:
 	summon.summoner = actor
 	summon.summon_turns_left = SUMMON_DURATION
 	summon.level = actor.level
-	# Beschwörungs-HP folgen der Welt-Wachstumskurve des Beschwörers.
-	summon.max_hp = roundi((15 + actor.stat(&"spirit") * SUMMON_HP_PER_SPIRIT) \
-		* Scaling.factor(actor.level))
+	# Beschwörungs-HP folgen der Welt-Wachstumskurve genau einmal: Der Geist
+	# ist schon welt-skaliert (Spieler über stat(), Gegner über die Factory),
+	# nur der Sockel braucht den Faktor noch. Mit dem Faktor auf beidem stand
+	# auf Level 100 eine Beschwörung mit dem 17-fachen der Helden-HP.
+	summon.max_hp = roundi(15 * Scaling.factor(actor.level)
+		+ actor.stat(&"spirit") * SUMMON_HP_PER_SPIRIT)
 	summon.hp = summon.max_hp
 	summon.max_mp = 999
 	summon.mp = 999
@@ -1711,25 +1739,112 @@ static func _is_dot_element(element: Enums.Element) -> bool:
 	return element == Enums.Element.FIRE or element == Enums.Element.POISON
 
 
-## Schutzwall (Lutz 2026-10-16): hält nur die Runde, in der er eingesetzt
-## wird, keine Abklingzeit — und steht ab RUNDENBEGINN, auch wenn der
-## Beschützer langsam ist. Wer ihn für die Runde plant, kommt in diese Liste
-## (Befehlsphase / Sim); _start_new_round stellt den Schutz vor allen Zügen.
-var geplanter_schutz: Array[Combatant] = []
+## Rundenschutz — Schutzwall (Lutz 2026-10-16), Deckung und Eiserne Abwehr:
+## hält nur die Runde, in der er eingesetzt wird, keine Abklingzeit — und
+## steht ab RUNDENBEGINN, auch wenn der Beschützer langsam ist (sonst zahlt
+## ein Schildträger, der nach den Gegnern zieht, MP und Zug für nichts). Wer
+## ihn für die Runde plant, meldet das über schutz_vormerken (Befehlsphase /
+## Sim); _start_new_round stellt den Schutz vor allen Zügen. Bezahlt wird
+## weiter im eigenen Zug: _schutz_offen hält je Wirker, was vorab steht und
+## noch nicht bezahlt ist — fällt sein Zug aus, fällt der Schutz wieder weg.
+const RUNDENSCHUTZ: Array[Enums.Status] = [Enums.Status.PROTECT, Enums.Status.DECKUNG,
+	Enums.Status.EISERNE_ABWEHR]
+## Vormerkungen für die nächste Runde: {"wirker", "skill", "ziel"}.
+var geplanter_schutz: Array[Dictionary] = []
+## Wirker » {"skill", "gestellt": [[Träger, Status], …]}.
+var _schutz_offen: Dictionary = {}
+## Wessen Zug gerade läuft (seit dem letzten next_turn).
+var _am_zug: Combatant = null
+
+
+## Einen für die kommende Runde geplanten Skill melden: Trägt er Rundenschutz,
+## steht der ab Rundenbeginn. Aufgeladene Skills wirken erst im Folgezug —
+## ihr Schutz entsteht dort im eigenen Zug.
+func schutz_vormerken(wirker: Combatant, skill: Skill, ziel: Combatant) -> void:
+	if skill == null or skill.hat(Enums.SkillModifier.AUFLADEN):
+		return
+	for runden_status in RUNDENSCHUTZ:
+		if skill.hat_effekt(runden_status):
+			geplanter_schutz.append({"wirker": wirker, "skill": skill, "ziel": ziel})
+			return
 
 
 func _schutz_zum_rundenbeginn() -> void:
-	for kaempfer in _living(players) + _living(enemies):
-		for runden_status in [Enums.Status.PROTECT, Enums.Status.DECKUNG, Enums.Status.EISERNE_ABWEHR]:
-			var alt := kaempfer.get_status(runden_status)
-			if not alt.is_empty():
-				kaempfer.statuses.erase(alt)
-	for beschuetzer in geplanter_schutz:
-		if beschuetzer.is_alive():
-			beschuetzer.add_status(Enums.Status.PROTECT, 99, 0)
-			log_line.emit(Loc.pick("%s stellt sich schützend vor die Gruppe.", "%s stands guard before the group.")
-				% beschuetzer.display_name)
+	runden_schutz_aufheben()
+	for plan in geplanter_schutz:
+		var wirker: Combatant = plan["wirker"]
+		var skill: Skill = plan["skill"]
+		if not _schutz_bezahlbar(wirker, skill):
+			continue
+		var gestellt: Array = []
+		for effect in skill.get_effect_blocks():
+			if not effect.status in RUNDENSCHUTZ:
+				continue
+			for empfaenger in _schutz_empfaenger(wirker, skill, effect, plan["ziel"]):
+				_effekt_anwenden(wirker, effect, empfaenger, 0)
+				gestellt.append([empfaenger, effect.status])
+		_schutz_offen[wirker] = {"skill": skill, "gestellt": gestellt}
 	geplanter_schutz.clear()
+
+
+## Kann der Wirker den geplanten Schutz-Skill nach dem Stand am Rundenbeginn
+## in dieser Runde wirken? Sonst wird nichts vorab gestellt — kein Schutz ohne
+## Kosten. (Kommt er doch zum Zug, etwa nach einer Reinigung, entsteht der
+## Schutz dort wie bei jedem ungeplanten Einsatz.)
+func _schutz_bezahlbar(wirker: Combatant, skill: Skill) -> bool:
+	if not wirker.is_alive() or not _queue.has(wirker):
+		return false
+	for aussetzer in [Enums.Status.STUN, Enums.Status.FROZEN, Enums.Status.EXHAUSTED]:
+		if wirker.has_status(aussetzer):
+			return false
+	if not skill.is_valid(wirker) or not skill.usable_with_weapon(wirker):
+		return false
+	if wirker.has_status(Enums.Status.SCHWEIGEN) and skill.has_source(Enums.SkillSource.SPELL):
+		return false
+	var kosten := skill.get_mp_cost(wirker)
+	if skill.hat(Enums.SkillModifier.BLUTPREIS):
+		return wirker.hp > maxi(1, roundi(kosten * BLUTPREIS_FAKTOR))
+	return wirker.mp >= kosten
+
+
+## Wen ein Rundenschutz-Effekt des geplanten Skills trifft — dieselbe Zielwahl
+## wie beim Wirken (_gezielte_effekte, _resolve_targets), aber nur Verbündete.
+func _schutz_empfaenger(wirker: Combatant, skill: Skill, effect: EffectBlock, ziel: Combatant) -> Array[Combatant]:
+	var kandidaten: Array[Combatant] = []
+	match effect.ziel:
+		EffectBlock.Ziel.ANWENDER:
+			kandidaten = [wirker]
+		EffectBlock.Ziel.PARTY:
+			kandidaten = _living(allies_of(wirker))
+		EffectBlock.Ziel.ZIEL:
+			if _is_friendly_form(skill.get_form()):
+				kandidaten = _resolve_targets(wirker, skill.get_form(), ziel)
+	var empfaenger: Array[Combatant] = []
+	for kandidat in kandidaten:
+		if allies_of(wirker).has(kandidat):
+			empfaenger.append(kandidat)
+	return empfaenger
+
+
+## Vorab gestellten Schutz wieder abbauen, den sein Wirker nicht bezahlt hat:
+## Zug ausgefallen (gefallen, betäubt), Skill gescheitert (zu wenig MP,
+## verstummt) oder etwas anderes getan.
+func _schutz_verfaellt(wirker: Combatant) -> void:
+	if not _schutz_offen.has(wirker):
+		return
+	var weg := false
+	for paar in _schutz_offen[wirker]["gestellt"]:
+		var traeger: Combatant = paar[0]
+		var eintrag := traeger.get_status(paar[1])
+		# Deckung kann inzwischen von einem anderen Beschützer stammen.
+		if eintrag.is_empty() or (paar[1] == Enums.Status.DECKUNG and eintrag.get("beschuetzer") != wirker):
+			continue
+		traeger.statuses.erase(eintrag)
+		weg = true
+	_schutz_offen.erase(wirker)
+	if weg:
+		log_line.emit(Loc.pick("Der Schutz von %s endet vorzeitig.", "%s's protection ends early.")
+			% wirker.display_name)
 
 
 ## Beschützer: Einzelziel-Angriffe treffen stattdessen den Verbündeten
@@ -2063,6 +2178,8 @@ func _effekt_anwenden(actor: Combatant, effect: EffectBlock, target: Combatant, 
 				return
 			var alt := target.get_status(Enums.Status.DECKUNG)
 			if not alt.is_empty():
+				if alt.get("beschuetzer") == actor:
+					return  # steht schon seit Rundenbeginn (schutz_vormerken)
 				target.statuses.erase(alt)
 			target.add_status(Enums.Status.DECKUNG, 99, 0)
 			target.get_status(Enums.Status.DECKUNG)["beschuetzer"] = actor
@@ -2071,6 +2188,8 @@ func _effekt_anwenden(actor: Combatant, effect: EffectBlock, target: Combatant, 
 		Enums.Status.EISERNE_ABWEHR:
 			var alt := target.get_status(Enums.Status.EISERNE_ABWEHR)
 			if not alt.is_empty():
+				if int(alt["potency"]) == effect.potency:
+					return  # steht schon seit Rundenbeginn (schutz_vormerken)
 				target.statuses.erase(alt)
 			target.add_status(Enums.Status.EISERNE_ABWEHR, 99, effect.potency)
 			_fx(&"status", actor, target, {"status": Enums.Status.EISERNE_ABWEHR})
@@ -2113,7 +2232,7 @@ func _effekt_anwenden(actor: Combatant, effect: EffectBlock, target: Combatant, 
 				log_line.emit(Loc.pick("%s widersteht!", "%s resists!") % target.display_name)
 				return
 			if effect.status == Enums.Status.PROTECT:
-				# Hält bis Rundenende (_schutz_zum_rundenbeginn räumt ihn ab).
+				# Hält bis Rundenende (runden_schutz_aufheben räumt ihn ab).
 				if not target.has_status(Enums.Status.PROTECT):
 					target.add_status(Enums.Status.PROTECT, 99, 0)
 					_fx(&"status", actor, target, {"status": effect.status})
@@ -2281,6 +2400,7 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		axis: Enums.DamageAxis,
 		subtypes: Array[Enums.PhysicalSubtype] = [], pierce := 0.0) -> int:
+	_direkt_getroffen = true
 	# Schwert-Besonderheit Parade (+ Meisterschaft „Klingenmeister“): Nahkampf-
 	# treffer abwehren und zurückschlagen.
 	var parade := target.parade_chance()
@@ -2597,7 +2717,8 @@ static func _status_wirkung(status: Enums.Status, potency: int) -> String:
 		Enums.Status.THORNS:
 			return Loc.pick("reflektiert %d%% des erlittenen Schadens", "reflects %d%% of damage taken") % potency
 		Enums.Status.MARKED:
-			return Loc.pick("Ziel nimmt +%d%% Schaden von ALLEN", "target takes +%d%% damage from EVERYONE") % potency
+			return Loc.pick("Ziel nimmt +%d%% Schaden aus direkten Treffern, egal von wem (nicht auf Brand-/Gift-Stacks und Schaden über Zeit)",
+				"target takes +%d%% damage from direct hits, no matter by whom (not on burn/poison stacks and damage over time)") % potency
 		Enums.Status.ARMOR_BREAK:
 			return Loc.pick("−%d%% Rüstung des Ziels", "−%d%% of the target's armor") % potency
 		Enums.Status.FIRST_STRIKE:
@@ -2614,12 +2735,13 @@ static func _status_wirkung(status: Enums.Status, potency: int) -> String:
 		Enums.Status.ELEMENT_SCHWAECHE:
 			return Loc.pick("Ziel nimmt +%d%% Schaden vom Element des Zaubers (ohne Element: alle, halb so stark)", "target takes +%d%% damage from the spell's element (no element: all, half as strong)") % potency
 		Enums.Status.DECKUNG:
-			return Loc.pick("du fängst bis Rundenende alle Angriffe auf den gewählten Verbündeten ab",
-				"until the end of the round you take every attack aimed at the chosen ally")
+			return Loc.pick("du fängst alle Angriffe auf den gewählten Verbündeten ab — gilt vom Beginn der Einsatzrunde bis zu ihrem Ende",
+				"you take every attack aimed at the chosen ally — lasts from the start of the round it is used in until that round ends")
 		Enums.Status.PROVOKATION:
 			return Loc.pick("Gegner richten ihre Einzelangriffe auf dich", "enemies aim their single-target attacks at you")
 		Enums.Status.EISERNE_ABWEHR:
-			return Loc.pick("−%d%% erlittener physischer Schaden bis Rundenende", "−%d%% physical damage taken until the end of the round") % potency
+			return Loc.pick("−%d%% erlittener physischer Schaden — gilt vom Beginn der Einsatzrunde bis zu ihrem Ende",
+				"−%d%% physical damage taken — lasts from the start of the round it is used in until that round ends") % potency
 		Enums.Status.ZORN:
 			return Loc.pick("jeder erlittene Treffer gibt eine Stufe Stärken (+%d%%)", "every hit taken grants a stage of strengthen (+%d%%)") % potency
 		Enums.Status.SCHWEIGEN:

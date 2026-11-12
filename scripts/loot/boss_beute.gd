@@ -41,8 +41,9 @@ const TEXTE := {
 
 
 ## Bosse ohne eigenen Affix-Pool in ItemLibrary nutzen den Pool eines
-## verwandten Bosses ihres Bioms (Höllenschlund 2026-11-02: der Aschekoloss
-## lässt die Glut- und Rache-Affixe des Dämonen-Königs fallen).
+## verwandten Bosses ihres Bioms. Der Aschekoloss hat inzwischen eigene
+## Affixe (ItemLibrary.BOSS_AFFIXE): sein Eintrag greift erst wieder, wenn
+## sein eigener Pool leer wäre.
 const POOL_VERWANDT := {&"aschekoloss": &"demonenkonig"}
 
 

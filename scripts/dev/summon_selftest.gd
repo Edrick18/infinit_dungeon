@@ -8,6 +8,7 @@ var failures := 0
 func _init() -> void:
 	var waechter := FehlerWaechter.anmelden()
 	_test_summon_appears()
+	_test_summon_hohes_level()
 	_test_summon_variants()
 	_test_summon_acts_and_expires()
 	_test_summon_replacement()
@@ -91,6 +92,62 @@ func _test_summon_appears() -> void:
 		"HP skalieren mit SPI des Beschwörers")
 	_check(not party_ref.has(summon),
 		"GameState-Party-Array bleibt unangetastet (Battle nutzt Kopien)")
+
+
+## Funde builds-2/kampf-8: Der Geist des Beschwörers ist schon welt-skaliert
+## (Spieler über stat(), Gegner über die Factory) — die Weltkurve darf in den
+## Beschwörungs-HP nur einmal stecken. Auf Level 1 (Faktor 1) fällt das nicht
+## auf, darum hier Level 60 (Freischaltung) und 100.
+func _test_summon_hohes_level() -> void:
+	print("Beschwörungs-HP auf hohem Level (Weltkurve nur einmal):")
+	for level in [60, 100]:
+		var caster := _caster(100)
+		caster.stats.vitality = 64
+		caster.level = level
+		caster.recompute_derived()
+		caster.hp = caster.max_hp
+		caster.mp = 999999
+		var battle := _battle()
+		battle.start([caster], [_enemy()])
+		battle.use_skill(caster, _summon_skill(), null)
+		var summon := _find_summon(battle)
+		_check(summon != null, "Level %d: Beschwörung erscheint" % level)
+		if summon == null:
+			continue
+		var soll := roundi(15 * Scaling.factor(level) + caster.stat(&"spirit") * Battle.SUMMON_HP_PER_SPIRIT)
+		_check(summon.max_hp == soll, "Level %d: HP = Sockel × Weltkurve + Geist × %d (%d, erwartet %d)"
+			% [level, Battle.SUMMON_HP_PER_SPIRIT, summon.max_hp, soll])
+		_check(summon.max_hp <= caster.max_hp * 3, "Level %d: höchstens das Dreifache der Helden-HP (%d gegen %d)"
+			% [level, summon.max_hp, caster.max_hp])
+	# Gegner-Beschwörer: ihr Geist kommt welt-skaliert aus der Factory.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var nekromant := EnemyFactory.build(EnemyLibrary.get_archetype(&"nekromant"), 100, rng,
+		[] as Array[EnemyModifier], -1, Enums.Element.NONE, false)
+	nekromant.mp = 999999
+	var totenruf: Skill = null
+	for skill in nekromant.skills:
+		if skill.get_form() == Enums.SkillForm.SUMMON:
+			totenruf = skill
+	_check(totenruf != null, "Nekromant (Stufe 100) trägt den Totenruf")
+	if totenruf == null:
+		return
+	var kampf := _battle()
+	kampf.start([_caster()], [nekromant])
+	kampf.use_skill(nekromant, totenruf, null)
+	var diener: Combatant = null
+	for foe in kampf.enemies:
+		if foe.is_summon:
+			diener = foe
+	_check(diener != null, "Diener des Nekromanten erscheint")
+	if diener == null:
+		return
+	var soll_diener := roundi(15 * Scaling.factor(nekromant.level)
+		+ nekromant.stat(&"spirit") * Battle.SUMMON_HP_PER_SPIRIT)
+	_check(diener.max_hp == soll_diener, "Gegner-Diener Stufe 100: Weltkurve nur einmal (%d, erwartet %d)"
+		% [diener.max_hp, soll_diener])
+	_check(diener.max_hp <= nekromant.max_hp, "Gegner-Diener hat nicht mehr HP als sein Beschwörer (%d gegen %d)"
+		% [diener.max_hp, nekromant.max_hp])
 
 
 func _test_summon_variants() -> void:

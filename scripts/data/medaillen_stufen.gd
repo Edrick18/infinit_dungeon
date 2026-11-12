@@ -38,11 +38,20 @@ static func abholbar(gesamt: int, abgeholt: int) -> bool:
 	return gesamt >= schwelle(abgeholt)
 
 
+## Ist die nächste Stufe erreicht, aber ihre Schatzkarte hat keinen Platz im
+## Kartenlager? Dann wartet die Stufe (sie bleibt abholbar), statt dass die
+## Karte ersatzlos verfällt — ein volles Lager ist ein Normalzustand.
+static func wartet_auf_platz(state: Node) -> bool:
+	var index: int = state.medaillen_stufen
+	return abholbar(state.medaillen_gesamt, index) and belohnung(index) == &"schatzkarte" \
+		and state.cards.size() >= state.card_capacity
+
+
 ## Holt die nächste Stufe ab (state = GameState). Gibt den Belohnungstext
-## zurück, leer wenn noch nicht erreicht.
+## zurück, leer wenn noch nicht erreicht oder die Stufe auf Platz wartet.
 static func abholen(state: Node) -> String:
 	var index: int = state.medaillen_stufen
-	if not abholbar(state.medaillen_gesamt, index):
+	if not abholbar(state.medaillen_gesamt, index) or wartet_auf_platz(state):
 		return ""
 	var art := belohnung(index)
 	match art:

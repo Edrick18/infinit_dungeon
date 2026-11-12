@@ -188,6 +188,30 @@ func _test_ranged_weapons() -> void:
 		"Armbrust: 20 %% Waffe + 50 %% Durchschlag ignorieren Rüstung (%d statt %d)" % [
 		hp_before2 - armored.hp, ohne_durchschlag])
 
+	# Anzeige und Lexikon nennen den gerechneten Wert (vorher: Item-Karte und
+	# Heldenübersicht 20 %, Lexikon 50 %, gerechnet 70 %).
+	var prozent := roundi(float(battle2.vorschau_waffe(crossbow_hero)["pierce"]) * 100)
+	_check(prozent == 70, "Armbrust rechnet mit 70 %% Durchschlag (%d)" % prozent)
+	var zahl := "%d%%" % prozent
+	var armbrust := _item(&"armbrust")
+	var karte := ", ".join(ItemInfo.basis_eigenschaften(armbrust))
+	_check(karte.contains(Loc.pick("ignoriert %s Rüstung", "ignores %s armor") % zahl),
+		"Item-Karte nennt den gerechneten Durchschlag (%s)" % karte)
+	var fakten := ", ".join(HeroLibrary._item_facts(armbrust))
+	_check(fakten.contains(Loc.pick("ignoriert %s Rüstung", "ignores %s armor") % zahl),
+		"Heldenübersicht nennt den gerechneten Durchschlag (%s)" % fakten)
+	var besonderheit := Combatant.trait_label(&"armbrust")
+	_check(besonderheit.contains(zahl) and not besonderheit.contains("{"),
+		"Besonderheit der Gattung nennt denselben Wert (%s)" % besonderheit)
+	var lexikon := ""
+	for eintrag in LexiconLibrary.entries(&"items"):
+		lexikon += String(eintrag["body"])
+	_check(lexikon.contains(Loc.pick("durchschlägt %s Rüstung", "pierce %s armor") % zahl),
+		"Lexikon „Waffenarten“ nennt denselben Wert (%s)" % zahl)
+	_check(_item(&"schwert").base.armor_pierce == 0.0
+		and not ", ".join(ItemInfo.basis_eigenschaften(_item(&"schwert"))).contains(Loc.pick("ignoriert", "ignores")),
+		"Waffen ohne Durchschlag zeigen keinen")
+
 
 func _test_gegner_klassen() -> void:
 	print("Rüstungsklassen der Gegner (Waffenwahl zählt):")

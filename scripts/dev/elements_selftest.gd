@@ -13,6 +13,7 @@ func _init() -> void:
 	_test_lightning()
 	_test_holy()
 	_test_dark()
+	_test_fokus_und_stacks()
 	_test_new_modifiers()
 	if failures == 0:
 		print("SELFTEST OK — alle Element-/Modifikator-Tests bestanden")
@@ -86,6 +87,52 @@ func _test_burn_stacks() -> void:
 	_check(hp_before - target.hp == stacks_2, "Tick-Schaden = Stacks (%d)" % stacks_2)
 	_check(int(target.get_status(Enums.Status.BURN)["potency"]) == int(stacks_2 / 2.0),
 		"Stacks nach Tick halbiert")
+
+
+## Fund kampf-2: Konzentrieren, Stärken und Markiert wirken nur auf direkte
+## Treffer, nicht auf Brand-/Gift-Stacks — dann darf ein reiner Stack-Zauber
+## die Konzentration auch nicht verbrauchen.
+func _test_fokus_und_stacks() -> void:
+	print("Konzentrieren und Brand-/Gift-Stacks:")
+	var battle := _battle()
+	var caster := _caster(20)
+	var target := _fighter("Ziel", false, 500)
+	battle.start([caster], [target])
+	battle.use_skill(caster, _spell(&"elem_fire"), target)
+	var ohne: int = target.get_status(Enums.Status.BURN)["potency"]
+	battle.concentrate(caster)
+	battle.concentrate(caster)
+	battle.use_skill(caster, _spell(&"elem_fire"), target)
+	var mit: int = int(target.get_status(Enums.Status.BURN)["potency"]) - ohne
+	_check(mit == ohne, "Konzentration verändert die Brand-Stacks nicht (%d wie %d)" % [mit, ohne])
+	_check(int(caster.get_status(Enums.Status.FOCUS).get("potency", 0)) == 100,
+		"reiner Brand-Zauber verbraucht die Konzentration nicht")
+	battle.use_skill(caster, _spell(&"elem_poison"), target)
+	_check(int(caster.get_status(Enums.Status.FOCUS).get("potency", 0)) == 100,
+		"reiner Gift-Zauber verbraucht die Konzentration nicht")
+	# Der nächste direkte Treffer bekommt den Bonus — und verbraucht ihn.
+	var hp := target.hp
+	battle.use_skill(caster, _spell(StringName()), target)
+	var fokussiert := hp - target.hp
+	_check(not caster.has_status(Enums.Status.FOCUS), "der nächste Direkttreffer verbraucht die Konzentration")
+	hp = target.hp
+	battle.use_skill(caster, _spell(StringName()), target)
+	var normal := hp - target.hp
+	_check(normal > 0 and absi(fokussiert - normal * 2) <= 2,
+		"… und trifft mit +100 %% (%d statt %d)" % [fokussiert, normal])
+	# Waffenhieb mit Feuer-Klotz: direkter Treffer plus Stacks » verbraucht.
+	var klinge := Skill.new()
+	klinge.display_name = "Flammenklinge"
+	klinge.blocks.append(BlockLibrary.get_block(&"src_weapon"))
+	klinge.blocks.append(BlockLibrary.get_block(&"elem_fire"))
+	battle.concentrate(caster)
+	_check(battle.use_skill(caster, klinge, target) and not caster.has_status(Enums.Status.FOCUS),
+		"Waffenhieb mit Feuer (Direktschaden + Stacks) verbraucht die Konzentration")
+	# Statustext Markiert behauptet nicht mehr „von ALLEN“ ohne Einschränkung.
+	var text := Battle.status_effect_text(Enums.Status.MARKED, 25)
+	_check(text.contains("25") and not text.contains("ALLEN") and not text.contains("EVERYONE")
+		and (text.contains("Brand") or text.contains("burn")),
+		"Statustext Markiert nennt die Ausnahme Brand/Gift („%s“)" % text)
 
 
 func _test_poison_stacks() -> void:

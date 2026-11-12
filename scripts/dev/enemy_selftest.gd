@@ -55,7 +55,7 @@ func _test_hoellenschlund() -> void:
 	for biome in Enums.Biome.values():
 		for tabelle in [["Orte", CardFactory.BIOME_PLACES], ["Orte EN", CardFactory.BIOME_PLACES_EN],
 				["Namen", CardFactory.BIOME_NAMES], ["Namen EN", CardFactory.BIOME_NAMES_EN],
-				["Kartennamen", CardFactory.BIOME_CARD_NAMES], ["Einstieg", CardFactory.BIOME_UNLOCK_TIER],
+				["Einstieg", CardFactory.BIOME_UNLOCK_TIER],
 				["Rente", CardFactory.BIOME_RETIRE_TIER], ["Stil", BiomStil.DATEN],
 				["Grundriss", DungeonGenerator.ORT_GRUNDRISS], ["Region", EnemyFactory.BIOME_VARIANTS],
 				["Miniatur", VorratIcons.BIOM_TEILE], ["Händler", DungeonEreignisse.BIOM_ARTEN]]:
