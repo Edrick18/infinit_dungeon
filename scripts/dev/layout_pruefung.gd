@@ -22,7 +22,8 @@ extends Node
 ##     [--live [--bilder=Ordner] [--praefix=kampf_live] [--runden-zeit=s] (Kampfbühne im echten
 ##       Kampfablauf: 6 » Teilung 7 » Verstärkung 8 » Runden » Zerfall 6, je Bild gemessen)]
 ##     [--zahlen (Kampf: je eine Schadenszahl jeder Art über den Gegnern, Treffer, Heilung und
-##       Gift-Tick auf den Party-Karten; mit --warte=0.15 fürs Bild)] [--zielwahl (Kampf: Zielwahl
+##       Gift-Tick auf den Party-Karten; mit --warte=0.15 fürs Bild; --zahlen-ab=N überspringt die
+##       ersten N Arten, 6 = ab Wasser)] [--zielwahl (Kampf: Zielwahl
 ##       des Basisangriffs, Fokus auf dem ersten Gegner)]
 ## Layout-Pass 2026-11; der Test dazu: layout_selftest.gd.
 
@@ -369,7 +370,7 @@ func _kampf_vorbereiten(rng: RandomNumberGenerator) -> void:
 
 
 ## --zahlen: spielt Treffer jeder Art als Bühnen-Ereignisse ab (ohne zu
-## rechnen) — Waffe, Feuer kritisch, Eis, Blitz, Gift, Dunkel, Magie auf die
+## rechnen) — Waffe, Feuer kritisch, Eis, Blitz, Gift, Dunkel, Wasser, Erde, Magie auf die
 ## Gegner der Reihe nach, ein Hieb auf die erste Party-Karte; dazu Heilung und
 ## Gift-Tick, wie sie die Szene selbst setzt.
 func _zahlen_zeigen(szene: Node) -> void:
@@ -382,8 +383,12 @@ func _zahlen_zeigen(szene: Node) -> void:
 		{"art": &"element", "element": Enums.Element.LIGHTNING, "faktor": 1.0, "wert": 61},
 		{"art": &"element", "element": Enums.Element.POISON, "faktor": 1.0, "wert": 39},
 		{"art": &"element", "element": Enums.Element.DARK, "faktor": 1.0, "wert": 44},
+		{"art": &"element", "element": Enums.Element.WATER, "faktor": 1.0, "wert": 46},
+		{"art": &"element", "element": Enums.Element.EARTH, "faktor": 1.0, "wert": 63},
 		{"art": &"magie", "wert": 52},
 	]
+	# --zahlen-ab=N: die ersten N Arten überspringen (z. B. 6 = ab Wasser).
+	arten = arten.slice(clampi(int(_wert("zahlen-ab", "0")), 0, arten.size() - 1))
 	var ereignisse: Array = []
 	for i in mini(arten.size(), battle.enemies.size()):
 		var treffer: Dictionary = (arten[i] as Dictionary).duplicate()

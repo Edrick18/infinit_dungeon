@@ -56,6 +56,7 @@ const STATUS_FARBEN := {
 	Enums.Status.GUARD: Color("8fa6c8"), Enums.Status.FOCUS: Color("ffe9a0"),
 	Enums.Status.EXHAUSTED: Color("a9b6cc"), Enums.Status.BURN: Color("ff8a2a"),
 	Enums.Status.POISON_DOT: Color("8fe04a"), Enums.Status.BLEED: BLUT_FARBE,
+	Enums.Status.DURCHNAESST: Color("3f7ff2"),
 }
 ## Abgewehrtes: Block, Widerstand gegen Kontrolle, Ausweichen.
 const ABWEHR_FARBE := Color("9fc0ff")
@@ -67,7 +68,7 @@ const ABWEHR_FARBE := Color("9fc0ff")
 const LEIDEN_MIT_NAMEN: Array[Enums.Status] = [Enums.Status.STUN, Enums.Status.FROZEN,
 	Enums.Status.SCHWEIGEN, Enums.Status.WEAKEN, Enums.Status.SLOW, Enums.Status.CURSED,
 	Enums.Status.MARKED, Enums.Status.ARMOR_BREAK, Enums.Status.MAGIE_BRUCH,
-	Enums.Status.ELEMENT_SCHWAECHE]
+	Enums.Status.ELEMENT_SCHWAECHE, Enums.Status.DURCHNAESST]
 ## Ereignisse, die nur Schrift an die Figur setzen (ohne eigenen Einschlag).
 const NUR_SCHRIFT: Array[StringName] = [&"zustand", &"widerstand", &"ausweichen"]
 ## Diese Schrift kommt nach dem Treffer, dessen Popups noch stehen: reine
@@ -605,6 +606,18 @@ func _element_3d(element: int, pos: Vector3, boden: Vector3, faktor := 1.0) -> v
 			_implosion(pos, farbe)
 			_ring(boden, Color("3a2f4f"), 1.4 * gross)
 			_funken(pos, farbe, 16, 1.8)
+		Enums.Element.WATER:
+			# Schwall: Wasserball mit hellem Kern, schwere Tropfen, Ring am Boden.
+			_kugel(pos, farbe, 1.05 * gross, 0.32)
+			_kugel(pos, Color("cfe4ff"), 0.55 * gross, 0.22)
+			_funken(pos, farbe, 24, 2.6, Vector3(0, -9, 0), 0.06)
+			_ring(boden, farbe, 1.25 * gross)
+		Enums.Element.EARTH:
+			# Brocken fliegen auseinander, Staub steigt vom Boden auf.
+			_splitter(pos, farbe, roundi(6 * gross))
+			_kugel(pos, Color("8a6a3c"), 0.7 * gross, 0.25)
+			_funken(boden + Vector3(0, 0.2, 0), Color("d8c4a0"), 18, 1.2, Vector3(0, 0.6, 0), 0.08)
+			_ring(boden, Color("6e5234"), 1.3 * gross)
 		_:
 			_kugel(pos, farbe, 0.8, 0.3)
 

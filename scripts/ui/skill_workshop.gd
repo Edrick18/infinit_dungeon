@@ -1542,11 +1542,17 @@ static func _block_description(block: SkillBlock) -> String:
 	elif block is ElementBlock:
 		match block.element:
 			Enums.Element.FIRE:
-				lines.append(Loc.pick("Feuer: Brand-Stacks nach Schaden, halbieren sich nach jedem Tick",
-					"Fire: burn stacks from damage, halved after every tick"))
+				lines.append(Loc.pick("Feuer: %d %% als Direktschaden, %d %% als Brand-Stacks",
+					"Fire: %d%% as direct damage, %d%% as burn stacks")
+					% [roundi(Battle.FEUER_TREFFER_ANTEIL * 100.0), roundi(Battle.FEUER_BRAND_ANTEIL * 100.0)])
+				lines.append(Loc.pick("Brand-Stacks halbieren sich nach jedem Tick",
+					"Burn stacks are halved after every tick"))
 			Enums.Element.POISON:
-				lines.append(Loc.pick("Gift: weniger Stacks, sie bleiben bis zur Kur",
-					"Poison: fewer stacks, they stay until cured"))
+				lines.append(Loc.pick("Gift: %d %% als Direktschaden, %d %% als Gift-Stacks (halbe Stärke von Feuer)",
+					"Poison: %d%% as direct damage, %d%% as poison stacks (half the strength of fire)")
+					% [roundi(Battle.GIFT_TREFFER_ANTEIL * 100.0), roundi(Battle.GIFT_STACK_ANTEIL * 100.0)])
+				lines.append(Loc.pick("Gift-Stacks bleiben bis zur Kur",
+					"Poison stacks stay until cured"))
 			Enums.Element.ICE:
 				lines.append(Loc.pick("Eis: Chance einzufrieren (setzt aus)",
 					"Ice: chance to freeze (skips a turn)"))
@@ -1563,6 +1569,22 @@ static func _block_description(block: SkillBlock) -> String:
 			Enums.Element.DARK:
 				lines.append(Loc.pick("Dunkel: raubt Leben, verflucht das Ziel (nimmt mehr Schaden)",
 					"Dark: drains life, curses the target (takes more damage)"))
+			Enums.Element.WATER:
+				lines.append(Loc.pick("Wasser: Direktschaden ×%s, das Ziel ist %d Züge durchnässt",
+					"Water: direct damage ×%s, the target is soaked for %d turns")
+					% [Loc.zahl(Battle.WASSER_SCHADEN), Battle.DURCHNAESST_ZUEGE])
+				lines.append(Loc.pick("Durchnässt: %s", "Soaked: %s") % Battle.durchnaesst_text())
+				lines.append(Loc.pick("Jeder Wassertreffer löscht %d %% des Brands am Ziel",
+					"Every water hit puts out %d%% of the burn on the target")
+					% roundi((1.0 - Battle.WASSER_LOESCHT) * 100.0))
+			Enums.Element.EARTH:
+				lines.append(Loc.pick("Erde: Schaden rechnet gegen Rüstung als Stumpf, nicht gegen Magieresistenz",
+					"Earth: damage is reduced by armor as blunt, not by magic resistance"))
+				lines.append(Loc.pick("Jeder Treffer zertrümmert %d %% Rüstung (höchstens %d %%, gemeinsam mit Stumpf-Waffen)",
+					"Every hit shatters %d%% armor (at most %d%%, shared with blunt weapons)")
+					% [Battle.ERDE_ZERTRUEMMERN, Combatant.ZERTRUEMMERN_MAX])
+				lines.append(Loc.pick("Durchnässte Ziele werden um %d %% verlangsamt",
+					"Soaked targets are slowed by %d%%") % Battle.SCHLAMM_TEMPO)
 	elif block is FormBlock:
 		match block.form:
 			Enums.SkillForm.AOE: lines.append(Loc.pick("Fläche: trifft alle Gegner (schwächer, teurer)",

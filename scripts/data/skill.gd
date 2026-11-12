@@ -436,7 +436,8 @@ func get_mp_cost(user: Combatant = null) -> int:
 ## Bezüge der Skill-Affixe (Affix.klotz_bezug) » Element/Form.
 const BEZUG_ELEMENT := {"feuer": Enums.Element.FIRE, "eis": Enums.Element.ICE,
 	"blitz": Enums.Element.LIGHTNING, "gift": Enums.Element.POISON,
-	"heilig": Enums.Element.HOLY, "dunkel": Enums.Element.DARK}
+	"heilig": Enums.Element.HOLY, "dunkel": Enums.Element.DARK,
+	"wasser": Enums.Element.WATER, "erde": Enums.Element.EARTH}
 const BEZUG_FORM := {"aoe": Enums.SkillForm.AOE, "ally": Enums.SkillForm.ALLY,
 	"aura": Enums.SkillForm.AURA, "self": Enums.SkillForm.SELF, "summon": Enums.SkillForm.SUMMON}
 

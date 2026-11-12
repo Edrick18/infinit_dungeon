@@ -312,8 +312,8 @@ func _after_armor_mods(total: float) -> int:
 	var broken := get_status(Enums.Status.ARMOR_BREAK)
 	if not broken.is_empty():
 		total *= 1.0 - broken["potency"] / 100.0
-	# Zertrümmern (Stumpf-Eigenheit): prozentual, skaliert ins Endgame.
-	total *= 1.0 - mini(armor_shred, 50) / 100.0
+	# Zertrümmern (Stumpf-Eigenheit, Erde): prozentual, skaliert ins Endgame.
+	total *= 1.0 - mini(armor_shred, ZERTRUEMMERN_MAX) / 100.0
 	return maxi(0, roundi(total))
 
 
@@ -585,7 +585,10 @@ const SCHILD_BLOCK := 25           ## % Chance, physischen Schaden zu halbieren
 var duel_target: Combatant = null  ## zuletzt selbst getroffenes Ziel (Duellstoß)
 var mercy_used := false      ## Heiligstab: 1×/Kampf tödlichen Schaden überleben
 var mercy_just := false      ## fürs Kampf-Log
-var armor_shred := 0         ## Stumpf: %-Rüstungs-Abriss-Stacks (auf dem ZIEL, max 50)
+var armor_shred := 0         ## Stumpf und Erde: %-Rüstungs-Abriss (auf dem ZIEL, ein gemeinsamer Zähler)
+## Gemeinsamer Deckel des Zertrümmerns: Stumpf-Waffen und Erdtreffer füllen
+## denselben Zähler, zusammen nie mehr als die halbe Rüstung.
+const ZERTRUEMMERN_MAX := 50
 
 const TRAIT_NAMES := {
 	&"dolch": ["Zwillingsklinge: jeder Treffer kommt doppelt (je 60 %) — Gift und Effekte würfeln pro Treffer",

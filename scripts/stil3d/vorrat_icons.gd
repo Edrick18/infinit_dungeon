@@ -87,6 +87,12 @@ static func trank_bauen(id: StringName) -> Node3D:
 			Stil3D.teil(n, Stil3D.zylinder(0.28, 0.28, 0.04), _p("stein_hell"), Vector3(0, 0.31, 0), Vector3.ZERO, false)
 			Stil3D.teil(n, Stil3D.zylinder(0.34, 0.34, 0.06), _p("gold") * 0.85, Vector3(0.12, 0.42, -0.1),
 				Vector3(-28, 0, 20))
+		&"trockentuch":
+			# Gefaltetes Tuch mit blauem Saum.
+			Stil3D.teil(n, Stil3D.box(0.7, 0.1, 0.5), _p("weiss"), Vector3(0, 0.06, 0), Vector3(0, 20, 0))
+			Stil3D.teil(n, Stil3D.box(0.62, 0.1, 0.44), _p("kerze"), Vector3(0, 0.17, 0), Vector3(0, 26, 0))
+			Stil3D.teil(n, Stil3D.box(0.54, 0.1, 0.38), _p("weiss"), Vector3(0, 0.28, 0), Vector3(0, 20, 0))
+			Stil3D.teil(n, Stil3D.box(0.56, 0.04, 0.08), _p("mana"), Vector3(0.02, 0.33, 0.13), Vector3(0, 20, 0), false)
 		&"brandsalbe":
 			Stil3D.teil(n, Stil3D.zylinder(0.3, 0.28, 0.36), _p("kerze"), Vector3(0, 0.18, 0))
 			Stil3D.teil(n, Stil3D.kugel(0.26, 0.16), _p("flamme"), Vector3(0, 0.37, 0), Vector3.ZERO, false,

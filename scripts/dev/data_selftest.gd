@@ -653,6 +653,26 @@ func _test_lexikon_abgleich() -> void:
 			"%s: „Elemente“ nennt die Element-Resistenz in Prozent mit Deckel %s"
 			% [sprache, _prozent(Combatant.ELEMENT_RESIST_MAX)])
 
+		# Wasser und Erde: Zahlen und Wechselwirkungen aus den Kampf-Konstanten.
+		var wasser_zeile := _zeile_mit(elemente, Loc.pick("[b]Wasser:[/b]", "[b]Water:[/b]"))
+		_check(wasser_zeile.contains("×" + _kurz(Battle.WASSER_SCHADEN))
+			and wasser_zeile.contains(Loc.anzahl(Battle.DURCHNAESST_ZUEGE, "Zug", "Züge", "turn", "turns"))
+			and wasser_zeile.contains("×" + _kurz(Battle.NASS_BLITZ_FAKTOR))
+			and wasser_zeile.contains(_prozent(Battle.SCHLAMM_TEMPO))
+			and wasser_zeile.contains(_prozent(roundi(Battle.NASS_BRAND_FAKTOR * 100)))
+			and wasser_zeile.contains(Loc.pick("doppelter", "double")) and is_equal_approx(Battle.NASS_EIS_FAKTOR, 2.0)
+			and wasser_zeile.contains(Battle.status_display_name(Enums.Status.DURCHNAESST).to_lower()),
+			"%s: „Elemente“ nennt Wasser mit Faktor, Dauer und den vier Wechselwirkungen" % sprache)
+		var erd_zeile := _zeile_mit(elemente, Loc.pick("[b]Erde:[/b]", "[b]Earth:[/b]"))
+		_check(erd_zeile.contains(_prozent(Battle.ERDE_ZERTRUEMMERN))
+			and erd_zeile.contains(_prozent(Combatant.ZERTRUEMMERN_MAX))
+			and erd_zeile.contains(Loc.pick("Rüstung", "armor")) and erd_zeile.contains(Loc.pick("Stumpf", "blunt"))
+			and erd_zeile.contains("×" + _kurz(Combatant.ARMOR_CLASS_MULT[Enums.ArmorClass.PLATE][Enums.PhysicalSubtype.BLUNT])),
+			"%s: „Elemente“ nennt Erde gegen Rüstung als Stumpf, %s je Treffer, Deckel %s"
+			% [sprache, _prozent(Battle.ERDE_ZERTRUEMMERN), _prozent(Combatant.ZERTRUEMMERN_MAX)])
+		_check(_lexikon_text("Schadensarten & Rüstungsklassen").contains(Loc.pick("[b]Erde:[/b]", "[b]Earth:[/b]")),
+			"%s: „Schadensarten & Rüstungsklassen“ nennt den Erdzauber" % sprache)
+
 		# Attribute heißen im Lexikon wie in der Oberfläche.
 		var attribute := _lexikon_text("Attribute & abgeleitete Werte")
 		var attr_fehlt: Array[String] = []

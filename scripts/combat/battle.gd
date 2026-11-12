@@ -36,13 +36,51 @@ const ICE_FREEZE_CHANCE := 50        ## % Chance auf Einfrieren, sonst Verlangsa
 const ICE_SHATTER_BONUS := 1.5       ## Physischer Treffer auf Eingefrorene: Bonus + Eis bricht
 const LIGHTNING_CHAIN_FACTOR := 0.5  ## Ketten-Sprung macht 50% Schaden
 const LIGHTNING_STUN_CHANCE := 25    ## % Betäubungs-Chance auf das Primärziel
-## Eis und Blitz treffen direkt (durch die Magieresistenz), Feuer wirkt über
-## Brand-Stacks, die sie ignorieren — darum schlagen Eis und Blitz härter zu,
-## und die Element-Signatur (Offensivstab, Element-Fokus, Erzmagier) wirkt
-## bei ihnen zur Hälfte auch auf den Schaden, nicht nur auf die Kontrolle.
+## Eis und Blitz treffen ganz direkt (durch die Magieresistenz), Feuer und
+## Gift wirken zum Teil über Stacks, die sie ignorieren — darum schlagen Eis
+## und Blitz härter zu, und die Element-Signatur (Offensivstab, Element-Fokus,
+## Erzmagier) wirkt beim Direktschaden zur Hälfte, nicht nur auf die Kontrolle.
 const EIS_SCHADEN := 1.3
 const BLITZ_SCHADEN := 1.25
 const SIGNATUR_SCHADEN_ANTEIL := 0.5
+## Feuer und Gift teilen ihre Wirkung (Lutz 2026-11-11): der Treffer-Anteil
+## der bisherigen Stack-Zahl trifft sofort als magischer Direktschaden, der
+## Rest wird Brand bzw. Gift. Was direkt trifft, fehlt bei den Stacks. Feuer
+## ist der Soforttreffer mit Nachbrennen, Gift der Dauerschaden mit Stich.
+const FEUER_TREFFER_ANTEIL := 0.7
+const FEUER_BRAND_ANTEIL := 0.3
+const GIFT_TREFFER_ANTEIL := 0.3
+const GIFT_STACK_ANTEIL := 0.7
+## Wasser (2026-11-11): schwächerer magischer Direkttreffer, dafür macht er
+## das Ziel „Durchnässt“ — die Vorlage für Blitz, Eis und Erde; Feuer leidet.
+## Die Element-Signatur wirkt wie bei Eis und Blitz zur Hälfte auf den
+## Direktschaden. Wasser bleibt ein Angriffselement (auf Verbündete wirkt
+## nur Heilig).
+const WASSER_SCHADEN := 0.8
+const DURCHNAESST_ZUEGE := 2
+const NASS_BLITZ_FAKTOR := 1.5       ## Blitz-Direktschaden auf Durchnässte
+const NASS_EIS_FAKTOR := 2.0         ## Einfrier-Chance auf Durchnässte
+const NASS_BRAND_FAKTOR := 0.5       ## Feuer legt auf Durchnässte nur halben Brand
+const WASSER_LOESCHT := 0.5          ## jeder Wassertreffer lässt diesen Anteil vom Brand übrig
+const SCHLAMM_ZUEGE := 2             ## Erde auf Durchnässte: verlangsamt („Schlamm“)
+const SCHLAMM_TEMPO := 30
+## Erde (2026-11-11): der einzige Zauber, dessen Direktschaden gegen RÜSTUNG
+## rechnet, als Schadensart Stumpf (Platte und Knochen halten ihn schlecht
+## aus). Jeder Treffer zertrümmert die Rüstung im selben Zähler wie
+## Stumpf-Waffen (Combatant.armor_shred, gemeinsamer Deckel
+## Combatant.ZERTRUEMMERN_MAX); die Element-Signatur skaliert diesen Wert.
+## Was gilt: Zauberkraft als Quelle, Element-Resistenz, Schwäche des
+## Grundtyps, Elementschutz/-schwäche, Zauberspiegel und Schweigen (es ist
+## ein Zauber); auf der Seite des Ziels Rüstung, Rüstungsklasse, Durchschlag,
+## Wappnen, Rüstungsriss, Zertrümmern, Schild-Block, Eiserne Abwehr und das
+## Zerschmettern von Eingefrorenen. Was NICHT gilt: Magieresistenz,
+## Magieschild/Magiebruch (kein Magieschaden) und alles, was am Waffenhieb
+## hängt: Parade, Konter-Haltung, die Stumpf-Eigenheit der Waffe und die
+## Gegner-Eigenheiten gegen Waffen (Flatterhaft, Körperlos, Schildwall,
+## Stachelpanzer, stumpfe Gegenwege) — die behandeln ihn als Zauber.
+const ERDE_SCHADEN := 1.0
+const ERDE_ZERTRUEMMERN := 10        ## % Rüstung je Erdtreffer (× Signatur)
+const STUMPF_ZERTRUEMMERN := 5       ## % Rüstung je Treffer einer Stumpf-Waffe
 const HOLY_UNDEAD_BONUS := 1.5       ## Heilig gegen Untote
 const DARK_LIFESTEAL := 0.3          ## Dunkel heilt den Anwender um 30% des Schadens
 const CURSE_TURNS := 2
@@ -103,7 +141,8 @@ var _kontext: Dictionary = {}
 ## Schaden über die Rest-HP hinaus beim letzten Treffer (Überschlag).
 var _ueberschuss := 0
 ## Hat der laufende Skill einen direkten Treffer gesetzt (_deal_damage)? Nur
-## dann verbraucht er die Konzentration — reine Brand-/Gift-Stacks nicht.
+## dann verbraucht er die Konzentration — nicht, wenn nichts traf (Feuerseele
+## saugt das Feuer auf, Gift perlt am Gesteinskörper ab).
 var _direkt_getroffen := false
 
 var players: Array[Combatant] = []
@@ -125,6 +164,9 @@ var _diebe: Dictionary = {}
 var _letzter_treffer: Dictionary = {}
 var _tot_gemeldet: Dictionary = {}
 var _treffer_element := -1
+## Läuft gerade der Direkttreffer eines Erdzaubers? (Minderung über die
+## Rüstung, sonst als Zauber behandelt — siehe ERDE_SCHADEN.)
+var _erdzauber := false
 var _einmal_gemeldet: Dictionary = {}
 ## Laufender Skill hat die Quelle Körper (Effekte skalieren mit VIT statt SPI)
 ## und sein bisher verursachter Schaden (für Rückschlag).
@@ -411,9 +453,9 @@ func _skill_wirken_innen(actor: Combatant, skill: Skill, primary_target: Combata
 					"target": last_target, "power": mod.magnitude / 100.0})
 				break
 
-	# Konzentration wirkt nur auf direkte Treffer. Ein Skill, der ausschließlich
-	# Brand-/Gift-Stacks legt, verstärkt sie nicht — und verbraucht sie darum
-	# auch nicht; sie bleibt für den nächsten Angriff, auf den sie wirkt.
+	# Konzentration wirkt nur auf direkte Treffer (bei Feuer und Gift auf den
+	# Direktteil, nicht auf die Stacks). Setzt der Skill keinen, bleibt sie
+	# für den nächsten Angriff, auf den sie wirkt.
 	if not _is_friendly_form(form) and _direkt_getroffen:
 		_consume_focus(actor)
 	_check_battle_end()
@@ -607,6 +649,7 @@ const CURABLE_STATUSES: Array[Enums.Status] = [
 	Enums.Status.SLOW, Enums.Status.WEAKEN,
 	Enums.Status.FROZEN, Enums.Status.CURSED,
 	Enums.Status.BLEED, Enums.Status.MARKED, Enums.Status.ARMOR_BREAK,
+	Enums.Status.DURCHNAESST,
 ]
 ## Reinigen (Zauber) nimmt zusätzlich die Magie-Debuffs — dafür gibt es
 ## keinen Kur-Trank, das ist Heiler-Arbeit.
@@ -656,8 +699,8 @@ func use_consumable(actor: Combatant, item: ConsumableDef, target: Combatant) ->
 
 ## Konzentrieren (DQ-Psyche-Up): opfert den Zug — der nächste Angriff macht
 ## +50% Schaden, stapelbar bis +200%. Wird beim nächsten Angriff mit direktem
-## Treffer verbraucht (Brand-/Gift-Stacks verstärkt sie nicht, siehe
-## _direkt_getroffen).
+## Treffer verbraucht (auch vom Direktteil eines Feuer- oder Gifttreffers;
+## Brand-/Gift-Stacks verstärkt sie nicht, siehe _direkt_getroffen).
 const FOCUS_STEP := 50
 const FOCUS_MAX := 200
 
@@ -676,8 +719,8 @@ func concentrate(actor: Combatant) -> void:
 
 ## Regelzeile für die Tooltips von „Konzentrieren“ (Kampfszene, Koop-Gast).
 static func fokus_regel() -> String:
-	return Loc.pick("Gilt für direkte Treffer; Brand- und Gift-Stacks bleiben unverändert und verbrauchen die Konzentration nicht.",
-		"Applies to direct hits; burn and poison stacks stay unchanged and do not consume the focus.")
+	return Loc.pick("Gilt für direkte Treffer, auch für den Direktschaden von Feuer und Gift; Brand- und Gift-Stacks bleiben unverändert.",
+		"Applies to direct hits, including the direct damage of fire and poison; burn and poison stacks stay unchanged.")
 
 
 ## Verbraucht die Konzentration nach einem Angriff mit direktem Treffer.
@@ -1037,7 +1080,7 @@ const HELDEN_BUFFS: Array[Enums.Status] = [Enums.Status.ATK_UP, Enums.Status.DEF
 	Enums.Status.EILE, Enums.Status.ZAUBERSPIEGEL, Enums.Status.ZORN]
 const BOSS_DEBUFFS: Array[Enums.Status] = [Enums.Status.WEAKEN, Enums.Status.ARMOR_BREAK,
 	Enums.Status.SLOW, Enums.Status.MAGIE_BRUCH, Enums.Status.ELEMENT_SCHWAECHE,
-	Enums.Status.MARKED, Enums.Status.CURSED, Enums.Status.SCHWEIGEN]
+	Enums.Status.MARKED, Enums.Status.CURSED, Enums.Status.SCHWEIGEN, Enums.Status.DURCHNAESST]
 var _bannwelle_pause := {}
 
 
@@ -1739,7 +1782,7 @@ static func _is_friendly_form(form: Enums.SkillForm) -> bool:
 		or form == Enums.SkillForm.SELF
 
 
-## Elemente, die als Schaden-über-Zeit wirken (statt Soforttreffer).
+## Elemente, die neben dem Soforttreffer Stacks für Schaden über Zeit legen.
 static func _is_dot_element(element: Enums.Element) -> bool:
 	return element == Enums.Element.FIRE or element == Enums.Element.POISON
 
@@ -2283,9 +2326,12 @@ static func angreifer_level(attacker: Combatant) -> int:
 
 
 ## Element-Signaturen (Phase 3): Jedes Element spielt sich eigen.
-##   Feuer » Brand-Stacks (Burst, halbiert sich) · Gift » permanente Stacks
+##   Feuer » Direktschaden + Brand-Stacks (halbieren sich)
+##   Gift » kleiner Direktschaden + permanente Stacks
 ##   Eis » Einfrieren/Verlangsamen · Blitz » Kette + Betäubungs-Chance
 ##   Heilig » Bonus vs. Untote · Dunkel » Lebensraub + Fluch
+##   Wasser » Durchnässt (Vorlage für Blitz/Eis/Erde), löscht halben Brand
+##   Erde » rechnet gegen Rüstung (Stumpf) und zertrümmert sie
 ## Gibt den direkt verursachten Schaden zurück (für Lebensraub-Effekte).
 func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 		element_block: ElementBlock, pierce := 0.0, signatur := 1.0) -> int:
@@ -2323,25 +2369,28 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 	# Elementschutz/-schwäche (Buff-Stufen) — gilt auch für Brand-/Gift-Stacks.
 	raw *= target.element_status_faktor(element_block.element)
 	_fx(&"element", actor, target, {"element": element_block.element, "faktor": faktor})
+	var nass := target.has_status(Enums.Status.DURCHNAESST)
 	match element_block.element:
 		Enums.Element.FIRE, Enums.Element.POISON:
-			# DoT-Elemente: Stacks basierend auf dem Schaden, addieren sich.
-			var stacks := maxi(1, roundi(raw * element_block.status_scale * signatur
-				* (1.0 + _bonus_stacks / 100.0)))  # Skill-Affix „+% Stacks“
-			var status := Enums.Status.BURN if element_block.element == Enums.Element.FIRE \
-				else Enums.Status.POISON_DOT
-			target.add_status(status, -1, stacks)
-			var kind: String = "Brand" if status == Enums.Status.BURN else "Gift"
-			var total: int = target.get_status(status)["potency"]
-			log_line.emit(Loc.pick("%s: +%d %s-Stacks (jetzt %d).", "%s: +%d %s stacks (now %d).")
-				% [target.display_name, stacks, kind, total])
-			return 0
+			# Direktteil magisch durch die Resistenz (Signatur wie bei Eis/Blitz),
+			# der Stack-Teil aus der Stack-Zahl — beide aus demselben Rohwert.
+			var brennt := element_block.element == Enums.Element.FIRE
+			var dealt := _deal_damage(actor, target, element_treffer_roh(raw, element_block, signatur),
+				Enums.DamageAxis.MAGICAL, [], pierce)
+			if brennt:
+				log_line.emit(Loc.pick("» %d Feuerschaden an %s.", "» %d fire damage to %s.") % [dealt, target.display_name])
+			else:
+				log_line.emit(Loc.pick("» %d Giftschaden an %s.", "» %d poison damage to %s.") % [dealt, target.display_name])
+			if target.is_alive():
+				_element_stacks(target, Enums.Status.BURN if brennt else Enums.Status.POISON_DOT,
+					element_stack_zahl(raw, element_block, signatur, _bonus_stacks, nass))
+			return dealt
 		Enums.Element.ICE:
 			var dealt := _deal_damage(actor, target, raw * EIS_SCHADEN * _signatur_schaden(signatur),
 				Enums.DamageAxis.MAGICAL, [], pierce)
 			log_line.emit(Loc.pick("» %d Eisschaden an %s.", "» %d ice damage to %s.") % [dealt, target.display_name])
 			if target.is_alive():
-				if kontrolle_gelingt(target, minf(100.0, ICE_FREEZE_CHANCE * signatur)):
+				if kontrolle_gelingt(target, eis_einfrier_chance(signatur, nass)):
 					target.add_status(Enums.Status.FROZEN, 1, 0)
 					_fx(&"zustand", actor, target, {"status": Enums.Status.FROZEN})
 					log_line.emit(Loc.pick("%s friert ein!", "%s freezes solid!") % target.display_name)
@@ -2351,7 +2400,8 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 			return dealt
 		Enums.Element.LIGHTNING:
 			raw *= BLITZ_SCHADEN * _signatur_schaden(signatur)
-			var dealt := _deal_damage(actor, target, raw, Enums.DamageAxis.MAGICAL, [], pierce)
+			var dealt := _deal_damage(actor, target, raw * nass_faktor(Enums.Element.LIGHTNING, target),
+				Enums.DamageAxis.MAGICAL, [], pierce)
 			log_line.emit(Loc.pick("» %d Blitzschaden an %s.", "» %d lightning damage to %s.") % [dealt, target.display_name])
 			if target.is_alive() and kontrolle_gelingt(target, minf(100.0, LIGHTNING_STUN_CHANCE * signatur)):
 				target.add_status(Enums.Status.STUN, 1, 0)
@@ -2367,7 +2417,8 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 			if not others.is_empty():
 				var jump_target: Combatant = others[rng.randi_range(0, others.size() - 1)]
 				var jump_dealt := _deal_damage(actor, jump_target,
-					raw * minf(1.0, LIGHTNING_CHAIN_FACTOR * signatur), Enums.DamageAxis.MAGICAL, [], pierce)
+					raw * minf(1.0, LIGHTNING_CHAIN_FACTOR * signatur) * nass_faktor(Enums.Element.LIGHTNING, jump_target),
+					Enums.DamageAxis.MAGICAL, [], pierce)
 				log_line.emit(Loc.pick("Der Blitz springt über: %d Schaden an %s.", "The lightning chains: %d damage to %s.")
 					% [jump_dealt, jump_target.display_name])
 				if not jump_target.is_alive():
@@ -2401,8 +2452,95 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 				log_line.emit(Loc.pick("%s ist verflucht (+%d%% erlittener Schaden).", "%s is cursed (+%d%% damage taken).")
 					% [target.display_name, fluch])
 			return dealt
+		Enums.Element.WATER:
+			var dealt := _deal_damage(actor, target, raw * WASSER_SCHADEN * _signatur_schaden(signatur),
+				Enums.DamageAxis.MAGICAL, [], pierce)
+			log_line.emit(Loc.pick("» %d Wasserschaden an %s.", "» %d water damage to %s.") % [dealt, target.display_name])
+			if target.is_alive():
+				var brand := target.get_status(Enums.Status.BURN)
+				if not brand.is_empty():
+					brand["potency"] = int(brand["potency"] * WASSER_LOESCHT)
+					if brand["potency"] < 1:
+						target.statuses.erase(brand)
+					log_line.emit(Loc.pick("Das Wasser löscht den Brand an %s zur Hälfte (jetzt %d).",
+						"The water puts out half the burn on %s (now %d).") % [target.display_name, int(brand["potency"])])
+				# Jeder Wassertreffer erneuert die Nässe; gemeldet wird nur das Anlegen.
+				if not nass:
+					_fx(&"zustand", actor, target, {"status": Enums.Status.DURCHNAESST})
+					log_line.emit(Loc.pick("%s ist durchnässt.", "%s is soaked.") % target.display_name)
+				target.add_status(Enums.Status.DURCHNAESST, DURCHNAESST_ZUEGE, 0)
+			return dealt
+		Enums.Element.EARTH:
+			# Fels trifft wie ein stumpfer Schlag: gegen Rüstung, nicht gegen
+			# Magieresistenz (Regeln siehe ERDE_SCHADEN).
+			_erdzauber = true
+			var dealt := _deal_damage(actor, target, raw * ERDE_SCHADEN,
+				Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.BLUNT], pierce)
+			_erdzauber = false
+			log_line.emit(Loc.pick("» %d Erdschaden an %s.", "» %d earth damage to %s.") % [dealt, target.display_name])
+			if target.is_alive():
+				var vorher := target.armor_shred
+				target.armor_shred = mini(Combatant.ZERTRUEMMERN_MAX, vorher + erde_zertruemmern(signatur))
+				if target.armor_shred > vorher:
+					log_line.emit(Loc.pick("Die Rüstung von %s ist zertrümmert (jetzt −%d%%).",
+						"%s's armor is shattered (now −%d%%).") % [target.display_name, target.armor_shred])
+				if nass:
+					target.add_status(Enums.Status.SLOW, SCHLAMM_ZUEGE, SCHLAMM_TEMPO)
+					log_line.emit(Loc.pick("%s steckt im Schlamm (verlangsamt).", "%s is stuck in the mud (slowed).")
+						% target.display_name)
+			return dealt
 	# Unbekanntes Element: roher Magieschaden.
 	return _deal_damage(actor, target, raw, Enums.DamageAxis.MAGICAL, [], pierce)
+
+
+## Rohschaden des Direktteils eines Feuer- oder Gifttreffers (vor Resistenz
+## und Buffs) — eine Formel für Kampf und Vorschau. raw: Rohwert nach
+## Element-Resistenz, Schwäche und Elementschutz. Der Faktor des Klotzes
+## (Gift ×0,5) gilt für beide Teile, sonst träfe Gift direkt härter, als
+## seine Stacks je wert waren.
+static func element_treffer_roh(raw: float, element_block: ElementBlock, signatur: float) -> float:
+	var anteil := FEUER_TREFFER_ANTEIL if element_block.element == Enums.Element.FIRE else GIFT_TREFFER_ANTEIL
+	return raw * element_block.status_scale * anteil * _signatur_schaden(signatur)
+
+
+## Stacks, die ein Feuer- oder Gifttreffer legt — eine Formel für Kampf und
+## Vorschau. bonus_prozent: Skill-Affix „+% Stacks“, wirkt nur hier.
+## durchnaesst: das Ziel ist nass, Feuer legt dann nur halben Brand.
+static func element_stack_zahl(raw: float, element_block: ElementBlock, signatur: float,
+		bonus_prozent := 0.0, durchnaesst := false) -> int:
+	var brennt := element_block.element == Enums.Element.FIRE
+	var anteil := FEUER_BRAND_ANTEIL if brennt else GIFT_STACK_ANTEIL
+	if brennt and durchnaesst:
+		anteil *= NASS_BRAND_FAKTOR
+	return maxi(1, roundi(raw * element_block.status_scale * signatur
+		* (1.0 + bonus_prozent / 100.0) * anteil))
+
+
+## Faktor auf den Direktschaden eines Elements gegen ein durchnässtes Ziel
+## (nur Blitz) — eine Formel für Kampf und Vorschau.
+static func nass_faktor(element: Enums.Element, target: Combatant) -> float:
+	if element == Enums.Element.LIGHTNING and target.has_status(Enums.Status.DURCHNAESST):
+		return NASS_BLITZ_FAKTOR
+	return 1.0
+
+
+## Einfrier-Chance eines Eistreffers in Prozent (vor dem Boss-Abzug in
+## kontrolle_gelingt): auf Durchnässte doppelt.
+static func eis_einfrier_chance(signatur: float, durchnaesst: bool) -> float:
+	return minf(100.0, ICE_FREEZE_CHANCE * signatur * (NASS_EIS_FAKTOR if durchnaesst else 1.0))
+
+
+## Prozent Rüstung, die ein Erdtreffer zertrümmert (vor dem gemeinsamen Deckel).
+static func erde_zertruemmern(signatur: float) -> int:
+	return roundi(ERDE_ZERTRUEMMERN * signatur)
+
+
+## Legt Brand-/Gift-Stacks eines Elementtreffers auf (sie addieren sich).
+func _element_stacks(target: Combatant, status: Enums.Status, stacks: int) -> void:
+	target.add_status(status, -1, stacks)
+	var total: int = target.get_status(status)["potency"]
+	log_line.emit(Loc.pick("%s: +%d %s-Stacks (jetzt %d).", "%s: +%d %s stacks (now %d).")
+		% [target.display_name, stacks, status_display_name(status), total])
 
 
 ## Rechnet Rohschaden gegen Mitigation, Buffs/Debuffs und Krit, wendet ihn an.
@@ -2416,7 +2554,10 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 	# Schwert-Besonderheit Parade (+ Meisterschaft „Klingenmeister“): Nahkampf-
 	# treffer abwehren und zurückschlagen.
 	var parade := target.parade_chance()
-	if axis == Enums.DamageAxis.PHYSICAL and not _retaliating and parade > 0 \
+	# Ein Erdzauber rechnet gegen Rüstung, bleibt aber ein Zauber: für Parade,
+	# Konter und Gegner-Eigenheiten zählt er nicht als Waffenhieb.
+	var treffer_achse := Enums.DamageAxis.MAGICAL if _erdzauber else axis
+	if treffer_achse == Enums.DamageAxis.PHYSICAL and not _retaliating and parade > 0 \
 			and not attacker.fernkampf() and rng.randi_range(1, 100) <= parade:
 		log_line.emit(Loc.pick("%s pariert!", "%s parries!") % target.display_name)
 		_fx(&"block", attacker, target)
@@ -2428,13 +2569,13 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		return 0
 	# Gegenweg zuerst: der Treffer, der eine Eigenheit aufhebt, wirkt schon
 	# ohne sie (stumpfer Hieb auf die Katze, Schnitt gegen den Schildwall).
-	_eigenheit_konter(attacker, target, _treffer_arten(attacker, axis, subtypes))
-	var eingang := _eigenheit_vorher(attacker, target, axis)
+	_eigenheit_konter(attacker, target, _treffer_arten(attacker, treffer_achse, subtypes))
+	var eingang := _eigenheit_vorher(attacker, target, treffer_achse)
 	if eingang <= 0.0:
 		_ueberschuss = 0
 		return 0
 	raw *= eingang
-	var stumpfer_treffer := axis == Enums.DamageAxis.PHYSICAL \
+	var stumpfer_treffer := treffer_achse == Enums.DamageAxis.PHYSICAL \
 		and (subtypes.is_empty() or Enums.PhysicalSubtype.BLUNT in subtypes)
 	var weaken := attacker.get_status(Enums.Status.WEAKEN)
 	if not weaken.is_empty():
@@ -2458,7 +2599,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 			if parts.is_empty():
 				parts = [Enums.PhysicalSubtype.BLUNT]
 			# Golem-Steinpanzer: der erste STUMPFE Treffer sprengt die Panzerung.
-			if target.is_boss and target.boss_signature == &"steinpanzer" \
+			if target.is_boss and target.boss_signature == &"steinpanzer" and not _erdzauber \
 					and target.signature_active and Enums.PhysicalSubtype.BLUNT in parts:
 				target.signature_active = false
 				target.armor = maxi(0, target.armor - EnemyFactory.STONE_ARMOR_BONUS)
@@ -2545,10 +2686,10 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 	if attacker.meister(&"axt") and target.hp < target.max_hp * 0.5:
 		amount = roundi(amount * Combatant.MEISTER_SCHLAECHTER)
 	# Erschütterung (Stumpf): jeder Treffer −5% Rüstung und Betäubungs-Chance.
-	var stumpf := axis == Enums.DamageAxis.PHYSICAL \
+	var stumpf := treffer_achse == Enums.DamageAxis.PHYSICAL \
 		and (attacker.weapon_family() == &"stumpf" or attacker.meister(&"stumpf"))
 	if stumpf:
-		target.armor_shred = mini(50, target.armor_shred + 5)
+		target.armor_shred = mini(Combatant.ZERTRUEMMERN_MAX, target.armor_shred + STUMPF_ZERTRUEMMERN)
 	if target.eigenheit == &"neun_leben" and not target.eigenheit_verbraucht \
 			and amount >= target.hp and target.hp > 1:
 		target.eigenheit_verbraucht = true
@@ -2567,7 +2708,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		var stufe := target.stufen_status_setzen(Enums.Status.ATK_UP, 3, int(zorn["potency"]))
 		log_line.emit(Loc.pick("Zorn: %s wird stärker (Stufe %d).", "Wrath: %s grows stronger (stage %d).")
 			% [target.display_name, stufe])
-	_eigenheit_nachher(attacker, target, dealt_final, axis)
+	_eigenheit_nachher(attacker, target, dealt_final, treffer_achse)
 	BossBeute.nach_treffer(self, attacker, target, dealt_final)  # Boss-Beute (Helden)
 	if dealt_final > 0:
 		var liste: Array = _getroffen.get(target, [])
@@ -2582,7 +2723,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		target.mercy_just = false
 		log_line.emit(Loc.pick("Gnade! Der Heiligstab hält %s mit 1 HP am Leben.",
 			"Mercy! The holy staff keeps %s alive at 1 HP.") % target.display_name)
-	_retaliate(attacker, target, dealt_final, axis)
+	_retaliate(attacker, target, dealt_final, treffer_achse)
 	return dealt_final
 
 
@@ -2770,7 +2911,17 @@ static func _status_wirkung(status: Enums.Status, potency: int) -> String:
 			return Loc.pick("heilt %d%% der Max-HP und entfernt Leiden", "heals %d%% of max HP and removes ailments") % potency
 		Enums.Status.MANARAUB:
 			return Loc.pick("%d%% des verursachten Schadens kommen als MP zurück", "%d%% of damage dealt returns as MP") % potency
+		Enums.Status.DURCHNAESST:
+			return durchnaesst_text()
 	return status_display_name(status)
+
+
+## Was „Durchnässt“ bewirkt — ein Satz für Statustext, Klotz und Lexikon,
+## die Zahlen aus den Konstanten.
+static func durchnaesst_text() -> String:
+	return Loc.pick("Blitz trifft ×%s, Eis friert mit %s-facher Chance ein, Erde verlangsamt um %d%%, Feuer legt nur %d%% Brand",
+		"lightning hits ×%s, ice freezes with %s× the chance, earth slows by %d%%, fire applies only %d%% burn") \
+		% [Loc.zahl(NASS_BLITZ_FAKTOR), Loc.zahl(NASS_EIS_FAKTOR, 0), SCHLAMM_TEMPO, roundi(NASS_BRAND_FAKTOR * 100)]
 
 
 static func status_display_name(status: Enums.Status) -> String:
@@ -2815,6 +2966,7 @@ static func status_display_name(status: Enums.Status) -> String:
 		Enums.Status.LEBENSGABE: return Loc.pick("Lebensgabe", "Life gift")
 		Enums.Status.INNERE_RUHE: return Loc.pick("Innere Ruhe", "Inner calm")
 		Enums.Status.MANARAUB: return Loc.pick("Manaraub", "Mana drain")
+		Enums.Status.DURCHNAESST: return Loc.pick("Durchnässt", "Soaked")
 	return "?"
 
 
@@ -2890,8 +3042,8 @@ func _eigenheit_konter(attacker: Combatant, target: Combatant, arten: Array[Stri
 	if target.eigenheit == &"" or target.is_player or attacker == null or not attacker.is_player \
 			or target.eigenheit_verbraucht:
 		return
-	var art := Eigenheiten.konter_art(target.eigenheit)
-	if art == &"" or art not in arten:
+	var art := Eigenheiten.konter_treffer(target.eigenheit, arten)
+	if art == &"":
 		return
 	var alt := target.eigenheit
 	target.eigenheit = &""

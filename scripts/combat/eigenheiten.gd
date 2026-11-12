@@ -153,7 +153,9 @@ const TEXTE := {
 ## in der Regel selbst (Flatterhaft, Regeneration, Wiederkehr, Stachelpanzer);
 ## der Satz nennt ihn mit den Waffen.
 ## Treffer-Arten: stumpf, stich, schnitt (Schadensart), fern (Bogen, Armbrust),
-## feuer, eis, blitz, gift, heilig, dunkel (Element).
+## feuer, eis, blitz, gift, heilig, dunkel, wasser, erde (Element). Ein
+## Erdtreffer zählt als „erde“, nicht als „stumpf“: die stumpfen Gegenwege
+## bleiben an der Waffe.
 const KONTER := {
 	&"rudel": [&"feuer", "Ein Feuertreffer hebt den Rudel-Bonus auf.",
 		"A fire hit cancels the pack bonus."],
@@ -184,8 +186,8 @@ const KONTER := {
 	&"leichenschmaus": [&"heilig", "Ein heiliger Treffer hebt den Leichenschmaus auf.", "A holy hit cancels the corpse feast."],
 	&"schildwall": [&"schnitt", "Ein Schnitttreffer (Axt, Schwert) zerschlägt den Schild und hebt die Eigenheit auf.",
 		"A slash hit (axe, sword) breaks the shield and cancels the trait."],
-	&"feuerseele": [&"eis", "Ein Eistreffer hebt die Feuerseele auf, Feuer schadet danach normal.",
-		"An ice hit cancels the fire soul; fire deals normal damage afterwards."],
+	&"feuerseele": [&"eis", "Ein Eis- oder Wassertreffer hebt die Feuerseele auf, Feuer schadet danach normal.",
+		"An ice or water hit cancels the fire soul; fire deals normal damage afterwards."],
 	&"bannklaue": [&"stich", "Ein Stichtreffer (Dolch, Schwert, Bogen, Armbrust) hebt die Bannklaue auf.",
 		"A pierce hit (dagger, sword, bow, crossbow) cancels the dispel claw."],
 	&"hoellenpakt": [&"heilig", "Ein heiliger Treffer hebt den Höllenpakt auf.", "A holy hit cancels the hell pact."],
@@ -209,6 +211,12 @@ const KONTER := {
 	&"haeutung": [&"blitz", "Ein Blitztreffer hebt die Häutung auf.", "A lightning hit cancels the molting."],
 }
 
+## Zweite Treffer-Art, die dieselbe Eigenheit aufhebt (der Satz in KONTER
+## nennt beide): Wasser löscht, was Eis erstickt.
+const KONTER_AUCH := {
+	&"feuerseele": &"wasser",
+}
+
 ## Logzeilen-Anfang je Treffer-Art (Battle._eigenheit_konter).
 const TREFFER_NAMEN := {
 	&"stumpf": ["Der stumpfe Treffer", "The blunt hit"], &"stich": ["Der Stichtreffer", "The pierce hit"],
@@ -216,12 +224,14 @@ const TREFFER_NAMEN := {
 	&"feuer": ["Der Feuertreffer", "The fire hit"], &"eis": ["Der Eistreffer", "The ice hit"],
 	&"blitz": ["Der Blitztreffer", "The lightning hit"], &"gift": ["Der Gifttreffer", "The poison hit"],
 	&"heilig": ["Der heilige Treffer", "The holy hit"], &"dunkel": ["Der Dunkeltreffer", "The dark hit"],
+	&"wasser": ["Der Wassertreffer", "The water hit"], &"erde": ["Der Erdtreffer", "The earth hit"],
 }
 
 ## Treffer-Art eines Elements (Enums.Element » Schlüssel in KONTER).
 const ELEMENT_ART := {
 	Enums.Element.FIRE: &"feuer", Enums.Element.ICE: &"eis", Enums.Element.LIGHTNING: &"blitz",
 	Enums.Element.POISON: &"gift", Enums.Element.HOLY: &"heilig", Enums.Element.DARK: &"dunkel",
+	Enums.Element.WATER: &"wasser", Enums.Element.EARTH: &"erde",
 }
 
 
@@ -247,6 +257,14 @@ static func text_von(eigenheit: StringName) -> String:
 static func konter_art(eigenheit: StringName) -> StringName:
 	var k: Array = KONTER.get(eigenheit, [])
 	return &"" if k.is_empty() else k[0]
+
+
+## Die Treffer-Art aus `arten`, die diese Eigenheit aufhebt (&"" = keine).
+static func konter_treffer(eigenheit: StringName, arten: Array[StringName]) -> StringName:
+	for art: StringName in [konter_art(eigenheit), KONTER_AUCH.get(eigenheit, &"")]:
+		if art != &"" and art in arten:
+			return art
+	return &""
 
 
 static func konter_text(eigenheit: StringName) -> String:

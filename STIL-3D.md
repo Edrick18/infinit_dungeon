@@ -887,7 +887,10 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
   darüber werden neue Ausbrüche ausgedünnt.
 - **Element-Signaturen:** Feuer = Explosion + Funkenregen · Eis = Splitter ·
   Blitz = Strahl vom Himmel · Gift = aufsteigende Blasen · Heilig = Lichtsäule ·
-  Dunkel = Implosion. Zauber und Fernkampf fliegen als Projektil mit Schweif
+  Dunkel = Implosion · Wasser = Schwall mit fallenden Tropfen und Bodenring ·
+  Erde = Brocken und aufsteigender Staub. Farben: Wasser tiefblau `3f7ff2`
+  (Eis ist das helle Türkis `7fe8ff`), Erde ocker `b08a52` (Feuer ist das
+  Orange `ff8a2a`). Zauber und Fernkampf fliegen als Projektil mit Schweif
   (Zauber im Bogen, Pfeile gerade), 0.22 s.
 - **Helden** sind Karten in der UI → ihre Effekte sind 2D (weiche Lichtpunkte +
   Farbblitz über der Karte), sonst lägen sie hinter der UI. Nahkampf hinterlässt
@@ -918,7 +921,8 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
     runter (Schwert = Angriff: Gestärkt/Geschwächt · Schild = Rüstung: Gewappnet ·
     Hut = Magie: Magieschild/Magiebruch · Kristall = Element: Elementschutz/
     Elementschwäche). Für sich stehen: Stern (Betäubt), Flamme (Brand), Blasen
-    (Gift), Tropfen (Blutung), durchgestrichene Sprechblase (Verstummt), zwei
+    (Gift), Tropfen (Blutung), Tropfen über Wellenlinie (Durchnässt, tiefblau),
+    durchgestrichene Sprechblase (Verstummt), zwei
     Schweißtropfen (Erschöpft), Fadenkreuz (Markiert), Schädel (Verflucht),
     gesprungenes Schild + Pfeil runter (Rüstungsriss), Sanduhr (Verlangsamt),
     Rundschild (Verteidigt), Zinnenmauer (Beschützer), Dach über Gestalt

@@ -247,6 +247,8 @@ static func _ensure_built() -> void:
 	_rider_affix(&"knisternd", Loc.pick("Knisterndes", "Crackling"), Enums.Element.LIGHTNING, 5, 6, R.RARE)
 	_rider_affix(&"geweiht", Loc.pick("Geweihtes", "Consecrated"), Enums.Element.HOLY, 5, 7, R.EPIC)
 	_rider_affix(&"schattenhaft", Loc.pick("Schattenhaftes", "Shadowy"), Enums.Element.DARK, 5, 8, R.EPIC)
+	_rider_affix(&"triefend", Loc.pick("Triefendes", "Drenched"), Enums.Element.WATER, 5, 6, R.RARE)
+	_rider_affix(&"felsig", Loc.pick("Felsiges", "Stony"), Enums.Element.EARTH, 5, 7, R.RARE)
 
 	# --- Affixe: Suffixe -----------------------------------------------------
 	_affix(&"staerke", false, Loc.pick("der Stärke", "of Strength"), _stats(3, 0, 0, 0, 0, 0), 0, 0, 1, R.COMMON)
@@ -266,6 +268,8 @@ static func _ensure_built() -> void:
 	_resist_affix(&"frostabwehr", Loc.pick("der Frostabwehr", "of Frost Warding"), Enums.Element.ICE, 10, 5, R.RARE)
 	_resist_affix(&"blitzabwehr", Loc.pick("der Blitzabwehr", "of Storm Warding"), Enums.Element.LIGHTNING, 10, 6, R.RARE)
 	_resist_affix(&"schattenabwehr", Loc.pick("der Schattenabwehr", "of Shadow Warding"), Enums.Element.DARK, 10, 8, R.RARE)
+	_resist_affix(&"flutabwehr", Loc.pick("der Flutabwehr", "of Tide Warding"), Enums.Element.WATER, 10, 6, R.RARE)
+	_resist_affix(&"steinabwehr", Loc.pick("der Steinabwehr", "of Stone Warding"), Enums.Element.EARTH, 10, 7, R.RARE)
 	_resist_affix(&"bannung", Loc.pick("der Bannung", "of Banishing"), Enums.Element.NONE, 6, 9, R.EPIC)  # alle Elemente
 
 	# --- Affixe: Skill-Suffixe (MP-Kosten, Waffe/Nebenhand/Schmuck) ------------
@@ -382,6 +386,8 @@ const SKILL_AFFIXE := [
 	[&"s_donner", "des Donners", "of Thunder", &"element:blitz", &"schaden", 10, 10, Enums.Rarity.MAGIC],
 	[&"s_finsternis", "der Finsternis", "of Darkness", &"element:dunkel", &"schaden", 10, 18,
 		Enums.Rarity.MAGIC],
+	[&"s_flut", "der Flut", "of the Tide", &"element:wasser", &"schaden", 10, 8, Enums.Rarity.MAGIC],
+	[&"s_gestein", "des Gesteins", "of Bedrock", &"element:erde", &"schaden", 10, 12, Enums.Rarity.MAGIC],
 ]
 
 

@@ -405,6 +405,16 @@ func _test_statuszeichen(gs: Node) -> void:
 		if bool(skript.hat_zeichen(id)) == (id in ausnahmen):
 			offen.append(namen[id])
 	_check(offen.is_empty(), "jeder Zustand hat ein Zeichen oder steht in der Ausnahmeliste (offen: %s)" % str(offen))
+	# Durchnässt: eigenes Kopfzeichen (Tropfen über Wellenlinie), nicht das
+	# der Blutung (ein Tropfen) oder der Erschöpfung (zwei Tropfen).
+	var nass_zeichen: Array = skript.zeichen_teile(Enums.Status.DURCHNAESST)
+	var nass_formen: Array = nass_zeichen.map(func(teil: Array) -> StringName: return teil[0])
+	_check(int(Enums.Status.DURCHNAESST) in kopf and farben.has(int(Enums.Status.DURCHNAESST))
+		and nass_formen.has(&"dreieck") and nass_formen.count(&"box") == 4
+		and nass_zeichen != skript.zeichen_teile(Enums.Status.BLEED)
+		and nass_zeichen != skript.zeichen_teile(Enums.Status.EXHAUSTED)
+		and nass_zeichen != skript.zeichen_teile(Enums.Status.MANA_REGEN),
+		"„Durchnässt“ hat ein eigenes Kopfzeichen in seiner Farbe: Tropfen über Wellenlinie (%d Teile)" % nass_zeichen.size())
 	# Ohne Zeichen bleiben nur die Schein-Status, die beim Anwenden sofort
 	# wirken und nie an einer Figur hängen (Enums.Status: „Kein echter Status“,
 	# dazu der Lebensraub).
@@ -739,24 +749,105 @@ func _test_kampfszene(gs: Node) -> void:
 	battle.vorrang.clear()
 	szene._plans.clear()
 
-	print("Kampfszene: Vorschau der Brand-Stacks passt zum Kampf:")
-	var feuer := Skill.new()
-	feuer.display_name = "Testfeuer"
-	feuer.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(&"elem_fire")]
-	var brand_ziel: Combatant = gegner[3]
-	var vorschau_ohne := String(szene._estimate_action(held, feuer, brand_ziel)["text"])
-	battle.concentrate(held)
-	var vorschau_mit := String(szene._estimate_action(held, feuer, brand_ziel)["text"])
-	_check(vorschau_ohne.begins_with("+") and vorschau_mit == vorschau_ohne,
-		"Konzentration ändert die angezeigten Brand-Stacks nicht (%s)" % vorschau_mit)
-	var brand_vorher := int(brand_ziel.get_status(Enums.Status.BURN).get("potency", 0))
-	held.mp = held.max_mp
-	_check(battle.use_skill(held, feuer, brand_ziel), "Test-Feuerzauber wird gewirkt")
-	var gelegt := int(brand_ziel.get_status(Enums.Status.BURN).get("potency", 0)) - brand_vorher
-	_check(gelegt > 0 and vorschau_mit.begins_with("+%d " % gelegt),
-		"die Vorschau nennt genau die Stacks, die der Kampf legt (%d)" % gelegt)
-	_check(held.has_status(Enums.Status.FOCUS), "die Konzentration steht nach dem reinen Brand-Zauber noch")
-	held.statuses.erase(held.get_status(Enums.Status.FOCUS))
+	print("Kampfszene: Vorschau von Feuer und Gift (Direktschaden + Stacks) passt zum Kampf:")
+	# Feuer und Gift treffen zum Teil direkt und legen den Rest als Stacks:
+	# Die Vorschau nennt beides; Konzentration hebt nur den Direktschaden.
+	var krit_an := battle.crit_enabled
+	battle.crit_enabled = false  # die Vorschau rechnet ohne Krit („≈“)
+	var stack_ziel: Combatant = gegner[3]
+	stack_ziel.max_hp = 100000
+	stack_ziel.hp = stack_ziel.max_hp
+	# Genug Zauberschaden, damit auch der kleine Direktteil von Gift sichtbar wächst.
+	var zauberschaden_vorher := held.innate_spell_damage
+	held.innate_spell_damage = 300
+	for element_test: Array in [[&"elem_fire", Enums.Status.BURN, Loc.pick("Brand", "burn")],
+			[&"elem_poison", Enums.Status.POISON_DOT, Loc.pick("Gift", "poison")]]:
+		var zauber := Skill.new()
+		zauber.display_name = "Test " + String(element_test[0])
+		zauber.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(element_test[0])]
+		var leiden: Enums.Status = element_test[1]
+		var teile_ohne := String(szene._estimate_action(held, zauber, stack_ziel)["text"]).trim_suffix(" !").split("  ")
+		battle.concentrate(held)
+		var vorschau_mit := String(szene._estimate_action(held, zauber, stack_ziel)["text"]).trim_suffix(" !")
+		var teile_mit := vorschau_mit.split("  ")
+		_check(teile_ohne.size() == 2 and teile_mit.size() == 2 and teile_ohne[0].begins_with("≈")
+			and teile_mit[1] == teile_ohne[1] and teile_mit[1].begins_with("+") and teile_mit[1].ends_with(element_test[2])
+			and teile_mit[0].to_int() > teile_ohne[0].to_int(),
+			"%s: Vorschau nennt Direktschaden und Stacks, Konzentration hebt nur den Direktschaden (%s)"
+			% [element_test[2], vorschau_mit])
+		var stacks_vorher := int(stack_ziel.get_status(leiden).get("potency", 0))
+		var hp_vorher := stack_ziel.hp
+		held.mp = held.max_mp
+		_check(battle.use_skill(held, zauber, stack_ziel), "%s-Zauber wird gewirkt" % element_test[2])
+		var gelegt := int(stack_ziel.get_status(leiden).get("potency", 0)) - stacks_vorher
+		var getroffen := hp_vorher - stack_ziel.hp
+		_check(gelegt > 0 and getroffen > 0
+			and vorschau_mit == Loc.pick("≈%d Schaden", "≈%d damage") % getroffen + "  +%d %s" % [gelegt, element_test[2]],
+			"%s: die Vorschau nennt genau den Direktschaden (%d) und die Stacks (%d), die der Kampf macht"
+			% [element_test[2], getroffen, gelegt])
+		_check(not held.has_status(Enums.Status.FOCUS), "%s-Zauber verbraucht die Konzentration" % element_test[2])
+
+	print("Kampfszene: Vorschau von Wasser und Erde (und der Boni auf Durchnässte) passt zum Kampf:")
+	# Wasser nennt „Durchnässt“; Erde rechnet gegen Rüstung als Stumpf und
+	# nennt auf durchnässte Ziele den Schlamm; Blitz und Feuer zeigen den
+	# Bonus bzw. den halben Brand in ihren Zahlen.
+	stack_ziel.statuses.clear()
+	stack_ziel.armor = 6
+	stack_ziel.natur_klasse = Enums.ArmorClass.PLATE
+	stack_ziel.magic_resist = 4
+	var nass_name := Battle.status_display_name(Enums.Status.DURCHNAESST)
+	var schaden_text := Loc.pick("≈%d Schaden", "≈%d damage")
+	var element_zauber := func(id: StringName) -> Skill:
+		var zauber := Skill.new()
+		zauber.display_name = "Test " + String(id)
+		zauber.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(id)]
+		return zauber
+	# Wirkt den Zauber und gibt [Vorschautext, Direktschaden] zurück.
+	var wirken := func(id: StringName) -> Array:
+		var zauber: Skill = element_zauber.call(id)
+		var text := String(szene._estimate_action(held, zauber, stack_ziel)["text"])
+		var hp_vorher := stack_ziel.hp
+		held.mp = held.max_mp
+		battle.use_skill(held, zauber, stack_ziel)
+		return [text, hp_vorher - stack_ziel.hp]
+	var wasser: Array = wirken.call(&"elem_water")
+	_check(wasser[1] > 0 and String(wasser[0]).trim_suffix(" !") == schaden_text % wasser[1] + "  " + nass_name
+		and stack_ziel.has_status(Enums.Status.DURCHNAESST),
+		"Wasser: die Vorschau nennt den Direktschaden des Kampfs und „%s“ (%s)" % [nass_name, wasser[0]])
+	stack_ziel.get_status(Enums.Status.DURCHNAESST)["turns"] = 9
+	var wasser_nochmal := String(szene._estimate_action(held, element_zauber.call(&"elem_water"), stack_ziel)["text"])
+	_check(not wasser_nochmal.contains(nass_name)
+		and wasser_nochmal.ends_with("!") == (stack_ziel.element_faktor(Enums.Element.WATER) > 1.0),
+		"Wasser auf ein schon durchnässtes Ziel: nur der Schaden, kein Bonus (%s)" % wasser_nochmal)
+	var magisch := szene._estimate_action(held, element_zauber.call(&"elem_dark"), stack_ziel)["text"] as String
+	var erde: Array = wirken.call(&"elem_earth")
+	_check(erde[1] > 0 and erde[0] == schaden_text % erde[1] + "  " + Loc.pick("Schlamm", "mud") + " !"
+		and stack_ziel.has_status(Enums.Status.SLOW) and stack_ziel.armor_shred == Battle.ERDE_ZERTRUEMMERN,
+		"Erde auf Durchnässte: Schaden des Kampfs gegen die Rüstung, dazu „Schlamm“ (%s)" % erde[0])
+	_check(erde[1] != magisch.to_int(), "Erde rechnet anders als ein magischer Treffer (Rüstung statt Magieresistenz)")
+	var erde_zwei: Array = wirken.call(&"elem_earth")
+	_check(erde_zwei[1] > erde[1] and String(erde_zwei[0]).begins_with(schaden_text % erde_zwei[1]),
+		"der zweite Erdtreffer: die Vorschau kennt die zertrümmerte Rüstung (%d > %d)" % [erde_zwei[1], erde[1]])
+	stack_ziel.statuses.clear()
+	var blitz_trocken := String(szene._estimate_action(held, element_zauber.call(&"elem_lightning"), stack_ziel)["text"])
+	stack_ziel.add_status(Enums.Status.DURCHNAESST, 9, 0)
+	var blitz: Array = wirken.call(&"elem_lightning")
+	_check(blitz[0] == schaden_text % blitz[1] + " !"
+		and absi(blitz[1] - roundi(blitz_trocken.to_int() * Battle.NASS_BLITZ_FAKTOR)) <= 1,
+		"Blitz auf Durchnässte: Vorschau = Kampf, ×1,5 gegenüber trocken (%s, trocken %s)" % [blitz[0], blitz_trocken])
+	stack_ziel.statuses.clear()
+	stack_ziel.add_status(Enums.Status.DURCHNAESST, 9, 0)
+	var eis_text := String(szene._estimate_action(held, element_zauber.call(&"elem_ice"), stack_ziel)["text"])
+	_check(eis_text.contains(Loc.pick("Einfrieren ×2", "freeze ×2")) and eis_text.ends_with("!"),
+		"Eis auf Durchnässte: die Vorschau nennt die doppelte Einfrier-Chance (%s)" % eis_text)
+	var feuer: Array = wirken.call(&"elem_fire")
+	var brand := int(stack_ziel.get_status(Enums.Status.BURN).get("potency", 0))
+	_check(String(feuer[0]).trim_suffix(" !") == schaden_text % feuer[1] + "  +%d %s" % [brand, Loc.pick("Brand", "burn")],
+		"Feuer auf Durchnässte: die Vorschau nennt den halbierten Brand des Kampfs (%s)" % feuer[0])
+	stack_ziel.statuses.clear()
+	stack_ziel.armor_shred = 0
+	battle.crit_enabled = krit_an
+	held.innate_spell_damage = zauberschaden_vorher
 
 	print("Kampfszene: Host hängt nie an einem abwesenden Mitspieler:")
 	szene._awaiting_remote[held] = 77

@@ -437,6 +437,7 @@ const KOPF_ZEICHEN: Array[Enums.Status] = [Enums.Status.STUN, Enums.Status.BURN,
 	Enums.Status.BLEED, Enums.Status.SCHWEIGEN, Enums.Status.EXHAUSTED,
 	Enums.Status.MARKED, Enums.Status.CURSED, Enums.Status.WEAKEN, Enums.Status.ARMOR_BREAK,
 	Enums.Status.MAGIE_BRUCH, Enums.Status.ELEMENT_SCHWAECHE, Enums.Status.SLOW,
+	Enums.Status.DURCHNAESST,
 	Enums.Status.GUARD, Enums.Status.PROTECT, Enums.Status.DECKUNG, Enums.Status.EISERNE_ABWEHR,
 	Enums.Status.PROVOKATION, Enums.Status.REGEN, Enums.Status.MANA_REGEN,
 	Enums.Status.ATK_UP, Enums.Status.DEF_UP, Enums.Status.MAGIE_SCHUTZ,
@@ -872,6 +873,13 @@ static func zeichen_teile(id: int) -> Array:
 			return [_t(&"kreis", -0.15, -0.18, 0.27, 0.0), _t(&"kreis", 0.24, 0.04, 0.19, 0.0),
 				_t(&"kreis", -0.04, 0.32, 0.13, 0.0), _t(&"kreis", -0.23, -0.1, 0.07, 0.0, 0.0, TON_HELL),
 				_t(&"kreis", 0.19, 0.1, 0.05, 0.0, 0.0, TON_HELL)]
+		Enums.Status.DURCHNAESST:
+			# Tropfen über einer Wellenlinie (Blutung: ein großer Tropfen allein,
+			# Erschöpft: zwei Tropfen, Mana-Fluss: zwei Wellen ohne Tropfen).
+			var nass := [_t(&"box", -0.3, 0.0, 0.3, 0.13, 32.0), _t(&"box", -0.1, 0.0, 0.3, 0.13, -32.0),
+				_t(&"box", 0.1, 0.0, 0.3, 0.13, 32.0), _t(&"box", 0.3, 0.0, 0.3, 0.13, -32.0)]
+			return _gruppe(_tropfen(), 0.0, 0.2, 0.0, 1.05) + _gruppe(nass, 0.0, -0.34, 0.0, 1.15) \
+				+ [_t(&"kreis", -0.07, 0.04, 0.05, 0.0, 0.0, TON_HELL)]
 		Enums.Status.BLEED:
 			# Ein großer Blutstropfen.
 			return _gruppe(_tropfen(), 0.0, 0.0, 0.0, 1.6) + [_t(&"kreis", -0.12, -0.24, 0.07, 0.0, 0.0, TON_HELL)]

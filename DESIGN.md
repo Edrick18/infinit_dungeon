@@ -184,8 +184,8 @@ bestimmen nur, *wie* er geliefert wird.
    Wiederbeleben, Schweigen, Zauberspiegel. Alles andere geht mit jeder Quelle (Waffenangriff +
    Selbst-Heilung/-Stärkung über Anwender-Effekte bleibt möglich, wie in DQ). Alte Skills, die die
    Regel verletzen, sind gesperrt (Grund steht dran) und lassen sich in der Werkstatt reparieren.
-2. **Element** (max. 1): Feuer, Eis, Blitz, Gift, Heilig, Dunkel — am Zauber voll, an der Waffe als
-   halber Zusatztreffer.
+2. **Element** (max. 1): Feuer, Eis, Blitz, Gift, Heilig, Dunkel, Wasser (ab Level 8), Erde (ab
+   Level 12) — am Zauber voll, an der Waffe als halber Zusatztreffer.
 3. **Form** (max. 1): Alle Gegner / Verbündeter / Aura / Selbst / Beschwörung; Zielwahl
    (Zufallsziel, Wechselziel) zählt als Form. Waffenangriffe nur mit „Alle Gegner“.
 4. **Effekte** (je einmal): Buffs, Debuffs, Schutz, Wiederbeleben, Betäuben … Ziel ist das
@@ -273,11 +273,37 @@ Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch
 - **SPI = Support-Wert:** Heilung und Prozent-Effekte × (1 + SPI_roh ÷ (SPI_roh + 60)), max. ×2.
 
 ### Elemente & Signaturen
-- Feuer: Brand-Stacks (Schaden = Stacks, danach halbieren; ignoriert Magieresistenz).
-- Gift: Stacks bleiben bis zur Kur (Tick ≤ 3 % Max-HP; Blutung ebenso).
+- Feuer: 70 % sofort als magischer Direktschaden (Magieresistenz, Krit, Konzentration wirken; Signatur
+  zur Hälfte wie bei Eis/Blitz), 30 % der Stack-Zahl als Brand (Schaden = Stacks, danach halbieren;
+  ignoriert Magieresistenz). `Battle.FEUER_TREFFER_ANTEIL` / `FEUER_BRAND_ANTEIL`.
+- Gift: halbe Stärke von Feuer (Klotz ×0,5); davon 30 % sofort als magischer Direktschaden, 70 % als
+  Stacks, die bis zur Kur bleiben (Tick ≤ 3 % Max-HP; Blutung ebenso). `Battle.GIFT_TREFFER_ANTEIL` /
+  `GIFT_STACK_ANTEIL`. Gesteinskörper: weder Treffer noch Stacks.
+- Feuer und Gift: Affix „+% Stacks“ wirkt nur auf den Stack-Teil; Konzentration, Stärken, Fluch und
+  Markiert wirken nur auf den Direktteil. Konzentration wird von beiden verbraucht.
 - Eis: Einfrieren oder Verlangsamen, Direktschaden ×1,3.
 - Blitz: springt auf Nachbarn, Betäubungs-Chance, Direktschaden ×1,25.
 - Heilig: Bonus gegen Untote, heilt Verbündete. Dunkel: Lebensraub + Fluch.
+- **Wasser (2026-11-11):** magischer Direktschaden ×0,8 (`Battle.WASSER_SCHADEN`, Signatur zur Hälfte
+  wie bei Eis/Blitz), legt 2 Züge „Durchnässt“ (`Enums.Status.DURCHNAESST`, heilbar: Trockentuch,
+  Allheilmittel, Reinigen). Auf Durchnässte: Blitz-Direktschaden ×1,5, Einfrier-Chance ×2, Erde
+  verlangsamt 2 Züge um 30 % („Schlamm“), Feuer legt nur 50 % Brand. Jeder Wassertreffer halbiert den
+  Brand am Ziel. Wasser bleibt ein Angriffselement; auf Verbündete wirkt nur Heilig.
+- **Erde (2026-11-11):** einziger Zauber, dessen Direktschaden gegen RÜSTUNG rechnet (Schadensart
+  Stumpf, `Combatant.armor_against(BLUNT)`: Platte und Knochen ×0,5), Faktor ×1,0. Jeder Treffer
+  zertrümmert 10 % Rüstung × Signatur im Zähler der Stumpf-Waffen (`armor_shred`, gemeinsamer Deckel
+  50 %, `Combatant.ZERTRUEMMERN_MAX`). Es gilt, was an der Rüstung hängt (Durchschlag, Wappnen,
+  Rüstungsriss, Schild-Block, Eiserne Abwehr, Zerschmettern von Eingefrorenen), und was am Zauber
+  hängt (Zauberkraft, Element-Resistenz, Elementschutz/-schwäche, Zauberspiegel, Schweigen). Es gilt
+  nicht: Magieresistenz, Magieschild/Magiebruch, Parade, Konter-Haltung, Stumpf-Eigenheit der Waffe
+  und die Gegner-Eigenheiten gegen Waffen (Flatterhaft, Körperlos, Schildwall, Stachelpanzer, stumpfe
+  Gegenwege; der Steinpanzer des Golems braucht weiter eine stumpfe Waffe).
+- Gegner und die neuen Elemente: je 8 Schwächen und 8 Resistenzen in `EnemyLibrary.SCHWAECHEN`
+  (Gepanzerte und Skelette sind über ihre Rüstungsklasse erdanfällig, nicht über die Tabelle). Nur
+  ein Gegner-Skill nutzt sie (Blindolm „Wasserschwall“ ab Stufe 12). Erde wirkt kein Gegner: das
+  Zertrümmern träfe die Heldenrüstung. Element-Schicht und Elementarsturm bleiben bei den
+  bisherigen Elementen. Feuerseele: Gegenweg Eis
+  oder Wasser.
 - Element-Signatur additiv: Stab +50 %, Erzmagier +50 %, Element-Fokus +100 % = ×3.
 - **Schwächen/Resistenzen** je Grundtyp ×1,5 / ×0,5 (`EnemyLibrary.SCHWAECHEN`); werden erst
   nach dem ersten Treffer sichtbar und dauerhaft im Bestiarium gespeichert.

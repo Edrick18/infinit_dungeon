@@ -19,6 +19,9 @@ const ELEMENT_FARBEN := {
 	Enums.Element.FIRE: Color("ff8a2a"), Enums.Element.ICE: Color("7fe8ff"),
 	Enums.Element.LIGHTNING: Color("ffe45a"), Enums.Element.POISON: Color("8fe04a"),
 	Enums.Element.HOLY: Color("fff2b0"), Enums.Element.DARK: Color("a066f0"),
+	# Wasser tiefblau (Eis ist das helle Türkis), Erde ocker (Feuer ist das
+	# satte Orange): auch als kleiner Chip nicht zu verwechseln.
+	Enums.Element.WATER: Color("3f7ff2"), Enums.Element.EARTH: Color("b08a52"),
 }
 
 const PAL := {

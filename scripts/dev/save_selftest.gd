@@ -73,6 +73,15 @@ func _test_skill_roundtrip() -> void:
 	# Bausteine sind dieselben kanonischen Objekte aus der Bibliothek, nicht Kopien.
 	_check(restored.blocks[0] == BlockLibrary.get_block(&"src_spell"),
 		"Bausteine sind die geteilten Bibliotheks-Objekte (keine Duplikate)")
+	# Wasser und Erde (neue Klötze, Enum-Werte 7 und 8) überstehen den Rundweg.
+	for element_id: StringName in [&"elem_water", &"elem_earth"]:
+		var neu := Skill.new()
+		neu.display_name = "Neu"
+		neu.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(element_id)]
+		var zurueck := Skill.from_dict(neu.to_dict())
+		_check(zurueck.is_valid() and zurueck.get_element() == BlockLibrary.get_block(element_id)
+			and zurueck.get_mp_cost() == neu.get_mp_cost(),
+			"Skill mit %s übersteht den Rundweg" % element_id)
 
 
 func _test_item_instance_roundtrip() -> void:
@@ -86,6 +95,25 @@ func _test_item_instance_roundtrip() -> void:
 	_check(restored.affixes.size() == item.affixes.size(), "Affix-Anzahl übersteht den Rundweg")
 	_check(restored.get_display_name() == item.get_display_name(), "Anzeigename identisch")
 	_check(restored.item_level == item.item_level, "Item-Level identisch")
+
+	# Gegenstände mit den Affixen der neuen Elemente (Rider, Resistenz, Skill-Affix).
+	var waffe := ItemLibrary.make_item(&"knueppel", 20)
+	waffe.affixes = [ItemLibrary.get_affix(&"triefend"), ItemLibrary.get_affix(&"felsig")] as Array[Affix]
+	var waffe_zurueck := ItemInstance.from_dict(waffe.to_dict())
+	_check(waffe_zurueck.get_element_riders().has(Enums.Element.WATER)
+		and waffe_zurueck.get_element_riders() == waffe.get_element_riders()
+		and waffe_zurueck.get_element_riders().has(Enums.Element.EARTH),
+		"Waffe mit Wasser- und Erd-Rider übersteht den Rundweg")
+	var ruestung := ItemLibrary.make_item(&"ruestung_leicht", 20)
+	ruestung.affixes = [ItemLibrary.get_affix(&"flutabwehr"), ItemLibrary.get_affix(&"steinabwehr"),
+		ItemLibrary.get_affix(&"s_flut"), ItemLibrary.get_affix(&"s_gestein")] as Array[Affix]
+	var ruestung_zurueck := ItemInstance.from_dict(ruestung.to_dict())
+	_check(ruestung_zurueck.affixes.size() == 4
+		and ruestung_zurueck.get_element_resist(Enums.Element.WATER) == ruestung.get_element_resist(Enums.Element.WATER)
+		and ruestung_zurueck.get_element_resist(Enums.Element.WATER) > 0
+		and ruestung_zurueck.get_element_resist(Enums.Element.EARTH) > 0
+		and ruestung_zurueck.get_element_resist(Enums.Element.FIRE) == 0,
+		"Rüstung mit Wasser-/Erd-Resistenz und den Skill-Affixen übersteht den Rundweg")
 
 	var broken := ItemInstance.from_dict({"base_id": "nicht_vorhanden"})
 	_check(broken == null, "unbekannte Basis-ID liefert null statt Absturz")

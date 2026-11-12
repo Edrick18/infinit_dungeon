@@ -18,6 +18,10 @@ enum Element {
 	POISON,
 	HOLY,
 	DARK,
+	# Neue Elemente nur HINTEN anhängen: Spielstände und der Netz-Stand
+	# speichern die Zahl.
+	WATER,  ## Wasser: durchnässt das Ziel (Wechselwirkung mit Blitz, Eis, Erde, Feuer)
+	EARTH,  ## Erde: rechnet gegen Rüstung (Stumpf) und zertrümmert sie
 }
 
 ## Unterarten des physischen Schadens — Waffen und physische Skill-Bausteine
@@ -105,6 +109,7 @@ enum Status {
 	LEBENSGABE,        ## Kein echter Status: gibt dem Ziel % der eigenen Max-HP
 	INNERE_RUHE,       ## Kein echter Status: heilt % Max-HP und entfernt Leiden
 	MANARAUB,          ## Kein echter Status: % des Schadens kommen als MP zurück
+	DURCHNAESST,       ## Durchnässt (Wasser): Blitz ×1,5, Eis friert öfter ein, Erde verlangsamt, Feuer legt halben Brand
 }
 
 

@@ -218,12 +218,18 @@ func _test_element_affixes() -> void:
 	battle2.crit_enabled = false
 	battle2.rng.seed = 1
 	battle2.start([hero], [naked, resist_hero])
-	battle2._apply_elemental_hit(hero, naked, 10.0, fire_block)
-	battle2._apply_elemental_hit(hero, resist_hero, 10.0, fire_block)
+	# Rohwert 100: Nur 30 % werden Brand — bei 10 rundeten beide auf 3 Stacks.
+	for ziel: Combatant in [naked, resist_hero]:
+		ziel.max_hp = 1000
+		ziel.hp = 1000
+	battle2._apply_elemental_hit(hero, naked, 100.0, fire_block)
+	battle2._apply_elemental_hit(hero, resist_hero, 100.0, fire_block)
 	var naked_stacks: int = naked.get_status(Enums.Status.BURN)["potency"]
 	var resist_stacks: int = resist_hero.get_status(Enums.Status.BURN)["potency"]
 	_check(resist_stacks < naked_stacks,
 		"Resistenz senkt Brand-Stacks (%d < %d)" % [resist_stacks, naked_stacks])
+	_check(resist_hero.hp > naked.hp and naked.hp < 1000,
+		"Resistenz senkt auch den Direktschaden des Feuers (%d < %d)" % [1000 - resist_hero.hp, 1000 - naked.hp])
 
 	# Prozent statt flach: auf hohem Level wiegt dieselbe Resistenz genauso viel.
 	var hoch := ItemLibrary.make_item(&"ruestung_leicht", 80)

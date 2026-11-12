@@ -513,46 +513,56 @@ const _B := Enums.Element.LIGHTNING
 const _G := Enums.Element.POISON
 const _H := Enums.Element.HOLY
 const _D := Enums.Element.DARK
+const _W := Enums.Element.WATER
+const _S := Enums.Element.EARTH  ## S wie Stein (E ist Eis)
+## Wasser und Erde (2026-11-11), je Biom einige Schwächen und Resistenzen:
+## Wasser löscht Glut und Höllenwesen, durchweicht Lehm, Fell und Flughaut
+## und lässt Beschläge rosten; Schleime, Olm, Troll, Ghul und Geister stört
+## es nicht. Erde verschüttet leicht Gerüstete und Höhlentiere; an Fliegern,
+## Körperlosen, Gestein, Wurzelwerk und Grabtieren verpufft sie. Gepanzerte
+## und Skelette stehen NICHT als erdschwach in der Tabelle: ihre
+## Rüstungsklasse (Platte, Knochen) hält den stumpfen Erdtreffer ohnehin
+## schlecht aus.
 const SCHWAECHEN := {
 	&"wolf": {_F: 1.5, _E: 0.5},
-	&"bandit": {_G: 1.5},
-	&"mimic": {_B: 1.5, _G: 0.5},
+	&"bandit": {_G: 1.5, _S: 1.5},
+	&"mimic": {_B: 1.5, _G: 0.5, _W: 1.5},
 	&"baer": {_F: 1.5, _E: 0.5},
-	&"schleim": {_F: 1.5, _G: 0.5},
-	&"schleimstapel": {_F: 1.5, _G: 0.5},
-	&"koenigschleim": {_F: 1.5, _G: 0.5},
+	&"schleim": {_F: 1.5, _G: 0.5, _W: 0.5},
+	&"schleimstapel": {_F: 1.5, _G: 0.5, _W: 0.5},
+	&"koenigschleim": {_F: 1.5, _G: 0.5, _W: 0.5},
 	&"schleimgott": {_B: 1.5, _G: 0.5},
-	&"fledermaus": {_B: 1.5, _D: 0.5},
+	&"fledermaus": {_B: 1.5, _D: 0.5, _W: 1.5, _S: 0.5},
 	&"spinne": {_F: 1.5, _G: 0.5},
-	&"golem": {_B: 1.5, _G: 0.5, _F: 0.5},
-	&"troll": {_F: 1.5, _E: 0.5},
+	&"golem": {_B: 1.5, _G: 0.5, _F: 0.5, _W: 1.5, _S: 0.5},
+	&"troll": {_F: 1.5, _E: 0.5, _W: 0.5},
 	&"skelett": {_G: 0.5, _E: 0.5},
-	&"kultist": {_D: 0.5, _B: 1.5},
-	&"geist": {_G: 0.5, _D: 0.5},
-	&"nekromant": {_D: 0.5, _F: 1.5},
+	&"kultist": {_D: 0.5, _B: 1.5, _S: 1.5},
+	&"geist": {_G: 0.5, _D: 0.5, _W: 0.5, _S: 0.5},
+	&"nekromant": {_D: 0.5, _F: 1.5, _S: 1.5},
 	&"schattenbestie": {_H: 1.5, _D: 0.5},
 	&"toddiener": {_G: 0.5, _F: 1.5},
-	&"leichenfresser": {_G: 0.5, _F: 1.5},
-	&"schattenkrieger": {_D: 0.5, _B: 1.5},
+	&"leichenfresser": {_G: 0.5, _F: 1.5, _W: 0.5},
+	&"schattenkrieger": {_D: 0.5, _B: 1.5, _W: 1.5},
 	&"todesmeister": {_D: 0.5, _E: 0.5},
-	&"kleindaemon": {_F: 0.5, _E: 1.5},
-	&"demonenjager": {_F: 0.5, _E: 1.5},
-	&"demonenbeschwoerer": {_F: 0.5, _E: 1.5},
-	&"verfluchtkatz": {_H: 1.5, _D: 0.5},
+	&"kleindaemon": {_F: 0.5, _E: 1.5, _W: 1.5, _S: 0.5},
+	&"demonenjager": {_F: 0.5, _E: 1.5, _W: 1.5},
+	&"demonenbeschwoerer": {_F: 0.5, _E: 1.5, _S: 1.5},
+	&"verfluchtkatz": {_H: 1.5, _D: 0.5, _W: 1.5},
 	&"verfluchtigel": {_F: 1.5, _G: 0.5},
-	&"verfluchtdachs": {_E: 1.5, _D: 0.5},
+	&"verfluchtdachs": {_E: 1.5, _D: 0.5, _S: 0.5},
 	&"verfluchtbock": {_H: 1.5, _D: 0.5},
-	&"pilzhexe": {_F: 1.5, _G: 0.5},
+	&"pilzhexe": {_F: 1.5, _G: 0.5, _S: 1.5},
 	&"pilzkrabbel": {_F: 1.5, _G: 0.5},
-	&"pilzstamm": {_F: 1.5, _B: 0.5},
+	&"pilzstamm": {_F: 1.5, _B: 0.5, _S: 0.5},
 	&"hexenmeisterin": {_H: 1.5, _G: 0.5},
 	&"demonenkonig": {_F: 0.5, _D: 0.5},
-	&"grubenratte": {_F: 1.5, _G: 0.5},
-	&"kristallkaefer": {_E: 1.5, _F: 0.5},
-	&"blindolm": {_B: 1.5, _E: 0.5},
+	&"grubenratte": {_F: 1.5, _G: 0.5, _S: 1.5},
+	&"kristallkaefer": {_E: 1.5, _F: 0.5, _S: 0.5},
+	&"blindolm": {_B: 1.5, _E: 0.5, _W: 0.5, _S: 1.5},
 	&"kristallkoenigin": {_E: 1.5, _F: 0.5},
-	&"peiniger": {_E: 1.5, _F: 0.5},
-	&"aschekoloss": {_E: 1.5, _F: 0.5, _G: 0.5},
+	&"peiniger": {_E: 1.5, _F: 0.5, _W: 0.5, _S: 1.5},
+	&"aschekoloss": {_E: 1.5, _F: 0.5, _G: 0.5, _W: 1.5, _S: 0.5},
 }
 
 
@@ -656,7 +666,8 @@ const KOMBOS := {
 		["Spiegelpanzer", "Mirror shell", [&"src_spell", &"form_self", &"eff_magieschild"], 18]],
 	&"blindolm": [["Lähmschleim", "Numbing slime", [&"src_spell", &"elem_poison", &"eff_slow"], 6],
 		["Tastzunge", "Feeler tongue", [&"src_weapon", &"mod_praezision"], 10],
-		["Kiemenhauch", "Gill breath", [&"src_spell", &"elem_ice", &"form_aoe"], 18]],
+		["Kiemenhauch", "Gill breath", [&"src_spell", &"elem_ice", &"form_aoe"], 18],
+		["Wasserschwall", "Water surge", [&"src_spell", &"elem_water"], 12]],
 	&"kristallkoenigin": [["Kristallhaut", "Crystal skin", [&"src_spell", &"form_self", &"eff_magieschild"], 1],
 		["Splittersturm", "Shard storm", [&"src_weapon", &"form_aoe", &"mod_wucht"], 20],
 		["Resonanz", "Resonance", [&"src_spell", &"elem_lightning", &"form_aoe", &"mod_aufladen"], 40]],

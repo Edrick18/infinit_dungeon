@@ -92,6 +92,8 @@ static func _ensure_built() -> void:
 		[Enums.Status.FROZEN])
 	_cure(&"fluchbrecher", Loc.pick("Fluchbrecher", "Curse Breaker"), Loc.pick("Bricht Flüche.", "Breaks curses."),
 		[Enums.Status.CURSED])
+	_cure(&"trockentuch", Loc.pick("Trockentuch", "Drying Cloth"), Loc.pick("Trocknet Durchnässte.", "Dries the soaked."),
+		[Enums.Status.DURCHNAESST])
 	# Kuren für die Trainings-Leiden (Blutung/Markierung/Rüstungsriss).
 	_cure(&"verbandszeug", Loc.pick("Verbandszeug", "Bandages"), Loc.pick("Stillt Blutungen.", "Stops bleeding."),
 		[Enums.Status.BLEED])
@@ -110,6 +112,7 @@ static func _ensure_built() -> void:
 		&"tempotrunk": 1, &"staerkungstonikum": 1,
 		&"waermetrank": 1, &"fluchbrecher": 1,
 		&"verbandszeug": 1, &"tarnpuder": 1, &"schmiedepaste": 1,
+		&"trockentuch": 1,
 	}
 
 

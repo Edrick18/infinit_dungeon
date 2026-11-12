@@ -72,6 +72,17 @@ static func _element(n: Node3D, element: Enums.Element) -> void:
 			Stil3D.teil(n, Stil3D.kugel(0.32), _p("schwarz"), Vector3(0, 0.45, 0))
 			_ring(n, Vector3(0, 0.45, 0), 0.48, _p("lila"), Vector3(65, 0, -20))
 			Stil3D.teil(n, Stil3D.kugel(0.08), _p("lila"), Vector3(0.1, 0.52, 0.28), Vector3.ZERO, false, _p("lila"))
+		Enums.Element.WATER:
+			# Tropfen über zwei Wellenringen (Gift ist der grüne Tropfen ohne Ringe).
+			_tropfen(n, _p("mana"))
+			_ring(n, Vector3(0, 0.05, 0), 0.5, _p("mana"), Vector3(90, 0, 0))
+			_ring(n, Vector3(0, 0.05, 0), 0.32, _p("kristall"), Vector3(90, 0, 0))
+			Stil3D.teil(n, Stil3D.kugel(0.07), _p("weiss"), Vector3(-0.1, 0.4, 0.26), Vector3.ZERO, false)
+		Enums.Element.EARTH:
+			# Drei kantige Brocken.
+			Stil3D.teil(n, Stil3D.box(0.52, 0.46, 0.46), _p("braun_hell"), Vector3(-0.06, 0.26, 0), Vector3(8, 24, -10))
+			Stil3D.teil(n, Stil3D.box(0.32, 0.3, 0.3), _p("braun"), Vector3(0.3, 0.16, 0.14), Vector3(-12, -30, 14))
+			Stil3D.teil(n, Stil3D.box(0.26, 0.24, 0.24), _p("stein_hell"), Vector3(0.02, 0.64, 0.02), Vector3(20, 40, 16))
 		_:
 			_kugel_leuchtend(n, Vector3(0, 0.4, 0), 0.3, _p("weiss"))
 

@@ -96,6 +96,10 @@ static func _ensure_built() -> void:
 	list.append(_lvl(_element(&"elem_ice", Loc.pick("Eis", "Ice"), Enums.Element.ICE, 0, 1.0, 3, 1), 6))
 	list.append(_lvl(_effect(&"eff_shield", Loc.pick("Schild", "Shield"), Enums.Status.SHIELD, 100, 3, 15, 4, 1), 7))
 	list.append(_lvl(_mod(&"mod_ziel_zufall", Loc.pick("Zufallsziel", "Random target"), Enums.SkillModifier.ZIEL_ZUFALL, 0, 0, 1), 8))
+	# Wasser (Level 8) und Erde (Level 12) reihen sich zwischen Eis, Blitz und
+	# Gift ein: Wasser bereitet Blitz und Eis vor, Erde ist der Zauber gegen
+	# Rüstung. Ihre Zahlen stehen in Battle (WASSER_*, NASS_*, ERDE_*).
+	list.append(_lvl(_element(&"elem_water", Loc.pick("Wasser", "Water"), Enums.Element.WATER, 0, 1.0, 3, 1), 8))
 	list.append(_lvl(_mod(&"mod_wucht", Loc.pick("Wucht", "Heft"), Enums.SkillModifier.ZEIT_WUCHT, 0, 0, 1), 9))
 	list.append(_lvl(_element(&"elem_lightning", Loc.pick("Blitz", "Lightning"), Enums.Element.LIGHTNING, 0, 1.0, 4, 1), 10))
 	list.append(_lvl(_effect(&"eff_ruestung_schwaechen", Loc.pick("Rüstung schwächen", "Sap"), Enums.Status.ARMOR_BREAK, 80, 3, 25, 4, 1), 9))
@@ -106,6 +110,7 @@ static func _ensure_built() -> void:
 	list.append(_lvl(_effect(&"eff_elementschwaeche", Loc.pick("Elementschwäche", "Element weakness"), Enums.Status.ELEMENT_SCHWAECHE, 80, 3, 25, 5, 1), 22))
 	list.append(_lvl(_effect(&"eff_elementschutz", Loc.pick("Elementschutz", "Element ward"), Enums.Status.ELEMENT_SCHUTZ, 100, 4, 25, 5, 1), 26))
 	list.append(_lvl(_mod(&"mod_sparsam", Loc.pick("Sparsam", "Frugal"), Enums.SkillModifier.COST_REDUCTION, 40, 0, 1), 12))
+	list.append(_lvl(_element(&"elem_earth", Loc.pick("Erde", "Earth"), Enums.Element.EARTH, 0, 1.0, 4, 1), 12))
 	list.append(_lvl(_mod(&"mod_ziel_wechsel", Loc.pick("Wechselziel", "Switching target"), Enums.SkillModifier.ZIEL_WECHSEL, 0, 0, 1), 13))
 	list.append(_lvl(_element(&"elem_poison", Loc.pick("Gift", "Poison"), Enums.Element.POISON, 4, 0.5, 3, 1), 14))
 	list.append(_lvl(_mod(&"mod_flinkheit", Loc.pick("Flinkheit", "Swiftness"), Enums.SkillModifier.ZEIT_FLINK, 0, 0, 1), 15))

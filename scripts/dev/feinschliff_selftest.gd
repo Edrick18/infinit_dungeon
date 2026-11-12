@@ -22,6 +22,11 @@ extends SceneTree
 const DE_ANZAHL := 11968
 const DE_MD5 := "95a7c670a8d01f0d74d1160aa5daa810"
 
+## Affixe, die nach der Prüfsumme dazukamen (2026-11-11, Wasser und Erde):
+## Sie zählen dort nicht mit, damit die Prüfsumme weiter genau die alten
+## Namen sichert; ihre eigenen Namen prüft die Stichprobe darunter.
+const NACH_PRUEFSUMME: Array[StringName] = [&"triefend", &"felsig", &"flutabwehr", &"steinabwehr"]
+
 var failures := 0
 
 
@@ -86,7 +91,7 @@ func _nur_alte(liste: Array[Affix], mit_neuen: bool) -> Array[Affix]:
 		return liste
 	var result: Array[Affix] = []
 	for affix in liste:
-		if affix.prozent_art == &"" and not affix.ist_skill_affix():
+		if affix.prozent_art == &"" and not affix.ist_skill_affix() and affix.id not in NACH_PRUEFSUMME:
 			result.append(affix)
 	return result
 
@@ -126,6 +131,10 @@ func _test_deutsch_unveraendert() -> void:
 		"zweites Adjektiv klein: " + _name(&"ruestung_schwer", &"flink", &""))
 	_check(_name(&"dolch", &"grausam", &"sturm") == "Grausamer Dolch des Sturms",
 		"Stichprobe Genus m: " + _name(&"dolch", &"grausam", &"sturm"))
+	_check(_name(&"dolch", &"triefend", &"flutabwehr") == "Triefender Dolch der Flutabwehr"
+		and _name(&"robe_schaden", &"felsig", &"steinabwehr") == "Felsige Schadensrobe der Steinabwehr",
+		"Affixe von Wasser und Erde beugen sich wie die alten: %s, %s"
+		% [_name(&"dolch", &"triefend", &"flutabwehr"), _name(&"robe_schaden", &"felsig", &"steinabwehr")])
 
 
 func _test_englisch_ganz() -> void:

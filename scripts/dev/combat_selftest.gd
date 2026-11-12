@@ -129,11 +129,12 @@ func _test_skill_damage_and_dot() -> void:
 	_check(hp_before - target.hp == erwartet and erwartet < roundi(15 * 1.3),
 		"Magieschaden: (10 Zauber + 5 INT) × 1,3, Resistenz mindert prozentual = %d" % erwartet)
 
-	# Feuer-Zauber = Brand-Stacks (aufbauend, halbieren sich pro Tick).
+	# Feuer-Zauber = Direktschaden + Brand-Stacks (aufbauend, halbieren sich pro Tick).
 	target.hp = target.max_hp
 	var fire := Skill.new()
 	fire.blocks = [_block(&"src_spell"), _block(&"elem_fire")]
 	_check(battle.use_skill(caster, fire, target), "Feuer-Zauber wird ausgeführt")
+	_check(target.hp < target.max_hp, "Feuer trifft sofort (%d Direktschaden)" % (target.max_hp - target.hp))
 	var dot := target.get_status(Enums.Status.BURN)
 	_check(not dot.is_empty() and int(dot["potency"]) >= 1,
 		"Feuer legt Brand-Stacks aus dem Zauberschaden an")
@@ -1009,6 +1010,29 @@ func _test_zahlen_stil() -> void:
 	_check(ke.dot_merkmale({"art": &"dot", "element": Enums.Element.POISON}) == {"element": Enums.Element.POISON}
 		and ke.dot_merkmale({"art": &"dot", "element": -1}) == {"blutung": true},
 		"Brand/Gift ticken in ihrer Elementfarbe, Blutung in Blutrot")
+	# Feuer und Gift treffen seit der Teilung auch direkt: die Zahl des echten
+	# Treffers erscheint in der Elementfarbe.
+	for element_id: StringName in [&"elem_fire", &"elem_poison"]:
+		var element: Enums.Element = (_block(element_id) as ElementBlock).element
+		var kampf := _make_battle()
+		var zauberer := _fighter("Zauberer", 5, true)
+		zauberer.innate_spell_damage = 40
+		zauberer.mp = 99
+		var ziel := _fighter("Ziel", 1, false)
+		kampf.start([zauberer] as Array[Combatant], [ziel] as Array[Combatant])
+		var echte: Array = []
+		kampf.effekt.connect(func(d: Dictionary) -> void: echte.append(d))
+		var zauber := Skill.new()
+		zauber.blocks = [_block(&"src_spell"), _block(element_id)]
+		var hp_vorher := ziel.hp
+		kampf.use_skill(zauberer, zauber, ziel)
+		ke.zahlen_merkmale(echte)
+		var zahlen := echte.filter(func(d: Dictionary) -> bool: return d.get("art") == &"zahl")
+		_check(zahlen.size() == 1 and int(zahlen[0]["wert"]) == hp_vorher - ziel.hp and hp_vorher > ziel.hp
+			and ke.zahl_stil(int(zahlen[0]["wert"]), zahlen[0])["farbe"]
+				== ke.zahl_stil(int(zahlen[0]["wert"]), {"element": element})["farbe"],
+			"%s: der Direktschaden des Zaubers erscheint in der Elementfarbe (%d)"
+			% [(_block(element_id) as ElementBlock).display_name, hp_vorher - ziel.hp])
 
 
 ## Schrift an der Figur im Moment des Geschehens: Name eines angelegten

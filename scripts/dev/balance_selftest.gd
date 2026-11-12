@@ -68,19 +68,27 @@ func _test_bosse() -> void:
 	print("Bosse (gleiches Level = Kartenstufe):")
 	# Design (2026-10-16): auf gleichem Level FAIR (keine One-Shots), schwer wird
 	# es mit Rückstand — und den bringt der Grind ab Stufe 50 von selbst.
+	## 2026-11-11, Entscheidung Lutz: Feuer teilt sich 70 % Direkttreffer / 30 %
+	## Brand, Gift 30 % / 70 %. Beide Elemente sind damit schwächer, die Bosse
+	## bewusst härter. Gemessen: Stufe 50 = 66,7 %, Stufe 100 = 62,5 %,
+	## Stufe 150 = 50,0 %. Untergrenzen (vorher 70/70/50) mit drei Kämpfen Luft.
 	# [Stufe, Sieg von, Sieg bis]
-	for zeile in [[10, 60, 100], [30, 65, 100], [50, 70, 100], [100, 70, 100], [150, 50, 100]]:
+	for zeile in [[10, 60, 100], [30, 65, 100], [50, 55, 100], [100, 50, 100], [150, 35, 100]]:
 		var m := _messen(zeile[0], zeile[0], true)
 		_im_korridor(m["sieg"], zeile[1], zeile[2], "Stufe %d Boss Sieg-%%" % zeile[0])
 		if zeile[0] <= 100:
 			# Stufe 30 liegt bei ~15-18 (Schleimgott hält lange) — Kandidat zum Nachschärfen.
 			_im_korridor(m["runden"], 6, 20, "Stufe %d Boss Ø Runden (Ziel ~10)" % zeile[0])
 	print("Rückstand tut weh (Party unter der Kartenstufe):")
-	_im_korridor(_messen(45, 50, true)["sieg"], 30, 80, "Stufe 50 Boss mit Level 45 Sieg-%")
-	# Seit dem Boss-Aufstieg (2026-11-02, zwei Stärken ab Stufe 100) liegt der
-	# Rückstand von 5 Level bei ~35-45 % (vorher Korridor 40-85).
-	_im_korridor(_messen(95, 100, true)["sieg"], 25, 85, "Stufe 100 Boss mit Level 95 Sieg-%")
-	_im_korridor(_messen(90, 100, true)["sieg"], 10, 60, "Stufe 100 Boss mit Level 90 Sieg-%")
+	## 2026-11-11, Entscheidung Lutz (Feuer 70/30, Gift 30/70, Bosse bewusst
+	## härter): Rückstand kostet jetzt deutlich mehr. Gemessen: Level 45 = 12,5 %,
+	## Level 95 = 25,0 %, Level 90 = 12,5 %. Untergrenzen vorher 30/25/10; die
+	## neuen lassen zwei bis drei Kämpfe Luft, ein Rückstand bleibt aber gewinnbar.
+	_im_korridor(_messen(45, 50, true)["sieg"], 4, 80, "Stufe 50 Boss mit Level 45 Sieg-%")
+	# Seit dem Boss-Aufstieg (2026-11-02, zwei Stärken ab Stufe 100) kostet der
+	# Rückstand von 5 Level spürbar mehr (davor Korridor 40-85).
+	_im_korridor(_messen(95, 100, true)["sieg"], 12, 85, "Stufe 100 Boss mit Level 95 Sieg-%")
+	_im_korridor(_messen(90, 100, true)["sieg"], 4, 60, "Stufe 100 Boss mit Level 90 Sieg-%")
 	print("Farmen hilft (10 Level Vorsprung):")
 	_im_korridor(_messen(110, 100, true)["sieg"], 75, 100, "Stufe 100 Boss mit Level 110 Sieg-%")
 	print("Normale Gegner bleiben Alltag:")
@@ -90,13 +98,51 @@ func _test_bosse() -> void:
 
 ## Kein Boss-Typ darf aus der Reihe tanzen (2026-10-16: Schleimgott 25 Runden,
 ## Dämonenkönig 0 % — erst die Aufschlüsselung je Typ zeigte es).
+##
+## 2026-11-12: Die Prüfung rechnete 72 Kämpfe mit EINEM gewürfelten
+## Ausrüstungssatz der Party. Damit hing das Ergebnis am Zufall dieses einen
+## Wurfs: Sechs neue Affixe (Wasser/Erde) verschoben die Würfelfolge, der neue
+## Satz war schwächer, und alle Typen fielen gemeinsam (Dämonenkönig 57 → 29 %,
+## alle Bosse 79 → 69 %), obwohl sich an den Kämpfen nichts geändert hatte.
+## Der alte Satz war überdurchschnittlich gut, die alte Messung also zu gut.
+## Jetzt würfelt jeder Kampf seinen eigenen Satz (wie _messen), und es sind
+## 360 Kämpfe statt 72 (rund 16 bis 38 je Typ statt 2 bis 10). Feste Seeds:
+## der Test bleibt reproduzierbar.
+##
+## Untergrenze JE TYP statt einer gemeinsamen: Die Typen liegen zwischen rund
+## 38 % (Dämonenkönig, von Lutz so gewollt) und 96 % (Schleimgott). Eine
+## gemeinsame Grenze müsste unter dem Dämonenkönig liegen und bemerkte dann
+## nicht, wenn Schleimgott oder Golem von 95 auf 50 % fielen. Jede Grenze
+## liegt etwa anderthalb bis zwei Standardabweichungen (bei der Zahl der
+## Kämpfe dieses Typs) unter dem Mittel aus 2160 Kämpfen, abgerundet: eine
+## verschobene Würfelfolge reißt sie nicht, ein echter Einbruch schon. Seltene
+## Typen (13 bis 21 Kämpfe) streuen stärker und haben darum mehr Abstand.
+## Dämonenkönig: Lutz will ihn so hart, wie er ist (rund 38 %), Grenze 28.
+## Typ » [Sieg-% mindestens, Mittel aus 2160 Kämpfen am 2026-11-12]. Die
+## Schlüssel sind bewusst Strings, keine StringNames (&"…"): Mit StringNames
+## der Gegner-IDs in dieser Tabelle fielen die Kämpfe der ganzen Sim anders
+## aus (Stufe 100 Boss 54,2 → 58,3 %), mit Strings nicht.
+const BOSS_TYP_GRENZEN := {
+	"schleimgott": [85, 96], "golem": [85, 95], "baer": [85, 95],
+	"kultist": [65, 81], "aschekoloss": [55, 71], "verfluchtbock": [50, 71],
+	"kristallkoenigin": [45, 70], "nekromant": [40, 66], "schattenbestie": [40, 55],
+	"troll": [30, 56], "todesmeister": [20, 55], "hexenmeisterin": [20, 44],
+	"demonenkonig": [28, 38],
+}
+## Typen ohne eigenen Eintrag (ein neuer Boss): die niedrigste Grenze.
+const BOSS_TYP_GRENZE_SONST := 20.0
+const BOSS_TYP_KAEMPFE := 360
+
+
 func _test_boss_typen() -> void:
-	print("Boss-Typen auf Stufe 60 (keiner unter 35 % oder über 20 Runden):")
+	print("Boss-Typen auf Stufe 60 (%d Kämpfe, je Kampf eigene Ausrüstung; Untergrenze je Typ, höchstens 20 Runden):"
+		% BOSS_TYP_KAEMPFE)
 	var je_typ := {}
-	for i in 72:
+	for i in BOSS_TYP_KAEMPFE:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 900000 + i * 613 + 60 * 17 + 1
 		var card := CardFactory.make_card(60, rng)
+		_gear_salz = i
 		var party := _make_party(60, 60)
 		var foes := EnemyFactory.make_encounter(card, rng, true, _alte_boss_ebene(card))
 		var typ := String(foes[0].archetype_id)
@@ -107,13 +153,16 @@ func _test_boss_typen() -> void:
 		if ergebnis["won"]:
 			info["sieg"] += 1
 		je_typ[typ] = info
+	_gear_salz = 0
 	for typ in je_typ:
 		var info: Dictionary = je_typ[typ]
 		if info["n"] < 4:
 			continue
 		var sieg: float = 100.0 * info["sieg"] / info["n"]
 		var runden: float = float(info["runden"]) / info["n"]
-		_check(sieg >= 35.0 and runden <= 20.0, "%s: %.0f %% Sieg, %.1f Runden (%d Kämpfe)" % [typ, sieg, runden, info["n"]])
+		var grenze := float((BOSS_TYP_GRENZEN.get(typ, [BOSS_TYP_GRENZE_SONST]) as Array)[0])
+		_check(sieg >= grenze and runden <= 20.0, "%s: %.0f %% Sieg (mindestens %.0f), %.1f Runden (%d Kämpfe)"
+			% [typ, sieg, grenze, runden, info["n"]])
 
 
 ## One-Shots auf gleichem Level: sie sollen VORKOMMEN (Lutz: Magier und Heiler

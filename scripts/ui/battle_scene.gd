@@ -20,15 +20,19 @@ const UNDEAD_CHIP_COLOR: Color = Stil3D.PAL["knochen"]
 ## wird beim Aufruf gewählt).
 static func element_hinweis(element: int) -> String:
 	match element:
-		Enums.Element.FIRE: return Loc.pick("Feuer: Treffer bauen Brand-Stacks auf (halbieren sich pro Runde).",
-			"Fire: hits build burn stacks (halved every round).")
-		Enums.Element.POISON: return Loc.pick("Gift: permanente Gift-Stacks, bis sie kuriert werden.",
-			"Poison: permanent poison stacks until cured.")
+		Enums.Element.FIRE: return Loc.pick("Feuer: Direktschaden und Brand-Stacks (halbieren sich pro Runde).",
+			"Fire: direct damage and burn stacks (halved every round).")
+		Enums.Element.POISON: return Loc.pick("Gift: etwas Direktschaden und permanente Gift-Stacks, bis sie kuriert werden.",
+			"Poison: some direct damage and permanent poison stacks until cured.")
 		Enums.Element.ICE: return Loc.pick("Eis: kann einfrieren (zerschmetterbar) oder verlangsamen.",
 			"Ice: can freeze (shatterable) or slow.")
 		Enums.Element.LIGHTNING: return Loc.pick("Blitz: springt auf ein weiteres Ziel über, kann betäuben.",
 			"Lightning: jumps to another target, can stun.")
 		Enums.Element.HOLY: return Loc.pick("Heilig: sehr effektiv gegen Untote.", "Holy: very effective against undead.")
+		Enums.Element.WATER: return Loc.pick("Wasser: durchnässt das Ziel (Blitz, Eis und Erde wirken dann stärker) und löscht den halben Brand.",
+			"Water: soaks the target (lightning, ice and earth then work better) and puts out half the burn.")
+		Enums.Element.EARTH: return Loc.pick("Erde: rechnet gegen Rüstung als Stumpf und zertrümmert sie.",
+			"Earth: reduced by armor as blunt, and shatters it.")
 		Enums.Element.DARK: return Loc.pick("Dunkel: raubt Leben und verflucht (+ erlittener Schaden).",
 			"Dark: drains life and curses (+ damage taken).")
 	return ""
@@ -1295,6 +1299,8 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 			signatur += Combatant.STAB_SIGNATUR - 1.0
 		if skill.hat(Enums.SkillModifier.ELEMENT_FOKUS):
 			signatur += 1.0
+		# Skill-Affix „+% Stacks“ (Brand/Gift), wie im Kampf.
+		var stack_bonus := actor.skill_bonus(skill, &"stacks")
 		for source in skill.get_sources():
 			if source.source == Enums.SkillSource.KOERPER:
 				# Körper: stumpfer Körpertreffer aus Max-HP + Rüstung (wie im Kampf).
@@ -1320,20 +1326,24 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 					var rider_block := BlockLibrary.element_block(rider_element)
 					if rider_block != null:
 						var part := _estimate_element(actor, target,
-							riders[rider_element] * power_mult, rider_block, pierce, signatur)
+							riders[rider_element] * power_mult, rider_block, pierce, signatur, stack_bonus)
 						total += roundi(part["damage"] * hits)
 						if part["stacks"] > 0:
 							stack_parts.append("+%d %s" % [roundi(part["stacks"] * hits), part["kind"]])
+						if part["notiz"] != "":
+							stack_parts.append(part["notiz"])
 						effective = effective or part["effective"]
 				# Element-Baustein auf Waffennutzung ("Flammenklinge"): halber
 				# Rohschaden als Element obendrauf (gleiche Formel wie im Kampf).
 				if element_block != null:
 					var element_part := _estimate_element(actor, target,
-						raw * 0.5, element_block, pierce, signatur)
+						raw * 0.5, element_block, pierce, signatur, stack_bonus)
 					total += roundi(element_part["damage"] * hits)
 					if element_part["stacks"] > 0:
 						stack_parts.append("+%d %s" % [roundi(element_part["stacks"] * hits),
 							element_part["kind"]])
+					if element_part["notiz"] != "":
+						stack_parts.append(element_part["notiz"])
 					effective = effective or element_part["effective"]
 			else:
 				var raw := (actor.spell_damage()
@@ -1341,10 +1351,12 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 					* power_mult * source.power_multiplier * situation \
 					* actor.training_spell_mult()
 				if element_block != null:
-					var part := _estimate_element(actor, target, raw, element_block, pierce, signatur)
+					var part := _estimate_element(actor, target, raw, element_block, pierce, signatur, stack_bonus)
 					total += roundi(part["damage"] * hits)
 					if part["stacks"] > 0:
 						stack_parts.append("+%d %s" % [roundi(part["stacks"] * hits), part["kind"]])
+					if part["notiz"] != "":
+						stack_parts.append(part["notiz"])
 					effective = effective or part["effective"]
 				else:
 					total += roundi(battle.preview_mitigated(actor, target, raw,
@@ -1360,37 +1372,68 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 	return {"text": text, "effective": effective}
 
 
-## Element-Anteil der Vorschau: DoT-Elemente liefern Stacks, Rest Direktschaden.
+## Element-Anteil der Vorschau: Feuer und Gift liefern Direktschaden und
+## Stacks, der Rest Direktschaden. Erde rechnet gegen Rüstung als Stumpf.
+## "notiz": was der Treffer sonst bewirkt — Wasser nennt „Durchnässt“, auf
+## durchnässte Ziele steht der Bonus von Eis und Erde (Blitz zeigt ihn im
+## Schaden, Feuer in den halbierten Stacks).
 ## Gleiche Faktoren wie Battle._apply_elemental_hit: Resistenz, Schwäche des
 ## Grundtyps, Element-Buffs, Signatur, Eis-/Blitz-Faktor (Prüfung 2026-11-09).
 ## Stacks rechnen wie im Kampf OHNE Konzentration, Stärken/Schwächen, Fluch
 ## und Markiert — die wirken nur auf direkte Treffer (preview_mitigated).
 func _estimate_element(actor: Combatant, target: Combatant, raw: float,
-		element_block: ElementBlock, pierce: float, signatur := 1.0) -> Dictionary:
+		element_block: ElementBlock, pierce: float, signatur := 1.0, stack_bonus := 0.0) -> Dictionary:
 	var resist := target.element_resist(element_block.element)
 	if resist > 0:
 		raw = maxf(1.0, raw * (1.0 - resist / 100.0 * (1.0 - pierce)))
 	var faktor := target.element_faktor(element_block.element)
 	raw *= faktor * target.element_status_faktor(element_block.element)
 	var schwaeche := faktor > 1.0
+	var nass := target.has_status(Enums.Status.DURCHNAESST)
+	var notiz := ""
 	match element_block.element:
 		Enums.Element.FIRE, Enums.Element.POISON:
-			var kind := Loc.pick("Brand", "burn") if element_block.element == Enums.Element.FIRE \
-				else Loc.pick("Gift", "poison")
-			return {"damage": 0, "kind": kind, "effective": schwaeche,
-				"stacks": maxi(1, roundi(raw * element_block.status_scale * signatur))}
+			# Gesteinskörper: Gift wirkt gar nicht (weder Treffer noch Stacks).
+			if element_block.element == Enums.Element.POISON and target.eigenheit == &"gesteinskoerper":
+				return {"damage": 0, "stacks": 0, "kind": "", "effective": false, "notiz": ""}
+			return {"damage": battle.preview_mitigated(actor, target,
+					Battle.element_treffer_roh(raw, element_block, signatur),
+					Enums.DamageAxis.MAGICAL, [], pierce),
+				"kind": Loc.pick("Brand", "burn") if element_block.element == Enums.Element.FIRE
+					else Loc.pick("Gift", "poison"),
+				"effective": schwaeche, "notiz": "",
+				"stacks": Battle.element_stack_zahl(raw, element_block, signatur, stack_bonus, nass)}
 		Enums.Element.ICE:
 			raw *= Battle.EIS_SCHADEN * Battle._signatur_schaden(signatur)
+			if nass:
+				notiz = Loc.pick("Einfrieren ×%s", "freeze ×%s") % Loc.zahl(Battle.NASS_EIS_FAKTOR, 0)
 		Enums.Element.LIGHTNING:
-			raw *= Battle.BLITZ_SCHADEN * Battle._signatur_schaden(signatur)
+			raw *= Battle.BLITZ_SCHADEN * Battle._signatur_schaden(signatur) \
+				* Battle.nass_faktor(Enums.Element.LIGHTNING, target)
+		Enums.Element.WATER:
+			raw *= Battle.WASSER_SCHADEN * Battle._signatur_schaden(signatur)
+			if not nass:
+				notiz = Battle.status_display_name(Enums.Status.DURCHNAESST)
+			nass = false  # Wasser selbst hat keinen Bonus auf Durchnässte
+		Enums.Element.EARTH:
+			# Wie im Kampf: Rüstung gegen Stumpf statt Magieresistenz; ein
+			# eingefrorenes Ziel zerschmettert (preview_mitigated).
+			if nass:
+				notiz = Loc.pick("Schlamm", "mud")
+			return {"damage": battle.preview_mitigated(actor, target, raw * Battle.ERDE_SCHADEN,
+				Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.BLUNT], pierce),
+				"stacks": 0, "kind": "", "notiz": notiz,
+				"effective": schwaeche or nass or target.has_status(Enums.Status.FROZEN)}
 		Enums.Element.HOLY:
 			var holy_raw := raw * (Battle.HOLY_UNDEAD_BONUS if target.is_undead else 1.0)
 			return {"damage": battle.preview_mitigated(actor, target, holy_raw,
 				Enums.DamageAxis.MAGICAL, [], pierce),
-				"stacks": 0, "kind": "", "effective": target.is_undead or schwaeche}
+				"stacks": 0, "kind": "", "notiz": "", "effective": target.is_undead or schwaeche}
+		_:
+			nass = false  # Heilig und Dunkel: kein Bonus auf Durchnässte
 	return {"damage": battle.preview_mitigated(actor, target, raw,
 		Enums.DamageAxis.MAGICAL, [], pierce),
-		"stacks": 0, "kind": "", "effective": schwaeche}
+		"stacks": 0, "kind": "", "notiz": notiz, "effective": schwaeche or nass}
 
 
 func _set_enemy_buttons_enabled(enabled: bool) -> void:

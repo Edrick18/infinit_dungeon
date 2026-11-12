@@ -21,6 +21,7 @@ const MIN_ABSTAND_MS := 45
 ## Diese Klänge variieren leicht in der Tonhöhe (gegen Monotonie).
 const VARIIERT: Array[StringName] = [&"treffer", &"treffer_fern", &"krit", &"block", &"ui_klick",
 	&"dot", &"pfeil", &"gold", &"feuer", &"eis", &"blitz", &"gift", &"dunkel", &"magie",
+	&"wasser", &"erde",
 	&"gegner_besiegt", &"schmiede", &"widerstand", &"ausweichen", &"schritt", &"schritt_weich"]
 ## Schritte liegen weit unter jedem anderen Klang (Spitze etwa 13 dB unter dem
 ## Knopf-Klick): man hört sie über Minuten, sie dürfen nie auffallen.
@@ -100,6 +101,7 @@ const GUTE_STATUS: Array[Enums.Status] = [Enums.Status.SHIELD, Enums.Status.DEF_
 const ELEMENT_KLAENGE := {
 	Enums.Element.FIRE: &"feuer", Enums.Element.ICE: &"eis", Enums.Element.LIGHTNING: &"blitz",
 	Enums.Element.POISON: &"gift", Enums.Element.HOLY: &"heilig", Enums.Element.DARK: &"dunkel",
+	Enums.Element.WATER: &"wasser", Enums.Element.EARTH: &"erde",
 }
 
 
@@ -213,6 +215,12 @@ func generate_all() -> Dictionary:
 	s[&"heilig"] = _stream([_echo(_mix(_ring_ton(880, 0.6, 0.25), _ring_ton(1320, 0.5, 0.18)),
 		0.11, 0.4, 0.4)])
 	s[&"dunkel"] = _stream([_echo(_lp(_tone(140, 70, 0.4, Wave.PULSE, 0.3, 0.15), 0.25), 0.13, 0.4, 0.35)])
+	# Wasser: Schwall, der dumpfer wird, darunter ein fallender „Plopp“.
+	s[&"wasser"] = _stream([_mix(_lp(_noise_sweep(0.3, 0.3, 0.75, 0.2), 0.3),
+		_tone(520, 230, 0.16, Wave.SINE, 0.25))])
+	# Erde: dumpfer Aufschlag mit nachrieselndem Geröll.
+	s[&"erde"] = _stream([_mix(_lp(_tone(95, 55, 0.28, Wave.TRIANGLE, 0.45), 0.3),
+		_lp(_crackle(0.24, 0.3), 0.35))])
 	s[&"dot"] = _stream([_lp(_tone(300, 200, 0.05, Wave.TRIANGLE, 0.28), 0.5)])
 	s[&"heilung"] = _stream([_echo(_cat([_tone(523, 523, 0.07, Wave.SINE, 0.3),
 		_tone(659, 659, 0.07, Wave.SINE, 0.3), _tone(784, 784, 0.07, Wave.SINE, 0.3),
