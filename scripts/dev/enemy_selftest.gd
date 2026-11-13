@@ -23,6 +23,7 @@ func _init() -> void:
 	_test_hoehlen_familie()
 	_test_kombo_ausbau()
 	_test_hoellenschlund()
+	_test_kombo_reihenfolge()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Gegner-Baukasten-Tests bestanden")
@@ -726,3 +727,44 @@ func _test_kombo_ausbau() -> void:
 		and EnemyLibrary.kombos_fuer(&"toddiener", 60).size() == 3, "Toddiener: 1 Kombo auf Stufe 20, 3 auf Stufe 60")
 	var k := EnemyLibrary.kombos_fuer(&"mimic", 99)
 	_check(k.size() == 3 and String(k[1].get_meta(&"fx_id")) == "Münzhagel", "Kombos tragen ihre sprachfeste fx_id")
+
+
+## Kombo-Kandidaten eines aufgestiegenen Bosses (EnemyFactory.aufstieg_kombos)
+## stehen in der Reihenfolge der Grundtyp-Kennungen, und der Würfel greift
+## per Index hinein. Die Reihenfolge muss deshalb am TEXT der Kennungen
+## hängen: Array.sort() ordnet StringNames danach, wann sie im Programm
+## entstanden sind, und derselbe Boss bekam je nach Programmstand andere
+## Skills (bis 2026-11-13).
+func _test_kombo_reihenfolge() -> void:
+	print("Kombo-Kandidaten: Reihenfolge nach Text, nicht nach Entstehung der Kennungen:")
+	var texte := func(liste: Array) -> Array:
+		return liste.map(func(k: Variant) -> String: return String(k))
+	# Frische Kennungen, absichtlich in umgekehrter Reihenfolge erzeugt.
+	var frisch: Array = []
+	for name: String in ["kombotest_d", "kombotest_c", "kombotest_b", "kombotest_a"]:
+		frisch.append(StringName(name))
+	var alphabetisch: Array = ["kombotest_a", "kombotest_b", "kombotest_c", "kombotest_d"]
+	var mit_sort := frisch.duplicate()
+	mit_sort.sort()
+	# Nur zur Ansicht, keine Prüfung: Was sort() liefert, hängt am Speicher
+	# des laufenden Prozesses und kann zufällig auch alphabetisch ausfallen.
+	print("  Gegenprobe Array.sort(): %s" % [texte.call(mit_sort)])
+	EnemyFactory.nach_text_sortieren(frisch)
+	_check(texte.call(frisch) == alphabetisch, "nach_text_sortieren ordnet sie alphabetisch")
+	# Die echten Grundtypen jedes Bioms: aufsteigend nach Text.
+	var geordnet := true
+	for biom: Enums.Biome in Enums.Biome.values():
+		var arten: Array = []
+		for archetyp in EnemyLibrary.archetypes_for_biome(biom, false, 100):
+			arten.append(archetyp.id)
+		arten.reverse()
+		EnemyFactory.nach_text_sortieren(arten)
+		var soll: Array = texte.call(arten)
+		soll.sort()
+		geordnet = geordnet and arten.size() > 1 and texte.call(arten) == soll
+	_check(geordnet, "die Grundtypen jedes Bioms stehen aufsteigend nach Text")
+	# aufstieg_kombos nutzt genau diese Ordnung (ein Aufruf mit sort() fiele hier auf).
+	var quelle := FileAccess.get_file_as_string("res://scripts/combat/enemy_factory.gd")
+	var rumpf := quelle.get_slice("static func aufstieg_kombos(", 1).get_slice(char(10) + "static func ", 0)
+	_check(rumpf.contains("nach_text_sortieren(arten)") and not rumpf.contains(".sort()"),
+		"aufstieg_kombos sortiert die Grundtypen über nach_text_sortieren")

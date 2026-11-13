@@ -137,6 +137,14 @@ static func boss_aufstiege(card_seed: int, archetype_id: StringName, tier: int) 
 	return result
 
 
+## Kennungen aufsteigend nach ihrem TEXT sortieren. Array.sort() ordnet
+## StringNames nicht alphabetisch, sondern danach, wann sie im laufenden
+## Programm entstanden sind: Derselbe Boss bekam so je nach Programmstand
+## andere Kombo-Skills.
+static func nach_text_sortieren(kennungen: Array) -> void:
+	kennungen.sort_custom(func(a: Variant, b: Variant) -> bool: return String(a) < String(b))
+
+
 ## Zusätzliche Kombo-Skills (Aufstieg „kombo“): aus den Kombos der Grundtypen
 ## im Biom der Karte, die der Boss noch nicht kann. Eigener Würfel.
 static func aufstieg_kombos(card_seed: int, boss: Combatant, biome: int, tier: int, anzahl: int) -> Array[Skill]:
@@ -148,7 +156,9 @@ static func aufstieg_kombos(card_seed: int, boss: Combatant, biome: int, tier: i
 	if biome >= 0:
 		for archetype in EnemyLibrary.archetypes_for_biome(biome as Enums.Biome, false, tier):
 			arten.append(archetype.id)
-	arten.sort()  # stabile Reihenfolge, unabhängig vom Katalog
+	# Stabile Reihenfolge, unabhängig vom Katalog: der Würfel unten greift per
+	# Index in die Kandidaten.
+	nach_text_sortieren(arten)
 	for id in arten:
 		if id == boss.archetype_id:
 			continue
