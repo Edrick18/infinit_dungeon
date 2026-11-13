@@ -139,16 +139,26 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     Je Kartenstufe und Ausstattung: Anteil der Läufe bis zum Boss, HP und MP beim Boss-Start,
     Boss-Sieg, verbrauchte Tränke, Level-Ups, Gefallene, geschaffte Bosse in Folge. Das Modell und
     seine Lücken (keine Flucht, keine Sonderregeln, keine Mimics, kein Händler) stehen im Kopf des
-    Abschnitts in `balance_sim.gd`. Der `balance_selftest` schreibt fünf Zeilen davon als Wächter
-    fest: **Ist-Werte vom 2026-11-13 mit Toleranz, keine Ziele** — Schutz vor ungewollten
-    Verschiebungen, bis Ziele gesetzt sind.
-    Messstand 2026-11-13 (60 Läufe je Zeile, Party-Level = Kartenstufe, alle Gruppen bekämpft,
-    Ausstattung „standard“): Boss erreicht 100 / 95 / 62 / 30 % auf Stufe 10 / 30 / 50 / 100,
-    Boss-Sieg aus diesem Stand 100 / 91 / 70 / 22 %, MP beim Boss 84 / 73 / 67 / 51 %, HP 87–97 %.
-    Ohne Tränke: Boss erreicht 100 / 67 / 30 / 5 %. Wer nur jede zweite Gruppe bekämpft, erreicht
-    den Boss mit „standard“ in 100 / 100 / 92 / 87 %. Die meisten Niederlagen vor dem Boss sind jäh
-    (der letzte Kampf begann mit mindestens 70 % HP): Eine einzelne Gruppe besiegt die Party, die HP
-    hält der Heiler mit Feldzaubern hoch, verbraucht wird das Mana.
+    Abschnitts in `balance_sim.gd`. `URSACHE=1` zerlegt die Niederlagen vor dem Boss: Merkmale
+    der tödlichen Gruppen gegen alle Gruppen, Verlauf, MP-Verbrauch, dazu dieselben Läufe mit
+    Flucht bzw. ohne Stärken in Alltagskämpfen (Anteil der Sim-Spielweise).
+    **Ziele von Lutz (2026-11-13)**, Ausstattung „standard“, alle Gruppen bekämpft, ein Abschnitt:
+    Boss erreichen rund 95 / 85 / 70 % auf Stufe 30 / 50 / 100, Boss besiegen aus diesem Stand
+    rund 90 / 70 / 50 %; Stufe 10 bleibt leicht, Bosse bleiben gefährlich.
+    **Ursache der Niederlagen vor dem Boss** (Messung vor dem Gruppen-Deckel): Die Party stirbt
+    nicht an einem einzelnen Schlag, sondern mit leerem Mana. Rund 77 % der tödlichen Kämpfe
+    beginnen mit unter 30 % MP (alle Kämpfe: 4 bis 10 %), sie dauern 7,5 Runden statt 3.
+    Überrepräsentiert sind Gruppen mit viel HP: mindestens doppelt so viel wie die Party (Faktor
+    2,3 bis 3,2), Fünfergruppen (2,6 bis 4,1), zwei Auren-Träger (3,2 auf Stufe 100).
+    **Messstand 2026-11-13 nach dem Gruppen-Deckel** (60 Läufe je Zeile, „standard“, alle
+    Gruppen; in Klammern vorher): Boss erreicht 100 (100) / 100 (95) / 85 (62) / 58 (30) % auf
+    Stufe 10 / 30 / 50 / 100, Boss-Sieg 100 (100) / 97 (91) / 73 (70) / 40 (33) %, MP beim Boss
+    84 / 81 / 73 / 42 %. Stufe 30 und 50 treffen die Ziele, **Stufe 100 verfehlt sie** (58 statt
+    70, 40 statt 50): Mehr gibt das Dämpfen der Gruppen nicht her (Deckel 2,5 statt 3: 62 / 41 %),
+    der Party geht dort das Mana aus (kaum Aufstiege, die auffüllen). Offene Entscheidung.
+    Der `balance_selftest` prüft Stufe 30 und 50 als Ziel-Korridore, alle übrigen Kennzahlen als
+    Ist-Werte vom 2026-11-13 mit Toleranz; für Stufe 100 druckt er den Abstand zum Ziel als Zeile
+    „OFFEN: …“.
   - **Benutzerordner-Umleitung:** Die Godot-Prozesse des Testlaufs bekommen ein eigenes `APPDATA`
     (`build\testlauf\benutzer`, vor jedem Lauf geleert). `user://` liegt damit dort; die echten
     Spielstände und Einstellungen bleiben unberührt.
@@ -402,6 +412,13 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - Schichten: 4 Regionsvarianten, 5 Element-Schichten (ab Stufe 2/3/5/7/9), 17 Klassenvarianten,
   6 Elite-Modifikatoren (Elite 25 %), Champion (8 % ab Stufe 5), 4 Anführer-Affixe (stärken jeden
   Zug ihre Gruppe, ×1,5 Beute/XP; Gegenmittel Klotz „Entzaubern“).
+- **Gruppen-Deckel (2026-11-13, „Ausreißer-Gruppen dämpfen“):** In einer normalen Gruppe zählt
+  jeder Gegner 1, mal die HP-Faktoren seiner Elite-Merkmale, Champion mal 1,5. Liegt die Summe
+  über 3 (`EnemyFactory.GRUPPEN_DECKEL_HP`), sinken die HP aller Mitglieder im Verhältnis 3 zur
+  Summe (vier gewöhnliche Gegner je ×0,75, fünf je ×0,6). Schaden, Größe, Merkmale und Züge
+  bleiben; Bosse, ihre Begleiter und Metallschleime sind ausgenommen. Grund: Die Party verlor vor
+  dem Boss gegen Gruppen, deren HP sich aus Größe, Champion und Merkmalen aufschichteten (lange
+  Kämpfe, die das Mana aufzehren; Messung `balance_sim.gd` mit `URSACHE=1`).
 - **Sondergegner:** Güldener 3 % (Gold ×6, XP ×1,5), Strahlender 3 % (XP ×8), Kartenhüter 1 % ab
   Stufe 4 (Schatzkarte episch/legendär).
 - **Untot-Tag** (Skelett, Kultist, Geist, Nekromant) → Heilig-Bonus.

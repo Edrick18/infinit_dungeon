@@ -252,6 +252,7 @@ Eine Klasse oder Sorte verschiebt Werte, bringt einen eigenen Skill mit oder bei
 • [b]Kombo-Skill:[/b] Jeder Grundtyp hat eigene Kombo-Skills, die mit der Kartenstufe dazukommen (Wolf: Rudelbiss, ab Stufe 4 auch Kehlbiss). Ein normaler Gegner bekommt mit 70 % Chance einen davon, ein Boss alle.
 • [b]Rarität:[/b] Normal » Elite mit einem Karten-Modifikator » Champion ab Stufe 5 mit zwei Modifikatoren, ×1,5 HP und doppelter Beute (siehe „Elite-Modifikatoren“).
 Beispiel: „Champion: Krypta-Skelett-Bogenschütze (Feuer) [Gepanzert, Schnell]“.
+• [b]Gruppen-Deckel:[/b] In einer normalen Gruppe zählt jeder Gegner 1, mal die HP-Faktoren seiner Modifikatoren, als Champion mal 1,5. Liegt die Summe über 3, sinken die HP aller Mitglieder im Verhältnis 3 zur Summe (vier gewöhnliche Gegner: je ×0,75, fünf: je ×0,6). Schaden, Größe und Modifikatoren bleiben. Ausgenommen sind Bosse mit ihren Begleitern und Metallschleime.
 Dank Karten-Seed sind die Gegner derselben Karte bei jedem Besuch identisch.",
 	"b_en": "Every enemy is built from six layers:
 • [b]Base type[/b] (wolf, skeleton, slime … — the pool grows with map tier).
@@ -267,6 +268,7 @@ A class or kind shifts stats, brings a skill of its own, or both.
 • [b]Combo skill:[/b] every base type has combo skills of its own that are added with map tier (wolf: Pack bite, from tier 4 also Throat bite). A normal enemy gets one of them with a 70% chance, a boss gets all of them.
 • [b]Rarity:[/b] normal » elite with one map modifier » champion from tier 5 with two modifiers, ×1.5 HP and double loot (see \"Elite modifiers\").
 Example: \"Champion: Crypt Archer Skeleton (Fire) [Armored, Swift]\".
+• [b]Group cap:[/b] in a normal group every enemy counts 1, times the HP factors of its modifiers, times 1.5 as a champion. If the sum is above 3, the HP of all members drop by the ratio 3 to the sum (four ordinary enemies: ×0.75 each, five: ×0.6 each). Damage, size and modifiers stay. Bosses with their escorts and metal slimes are exempt.
 Thanks to the map seed, the same map spawns identical enemies on every visit."},
 
 	{"cat": &"gegner", "t_de": "Boss-Mechaniken", "t_en": "Boss mechanics",

@@ -451,6 +451,7 @@ static func build(archetype: EnemyArchetype, tier: int, rng: RandomNumberGenerat
 		enemy.xp_mult *= variant.get("xp", 1.0)
 		enemy.flee_chance = variant.get("flee", 0.0)
 		if variant.has("hp_set"):  # Metallschleim: hauchdünne HP, fixe Zahl
+			enemy.set_meta(&"feste_hp", true)  # der Gruppen-Deckel lässt sie stehen
 			enemy.max_hp = int(variant["hp_set"])
 			enemy.hp = enemy.max_hp
 		if variant.has("blocks"):
@@ -693,6 +694,8 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 	var elite_chance := ELITE_CHANCE
 	if &"elitaer" in card.card_affix_ids:
 		elite_chance *= 2.0
+	# HP-Gewicht jedes Gegners für den Gruppen-Deckel.
+	var gewichte: Array[float] = []
 	for i in count:
 		var archetype := leader if i == 0 else pool[rng.randi_range(0, pool.size() - 1)]
 		var element := _roll_element_layer(tier, rng)
@@ -718,6 +721,8 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		elif not modifiers.is_empty():
 			enemy.set_meta(&"rang", "elite")
 		group.append(enemy)
+		gewichte.append(gegner_gewicht(modifiers, is_champion))
+		enemy.set_meta(&"hp_gewicht", gewichte[i])  # nur für Tests und Messung
 	# Güldene Gegner (Metallschleim-Prinzip für JEDE Art): selten, zäh,
 	# flüchtig — und ein XP-/Beute-Jackpot. DAS Farm-Ziel beim Grinden.
 	for enemy in group:
@@ -729,6 +734,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		elif wurf < GOLDEN_CHANCE + STRAHLEND_CHANCE + KARTENHUETER_CHANCE and tier >= KARTENHUETER_AB_STUFE:
 			_kartenhueter(enemy)
 	_normale_gruppe_daempfen(group)
+	gruppen_deckel(group, gewichte)
 	if card.sonderregel == Sonderregeln.RIESENWUCHS:
 		for enemy in group:
 			enemy.max_hp = roundi(enemy.max_hp * Sonderregeln.RIESEN_HP)
@@ -801,6 +807,53 @@ static func _normale_gruppe_daempfen(group: Array[Combatant]) -> void:
 		enemy.innate_spell_damage = maxi(1, roundi(enemy.innate_spell_damage * NORMAL_SCHADEN))
 		enemy.max_hp = maxi(1, roundi(enemy.max_hp * NORMAL_HP))
 		enemy.hp = enemy.max_hp
+
+
+## Gruppen-Deckel (Lutz 2026-11-13: „Ausreißer-Gruppen dämpfen“). Gemessen
+## mit balance_sim.gd, URSACHE=1: Vor dem Boss verliert die Party gegen
+## Gruppen, deren HP sich aus Größe, Champion und Elite-Merkmalen aufschichten.
+## Gruppen mit mindestens doppelt so vielen HP wie die Party sind ein Fünftel
+## (Stufe 50) bis ein Drittel (Stufe 100) aller Gruppen, aber 61 bis 74 % der
+## Niederlagen; Fünfergruppen sind 12 % der Gruppen und 31 bis 48 % der
+## Niederlagen. Solche Kämpfe dauern lang und zehren das Mana auf.
+## Jeder Gegner zählt mit seinem HP-Gewicht: 1, mal die HP-Faktoren seiner
+## Elite-Merkmale (Gepanzert, Kolossal …), Champion mal CHAMPION_HP_MULT.
+## Liegt die Summe einer Gruppe über GRUPPEN_DECKEL_HP, sinken die HP ALLER
+## Mitglieder anteilig: Die Gruppe hält dann zusammen so viel aus wie drei
+## gewöhnliche Gegner. Größe, Merkmale, Schaden und Züge bleiben; Gruppen bis
+## zum Deckel sind unverändert. Ausgenommen: Bosse und ihre Begleiter, und
+## Gegner mit fester HP-Zahl (Metallschleim).
+## Gemessen mit Deckel 3,0 (120 Läufe, Ausstattung „standard“, alle Gruppen):
+## Boss erreicht auf Stufe 30 / 50 / 100 von 97 / 68 / 27 % auf 100 / 83 / 53 %.
+const GRUPPEN_DECKEL_HP := 3.0
+
+
+## HP-Gewicht eines Gegners für den Gruppen-Deckel.
+static func gegner_gewicht(modifiers: Array[EnemyModifier], champion: bool) -> float:
+	var gewicht := CHAMPION_HP_MULT if champion else 1.0
+	for modifier in modifiers:
+		gewicht *= modifier.hp_multiplier
+	return gewicht
+
+
+## Faktor, mit dem die HP einer Gruppe dieser Gewichtssumme sinken (1 = gar nicht).
+static func deckel_faktor(gewichte: Array[float]) -> float:
+	var summe := 0.0
+	for gewicht in gewichte:
+		summe += gewicht
+	return minf(1.0, GRUPPEN_DECKEL_HP / maxf(0.001, summe))
+
+
+static func gruppen_deckel(group: Array[Combatant], gewichte: Array[float]) -> void:
+	var faktor := deckel_faktor(gewichte)
+	if faktor >= 1.0:
+		return
+	for enemy in group:
+		if enemy.get_meta(&"feste_hp", false):
+			continue
+		enemy.max_hp = maxi(1, roundi(enemy.max_hp * faktor))
+		enemy.hp = enemy.max_hp
+		enemy.set_meta(&"gruppen_deckel", faktor)  # nur für Tests und Messung
 
 
 ## Karten-Affix "Gefährlich": stärkere Gegner, dafür mehr Beute.

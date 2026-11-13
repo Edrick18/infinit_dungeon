@@ -4,7 +4,8 @@ extends SceneTree
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
 ## Kein Test (kein OK/FEHLER) — ein Werkzeug, um Skalierungs-Schrauben zu prüfen.
 ## Env-Schalter: VERSCHLEISS=1 (Verschleiß über einen Abschnitt mit Tränken,
-## Schreinen und Feldzaubern, siehe unten), BOSS=1 (Boss-Tabelle, mit STUFEN=40,50,60 eigene Stufen),
+## Schreinen und Feldzaubern, siehe unten), URSACHE=1 (welche Gruppen die
+## Party vor dem Boss besiegen), BOSS=1 (Boss-Tabelle, mit STUFEN=40,50,60 eigene Stufen),
 ## BOSSDIAG=1 (Sieg-% je Boss-Typ; NACH=mods gruppiert nach Modifikatoren),
 ## KURVE=1 (Schaden Party↔Boss pro Runde je Level), SOLO=1 (Schaden je Held allein,
 ## 6 Runden inkl. Brand/Gift), SKILLS=1 (je Skill, NURBOSS=1 ohne Begleiter),
@@ -39,6 +40,10 @@ func _init() -> void:
 		pairs += [[400, 400], [700, 700], [1000, 1000]]
 	if OS.get_environment("VERSCHLEISS") == "1":
 		_verschleiss()
+		quit(0)
+		return
+	if OS.get_environment("URSACHE") == "1":
+		_ursache()
 		quit(0)
 		return
 	# BOSS=1: Gegner-Druck pro Kartenstufe — normale Kämpfe vs. Boss (DQ9-Prinzip:
@@ -272,6 +277,10 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 	# 2. Stärkungen, die gerade fehlen — gegen Bosse bis Stufe 2 (DQ9-Spiel:
 	# erst aufbauen, dann zuschlagen).
 	var boss := battle.has_boss()
+	# Ursachen-Messung: ohne Stärken und Schwächungen in Alltagskämpfen.
+	if _alltag_sparsam and not boss:
+		helfen.clear()
+		schwaechen.clear()
 	for skill in helfen:
 		if skill.hat_effekt(Enums.Status.PROTECT):
 			continue  # Schutzwall wird für die Runde geplant (_runde_planen)
@@ -1342,6 +1351,7 @@ func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaem
 ## Diese Messung spielt deshalb ganze Abschnitte (zwei normale Ebenen und die
 ## Boss-Ebene) ohne Auffrischen, so nah am Spiel wie die Sim es kann:
 ##   VERSCHLEISS=1 [STUFEN=10,30,50,100] [LAEUFE=60] [ABSCHNITTE=6] [VERLAUF=1]
+##       [AUSSTATTUNG=standard] [ANTEIL=1.0]   (nur diese Zeilen, für schnelle Vergleiche)
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
 ## Ausgabe: je Anteil bekämpfter Gruppen (alle / jede zweite) eine Tabelle mit
 ## einer Zeile je Kartenstufe und Ausstattung (die volle Tabelle braucht rund
@@ -1449,12 +1459,17 @@ func _verschleiss() -> void:
 	print("Jäh: Anteil der Niederlagen vor dem Boss, deren letzter Kampf mit mindestens %d %% HP begann (– = keine)."
 		% roundi(JAEH_AB * 100))
 	print("Weiter hinab: geschaffte Bosse in Folge ohne Stadt (Median, höchstens %d)." % abschnitte)
-	for anteil in [1.0, 0.5]:
+	var anteile: Array = [1.0, 0.5]
+	if OS.get_environment("ANTEIL") != "":
+		anteile = [float(OS.get_environment("ANTEIL"))]
+	for anteil: float in anteile:
 		print("")
 		print("Bekämpfte Gruppen: %s" % ("alle" if anteil >= 1.0 else "jede zweite"))
 		print("Stufe | Ausstattung | Boss erreicht |   Jäh | HP beim Boss | MP beim Boss | Boss-Sieg |  Tränke | Level-Ups | Gefallene | Weiter hinab")
 		for stufe in stufen:
 			for ausstattung: String in AUSSTATTUNGEN:
+				if OS.get_environment("AUSSTATTUNG") not in ["", ausstattung]:
+					continue
 				var start := Time.get_ticks_msec()
 				var m := _verschleiss_messen(stufe, ausstattung, anteil, laeufe, abschnitte)
 				print("%5d | %-11s | %11.0f %% | %5s | %5.0f ± %2.0f %% | %5.0f ± %2.0f %% | %7.0f %% | %4.1f/%2d | %9.1f | %9.1f | %6.1f   (%d s)" % [
@@ -1540,7 +1555,7 @@ func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int
 		for id: String in AUSSTATTUNGEN[ausstattung]:
 			held.item_einstecken(StringName(id))
 	var z := {"karte": card, "party": party, "serie": 0, "segen": &"", "gefallene": 0, "boss_zaehlt": false,
-		"kaempfe": 0, "hp_vor_kampf": 1.0}
+		"kaempfe": 0, "hp_vor_kampf": 1.0, "abschnitt": 0}
 	var e := {"boss_erreicht": false, "boss_sieg": false, "hp": 0.0, "mp": 0.0, "traenke": 0,
 		"aufstiege": 0.0, "gefallene": 0, "abschnitte": 0, "hp_letzter_kampf": 0.0}
 	var traenke_start := _traenke(party)
@@ -1572,6 +1587,7 @@ func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int
 		if not lebt:
 			break
 		e["abschnitte"] += 1
+		z["abschnitt"] = e["abschnitte"]
 		# Wie GameState.boss_besiegt: der Legacy-Boss einer legendären Karte wächst.
 		card.times_completed += 1
 		_nach_kampf(party)
@@ -1639,12 +1655,20 @@ func _verschleiss_gruppe(z: Dictionary, ebene: int, gegner_id: int, boss: bool) 
 		var lebend := _lebende(party)
 		z["kaempfe"] += 1
 		z["hp_vor_kampf"] = _stand(party, true)
+		var ursache := {}
+		if _ursache_messen and not boss and int(z["abschnitt"]) == 0:
+			ursache = _gruppen_merkmale(card, gegner, party, stufe)
 		var kampf := _verschleiss_kampf(party, gegner, hash([card.seed, ebene, gegner_id, "kampf"]), z["segen"])
 		z["segen"] = &""
 		var battle: Battle = kampf["battle"]
 		z["gefallene"] += maxi(0, lebend - _lebende(party))
+		if not ursache.is_empty():
+			_ursache_abschliessen(ursache, battle, not kampf["won"])
 		if not kampf["won"]:
 			return false
+		# Geflohen (nur in der Ursachen-Messung): die Gruppe bleibt stehen, keine XP.
+		if kampf["geflohen"]:
+			return true
 		# Wie die Kampfszene: XP für alle echten Gegner des Kampfs.
 		gegner = []
 		for foe in battle.enemies:
@@ -1693,6 +1717,8 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 			if held.is_alive():
 				held.add_status(wirkung[0], DungeonGenerator.SEGEN_RUNDEN, wirkung[1])
 	battle.start(party, gegner)
+	_spur = {"r1": 0.0, "oneshot": 0, "flaeche": 0, "kontrolle": 0, "tote_r2": 0, "heiler_r2": 0, "aufbau": 0, "zuege": 0}
+	var geflohen := false
 	var zuege := 0
 	while not battle.is_over and zuege < MAX_TURNS:
 		_runde_planen(battle, party)
@@ -1702,16 +1728,29 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 		if actor.is_player and not actor.is_summon:
 			if _boss_is_charging(battle):
 				_gegen_aufladung(battle, actor)
+			elif _mit_flucht and not battle.has_boss() and _lage_schlecht(party):
+				geflohen = battle.attempt_flee(actor)
 			elif not _trank_zug(battle, actor):
 				# Kein Vorrat für den Kampf (_elixiere_packen leerte die Inventare):
 				# Jeder nutzt die Elixiere, die er selbst trägt.
 				_elixiere[battle] = Combatant.ITEM_PLAETZE
 				_spieler_zug(battle, actor)
+				if _ursache_messen and battle.round_number <= 2:
+					_spur["zuege"] += 1
+					if _letzte_aktion in ["buffen", "debuffen", "entzaubern"]:
+						_spur["aufbau"] += 1
+		elif _ursache_messen:
+			var vorher: Array[int] = []
+			for held in party:
+				vorher.append(held.hp)
+			battle.ai_take_turn(actor)
+			_spur_gegnerzug(battle, party, vorher)
 		else:
 			battle.ai_take_turn(actor)
 		zuege += 1
 	_elixiere.erase(battle)
-	return {"won": battle.is_over and not battle._living(party).is_empty(), "battle": battle}
+	_spur["mp_ende"] = _mp_roh(party)
+	return {"won": battle.is_over and not battle._living(party).is_empty(), "battle": battle, "geflohen": geflohen}
 
 
 ## Trank aus dem eigenen Inventar statt des normalen Zugs? true = getrunken.
@@ -1987,3 +2026,245 @@ func _ausruestung_erneuern(party: Array[Combatant], rng: RandomNumberGenerator) 
 		held.recompute_derived()
 		held.hp = mini(hp, held.max_hp)
 		held.mp = mini(mp, held.max_mp)
+
+
+# --- URSACHE=1: Welche Gruppen besiegen die Party vor dem Boss? ------------------
+
+## Zerlegt die Niederlagen der Verschleiß-Messung (Ausstattung „standard“, alle
+## Gruppen, erster Abschnitt): Jeder normale Kampf wird mit den Merkmalen
+## seiner Gruppe und seinem Verlauf festgehalten. Die Auswertung zeigt, welche
+## Merkmale unter den tödlichen Gruppen häufiger sind als unter allen.
+##   URSACHE=1 [STUFEN=30,50,100] [LAEUFE=60] [LISTE=1] [SPIELWEISE=0]
+## Dazu der Anteil der Sim-KI: dieselben Läufe noch einmal mit Flucht (die
+## Party flieht, sobald zwei Helden liegen oder ihr weniger als FLUCHT_AB der
+## HP bleiben; echte Fluchtchance, Battle.attempt_flee), ohne Stärken und
+## Schwächungen in Alltagskämpfen, und mit beidem (SPIELWEISE=0 lässt das
+## weg). LISTE=1 druckt jede tödliche Gruppe einzeln.
+const FLUCHT_AB := 0.35
+
+## Je normalem Kampf des ersten Abschnitts ein Eintrag (nur mit _ursache_messen).
+var _ursachen: Array = []
+var _ursache_messen := false
+## Varianten der Sim-KI für die Ursachen-Messung (sonst aus).
+var _mit_flucht := false
+var _alltag_sparsam := false
+## Verlauf des laufenden Kampfs für die Ursachen-Messung.
+var _spur := {}
+
+
+func _ursache() -> void:
+	var stufen: Array = [30, 50, 100]
+	if OS.get_environment("STUFEN") != "":
+		stufen = Array(OS.get_environment("STUFEN").split(",")).map(func(t): return int(t))
+	var laeufe := int(OS.get_environment("LAEUFE")) if OS.get_environment("LAEUFE") != "" else VERSCHLEISS_LAEUFE
+	for stufe: int in stufen:
+		_ursachen.clear()
+		_ursache_messen = true
+		var m := _verschleiss_messen(stufe, "standard", 1.0, laeufe, 1)
+		_ursache_messen = false
+		_ursache_auswerten(stufe, laeufe, m)
+		if OS.get_environment("SPIELWEISE") == "0":
+			continue
+		print("  Anteil der Sim-KI (dieselben Läufe, andere Spielweise):   Boss erreicht | Boss-Sieg | Gefallene")
+		for variante: Array in [["wie gemessen", false, false], ["mit Flucht", true, false],
+				["ohne Stärken im Alltag", false, true], ["Flucht und ohne Stärken", true, true]]:
+			_mit_flucht = variante[1]
+			_alltag_sparsam = variante[2]
+			var v := _verschleiss_messen(stufe, "standard", 1.0, laeufe, 1)
+			print("    %-52s %11.0f %% | %7.0f %% | %9.1f" % [variante[0], v["boss_erreicht"], v["boss_sieg"], v["gefallene"]])
+		_mit_flucht = false
+		_alltag_sparsam = false
+
+
+func _ursache_auswerten(stufe: int, laeufe: int, m: Dictionary) -> void:
+	var alle := _ursachen.size()
+	var toedlich: Array = _ursachen.filter(func(e: Dictionary) -> bool: return e["toedlich"])
+	print("")
+	print("Kartenstufe %d: %d Läufe, %d normale Kämpfe, %d Niederlagen vor dem Boss (%.1f %% der Kämpfe), Boss erreicht %.0f %%"
+		% [stufe, laeufe, alle, toedlich.size(), 100.0 * toedlich.size() / maxi(1, alle), m["boss_erreicht"]])
+	if toedlich.is_empty():
+		return
+	# Mittelwerte des Verlaufs: tödliche Kämpfe gegen alle.
+	print("  Verlauf (Mittel)                         alle Kämpfe | tödliche")
+	for wert: Array in [["gegner", "Gegner je Gruppe", 1.0], ["r1", "Schaden in Runde 1 (% der Party-HP)", 100.0],
+			["hp_start", "HP der Party vor dem Kampf (%)", 100.0], ["mp_start", "MP der Party vor dem Kampf (%)", 100.0],
+			["runden", "Runden", 1.0], ["aufbau", "Heldenzüge R1–2 für Stärken/Schwächen (%)", 100.0],
+			["staerke", "HP der Gruppe / HP der Party", 1.0], ["mp_kosten", "MP-Verbrauch im Kampf (% der Party-MP)", 100.0]]:
+		var summe_alle := 0.0
+		var summe_tod := 0.0
+		for e: Dictionary in _ursachen:
+			summe_alle += float(e["werte"][wert[0]])
+		for e: Dictionary in toedlich:
+			summe_tod += float(e["werte"][wert[0]])
+		print("    %-42s %9.1f | %8.1f" % [wert[1], wert[2] * summe_alle / alle, wert[2] * summe_tod / toedlich.size()])
+	# Merkmale: Anteil unter allen, unter den tödlichen, Faktor, Sterberate.
+	var zahl_alle := {}
+	var zahl_tod := {}
+	var mp_summe := {}
+	var mp_gesamt := 0.0
+	for e: Dictionary in _ursachen:
+		mp_gesamt += float(e["werte"]["mp_kosten"])
+		for merkmal: String in e["merkmale"]:
+			zahl_alle[merkmal] = int(zahl_alle.get(merkmal, 0)) + 1
+			mp_summe[merkmal] = float(mp_summe.get(merkmal, 0.0)) + float(e["werte"]["mp_kosten"])
+			if e["toedlich"]:
+				zahl_tod[merkmal] = int(zahl_tod.get(merkmal, 0)) + 1
+	var zeilen: Array = []
+	for merkmal: String in zahl_tod:
+		var anteil_alle := float(zahl_alle[merkmal]) / alle
+		var anteil_tod := float(zahl_tod[merkmal]) / toedlich.size()
+		zeilen.append([anteil_tod / anteil_alle, merkmal, anteil_alle, anteil_tod, zahl_tod[merkmal],
+			float(zahl_tod[merkmal]) / zahl_alle[merkmal], float(mp_summe[merkmal]) / zahl_alle[merkmal],
+			float(mp_summe[merkmal]) / maxf(0.0001, mp_gesamt)])
+	zeilen.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	print("  MP je Kampf: Verbrauch der Party in % ihrer MP; MP-Anteil: Anteil am MP-Verbrauch aller Kämpfe.")
+	print("  Merkmal (mindestens 3 tödliche Gruppen)         unter allen | unter tödlichen | Faktor | tödlich | Sterberate | MP je Kampf | MP-Anteil")
+	for zeile: Array in zeilen:
+		if int(zeile[4]) >= 3:
+			print("    %-46s %8.1f %% | %13.1f %% | %5.1fx | %7d | %8.1f %% | %9.1f %% | %7.1f %%" % [zeile[1], 100.0 * zeile[2],
+				100.0 * zeile[3], zeile[0], zeile[4], 100.0 * zeile[5], 100.0 * zeile[6], 100.0 * zeile[7]])
+	if OS.get_environment("LISTE") == "1":
+		for e: Dictionary in toedlich:
+			print("    † %s" % e["text"])
+
+
+## Merkmale einer Gruppe vor dem Kampf (Zusammensetzung, Karte, Lage der Party).
+func _gruppen_merkmale(card: DungeonCard, gegner: Array[Combatant], party: Array[Combatant], stufe: int) -> Dictionary:
+	var merkmale: Array[String] = ["Größe %d" % gegner.size()]
+	var champions := 0
+	var eliten := 0
+	var auren := 0
+	var schichten := 0
+	var einzeln := {}
+	var namen: Array[String] = []
+	for foe in gegner:
+		namen.append(foe.display_name)
+		var rang := String(foe.get_meta(&"rang", ""))
+		champions += 1 if rang == "champion" else 0
+		eliten += 1 if rang != "" else 0
+		auren += 1 if not (foe.get_meta(&"auren", []) as Array).is_empty() else 0
+		schichten += 1 if foe.has_meta(&"element_schicht") else 0
+		einzeln["Grundtyp: %s" % foe.archetype_id] = true
+		if foe.eigenheit != &"":
+			einzeln["Eigenheit: %s" % foe.eigenheit] = true
+		if foe.has_meta(&"variante"):
+			einzeln["Variante: %s" % foe.get_meta(&"variante")] = true
+		if foe.get_meta(&"gulden", false) or foe.has_meta(&"sonder"):
+			einzeln["Sondergegner (gülden, strahlend, Kartenhüter)"] = true
+		# Elite-Merkmale stehen in eckigen Klammern im Namen.
+		if foe.display_name.contains("["):
+			for merkmal in foe.display_name.get_slice("[", 1).get_slice("]", 0).split(", "):
+				einzeln["Merkmal: %s" % merkmal] = true
+	merkmale.append_array(einzeln.keys())
+	for grenze in [1, 2]:
+		if champions >= grenze:
+			merkmale.append("Champions ≥ %d" % grenze)
+		if auren >= grenze:
+			merkmale.append("Auren-Träger ≥ %d" % grenze)
+	for grenze in [1, 2, 3]:
+		if eliten >= grenze:
+			merkmale.append("Elite oder Champion ≥ %d" % grenze)
+	if gegner.any(func(foe: Combatant) -> bool: return foe.has_meta(&"gruppen_deckel")):
+		merkmale.append("Gruppen-Deckel greift")
+	if gegner.size() >= 4 and eliten >= 2:
+		merkmale.append("Größe ≥ 4 mit Elite oder Champion ≥ 2")
+	var gruppen_hp := 0
+	for foe in gegner:
+		gruppen_hp += foe.max_hp
+	var party_hp := 0
+	for held in party:
+		party_hp += held.max_hp
+	var staerke := float(gruppen_hp) / maxi(1, party_hp)
+	for grenze: float in [1.5, 2.0, 3.0]:
+		if staerke >= grenze:
+			merkmale.append("HP der Gruppe ≥ %.1f × HP der Party" % grenze)
+	if eliten == 0:
+		merkmale.append("ohne Elite")
+	if schichten >= 3:
+		merkmale.append("Element-Schicht ≥ 3")
+	for affix in card.card_affix_ids:
+		merkmale.append("Karte: %s" % affix)
+	if card.rarity_level_bonus() > 0:
+		merkmale.append("Karte: seltener (+%d Stufen)" % card.rarity_level_bonus())
+	var level := 0.0
+	for held in party:
+		level += held.level
+	if stufe > level / party.size():
+		merkmale.append("Gegner über dem Party-Level")
+	var hp := _stand(party, true)
+	var mp := _stand(party, false)
+	if hp < JAEH_AB:
+		merkmale.append("Party vor dem Kampf unter %d %% HP" % roundi(JAEH_AB * 100))
+	if mp < 0.3:
+		merkmale.append("Party vor dem Kampf unter 30 % MP")
+	return {"merkmale": merkmale, "text": "%s  (HP %.0f %%, MP %.0f %%)" % [" + ".join(namen), 100.0 * hp, 100.0 * mp],
+		"werte": {"gegner": gegner.size(), "hp_start": hp, "mp_start": mp, "staerke": staerke, "mp_roh": _mp_roh(party)}}
+
+
+## Ergänzt den Eintrag um den Verlauf des Kampfs (_spur) und seinen Ausgang.
+func _ursache_abschliessen(eintrag: Dictionary, battle: Battle, toedlich: bool) -> void:
+	var merkmale: Array[String] = eintrag["merkmale"]
+	eintrag["toedlich"] = toedlich
+	eintrag["werte"]["r1"] = _spur["r1"]
+	eintrag["werte"]["mp_kosten"] = maxf(0.0, float(eintrag["werte"]["mp_roh"]) - float(_spur["mp_ende"]))
+	eintrag["werte"]["runden"] = battle.round_number
+	eintrag["werte"]["aufbau"] = float(_spur["aufbau"]) / maxi(1, int(_spur["zuege"]))
+	if float(_spur["r1"]) >= 0.4:
+		merkmale.append("Verlauf: Runde 1 kostet ≥ 40 % der Party-HP")
+	if int(_spur["oneshot"]) > 0:
+		merkmale.append("Verlauf: One-Shot (≥ 90 % HP, ein Zug)")
+	if int(_spur["flaeche"]) > 0:
+		merkmale.append("Verlauf: ein Gegnerzug trifft ≥ 3 Helden")
+	if int(_spur["kontrolle"]) > 0:
+		merkmale.append("Verlauf: Held betäubt oder eingefroren")
+	if int(_spur["tote_r2"]) > 0:
+		merkmale.append("Verlauf: Held fällt bis Runde 2")
+	if int(_spur["heiler_r2"]) > 0:
+		merkmale.append("Verlauf: Heiler fällt bis Runde 2")
+	eintrag["text"] += "  R1 %.0f %%, %d Runden" % [100.0 * float(_spur["r1"]), battle.round_number]
+	_ursachen.append(eintrag)
+
+
+## Verlauf eines Gegnerzugs festhalten: `vorher` = HP der Helden davor.
+func _spur_gegnerzug(battle: Battle, party: Array[Combatant], vorher: Array[int]) -> void:
+	var voll := 0
+	var verlust := 0
+	var getroffen := 0
+	for i in party.size():
+		var held := party[i]
+		voll += held.max_hp
+		var weg := vorher[i] - maxi(0, held.hp)
+		if weg <= 0:
+			continue
+		verlust += weg
+		getroffen += 1
+		if not held.is_alive():
+			if float(vorher[i]) / held.max_hp >= 0.9:
+				_spur["oneshot"] += 1
+			if battle.round_number <= 2:
+				_spur["tote_r2"] += 1
+				if i == party.size() - 1:
+					_spur["heiler_r2"] += 1
+	if getroffen >= 3:
+		_spur["flaeche"] += 1
+	if battle.round_number <= 1:
+		_spur["r1"] += float(verlust) / maxi(1, voll)
+	for held in party:
+		if held.is_alive() and (held.has_status(Enums.Status.STUN) or held.has_status(Enums.Status.FROZEN)):
+			_spur["kontrolle"] += 1
+			break
+
+
+## MP der Party als Anteil, Gefallene mitgezählt (für den Verbrauch im Kampf).
+static func _mp_roh(party: Array[Combatant]) -> float:
+	var ist := 0
+	var voll := 0
+	for held in party:
+		ist += held.mp
+		voll += held.max_mp
+	return float(ist) / maxi(1, voll)
+
+
+## Lage, in der ein Mensch fliehen würde (nur für die Ursachen-Messung).
+func _lage_schlecht(party: Array[Combatant]) -> bool:
+	return _lebende(party) <= party.size() - 2 or _stand(party, true) < FLUCHT_AB

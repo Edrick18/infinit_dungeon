@@ -690,6 +690,14 @@ func _test_lexikon_abgleich() -> void:
 			"%s: „Geschichtete Gegner-Generierung“ nennt alle Regionen, Klassen/Sorten und die Kombo-Schicht %s"
 			% [sprache, schicht_fehlt])
 
+		# Gruppen-Deckel: der Deckel und die beiden Beispiele (vier und fünf Gegner).
+		var deckel := EnemyFactory.GRUPPEN_DECKEL_HP
+		_check(schichten.contains(Loc.pick("gruppen-deckel", "group cap"))
+			and schichten.contains(Loc.pick("summe über %s", "sum is above %s") % _kurz(deckel))
+			and schichten.contains("×" + _kurz(deckel / 4.0)) and schichten.contains("×" + _kurz(deckel / 5.0))
+			and schichten.contains(Loc.pick("mal %s", "times %s") % _kurz(EnemyFactory.CHAMPION_HP_MULT)),
+			"%s: „Geschichtete Gegner-Generierung“ nennt den Gruppen-Deckel (%s) mit Beispielen" % [sprache, _kurz(deckel)])
+
 		# Legacy-Karten: Mindeststufe, Anteil, Stufenbonus je Boss und sein Deckel.
 		var legacy := _lexikon_text("Legacy-Karten")
 		_check(legacy.to_lower().contains(Loc.pick("ab kartenstufe %d", "from map tier %d") % CardFactory.LEGENDARY_MIN_TIER)

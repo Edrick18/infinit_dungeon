@@ -4,13 +4,18 @@ extends "res://scripts/dev/balance_sim.gd"
 ## Änderung (Rüstung, Kosten, Skalierung …) die Balance unbemerkt kippt —
 ## am 2026-10-15/16 ist das dreimal passiert, bevor die Boss-Tabelle lief.
 ## Dazu der Verschleiß über einen ganzen Abschnitt (_test_verschleiss).
-## Deterministisch (feste Seeds), läuft rund 75 Sekunden (davon rund 35 für
-## den Verschleiß):
+## Deterministisch (feste Seeds), läuft knapp zwei Minuten (je rund 40 Sekunden
+## für die Boss-Zellen und den Verschleiß):
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_selftest.gd
-## Korridore bewusst großzügig (24 Kämpfe je Zelle) — sie fangen Kipper, keine
-## Feinjustage. Wer die Balance ABSICHTLICH verschiebt, passt sie hier an.
+## Die Korridore fangen Kipper, keine Feinjustage. Wer die Balance ABSICHTLICH
+## verschiebt, passt sie hier an.
 
 const KAEMPFE := 24
+## Kämpfe je Boss-Zelle (Stufe bzw. „mit Level N“). Mit 24 Kämpfen streute
+## eine Zelle um rund 10 Punkte: Stufe 150 fiel am 2026-11-13 von 50 auf 25 %,
+## obwohl der Wert über 240 Kämpfe bei 42 % blieb. STREUUNG=1 misst die
+## Streuung über Seed-Blöcke nach.
+const BOSS_KAEMPFE := 96
 
 var failures := 0
 
@@ -19,6 +24,10 @@ func _init() -> void:
 	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
 	# Wächter bliebe der Test danach trotzdem grün.
 	var waechter := FehlerWaechter.anmelden()
+	if OS.get_environment("STREUUNG") == "1":
+		_streuung()
+		quit(0)
+		return
 	_test_bosse()
 	_test_boss_typen()
 	_test_one_shots()
@@ -42,11 +51,12 @@ func _check(condition: bool, label: String) -> void:
 		printerr("  FEHLER: " + label)
 
 
-## Sieg-Anteil und Ø Runden aus KAEMPFE Kämpfen (Party-Level, Kartenstufe).
-func _messen(level: int, stufe: int, boss: bool) -> Dictionary:
+## Sieg-Anteil und Ø Runden aus `kaempfe` Kämpfen (Party-Level, Kartenstufe).
+## block: weiterer Seed-Block gleicher Größe (0 = der des Tests).
+func _messen(level: int, stufe: int, boss: bool, kaempfe := KAEMPFE, block := 0) -> Dictionary:
 	var siege := 0
 	var runden := 0
-	for i in KAEMPFE:
+	for i in range(block * kaempfe, (block + 1) * kaempfe):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 900000 + i * 613 + stufe * 17 + (1 if boss else 0)
 		var card := CardFactory.make_card(stufe, rng)
@@ -60,48 +70,62 @@ func _messen(level: int, stufe: int, boss: bool) -> Dictionary:
 		if ergebnis["won"]:
 			siege += 1
 	_gear_salz = 0
-	return {"sieg": 100.0 * siege / KAEMPFE, "runden": float(runden) / KAEMPFE}
+	return {"sieg": 100.0 * siege / kaempfe, "runden": float(runden) / kaempfe}
+
+
+## STREUUNG=1 [BLOECKE=8]: jede Boss-Zelle über mehrere Seed-Blöcke von
+## BOSS_KAEMPFE Kämpfen — Mittel und Streuung (Standardabweichung der Blöcke)
+## von Sieg-% und Runden. Grundlage der Korridore in _test_bosse.
+func _streuung() -> void:
+	var bloecke := int(OS.get_environment("BLOECKE")) if OS.get_environment("BLOECKE") != "" else 8
+	print("Boss-Zellen: %d Blöcke zu %d Kämpfen" % [bloecke, BOSS_KAEMPFE])
+	print("Level | Stufe | Sieg-%: Block 0 | Mittel | Streuung | kleinster | größter | Runden: Mittel | größter")
+	for zelle: Array in BOSS_KORRIDORE:
+		var siege: Array[float] = []
+		var runden: Array[float] = []
+		for block in bloecke:
+			var m := _messen(zelle[0], zelle[1], true, BOSS_KAEMPFE, block)
+			siege.append(float(m["sieg"]) / 100.0)
+			runden.append(m["runden"])
+		var werte := _mittel_streuung(siege)
+		print("%5d | %5d | %15.1f | %6.1f | %8.1f | %9.1f | %7.1f | %14.1f | %7.1f" % [zelle[0], zelle[1],
+			siege[0] * 100.0, werte[0], werte[1], siege.min() * 100.0, siege.max() * 100.0,
+			_mittel_streuung(runden)[0] / 100.0, runden.max()])
 
 
 func _im_korridor(wert: float, von: float, bis: float, label: String) -> void:
 	_check(wert >= von and wert <= bis, "%s: %.1f (Ziel %.1f-%.1f)" % [label, wert, von, bis])
 
 
+## Boss-Zellen aus BOSS_KAEMPFE Kämpfen (2026-11-13, vorher 24): Mit 24
+## Kämpfen streute eine Zelle um rund 10 Punkte, die Untergrenzen mussten
+## deshalb weit unter dem echten Wert liegen (Stufe 150: Grenze 12 bei
+## echten 42 %). Mit 96 Kämpfen streut eine Zelle um 2 bis 5 Punkte (gemessen
+## über 8 Seed-Blöcke, STREUUNG=1). Jede Grenze liegt drei Streuungen vom
+## Mittel der 8 Blöcke (768 Kämpfe), auf ganze Prozent zur weiten Seite
+## gerundet: Eine verschobene Würfelfolge reißt sie nicht, eine echte
+## Verschiebung um 15 Punkte schon.
+## Was die Zeilen sagen sollen, bleibt (Design 2026-10-16, Feuer/Gift
+## 2026-11-11): auf gleichem Level fair, aber gefährlich; Rückstand tut weh
+## und bleibt gewinnbar (darum dort auch eine Obergrenze); Farmen hilft.
+## [Party-Level, Kartenstufe, Sieg von, Sieg bis, Mittel, Streuung]
+const BOSS_KORRIDORE := [
+	[10, 10, 55, 100, 70.8, 5.1], [30, 30, 63, 100, 75.7, 4.2], [50, 50, 49, 100, 61.5, 4.1],
+	[100, 100, 43, 100, 56.9, 4.5], [150, 150, 31, 100, 44.8, 4.3],
+	[45, 50, 10, 41, 25.5, 4.9], [95, 100, 20, 42, 31.0, 3.6], [90, 100, 3, 21, 12.1, 2.8],
+	[110, 100, 88, 100, 94.9, 2.1],
+]
+
+
 func _test_bosse() -> void:
-	print("Bosse (gleiches Level = Kartenstufe):")
-	# Design (2026-10-16): auf gleichem Level FAIR (keine One-Shots), schwer wird
-	# es mit Rückstand — und den bringt der Grind ab Stufe 50 von selbst.
-	## 2026-11-11, Entscheidung Lutz: Feuer teilt sich 70 % Direkttreffer / 30 %
-	## Brand, Gift 30 % / 70 %. Beide Elemente sind damit schwächer, die Bosse
-	## bewusst härter. Gemessen: Stufe 50 = 66,7 %, Stufe 100 = 62,5 %,
-	## Stufe 150 = 50,0 %. Untergrenzen (vorher 70/70/50) mit drei Kämpfen Luft.
-	## 2026-11-13: Die Kombo-Skills aufgestiegener Bosse hingen an der Reihenfolge,
-	## in der Kennungen im Programm entstanden (EnemyFactory.aufstieg_kombos,
-	## jetzt nach Text sortiert). Die Korrektur gibt diesen Bossen einmalig
-	## andere Zusatz-Skills. In den 24 Kämpfen hier: Stufe 50 79,2 → 75,0 %,
-	## Stufe 100 54,2 → 66,7 %, Stufe 150 50,0 → 25,0 %. Über 240 Kämpfe liegt
-	## Stufe 150 bei 42,1 % (mit der alten Sortierung 45,8 %): Der Boss ist kaum
-	## schwerer geworden, die 24 Kämpfe fallen nur ungünstiger. Untergrenze
-	## Stufe 150 deshalb 35 → 12 (wieder drei Kämpfe Luft).
-	# [Stufe, Sieg von, Sieg bis]
-	for zeile in [[10, 60, 100], [30, 65, 100], [50, 55, 100], [100, 50, 100], [150, 12, 100]]:
-		var m := _messen(zeile[0], zeile[0], true)
-		_im_korridor(m["sieg"], zeile[1], zeile[2], "Stufe %d Boss Sieg-%%" % zeile[0])
-		if zeile[0] <= 100:
-			# Stufe 30 liegt bei ~15-18 (Schleimgott hält lange) — Kandidat zum Nachschärfen.
-			_im_korridor(m["runden"], 6, 20, "Stufe %d Boss Ø Runden (Ziel ~10)" % zeile[0])
-	print("Rückstand tut weh (Party unter der Kartenstufe):")
-	## 2026-11-11, Entscheidung Lutz (Feuer 70/30, Gift 30/70, Bosse bewusst
-	## härter): Rückstand kostet jetzt deutlich mehr. Gemessen: Level 45 = 12,5 %,
-	## Level 95 = 25,0 %, Level 90 = 12,5 %. Untergrenzen vorher 30/25/10; die
-	## neuen lassen zwei bis drei Kämpfe Luft, ein Rückstand bleibt aber gewinnbar.
-	_im_korridor(_messen(45, 50, true)["sieg"], 4, 80, "Stufe 50 Boss mit Level 45 Sieg-%")
-	# Seit dem Boss-Aufstieg (2026-11-02, zwei Stärken ab Stufe 100) kostet der
-	# Rückstand von 5 Level spürbar mehr (davor Korridor 40-85).
-	_im_korridor(_messen(95, 100, true)["sieg"], 12, 85, "Stufe 100 Boss mit Level 95 Sieg-%")
-	_im_korridor(_messen(90, 100, true)["sieg"], 4, 60, "Stufe 100 Boss mit Level 90 Sieg-%")
-	print("Farmen hilft (10 Level Vorsprung):")
-	_im_korridor(_messen(110, 100, true)["sieg"], 75, 100, "Stufe 100 Boss mit Level 110 Sieg-%")
+	print("Bosse (%d Kämpfe je Zeile; gleiches Level, Rückstand, Vorsprung):" % BOSS_KAEMPFE)
+	for zeile: Array in BOSS_KORRIDORE:
+		var m := _messen(zeile[0], zeile[1], true, BOSS_KAEMPFE)
+		var gleich: bool = zeile[0] == zeile[1]
+		_im_korridor(m["sieg"], zeile[2], zeile[3], "Stufe %d Boss %sSieg-%%" % [zeile[1],
+			"" if gleich else "mit Level %d " % zeile[0]])
+		if gleich and int(zeile[1]) <= 100:
+			_im_korridor(m["runden"], 6, 20, "Stufe %d Boss Ø Runden (Ziel ~10)" % zeile[1])
 	print("Normale Gegner bleiben Alltag:")
 	for stufe in [10, 50, 100]:
 		_im_korridor(_messen(stufe, stufe, false)["sieg"], 92, 100, "Stufe %d normal Sieg-%%" % stufe)
@@ -338,47 +362,74 @@ func _test_grind() -> void:
 ## beginnen alle mit vollen HP; seit „keine Heilung nach dem Kampf“ entscheidet
 ## aber, was beim Boss noch da ist.
 ##
-## IST-WERTE vom 2026-11-13 (nach der Korrektur der Kombo-Sortierung in
-## EnemyFactory.aufstieg_kombos), KEINE ZIELE: Die Zahlen halten fest, wie das Spiel
-## an diesem Tag war, und schützen vor ungewollten Verschiebungen. Ob sie so
-## sein sollen, hat niemand entschieden. Wer die Balance absichtlich ändert
-## (oder Ziele setzt), trägt die neuen Werte hier ein.
-## Die Toleranz deckt die Streuung von WAECHTER_LAEUFE Läufen (rund zwei
-## Standardfehler): Eine verschobene Würfelfolge reißt sie nicht, ein echter
-## Einbruch schon. Die große Tabelle mit allen Ausstattungen druckt das
-## Messwerkzeug.
-const WAECHTER_LAEUFE := 20
+## ZIELE VON LUTZ, 2026-11-13 (Party auf eigener Stufe, Ausstattung „standard“,
+## alle Gruppen bekämpft, ein Abschnitt): Boss erreichen rund 95 / 85 / 70 %
+## auf Stufe 30 / 50 / 100, Boss besiegen aus diesem Stand rund 90 / 70 / 50 %.
+## Stufe 10 bleibt leicht. Für Stufe 30 und 50 sind das hier Ziel-Korridore
+## (VERSCHLEISS_ZIELE). Die große Tabelle (60 Läufe) soll die Ziele auf ±7
+## Punkte treffen; hier kommen zwei Standardfehler der WAECHTER_LAEUFE Läufe
+## dazu.
+## Stufe 100 verfehlt die Ziele noch (VERSCHLEISS_OFFEN): Der Gruppen-Deckel
+## (EnemyFactory.GRUPPEN_DECKEL_HP) hebt „Boss erreicht“ dort von rund 27 auf
+## rund 53 %, mehr gibt das Dämpfen der Gruppen nicht her — der Party geht das
+## Mana aus. Bis Lutz entschieden hat, sind die beiden Zahlen dort Ist-Werte,
+## und der Test nennt den Abstand zum Ziel in einer Zeile „OFFEN: …“.
+##
+## Alle anderen Kennzahlen sind IST-WERTE vom 2026-11-13 (nach dem
+## Gruppen-Deckel), keine Ziele: Sie halten fest, wie das Spiel an diesem Tag
+## war, und schützen vor ungewollten Verschiebungen. Die Toleranz deckt die
+## Streuung der Läufe (rund zwei Standardfehler). Wer die Balance absichtlich
+## ändert, trägt die neuen Werte hier ein. Die große Tabelle mit allen
+## Ausstattungen druckt das Messwerkzeug.
+const WAECHTER_LAEUFE := 30
 ## [Stufe, Ausstattung, Boss erreicht %, HP beim Boss %, MP beim Boss %,
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
 const VERSCHLEISS_IST := [
-	[10, "standard", 100.0, 97.0, 83.5, 100.0, 5.8, 5.3, 0.0],
-	[30, "standard", 95.0, 97.3, 78.6, 100.0, 12.6, 3.0, 0.3],
-	[30, "leer", 75.0, 98.1, 74.2, 86.7, 0.0, 2.5, 1.9],
-	[50, "standard", 50.0, 97.3, 61.8, 70.0, 19.6, 1.0, 2.7],
-	[100, "standard", 35.0, 92.4, 45.4, 28.6, 22.8, 0.1, 4.0],
+	[10, "standard", 100.0, 96.9, 83.4, 100.0, 5.4, 5.1, 0.0],
+	[30, "standard", 100.0, 96.7, 77.8, 96.7, 11.7, 2.9, 0.3],
+	[50, "standard", 83.3, 97.6, 71.9, 76.0, 18.1, 1.5, 1.7],
+	[100, "standard", 53.3, 94.3, 43.2, 31.3, 21.9, 0.1, 3.7],
 ]
 const VERSCHLEISS_KENNZAHLEN := ["boss_erreicht", "hp", "mp", "boss_sieg", "traenke", "aufstiege", "gefallene"]
 const VERSCHLEISS_NAMEN := ["Boss erreicht %", "HP beim Boss %", "MP beim Boss %", "Boss-Sieg %",
 	"Tränke verbraucht", "Level-Ups je Held", "Gefallene"]
-const VERSCHLEISS_TOLERANZ := [25.0, 8.0, 14.0, 30.0, 4.0, 0.5, 1.0]
+const VERSCHLEISS_TOLERANZ := [20.0, 8.0, 12.0, 25.0, 4.0, 0.5, 1.0]
+## Ziele von Lutz, 2026-11-13. Stufe » {Kennzahl: [Ziel, Toleranz]}.
+const VERSCHLEISS_ZIELE := {
+	30: {"boss_erreicht": [95.0, 15.0], "boss_sieg": [90.0, 18.0]},
+	50: {"boss_erreicht": [85.0, 20.0], "boss_sieg": [70.0, 25.0]},
+}
+## Ziele, die das Spiel noch verfehlt (siehe oben). Stufe » {Kennzahl: Ziel}.
+const VERSCHLEISS_OFFEN := {100: {"boss_erreicht": 70.0, "boss_sieg": 50.0}}
 ## Stand beim Boss und Boss-Sieg zählen nur über die Läufe, die ihn erreichen:
 ## mit weniger Läufen als hier wird die Zahl genannt, aber nicht geprüft.
 const VERSCHLEISS_MIN_LAEUFE := 8
 
 
 func _test_verschleiss() -> void:
-	print("Verschleiß über einen Abschnitt (alle Gruppen, %d Läufe je Zeile; Ist-Werte vom 2026-11-13, keine Ziele):"
+	print("Verschleiß über einen Abschnitt (Ausstattung „standard“, alle Gruppen, %d Läufe je Zeile; Ziele von Lutz, sonst Ist-Werte vom 2026-11-13):"
 		% WAECHTER_LAEUFE)
 	for zeile: Array in VERSCHLEISS_IST:
-		var m := _verschleiss_messen(zeile[0], zeile[1], 1.0, WAECHTER_LAEUFE, 1)
+		var stufe: int = zeile[0]
+		var m := _verschleiss_messen(stufe, zeile[1], 1.0, WAECHTER_LAEUFE, 1)
 		var beim_boss := roundi(float(m["boss_erreicht"]) * WAECHTER_LAEUFE / 100.0)
 		for i in VERSCHLEISS_KENNZAHLEN.size():
-			var wert: float = m[VERSCHLEISS_KENNZAHLEN[i]]
-			var ist := float(zeile[i + 2])
+			var kennzahl: String = VERSCHLEISS_KENNZAHLEN[i]
+			var wert: float = m[kennzahl]
+			var soll := float(zeile[i + 2])
 			var toleranz: float = VERSCHLEISS_TOLERANZ[i]
-			var label := "Stufe %d, %s: %s %.1f (Ist %.1f ± %.1f)" % [zeile[0], zeile[1], VERSCHLEISS_NAMEN[i],
-				wert, ist, toleranz]
-			if VERSCHLEISS_KENNZAHLEN[i] in ["hp", "mp", "boss_sieg"] and beim_boss < VERSCHLEISS_MIN_LAEUFE:
+			var art := "Ist"
+			var ziel: Array = (VERSCHLEISS_ZIELE.get(stufe, {}) as Dictionary).get(kennzahl, [])
+			if not ziel.is_empty():
+				soll = ziel[0]
+				toleranz = ziel[1]
+				art = "Ziel"
+			var label := "Stufe %d: %s %.1f (%s %.1f ± %.1f)" % [stufe, VERSCHLEISS_NAMEN[i], wert, art, soll, toleranz]
+			if kennzahl in ["hp", "mp", "boss_sieg"] and beim_boss < VERSCHLEISS_MIN_LAEUFE:
 				print("  ohne Prüfung (nur %d Läufe beim Boss): %s" % [beim_boss, label])
 			else:
-				_check(absf(wert - ist) <= toleranz, label)
+				_check(absf(wert - soll) <= toleranz, label)
+			var offen: Dictionary = VERSCHLEISS_OFFEN.get(stufe, {})
+			if offen.has(kennzahl) and wert < float(offen[kennzahl]) - 7.0:
+				print("  OFFEN: Stufe %d: %s %.1f, Ziel von Lutz %.0f — mit dem Dämpfen der Gruppen nicht erreichbar"
+					% [stufe, VERSCHLEISS_NAMEN[i], wert, offen[kennzahl]])

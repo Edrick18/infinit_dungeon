@@ -24,6 +24,7 @@ func _init() -> void:
 	_test_kombo_ausbau()
 	_test_hoellenschlund()
 	_test_kombo_reihenfolge()
+	_test_gruppen_deckel()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Gegner-Baukasten-Tests bestanden")
@@ -768,3 +769,100 @@ func _test_kombo_reihenfolge() -> void:
 	var rumpf := quelle.get_slice("static func aufstieg_kombos(", 1).get_slice(char(10) + "static func ", 0)
 	_check(rumpf.contains("nach_text_sortieren(arten)") and not rumpf.contains(".sort()"),
 		"aufstieg_kombos sortiert die Grundtypen über nach_text_sortieren")
+
+
+## Gruppen-Deckel (EnemyFactory.GRUPPEN_DECKEL_HP, 2026-11-13): Die Summe der
+## HP-Gewichte einer normalen Gruppe ist gedeckelt; darüber sinken die HP aller
+## Mitglieder anteilig. Gruppen bis zum Deckel bleiben unberührt, ebenso
+## Größe, Elite-Anteil und Schaden aller Gruppen, Bosse und Metallschleime.
+func _test_gruppen_deckel() -> void:
+	print("Gruppen-Deckel (HP-Gewichte einer normalen Gruppe höchstens %.1f):" % EnemyFactory.GRUPPEN_DECKEL_HP)
+	var deckel := EnemyFactory.GRUPPEN_DECKEL_HP
+	var ohne: Array[EnemyModifier] = []
+	var kolossal: Array[EnemyModifier] = [EnemyLibrary.get_modifier(&"kolossal")]
+	_check(is_equal_approx(EnemyFactory.gegner_gewicht(ohne, false), 1.0)
+		and is_equal_approx(EnemyFactory.gegner_gewicht(ohne, true), EnemyFactory.CHAMPION_HP_MULT)
+		and is_equal_approx(EnemyFactory.gegner_gewicht(kolossal, true), EnemyFactory.CHAMPION_HP_MULT * kolossal[0].hp_multiplier),
+		"Gewicht: 1, Champion ×%.1f, mal die HP-Faktoren der Merkmale" % EnemyFactory.CHAMPION_HP_MULT)
+	var drei: Array[float] = [1.0, 1.0, 1.0]
+	var fuenf: Array[float] = [1.0, 1.0, 1.0, 1.0, 1.0]
+	_check(is_equal_approx(EnemyFactory.deckel_faktor(drei), 1.0)
+		and is_equal_approx(EnemyFactory.deckel_faktor(fuenf), deckel / 5.0),
+		"drei gewöhnliche Gegner: ungedämpft; fünf: HP ×%.2f" % (deckel / 5.0))
+	# Von Hand: fünf Wölfe, einer mit fester HP-Zahl. HP sinken, Schaden bleibt.
+	var hand: Array[Combatant] = []
+	for i in 5:
+		hand.append(EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 40, _rng(i), [], Enums.Biome.FOREST))
+	hand[4].set_meta(&"feste_hp", true)
+	var hp_vorher: Array = hand.map(func(e: Combatant) -> int: return e.max_hp)
+	var staerke_vorher: Array = hand.map(func(e: Combatant) -> int: return e.stats.strength)
+	EnemyFactory.gruppen_deckel(hand, fuenf)
+	var hand_ok := hand[4].max_hp == int(hp_vorher[4])
+	for i in 4:
+		hand_ok = hand_ok and hand[i].max_hp == roundi(int(hp_vorher[i]) * deckel / 5.0) and hand[i].hp == hand[i].max_hp \
+			and hand[i].stats.strength == int(staerke_vorher[i])
+	_check(hand_ok, "gedeckelte Gruppe: HP ×%.2f, Schaden unverändert, feste HP (Metallschleim) bleiben" % (deckel / 5.0))
+
+	# Viele Karten und Stufen: keine Gruppe über dem Deckel, Gruppen darunter
+	# unberührt, Größen und Ränge verteilt wie vom Würfel vorgegeben.
+	var mods: Array[StringName] = [&"kolossal", &"gepanzert", &"schnell"]
+	for stufe: int in [2, 10, 30, 50, 100]:
+		var gruppen := 0
+		var ueber := 0
+		var falsch := 0
+		var gedeckelt := 0
+		var groessen := [0, 0, 0, 0, 0, 0]
+		var gegner := 0
+		var eliten := 0
+		var champions := 0
+		for i in 600:
+			var gruppe := EnemyFactory.make_encounter(_card(9000 + i, stufe, Enums.Biome.values()[i % 4], mods), _rng(i * 13 + stufe))
+			gruppen += 1
+			groessen[gruppe.size()] += 1
+			var summe := 0.0
+			var faktoren := {}
+			for enemy in gruppe:
+				gegner += 1
+				eliten += 1 if enemy.get_meta(&"rang", "") == "elite" else 0
+				champions += 1 if enemy.get_meta(&"rang", "") == "champion" else 0
+				summe += float(enemy.get_meta(&"hp_gewicht", 1.0))
+				if not enemy.get_meta(&"feste_hp", false):
+					faktoren[float(enemy.get_meta(&"gruppen_deckel", 1.0))] = true
+			# Alle Mitglieder tragen denselben Faktor, und er bringt die Summe genau auf den Deckel.
+			var faktor: float = faktoren.keys()[0] if faktoren.size() == 1 else -1.0
+			if faktoren.size() > 1 or summe * maxf(faktor, 0.0) > deckel + 0.001:
+				ueber += 1
+			if summe <= deckel + 0.001 and not is_equal_approx(faktor, 1.0) and not faktoren.is_empty():
+				falsch += 1
+			if summe > deckel + 0.001:
+				gedeckelt += 1
+				if not faktoren.is_empty() and not is_equal_approx(summe * faktor, deckel):
+					falsch += 1
+		_check(ueber == 0 and falsch == 0,
+			"Stufe %d: keine von %d Gruppen über dem Deckel, Gruppen bis zum Deckel unberührt (%d gedeckelt)"
+			% [stufe, gruppen, gedeckelt])
+		# Der Größen-Würfel: 1 bis 2 (Stufe ≤ 2) bzw. 1 bis 3, plus 0 bis min(2, Stufe / 8).
+		var basis := 2 if stufe <= 2 else 3
+		var bonus := mini(2, stufe / 8)
+		var groessen_ok := true
+		for groesse in range(1, 6):
+			var wege := 0
+			for a in range(1, basis + 1):
+				for b in range(0, bonus + 1):
+					wege += 1 if a + b == groesse else 0
+			var erwartet := float(wege) / (basis * (bonus + 1))
+			groessen_ok = groessen_ok and absf(float(groessen[groesse]) / gruppen - erwartet) < 0.07
+		_check(groessen_ok, "Stufe %d: Gruppengrößen verteilt wie gewürfelt %s" % [stufe, groessen.slice(1)])
+		if stufe >= EnemyFactory.CHAMPION_MIN_TIER:
+			var champion_anteil := float(champions) / gegner
+			var elite_anteil := float(eliten) / gegner
+			_check(absf(champion_anteil - EnemyFactory.CHAMPION_CHANCE) < 0.03
+				and absf(elite_anteil - (1.0 - EnemyFactory.CHAMPION_CHANCE) * EnemyFactory.ELITE_CHANCE) < 0.04,
+				"Stufe %d: Champions %.1f %% und Eliten %.1f %% der Gegner wie gewürfelt" % [stufe,
+				100.0 * champion_anteil, 100.0 * elite_anteil])
+	# Boss und Begleiter: kein Deckel.
+	var boss_ok := true
+	for i in 40:
+		for enemy in EnemyFactory.make_encounter(_card(9000 + i, 50, Enums.Biome.FOREST, mods), _rng(i), true, 2):
+			boss_ok = boss_ok and not enemy.has_meta(&"gruppen_deckel")
+	_check(boss_ok, "Bosse und ihre Begleiter sind ausgenommen")
