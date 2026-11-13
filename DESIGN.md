@@ -49,7 +49,8 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   Alchemist füllen ihn, umgepackt wird nur in der Stadt (`vorrat_erreichbar`). Im Dungeon und im Kampf
   zählen nur die Inventare: Im Kampf nutzt ein Held nur das eigene, außerhalb wirkt ein Trank aus
   jedem Inventar auf jeden eigenen Helden, und Tränke lassen sich zwischen Helden geben. Der fahrende
-  Händler füllt freie Plätze oder sperrt das Angebot. Nichts füllt sich von selbst auf.
+  Händler füllt freie Plätze oder sperrt das Angebot. An der Raststätte braut man aus Materialien
+  direkt in ein Inventar. Nichts füllt sich von selbst auf.
 - Spieltexte nur sachlich: Klötze, Lexikon, Banner sagen, was etwas tut — keine Warnungen, keine Tipps.
 
 ---
@@ -138,7 +139,8 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     Helden-Inventaren (Ausstattungen „leer“, „standard“, „voll“), dazu „Weiter hinab“ ohne Stadt.
     Je Kartenstufe und Ausstattung: Anteil der Läufe bis zum Boss, HP und MP beim Boss-Start,
     Boss-Sieg, verbrauchte Tränke, Level-Ups, Gefallene, geschaffte Bosse in Folge. Das Modell und
-    seine Lücken (keine Flucht, keine Sonderregeln, keine Mimics, kein Händler) stehen im Kopf des
+    seine Lücken (keine Flucht, keine Sonderregeln, keine Mimics, kein Händler, Materialien nur aus
+    Kämpfen) stehen im Kopf des
     Abschnitts in `balance_sim.gd`. `URSACHE=1` zerlegt die Niederlagen vor dem Boss: Merkmale
     der tödlichen Gruppen gegen alle Gruppen, Verlauf, MP-Verbrauch, dazu dieselben Läufe mit
     Flucht bzw. ohne Stärken in Alltagskämpfen (Anteil der Sim-Spielweise).
@@ -155,10 +157,23 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     Stufe 10 / 30 / 50 / 100, Boss-Sieg 100 (100) / 97 (91) / 73 (70) / 40 (33) %, MP beim Boss
     84 / 81 / 73 / 42 %. Stufe 30 und 50 treffen die Ziele, **Stufe 100 verfehlt sie** (58 statt
     70, 40 statt 50): Mehr gibt das Dämpfen der Gruppen nicht her (Deckel 2,5 statt 3: 62 / 41 %),
-    der Party geht dort das Mana aus (kaum Aufstiege, die auffüllen). Offene Entscheidung.
+    der Party geht dort das Mana aus (kaum Aufstiege, die auffüllen).
+    **Messstand 2026-11-13 mit der Raststätte** (60 Läufe je Zeile, „standard“, alle Gruppen; in
+    Klammern ohne sie, `RASTSTAETTE=0`): Boss erreicht 100 (100) / 100 (100) / 95 (85) / 77 (58) %
+    auf Stufe 10 / 30 / 50 / 100, Boss-Sieg 100 (100) / 97 (97) / 89 (73) / 59 (40) %, MP beim Boss
+    85 / 88 / 83 / 69 %. Die Messung führt seitdem die Materialien der Kampfbeute mit
+    (`LootGenerator.roll_battle_loot`, Startbestand 0) und braut an der Raststätte am Ende jeder
+    normalen Ebene reihum Mana- und Heiltränke, je den größten, den die Kräuter hergeben, solange
+    Plätze frei sind (`Raststaette.brauen`). Im ersten Abschnitt fallen auf Stufe 100 im Mittel
+    52 Heilkraut, 39 Manablüten und 40 Reinigungssalz (Stufe 30: 38 / 28 / 28); daraus werden
+    7,7 Manatränke (6,6 große) und 9,9 Heiltränke (8,7 große), die Kräuter begrenzen, nicht die
+    Plätze. Mit 10 Kräutern je Art als Startbestand (`KRAEUTER=10`): 95 / 93 % auf Stufe 50,
+    82 / 65 % auf Stufe 100. **Stufe 100:** „Boss erreicht“ liegt am oberen Rand des Ziels (77 statt
+    70), der Boss-Sieg 9 Punkte darüber (59 statt 50); **Stufe 50 liegt über dem Ziel** (95 / 89
+    statt 85 / 70). Offene Entscheidung, ob das so bleibt.
     Der `balance_selftest` prüft Stufe 30 und 50 als Ziel-Korridore, alle übrigen Kennzahlen als
-    Ist-Werte vom 2026-11-13 mit Toleranz; für Stufe 100 druckt er den Abstand zum Ziel als Zeile
-    „OFFEN: …“.
+    Ist-Werte vom 2026-11-13 mit Toleranz; für Stufe 100 druckt er einen Abstand zum Ziel von mehr
+    als 7 Punkten als Zeile „OFFEN: …“.
   - **Benutzerordner-Umleitung:** Die Godot-Prozesse des Testlaufs bekommen ein eigenes `APPDATA`
     (`build\testlauf\benutzer`, vor jedem Lauf geleert). `user://` liegt damit dort; die echten
     Spielstände und Einstellungen bleiben unberührt.
@@ -521,6 +536,19 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   einmal; Tränke gehen in freie Plätze der Helden-Inventare, sonst ist das Angebot gesperrt. Gefangener Held (ab Stufe 5, 6 % je Ebene): Wächter-Kampf (Gruppe der Ebene), danach
   prozeduraler Held (Name, Werte nach Loadout, Ausrüstung Magisch–Episch) auf der Bank, Level =
   Kartenstufe ≤ höchstes Party-Level; nicht bei 10 Helden. Beides nur im eigenen Spielstand.
+- **Raststätte (Lutz 2026-11-13, `scripts/dungeon/raststaette.gd`, Fenster
+  `scripts/ui/raststaette_fenster.gd`):** auf jeder normalen Ebene genau eine (nicht auf der
+  Boss-Ebene), 3 bis 8 Wegfelder vor der Treppe, per [E]. Eigener Würfel je Ebene und hinten
+  angehängt (`EventType.RASTSTAETTE`): Layout, Gegner, Truhen und alte Ereignisse bestehender Karten
+  bleiben gleich (Prüfsumme im `dungeon_selftest`). Ein Ort mit mehreren Funktionen, je eine als
+  Reiter (`RaststaetteFenster.funktionen()`; eine weitere Funktion ist ein weiterer Eintrag). Heute:
+  **Brauen** (alle Rezepte des Alchemisten aus `GameState.materials`; der Trank geht in das Inventar
+  eines Helden nach Wahl, ein voller Held ist kein Ziel; Zutaten-Tränke des Allheilmittels kommen aus
+  den Helden-Inventaren, zuerst beim Ziel-Helden) und **Umpacken** (Tränke zwischen den Helden).
+  Der Vorrat bleibt gesperrt (`vorrat_erreichbar`). Sie heilt nicht, füllt kein Mana, wird nicht
+  verbraucht und hat keinen eigenen Zustand im Spielstand. Kein echtes Licht (Licht-Pool), nur
+  Lichtsäule und Bodenglühen wie jedes Ziel. Nur im eigenen Spielstand, nicht im Koop. Nicht zu
+  verwechseln mit dem Rastlager (Bildschirm nach dem Boss).
 - **Besondere Dungeons (2026-10-17, `scripts/dungeon/sonderregeln.gd`):** ab Stufe 3 trägt eine Karte mit
   8–25 % (nach Rarität) eine Sonderregel: Elementarsturm (alle Gegner ein Element, +25 % Beute),
   Totenreich (alle untot, +15 % HP, +30 % XP), Jagdgebiet (Elite-Anführer, Champions ×2, +40 % Beute),

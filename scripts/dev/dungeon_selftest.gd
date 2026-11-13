@@ -19,6 +19,7 @@ func _init() -> void:
 	_test_card_affix_generation()
 	_test_events()
 	_test_seltene_ereignisse()
+	_test_raststaette()
 	_test_chest_rarities()
 	_test_map_growth()
 	_test_gegner_nachschub()
@@ -285,7 +286,8 @@ func _test_events() -> void:
 	var b := DungeonGenerator.generate(_card(3131, 3))
 	_check(str(a.events) == str(b.events),
 		"gleicher Seed » identische Events (Position und Typ)")
-	# Gezählt werden die normalen Events (Händler/Gefangener kommen extra, selten).
+	# Gezählt werden die normalen Events (Händler/Gefangener kommen extra, selten,
+	# die Raststätte kommt extra auf jeder Ebene).
 	_check(_normale_events(a) == DungeonGenerator.EVENT_COUNT,
 		"Stufe 3: %d Events pro Ebene" % DungeonGenerator.EVENT_COUNT)
 	var high := DungeonGenerator.generate(_card(3131, 8))
@@ -317,7 +319,7 @@ func _test_events() -> void:
 	var types := {}
 	for i in 80:
 		for event in DungeonGenerator.generate(_card(i * 13 + 5, 3)).events:
-			if not DungeonEreignisse.ist_sonderereignis(event["type"]):
+			if _ist_normal(event["type"]):
 				types[event["type"]] = true
 	_check(types.size() == 6, "über 80 Karten kommen alle 6 Event-Typen vor (%d)" % types.size())
 
@@ -334,9 +336,14 @@ func _test_events() -> void:
 func _normale_events(map: DungeonMap) -> int:
 	var anzahl := 0
 	for event in map.events:
-		if not DungeonEreignisse.ist_sonderereignis(event["type"]):
+		if _ist_normal(event["type"]):
 			anzahl += 1
 	return anzahl
+
+
+## Schreine, Opferstein, Risiko-Truhe: die Ereignisse aus dem Würfel der Ebene.
+func _ist_normal(typ: int) -> bool:
+	return not DungeonEreignisse.ist_sonderereignis(typ) and typ != DungeonGenerator.EventType.RASTSTAETTE
 
 
 func _test_chest_rarities() -> void:
@@ -508,6 +515,108 @@ func _test_boss_figur() -> void:
 	_check(figuren.size() == 1, "Stufe-1-Karten zeigen immer den frühesten Boss (%s)" % [figuren.keys()])
 
 
+# --- Raststätte (Raststaette) -----------------------------------------------------
+
+## Prüfsumme über 240 Ebenen (5 Stufen × 12 Karten × 4 normale Ebenen) OHNE
+## die Raststätte, gemessen am Stand vor ihrem Einbau (Commit eccb899): Layout,
+## Spawn, Treppe, Tresor, Schlüsselträger, Gegner, Truhen und alle anderen
+## Ereignisse (mit ihren IDs) müssen gleich bleiben.
+const KARTEN_PRUEFSUMME := 2691046181
+
+
+func _karten_pruefsumme() -> int:
+	var summen: Array = []
+	for stufe in [1, 3, 8, 30, 100]:
+		for i in 12:
+			var card := _card(910000 + i * 7919 + stufe, stufe)
+			for ebene in [0, 1, 3, 4]:
+				var map := DungeonGenerator.generate(card, ebene)
+				var events: Array = []
+				for event in map.events:
+					if int(event["type"]) != DungeonGenerator.EventType.RASTSTAETTE:
+						events.append(event)
+				summen.append(hash(str([map.cells, map.spawn, map.stairs_cell, map.tresor_cell,
+					map.schluessel_id, map.enemies, map.chests, events])))
+	return hash(summen)
+
+
+func _raststaetten(map: DungeonMap) -> Array:
+	return map.events.filter(func(event: Dictionary) -> bool:
+		return event["type"] == DungeonGenerator.EventType.RASTSTAETTE)
+
+
+func _test_raststaette() -> void:
+	print("Raststätte (eine je normaler Ebene):")
+	_check(_karten_pruefsumme() == KARTEN_PRUEFSUMME,
+		"bestehende Karten unverändert: Layout, Gegner, Truhen, alte Ereignisse (Prüfsumme %d)" % _karten_pruefsumme())
+	var ebenen := 0
+	var genau_eine := true
+	var platz_ok := true
+	var letzte := true
+	var nah := 0
+	for stufe in [1, 2, 5, 12, 30, 100]:
+		for i in 40:
+			var karte := _card(60000 + i * 31 + stufe, stufe)
+			if i % 4 == 0:
+				karte.card_affix_ids = [&"bevoelkert", &"schatz"] as Array[StringName]
+			for ebene in [0, 1, 3, 4, 7]:
+				var map := DungeonGenerator.generate(karte, ebene)
+				ebenen += 1
+				var rast := _raststaetten(map)
+				if rast.size() != 1:
+					genau_eine = false
+					continue
+				var zelle: Vector2i = rast[0]["cell"]
+				var belegt := {map.boss_cell: true, map.stairs_cell: true, map.spawn: true, map.tresor_cell: true}
+				var hoechste := -1
+				for liste in [map.enemies, map.chests, map.events]:
+					for eintrag in liste:
+						if eintrag != rast[0]:
+							belegt[eintrag["cell"]] = true
+				for event in map.events:
+					if event != rast[0]:
+						hoechste = maxi(hoechste, int(event["id"]))
+				var zur_treppe := int(map.distances_from(map.stairs_cell).get(zelle, -1))
+				platz_ok = platz_ok and map.is_floor(zelle) and map.distances_from(map.spawn).has(zelle) \
+					and not belegt.has(zelle) and zur_treppe >= 1
+				letzte = letzte and map.events.back() == rast[0] and int(rast[0]["id"]) == hoechste + 1
+				if zur_treppe >= Raststaette.TREPPE_MIN and zur_treppe <= Raststaette.TREPPE_MAX:
+					nah += 1
+	_check(genau_eine, "%d normale Ebenen (Stufe 1 bis 100, mit Affixen): je genau eine Raststätte" % ebenen)
+	_check(platz_ok, "begehbar, vom Spawn erreichbar, auf keinem belegten Feld")
+	_check(letzte, "hinten angehängt: eigene ID nach allen anderen Ereignissen")
+	_check(nah == ebenen, "liegt %d bis %d Wegfelder vor der Treppe (%d von %d)"
+		% [Raststaette.TREPPE_MIN, Raststaette.TREPPE_MAX, nah, ebenen])
+	var boss_ok := true
+	for stufe in [1, 30]:
+		for ebene in [2, 5, 14]:
+			boss_ok = boss_ok and _raststaetten(DungeonGenerator.generate(_card(77 + stufe, stufe), ebene)).is_empty()
+	_check(boss_ok, "Boss-Ebene: keine Raststätte")
+	var a := DungeonGenerator.generate(_card(4711, 12), 1)
+	var b := DungeonGenerator.generate(_card(4711, 12), 1)
+	_check(str(_raststaetten(a)) == str(_raststaetten(b)), "fest je Karte und Ebene")
+	var orte := {}
+	for i in 30:
+		orte[_raststaetten(DungeonGenerator.generate(_card(500 + i, 12), 0))[0]["cell"]] = true
+	_check(orte.size() > 20, "andere Karte, anderer Ort (%d Orte auf 30 Karten)" % orte.size())
+	_check(not DungeonEreignisse.ist_sonderereignis(DungeonGenerator.EventType.RASTSTAETTE)
+		and DungeonGenerator.EventType.RASTSTAETTE == 8 and DungeonGenerator.EventType.GEFANGENER == 7,
+		"neuer Typ hinten im Enum, alte Typ-Nummern bleiben")
+	var de := DungeonGenerator.ereignis_hinweis(DungeonGenerator.EventType.RASTSTAETTE, "E")
+	Loc.set_language("en")
+	var en := DungeonGenerator.ereignis_hinweis(DungeonGenerator.EventType.RASTSTAETTE, "E")
+	Loc.set_language("de")
+	_check(de.begins_with("Raststätte [E]") and en.begins_with("Rest site [E]"), "Hinweis DE/EN: %s / %s" % [de, en])
+	# Lexikon: der Eintrag zu den Ereignissen nennt die Raststätte und ihren Ort.
+	var lexikon := {}
+	for entry in LexiconLibrary.all_entries():
+		if entry["t_de"] == "Dungeon-Events":
+			lexikon = entry
+	_check(String(lexikon.get("b_de", "")).contains("[b]Raststätte[/b] (auf jeder normalen Ebene eine, kurz vor der Treppe; nicht auf der Boss-Ebene)")
+		and String(lexikon.get("b_en", "")).contains("[b]Rest site[/b] (one on every normal floor, shortly before the stairs; not on the boss floor)"),
+		"Lexikon „Dungeon-Events“ nennt die Raststätte (DE/EN)")
+
+
 # --- Seltene Ereignisse: Händler und Gefangener (DungeonEreignisse) ----------------
 
 ## Drei normale Ebenen (Index 2 ist eine Boss-Ebene).
@@ -574,7 +683,7 @@ func _test_seltene_ereignisse() -> void:
 	for event in m1.events:
 		if DungeonEreignisse.ist_sonderereignis(event["type"]):
 			sonder_gesehen = true
-		elif sonder_gesehen:
+		elif sonder_gesehen and _ist_normal(event["type"]):
 			normal_zuerst = false
 	_check(normal_zuerst, "normale Ereignisse behalten ihre IDs (seltene hängen hinten an)")
 

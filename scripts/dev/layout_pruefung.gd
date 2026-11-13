@@ -18,7 +18,8 @@ extends Node
 ##       [--hover-raritaet=0..4] (genau dieses Item auf der Item-Karte)] [--werkstatt-boni]
 ##     [--karten-regeln (Kartenlager: Kampfregeln auf den ersten Karten)]
 ##     [--auftraege-neu [--auftraege-neu-eigenheit=id] (Händler: Aufträge der neuen Arten)]
-##     [--ereignis=haendler|gefangener (Dungeon: seltenes Ereignis neben dem Helden)]
+##     [--ereignis=haendler|gefangener|raststaette (Dungeon: Ereignis neben dem Helden; bei der
+##       Raststätte öffnet --rast=brauen|umpacken ihr Fenster auf diesem Reiter, Kräuter liegen bereit)]
 ##     [--im-lauf (Inventar wie aus dem Dungeon geöffnet: laufender Lauf, kein Vorrat)]
 ##     [--trank-wahl (Inventar: Reiter Tränke, zweiter Held verwundet und Ziel, erster Trank gewählt)]
 ##     [--inventare=voll|gemischt (Helden-Inventare: alle voll, z. B. für den fahrenden Händler,
@@ -340,17 +341,26 @@ func _karten_regeln() -> void:
 		karte.favorit = true
 
 
-## Dungeon: ein seltenes Ereignis (haendler|gefangener) direkt neben den
-## Helden stellen; beim Händler das Fenster öffnen, sonst den Hinweis zeigen.
+## Dungeon: ein Ereignis (haendler|gefangener|raststaette) direkt neben den
+## Helden stellen; beim Händler das Fenster öffnen, bei der Raststätte mit
+## --rast ebenso, sonst den Hinweis zeigen.
 func _ereignis_zeigen(szene: Node) -> void:
-	var typ: int = DungeonGenerator.EventType.HAENDLER if _wert("ereignis") == "haendler" \
-		else DungeonGenerator.EventType.GEFANGENER
+	var typ: int = {"haendler": DungeonGenerator.EventType.HAENDLER,
+		"raststaette": DungeonGenerator.EventType.RASTSTAETTE}.get(_wert("ereignis"), DungeonGenerator.EventType.GEFANGENER)
 	var event := {"id": 990, "type": typ, "pos": szene.player_pos + Vector2(40, -8)}
 	szene._events.append(event)
 	for i in 10:
 		await get_tree().process_frame
 	if typ == DungeonGenerator.EventType.HAENDLER:
 		szene._haendler_oeffnen(event)
+	elif typ == DungeonGenerator.EventType.RASTSTAETTE and _wert("rast") != "":
+		for id in MaterialLibrary.ids_der_art(&"kraut"):
+			GameState.add_material(id, 9)
+		szene._raststaette_oeffnen()
+		RaststaetteFenster.funktion_waehlen(szene._raststaette_fenster, StringName(_wert("rast")))
+		if _wert("rast") == "umpacken" and not GameState.party.is_empty() and not GameState.party[0].items.is_empty():
+			szene._raststaette_fenster.set_meta(&"wahl", {"held": GameState.party[0], "id": GameState.party[0].items[0]})
+			RaststaetteFenster._fuellen(szene._raststaette_fenster, "")
 	else:
 		szene._show_message(szene.ereignis_text(event))
 	for i in 10:

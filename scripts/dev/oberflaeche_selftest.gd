@@ -545,7 +545,8 @@ func _test_ruhiger_grund() -> void:
 	for datei in ["ui_holz.gd", "ui_theme.gd", "bildschirm.gd", "title_scene.gd", "card_storage.gd", "inventory_scene.gd",
 			"options_scene.gd", "shop_scene.gd", "skill_workshop.gd", "stat_allocator.gd", "smith_scene.gd", "tavern_scene.gd",
 			"saves_scene.gd", "lexicon_scene.gd", "stadt_scene.gd", "training_scene.gd", "item_info.gd", "taschen_voll.gd",
-			"battle_scene.gd", "coop_battle_scene.gd", "kampf_ui.gd", "dungeon_hud.gd", "party_zustand.gd", "haendler_fenster.gd"]:
+			"battle_scene.gd", "coop_battle_scene.gd", "kampf_ui.gd", "dungeon_hud.gd", "party_zustand.gd", "haendler_fenster.gd",
+			"raststaette_fenster.gd"]:
 		var zeilen := FileAccess.get_file_as_string("res://scripts/ui/" + datei).split("\n")
 		for i in zeilen.size():
 			var treffer := winzig.search(zeilen[i])

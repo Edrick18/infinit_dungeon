@@ -369,14 +369,20 @@ func _test_grind() -> void:
 ## (VERSCHLEISS_ZIELE). Die große Tabelle (60 Läufe) soll die Ziele auf ±7
 ## Punkte treffen; hier kommen zwei Standardfehler der WAECHTER_LAEUFE Läufe
 ## dazu.
-## Stufe 100 verfehlt die Ziele noch (VERSCHLEISS_OFFEN): Der Gruppen-Deckel
-## (EnemyFactory.GRUPPEN_DECKEL_HP) hebt „Boss erreicht“ dort von rund 27 auf
-## rund 53 %, mehr gibt das Dämpfen der Gruppen nicht her — der Party geht das
-## Mana aus. Bis Lutz entschieden hat, sind die beiden Zahlen dort Ist-Werte,
-## und der Test nennt den Abstand zum Ziel in einer Zeile „OFFEN: …“.
+## Stufe 100 trifft die Ziele nicht auf ±7 (VERSCHLEISS_OFFEN): Der
+## Gruppen-Deckel (EnemyFactory.GRUPPEN_DECKEL_HP) hob „Boss erreicht“ dort von
+## rund 27 auf rund 58 %, der Party ging das Mana aus. Mit der Raststätte
+## (Raststaette, 2026-11-13: je normaler Ebene brauen aus den Kräutern des
+## Laufs) steht die große Tabelle bei 77 / 59 % (vorher 58 / 40): „Boss
+## erreicht“ liegt am oberen Rand des Ziels, der Boss-Sieg 9 Punkte darüber.
+## Auch Stufe 50 liegt jetzt über dem Ziel (95 / 89 statt 85 / 70), noch in
+## den Korridoren hier. Bis Lutz entschieden hat, sind die beiden Zahlen der
+## Stufe 100 Ist-Werte, und der Test nennt einen Abstand zum Ziel von mehr als
+## 7 Punkten in einer Zeile „OFFEN: …“.
 ##
 ## Alle anderen Kennzahlen sind IST-WERTE vom 2026-11-13 (nach dem
-## Gruppen-Deckel), keine Ziele: Sie halten fest, wie das Spiel an diesem Tag
+## Gruppen-Deckel und mit der Raststätte; „Tränke verbraucht“ zählt gebraute
+## mit), keine Ziele: Sie halten fest, wie das Spiel an diesem Tag
 ## war, und schützen vor ungewollten Verschiebungen. Die Toleranz deckt die
 ## Streuung der Läufe (rund zwei Standardfehler). Wer die Balance absichtlich
 ## ändert, trägt die neuen Werte hier ein. Die große Tabelle mit allen
@@ -385,10 +391,10 @@ const WAECHTER_LAEUFE := 30
 ## [Stufe, Ausstattung, Boss erreicht %, HP beim Boss %, MP beim Boss %,
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
 const VERSCHLEISS_IST := [
-	[10, "standard", 100.0, 96.9, 83.4, 100.0, 5.4, 5.1, 0.0],
-	[30, "standard", 100.0, 96.7, 77.8, 96.7, 11.7, 2.9, 0.3],
-	[50, "standard", 83.3, 97.6, 71.9, 76.0, 18.1, 1.5, 1.7],
-	[100, "standard", 53.3, 94.3, 43.2, 31.3, 21.9, 0.1, 3.7],
+	[10, "standard", 100.0, 97.1, 85.3, 100.0, 5.1, 5.1, 0.0],
+	[30, "standard", 100.0, 96.5, 86.7, 93.3, 11.9, 2.9, 0.4],
+	[50, "standard", 93.3, 98.0, 82.1, 89.3, 20.0, 1.6, 0.9],
+	[100, "standard", 73.3, 97.1, 77.9, 63.6, 27.2, 0.1, 2.5],
 ]
 const VERSCHLEISS_KENNZAHLEN := ["boss_erreicht", "hp", "mp", "boss_sieg", "traenke", "aufstiege", "gefallene"]
 const VERSCHLEISS_NAMEN := ["Boss erreicht %", "HP beim Boss %", "MP beim Boss %", "Boss-Sieg %",
@@ -399,7 +405,7 @@ const VERSCHLEISS_ZIELE := {
 	30: {"boss_erreicht": [95.0, 15.0], "boss_sieg": [90.0, 18.0]},
 	50: {"boss_erreicht": [85.0, 20.0], "boss_sieg": [70.0, 25.0]},
 }
-## Ziele, die das Spiel noch verfehlt (siehe oben). Stufe » {Kennzahl: Ziel}.
+## Ziele, die das Spiel nicht auf ±7 trifft (siehe oben). Stufe » {Kennzahl: Ziel}.
 const VERSCHLEISS_OFFEN := {100: {"boss_erreicht": 70.0, "boss_sieg": 50.0}}
 ## Stand beim Boss und Boss-Sieg zählen nur über die Läufe, die ihn erreichen:
 ## mit weniger Läufen als hier wird die Zahl genannt, aber nicht geprüft.
@@ -413,6 +419,10 @@ func _test_verschleiss() -> void:
 		var stufe: int = zeile[0]
 		var m := _verschleiss_messen(stufe, zeile[1], 1.0, WAECHTER_LAEUFE, 1)
 		var beim_boss := roundi(float(m["boss_erreicht"]) * WAECHTER_LAEUFE / 100.0)
+		var manatraenke := float(m["grosser_manatrank"]) + float(m["manatrank"])
+		_check(float(m["manabluete"]) >= 2.0 and manatraenke > 0.0 and manatraenke * 2.0 <= float(m["manabluete"]),
+			"Stufe %d: die Raststätte ist Teil der Messung (%.1f Manablüten gefallen, %.1f Manatränke gebraut)"
+			% [stufe, m["manabluete"], manatraenke])
 		for i in VERSCHLEISS_KENNZAHLEN.size():
 			var kennzahl: String = VERSCHLEISS_KENNZAHLEN[i]
 			var wert: float = m[kennzahl]
@@ -430,6 +440,6 @@ func _test_verschleiss() -> void:
 			else:
 				_check(absf(wert - soll) <= toleranz, label)
 			var offen: Dictionary = VERSCHLEISS_OFFEN.get(stufe, {})
-			if offen.has(kennzahl) and wert < float(offen[kennzahl]) - 7.0:
-				print("  OFFEN: Stufe %d: %s %.1f, Ziel von Lutz %.0f — mit dem Dämpfen der Gruppen nicht erreichbar"
-					% [stufe, VERSCHLEISS_NAMEN[i], wert, offen[kennzahl]])
+			if offen.has(kennzahl) and absf(wert - float(offen[kennzahl])) > 7.0:
+				print("  OFFEN: Stufe %d: %s %.1f, Ziel von Lutz %.0f — %s dem Ziel (mit Raststätte)"
+					% [stufe, VERSCHLEISS_NAMEN[i], wert, offen[kennzahl], "über" if wert > float(offen[kennzahl]) else "unter"])

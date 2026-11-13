@@ -14,6 +14,7 @@ func _init() -> void:
 	_test_cures()
 	_test_shop_and_crafting()
 	_test_helden_inventar()
+	_test_raststaette()
 	_test_startausstattung_und_bank()
 	failures += waechter.fehler_melden()
 	if failures == 0:
@@ -237,6 +238,120 @@ func _test_helden_inventar() -> void:
 		b.item_einstecken(&"heiltrank")
 	_check(state.inventar_frei() == 0 and not state.trank_einstecken(&"manatrank") and gast.items.is_empty(),
 		"alles voll: nichts geht hinein, der Gast-Held zählt nicht mit")
+	state.free()
+
+
+## Raststätte (Lutz 2026-11-13): brauen im Dungeon aus GameState.materials in
+## das Inventar eines Helden nach Wahl; Zutaten-Tränke (Allheilmittel) kommen
+## aus den Inventaren; der Vorrat bleibt gesperrt und unberührt.
+func _test_raststaette() -> void:
+	print("Raststätte (Brauen im Dungeon):")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	var a := _fighter(5)
+	var b := _fighter(5)
+	a.display_name = "A"
+	b.display_name = "B"
+	state.party.append(a)
+	state.party.append(b)
+	state.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	state.add_consumable(&"manatrank", 3)
+	state.add_consumable(&"brandsalbe", 5)
+	var vorrat_vorher: Dictionary = state.consumables.duplicate()
+	var mana := ConsumableLibrary.get_def(&"manatrank")
+	var gross := ConsumableLibrary.get_def(&"grosser_manatrank")
+	_check(str(Raststaette.rezepte().map(func(d: ConsumableDef) -> StringName: return d.id))
+		== str(ConsumableLibrary.craftable_defs().map(func(d: ConsumableDef) -> StringName: return d.id))
+		and Raststaette.rezepte().size() == ConsumableLibrary.all_defs().size(),
+		"dieselben Rezepte wie beim Alchemisten (%d)" % Raststaette.rezepte().size())
+	_check(Raststaette.pruefen(mana, a, state) == Raststaette.MATERIAL_FEHLT and not Raststaette.brauen(mana, a, state)
+		and a.items.is_empty(), "ohne Material kein Brauen")
+	state.add_material(&"manabluete", 7)
+	_check(Raststaette.pruefen(mana, b, state) == Raststaette.OK and Raststaette.brauen(mana, b, state)
+		and b.items == [&"manatrank"] and a.items.is_empty() and state.material_count(&"manabluete") == 5,
+		"Manatrank: 2 Manablüten verbraucht, Trank beim gewählten Helden (B)")
+	_check(Raststaette.brauen(gross, a, state) and a.items == [&"grosser_manatrank"]
+		and state.material_count(&"manabluete") == 0 and not state.materials.has(&"manabluete"),
+		"Großer Manatrank: 5 Manablüten, Trank bei A")
+	_check(str(state.consumables) == str(vorrat_vorher) and not state.vorrat_erreichbar(),
+		"der Vorrat bleibt unberührt und gesperrt")
+	# Voller Held: abgelehnt, nichts bezahlt; der andere Held geht.
+	state.add_material(&"heilkraut", 4)
+	var heil := ConsumableLibrary.get_def(&"heiltrank")
+	while a.items_frei() > 0:
+		a.item_einstecken(&"gegengift")
+	_check(Raststaette.pruefen(heil, a, state) == Raststaette.KEIN_PLATZ and not Raststaette.brauen(heil, a, state)
+		and a.items.size() == 10 and state.material_count(&"heilkraut") == 4, "voller Held: abgelehnt, nichts bezahlt")
+	_check(Raststaette.brauen(heil, b, state) and b.item_anzahl(&"heiltrank") == 1
+		and state.material_count(&"heilkraut") == 2, "der andere Held hat Platz: gebraut")
+	var fremd := _fighter(5)
+	_check(Raststaette.pruefen(heil, fremd, state) == Raststaette.KEIN_PLATZ and not Raststaette.brauen(heil, fremd, state)
+		and Raststaette.pruefen(heil, null, state) == Raststaette.KEIN_PLATZ and state.material_count(&"heilkraut") == 2,
+		"nur Helden der Party sind ein Ziel")
+	var gast := _fighter(5)
+	gast.set_meta(&"guest_peer", 7)
+	state.party.append(gast)
+	_check(not Raststaette.brauen(heil, gast, state) and gast.items.is_empty(), "ein Koop-Gast-Held ist kein Ziel")
+	state.party.erase(gast)
+
+	# Allheilmittel: 11 Kur-Tränke aus den Inventaren (mehr, als ein Held trägt).
+	var panacea := ConsumableLibrary.get_def(&"allheilmittel")
+	a.items.clear()
+	b.items.clear()
+	var kuren: Array = panacea.craft_consumables.keys()
+	for i in kuren.size():
+		(a if i < 10 else b).item_einstecken(kuren[i])
+	_check(a.items_frei() == 0 and b.items.size() == 1 and Raststaette.getragen(kuren[0], state.eigene_helden()) == 1,
+		"11 Kur-Tränke verteilt: A voll (10), B trägt den elften")
+	# Im Vorrat liegen Brandsalben: Sie zählen nicht, wenn eine in den Inventaren fehlt.
+	a.item_nehmen(&"brandsalbe")
+	_check(state.consumable_count(&"brandsalbe") == 5 and Raststaette.pruefen(panacea, a, state) == Raststaette.ZUTAT_FEHLT
+		and not Raststaette.brauen(panacea, a, state) and a.items.size() == 9,
+		"fehlt eine Zutat in den Inventaren, hilft der Vorrat nicht")
+	a.item_einstecken(&"brandsalbe")
+	_check(Raststaette.pruefen(panacea, a, state) == Raststaette.OK and Raststaette.brauen(panacea, a, state)
+		and a.items == [&"allheilmittel"] and b.items.is_empty(),
+		"Allheilmittel beim vollen Helden A: seine Zutaten machen Platz, B gibt die elfte")
+	_check(str(state.consumables) == str(vorrat_vorher), "Vorrat nach dem Allheilmittel unverändert")
+	# Ziel ohne eigene Zutaten und ohne Platz: abgelehnt, nichts verbraucht.
+	a.items.clear()
+	for i in kuren.size():
+		(a if i < 10 else b).item_einstecken(kuren[i])
+	while b.items_frei() > 0:
+		b.item_einstecken(&"heiltrank")
+	b.item_nehmen(kuren[10])
+	b.item_einstecken(&"heiltrank")
+	a.item_nehmen(kuren[0])
+	a.item_einstecken(kuren[10])
+	var c := _fighter(5)
+	state.party.append(c)
+	c.item_einstecken(kuren[0])
+	_check(Raststaette.pruefen(panacea, b, state) == Raststaette.KEIN_PLATZ and not Raststaette.brauen(panacea, b, state)
+		and a.items.size() == 10 and c.items.size() == 1, "voller Held ohne eigene Zutaten: abgelehnt, nichts verbraucht")
+	_check(Raststaette.brauen(panacea, c, state) and c.items == [&"allheilmittel"] and a.items.is_empty()
+		and b.items.size() == 10, "dritter Held: Zutaten von A und ihm selbst, Trank bei ihm")
+
+	# Speichern/Laden mitten im Lauf: Inventare und Materialien bleiben.
+	state.add_material(&"reinigungssalz", 3)
+	var geladen: Node = load("res://autoload/game_state.gd").new()
+	geladen.apply_save_dict(JSON.parse_string(JSON.stringify(state.to_save_dict())))
+	_check(geladen.party.size() == 3 and geladen.party[2].items == [&"allheilmittel"]
+		and geladen.party[1].items.size() == 10 and geladen.material_count(&"reinigungssalz") == 3
+		and geladen.material_count(&"heilkraut") == 2 and geladen.consumables.size() == 2
+		and geladen.consumable_count(&"manatrank") == 3 and geladen.consumable_count(&"brandsalbe") == 5
+		and not geladen.current_run.is_empty(),
+		"Speichern/Laden im Lauf: gebraute Tränke, Materialien und Vorrat bleiben (%s, %s, Lauf %s)"
+		% [geladen.party.map(func(h: Combatant) -> int: return h.items.size()), geladen.consumables,
+		not geladen.current_run.is_empty()])
+	geladen.free()
+	Loc.set_language("en")
+	ConsumableLibrary.reset_cache()
+	var en := Raststaette.rezept_text(ConsumableLibrary.get_def(&"manatrank")) + " / " \
+		+ Raststaette.grund_text(Raststaette.KEIN_PLATZ, a)
+	Loc.set_language("de")
+	ConsumableLibrary.reset_cache()
+	_check(en == "2× Mana Blossom / A's inventory is full"
+		and Raststaette.rezept_text(ConsumableLibrary.get_def(&"manatrank")) == "2× Manablüte"
+		and Raststaette.grund_text(Raststaette.OK, a) == "", "Rezept- und Grundtext DE/EN: %s" % en)
 	state.free()
 
 

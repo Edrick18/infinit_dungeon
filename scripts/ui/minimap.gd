@@ -42,6 +42,7 @@ const EVENT_FARBEN := {
 	DungeonGenerator.EventType.RISK_CHEST: Stil3D.PAL["gold"],
 	DungeonGenerator.EventType.HAENDLER: Stil3D.PAL["bernstein"],
 	DungeonGenerator.EventType.GEFANGENER: Stil3D.PAL["silber"],
+	DungeonGenerator.EventType.RASTSTAETTE: Stil3D.PAL["laterne"],
 }
 
 var dungeon: Node2D  ## die Dungeon-Szene (liefert map/explored/…)
@@ -381,6 +382,14 @@ func _symbol_ereignis(p: Vector2, typ: int) -> void:
 			_marker_ebene.draw_rect(Rect2(p - Vector2(5, 5), Vector2(10, 10)), farbe, false, 1.5)
 			for x in [-2.5, 0.0, 2.5]:
 				_marker_ebene.draw_line(p + Vector2(x, -5), p + Vector2(x, 5), farbe, 1.2)
+		DungeonGenerator.EventType.RASTSTAETTE:
+			# Lagerfeuer: Flamme über zwei gekreuzten Scheiten.
+			_marker_ebene.draw_line(p + Vector2(-6, 6), p + Vector2(6, 3), COLOR_KONTUR, 3.6)
+			_marker_ebene.draw_line(p + Vector2(6, 6), p + Vector2(-6, 3), COLOR_KONTUR, 3.6)
+			_marker_ebene.draw_line(p + Vector2(-5, 5.7), p + Vector2(5, 3.3), COLOR_MESSING, 1.8)
+			_marker_ebene.draw_line(p + Vector2(5, 5.7), p + Vector2(-5, 3.3), COLOR_MESSING, 1.8)
+			_umrandet(PackedVector2Array([p + Vector2(0, -7), p + Vector2(4, -1), p + Vector2(2.5, 3),
+				p + Vector2(-2.5, 3), p + Vector2(-4, -1)]), farbe)
 		_:
 			_umrandet(PackedVector2Array([p + Vector2(0, -6), p + Vector2(5, 0), p + Vector2(0, 6),
 				p + Vector2(-5, 0)]), farbe)

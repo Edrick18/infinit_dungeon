@@ -6,7 +6,8 @@ extends SceneTree
 ##   Ergebnisfenster » zurück in den Dungeon,
 ## dazu Speichern und Laden mitten im Lauf, Treppe, Laufen mit Brand/Gift/
 ## Blutung, Boss » Rastlager » „Weiter hinab“ bzw. „Zurück in die Stadt“,
-## Esc » Verlassen, Niederlage und Flucht. Geprüft wird vor allem die Regel
+## Esc » Verlassen, Niederlage und Flucht, Raststätte (brauen, speichern,
+## laden). Geprüft wird vor allem die Regel
 ## „keine Heilung nach dem Kampf“: HP, MP, Zustände und Tränke kommen so im
 ## Dungeon an, wie der Kampf sie hinterlassen hat.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/durchlauf_selftest.gd
@@ -54,6 +55,7 @@ func _initialize() -> void:
 		await _test_verlassen(gs)
 		await _test_niederlage(gs)
 		await _test_flucht(gs)
+		await _test_raststaette(gs)
 		await _test_sim_nachbauten(gs)
 		_aufraeumen(gs)
 	failures += waechter.fehler_melden()
@@ -691,6 +693,98 @@ func _test_flucht(gs: Node) -> void:
 	await _bilder(5)
 	_check(current_scene == dungeon and int(gs.flee_grace_enemy) == gegner_id,
 		"Schonfrist: der Gegner greift nicht sofort wieder an")
+	gs.clear_run()
+
+
+# --- Raststätte: brauen im Lauf, speichern, laden ------------------------------------
+
+func _raststaette(dungeon: Node) -> Dictionary:
+	for event: Dictionary in dungeon._events:
+		if event["type"] == DungeonGenerator.EventType.RASTSTAETTE:
+			return event
+	return {}
+
+
+## An der Raststätte der echten Ebene brauen (über die Knöpfe des Fensters),
+## dann Spiel neu laden: Trank, Materialien und die Raststätte sind noch da,
+## HP und MP hat sie nicht angefasst, der Vorrat bleibt, wie er war.
+func _test_raststaette(gs: Node) -> void:
+	print("Raststätte: brauen im Lauf, Speichern und Laden:")
+	gs.party = _party(true)
+	var dungeon: Node = await _lauf_starten(gs, _karte)
+	_check(dungeon != null, "ein neuer Lauf beginnt")
+	if dungeon == null:
+		return
+	var party: Array[Combatant] = gs.party
+	var rast := _raststaette(dungeon)
+	_check(not rast.is_empty() and not DungeonGenerator.ist_boss_ebene(_karte, int(dungeon.floor_index)),
+		"die erste Ebene hat eine Raststätte")
+	if rast.is_empty():
+		gs.clear_run()
+		return
+	dungeon._enemies.clear()
+	dungeon._gegner_max = 0
+	gs.materials.clear()
+	gs.add_material(&"manabluete", 5)
+	gs.add_consumable(&"manatrank", 2)
+	party[0].items.clear()
+	party[0].hp = maxi(1, party[0].max_hp / 2)
+	party[0].mp = party[0].max_mp / 3
+	party[1].items.assign([&"heiltrank", &"gegengift"])
+	var werte := [party[0].hp, party[0].mp]
+	dungeon.player_pos = rast["pos"] + Vector2(0, 24)
+	await _bilder(3)
+	dungeon.ereignis_benutzen()
+	await _bilder(3)
+	# Das Fenster-Skript hängt an Autoloads: erst zur Laufzeit laden.
+	var rf = load("res://scripts/ui/raststaette_fenster.gd")
+	var fenster: CanvasLayer = dungeon._raststaette_fenster
+	_check(rf.ist_offen(fenster), "[E] an der Raststätte öffnet ihr Fenster")
+	if not rf.ist_offen(fenster):
+		gs.clear_run()
+		return
+	var fokus := root.gui_get_focus_owner()
+	_check(fokus is Button and String(fokus.get_meta(&"rast_knopf", "")) == "rezept:manatrank",
+		"der Fokus liegt auf dem ersten Rezept, das geht (Manatrank)")
+	(fokus as Button).pressed.emit()
+	await _bilder(3)
+	(root.gui_get_focus_owner() as Button).pressed.emit()
+	await _bilder(3)
+	_check(party[0].items == ([&"manatrank", &"manatrank"] as Array[StringName]) and gs.material_count(&"manabluete") == 1,
+		"zweimal gebraut: 2 Manatränke beim ersten Helden, 4 Manablüten verbraucht")
+	_check(gs.consumable_count(&"manatrank") == 2, "der Vorrat ist unberührt")
+	_check(party[0].hp == int(werte[0]) and party[0].mp == int(werte[1]), "die Raststätte heilt nicht und füllt kein Mana")
+	# Umpacken über den zweiten Reiter: Heiltrank von Held 2 zu Held 1.
+	rf.funktion_waehlen(fenster, &"umpacken")
+	await _bilder(3)
+	for knoten in fenster.find_children("*", "Button", true, false):
+		if String(knoten.get_meta(&"rast_knopf", "")) == "trank:1:heiltrank" and not knoten.is_queued_for_deletion():
+			(knoten as Button).pressed.emit()
+	await _bilder(3)
+	fokus = root.gui_get_focus_owner()
+	_check(fokus is Button and String(fokus.get_meta(&"rast_knopf", "")) == "geben:0", "Trank gewählt: Fokus auf „Hierher“ beim ersten Helden")
+	if fokus is Button:
+		(fokus as Button).pressed.emit()
+	await _bilder(3)
+	_check(party[0].items == ([&"manatrank", &"manatrank", &"heiltrank"] as Array[StringName])
+		and party[1].items == ([&"gegengift"] as Array[StringName]), "umgepackt: der Heiltrank liegt beim ersten Helden")
+	dungeon._unhandled_input(_esc())
+	await _bilder(3)
+	_check(not rf.ist_offen(dungeon._raststaette_fenster) and not dungeon.verlassen_offen()
+		and not _raststaette(dungeon).is_empty(), "Esc schließt das Fenster, die Raststätte bleibt")
+	# Das Fenster hat nach jedem Schritt gespeichert: neu laden wie nach einem Neustart.
+	var gespeichert := _stand(party, false)
+	gs.reset_to_new_game()
+	_check(gs.load_game(), "der Stand lädt")
+	change_scene_to_file(HUB)
+	dungeon = await _szene(DUNGEON, dungeon)
+	_check(dungeon != null, "nach dem Laden führt der Weg zurück in den Dungeon")
+	if dungeon != null:
+		_check(_stand(gs.party, false) == gespeichert and gs.material_count(&"manabluete") == 1
+			and gs.consumable_count(&"manatrank") == 2,
+			"nach dem Laden: gebraute und umgepackte Tränke, Materialien und Vorrat wie zuvor")
+		var wieder := _raststaette(dungeon)
+		_check(not wieder.is_empty() and wieder["pos"] == rast["pos"], "die Raststätte steht nach dem Laden am selben Ort")
 	gs.clear_run()
 
 

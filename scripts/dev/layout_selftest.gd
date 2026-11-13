@@ -23,6 +23,9 @@ extends SceneTree
 ##  • Item-Icons (Icon-Pass 2): Beute-Zeilen im Sieg-Fenster, wartende Teile
 ##    bei „Taschen voll“, Händler-Ausrüstung, Schmiede „Kann werden“ und die
 ##    Item-Karte haben ihr Icon, und keins ragt aus Zeile oder Bild.
+##  • Raststätte: Fenster (Brauen mit 17 Rezepten, Umpacken mit 4 vollen
+##    Inventaren und langen Namen) im Bild, ganz per Tastatur bedienbar (DE + EN);
+##    in der Dungeon-Szene öffnet [E] es, Esc schließt, die Raststätte bleibt.
 ##  • Fenstermodus: Auflösung passt samt Rahmen in den nutzbaren Bereich.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/layout_selftest.gd
 ##
@@ -53,6 +56,7 @@ func _initialize() -> void:
 	await _test_taschen_voll(gs)
 	await _test_haendler_fenster(gs)
 	await _test_gefangener_szene(gs)
+	await _test_raststaette(gs)
 	await _test_kampf_und_sieg(gs)
 	await _test_inventar()
 	await _test_meldung()
@@ -365,6 +369,193 @@ func _test_gefangener_szene(gs: Node) -> void:
 	gs.current_run = run_vorher
 	gs.party.assign(party_vorher)
 	gs.reserve.assign(bank_vorher)
+
+
+## Knopf des Raststätten-Fensters mit dieser Kennung (null = keiner).
+func _rast_knopf(layer: Node, kennung: String) -> Button:
+	for knoten in layer.find_children("*", "Button", true, false):
+		if String(knoten.get_meta(&"rast_knopf", "")) == kennung and not knoten.is_queued_for_deletion() \
+				and (knoten as Button).is_visible_in_tree():
+			return knoten
+	return null
+
+
+## Raststätte (Raststaette, RaststaetteFenster): beide Reiter unter Stress im
+## Bild, Bedienung nur über Fokus und Knopfdruck (wie WASD + E), dazu der Weg
+## durch die Dungeon-Szene ([E] öffnet, Esc schließt, nichts wird verbraucht).
+func _test_raststaette(gs: Node) -> void:
+	print("Raststätte: Fenster im Bild, Brauen und Umpacken per Tastatur:")
+	var rf = load("res://scripts/ui/raststaette_fenster.gd")
+	var run_vorher: Dictionary = gs.current_run
+	var material_vorher: Dictionary = gs.materials.duplicate()
+	var vorrat_vorher: Dictionary = gs.consumables.duplicate()
+	var inventare: Array = []
+	for held: Combatant in gs.party:
+		inventare.append(held.items.duplicate())
+	gs.start_run(CardFactory.make_starter_card())
+	gs.materials.clear()
+	for id in MaterialLibrary.ids_der_art(&"kraut"):
+		gs.add_material(id, 999)
+	var sprache_vorher := Loc.language
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		ConsumableLibrary.reset_cache()
+		var szene := Control.new()
+		szene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		root.add_child(szene)
+		var ergebnis := {"fertig": false}
+		var layer: CanvasLayer = rf.oeffnen(szene, func() -> void: ergebnis["fertig"] = true)
+		await _bilder(5)
+		var titel: Node = (layer.get_meta(&"box") as Node).get_child(0)
+		var reiter: Array = rf.funktionen().map(func(f: Dictionary) -> StringName: return f["id"])
+		_check(titel is Label and (titel as Label).text == Loc.pick("Raststätte", "Rest site")
+			and reiter == [&"brauen", &"umpacken"] and _rast_knopf(layer, "reiter:brauen") != null
+			and _rast_knopf(layer, "reiter:umpacken") != null,
+			"%s: Titel und je Funktion ein Reiter %s" % [sprache, reiter])
+		# Alle Inventare voll (Stress): kein Rezept geht, der Fokus liegt trotzdem im Fenster.
+		var raus := _ausserhalb(layer)
+		var rezepte := 0
+		var gesperrt := 0
+		for def in Raststaette.rezepte():
+			var knopf := _rast_knopf(layer, "rezept:%s" % def.id)
+			if knopf != null:
+				rezepte += 1
+				gesperrt += 1 if knopf.disabled else 0
+		var fokus := root.gui_get_focus_owner()
+		_check(raus.is_empty() and rezepte == Raststaette.rezepte().size() and gesperrt == rezepte - 1,
+			"%s: Brauen mit %d Rezepten im Bild; volle Inventare sperren alle bis auf das Allheilmittel (%d) %s"
+			% [sprache, rezepte, gesperrt, raus])
+		_check(fokus is Button and not (fokus as Button).disabled and layer.is_ancestor_of(fokus),
+			"%s: Fokus auf einem bedienbaren Knopf im Fenster" % sprache)
+		# Platz schaffen: Held 2 gibt drei Tränke ab, dann ihn als Ziel wählen.
+		var ziel: Combatant = gs.party[1]
+		for i in 3:
+			ziel.items.pop_back()
+		_rast_knopf(layer, "held:1").pressed.emit()
+		await _bilder(3)
+		fokus = root.gui_get_focus_owner()
+		_check(fokus is Button and String(fokus.get_meta(&"rast_knopf", "")).begins_with("rezept:")
+			and _rast_knopf(layer, "held:1").disabled and _ausserhalb(layer).is_empty(),
+			"%s: Held 2 gewählt, Fokus auf dem ersten Rezept" % sprache)
+		var unten: Control = fokus.find_valid_focus_neighbor(SIDE_BOTTOM) if fokus != null else null
+		var oben: Control = fokus.find_valid_focus_neighbor(SIDE_TOP) if fokus != null else null
+		_check(unten is Button and layer.is_ancestor_of(unten) and oben is Button and layer.is_ancestor_of(oben),
+			"%s: S und W führen zu Knöpfen im Fenster" % sprache)
+		var mana := _rast_knopf(layer, "rezept:manatrank")
+		var blueten: int = gs.material_count(&"manabluete")
+		mana.grab_focus()
+		mana.pressed.emit()
+		await _bilder(3)
+		fokus = root.gui_get_focus_owner()
+		_check(ziel.items.size() == 8 and ziel.items.back() == &"manatrank" and gs.material_count(&"manabluete") == blueten - 2
+			and fokus is Button and String(fokus.get_meta(&"rast_knopf", "")) == "rezept:manatrank",
+			"%s: E auf „Manatrank“ braut für Held 2, der Fokus bleibt auf dem Rezept" % sprache)
+		(fokus as Button).pressed.emit()
+		await _bilder(2)
+		(root.gui_get_focus_owner() as Button).pressed.emit()
+		await _bilder(3)
+		fokus = root.gui_get_focus_owner()
+		_check(ziel.items.size() == 10 and _rast_knopf(layer, "rezept:manatrank").disabled
+			and fokus is Button and not (fokus as Button).disabled and layer.is_ancestor_of(fokus),
+			"%s: zweimal weiter gebraut, Held voll: Rezept gesperrt, Fokus bleibt im Fenster" % sprache)
+		# Umpacken: Trank wählen, „Hierher“ beim Empfänger.
+		var geber: Combatant = gs.party[0]
+		var nehmer: Combatant = gs.party[2]
+		nehmer.items.pop_back()
+		nehmer.items.pop_back()
+		_rast_knopf(layer, "reiter:umpacken").pressed.emit()
+		await _bilder(3)
+		raus = _ausserhalb(layer)
+		fokus = root.gui_get_focus_owner()
+		var trank_knoepfe := 0
+		for knoten in layer.find_children("*", "Button", true, false):
+			if String(knoten.get_meta(&"rast_knopf", "")).begins_with("trank:") and not knoten.is_queued_for_deletion():
+				trank_knoepfe += 1
+		_check(raus.is_empty() and trank_knoepfe >= 30 and fokus is Button
+			and String(fokus.get_meta(&"rast_knopf", "")).begins_with("trank:"),
+			"%s: Umpacken mit vier Inventaren (%d Trank-Knöpfe) im Bild, Fokus auf einem Trank %s"
+			% [sprache, trank_knoepfe, raus])
+		var sorte: StringName = geber.items[0]
+		var davon := geber.item_anzahl(sorte)
+		_rast_knopf(layer, "trank:0:%s" % sorte).pressed.emit()
+		await _bilder(3)
+		fokus = root.gui_get_focus_owner()
+		_check(fokus is Button and String(fokus.get_meta(&"rast_knopf", "")) == "geben:2"
+			and _rast_knopf(layer, "geben:1").disabled and _rast_knopf(layer, "geben:0") == null
+			and _ausserhalb(layer).is_empty(),
+			"%s: Trank gewählt, Fokus auf „Hierher“ beim Helden mit Platz; volle Helden gesperrt" % sprache)
+		(fokus as Button).pressed.emit()
+		await _bilder(3)
+		_check(geber.item_anzahl(sorte) == davon - 1 and nehmer.items.back() == sorte and nehmer.items.size() == 9,
+			"%s: E gibt einen Trank von Held 1 an Held 3" % sprache)
+		fokus = root.gui_get_focus_owner()
+		_check(fokus is Button and not (fokus as Button).disabled and layer.is_ancestor_of(fokus),
+			"%s: danach liegt der Fokus weiter auf einem bedienbaren Knopf" % sprache)
+		_check(gs.consumables == vorrat_vorher, "%s: der Vorrat bleibt unberührt" % sprache)
+		rf.schliessen(layer)
+		await _bilder(2)
+		_check(ergebnis["fertig"] and not is_instance_valid(layer), "%s: Schließen meldet sich zurück" % sprache)
+		szene.queue_free()
+		await _bilder(2)
+		for i in gs.party.size():
+			(gs.party[i] as Combatant).items.assign(inventare[i])
+	Loc.set_language(sprache_vorher)
+	ConsumableLibrary.reset_cache()
+
+	# Dungeon-Szene: [E] an der Raststätte öffnet das Fenster, Esc schließt es,
+	# die Raststätte bleibt stehen (beliebig oft benutzbar).
+	var dungeon: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(dungeon)
+	dungeon._enemies.clear()
+	dungeon._gegner_max = 0
+	await _bilder(3)
+	var rast: Array = dungeon._events.filter(func(e: Dictionary) -> bool:
+		return e["type"] == DungeonGenerator.EventType.RASTSTAETTE)
+	_check(rast.size() == 1, "Dungeon-Szene: die Ebene hat eine Raststätte")
+	if rast.size() == 1:
+		dungeon.player_pos = rast[0]["pos"] + Vector2(20, 0)
+		await _bilder(3)
+		_check(dungeon._ereignis_nah == rast[0] and dungeon.ereignis_text(rast[0]).begins_with(Loc.pick("Raststätte", "Rest site")),
+			"neben der Raststätte: Hinweis mit [E]")
+		dungeon.ereignis_benutzen()
+		await _bilder(3)
+		var ort: Vector2 = dungeon.player_pos
+		_check(rf.ist_offen(dungeon._raststaette_fenster), "[E] öffnet das Fenster")
+		Input.action_press(&"move_right")
+		await _bilder(3)
+		Input.action_release(&"move_right")
+		_check(dungeon.player_pos == ort, "offenes Fenster hält den Helden an")
+		var esc := InputEventKey.new()
+		esc.keycode = KEY_ESCAPE
+		esc.pressed = true
+		dungeon._unhandled_input(esc)
+		await _bilder(3)
+		_check(not rf.ist_offen(dungeon._raststaette_fenster) and not dungeon.verlassen_offen(),
+			"Esc schließt das Fenster (keine Rückfrage zum Verlassen)")
+		_check(rast[0] in dungeon._events and not dungeon._floor_id(rast[0]["id"]) in gs.current_run["events_used"],
+			"die Raststätte bleibt stehen und wird nicht verbraucht")
+		dungeon.ereignis_benutzen()
+		await _bilder(2)
+		_check(rf.ist_offen(dungeon._raststaette_fenster), "ein zweites Mal benutzbar")
+		rf.schliessen(dungeon._raststaette_fenster)
+		await _bilder(2)
+	dungeon.queue_free()
+	await _bilder(2)
+	# Koop-Gast: Die Szene blendet die Raststätte beim Aufbau aus (nur _ready,
+	# danach sofort wieder weg — ohne Sitzung ginge sie sonst ins Menü).
+	gs.coop_guest_run = true
+	var koop: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(koop)
+	var koop_rast: int = koop._events.filter(func(e: Dictionary) -> bool:
+		return e["type"] == DungeonGenerator.EventType.RASTSTAETTE).size()
+	var koop_andere: int = koop._events.size()
+	koop.free()
+	gs.coop_guest_run = false
+	_check(koop_rast == 0 and koop_andere > 0, "Koop-Gast: keine Raststätte, die übrigen Ereignisse bleiben (%d)" % koop_andere)
+	await _bilder(2)
+	gs.current_run = run_vorher
+	gs.materials = material_vorher
+	gs.consumables = vorrat_vorher
 
 
 ## Kampfbühne: die Breitenbegrenzung greift nach Messung (KampfBuehne3D.

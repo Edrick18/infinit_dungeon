@@ -107,6 +107,8 @@ var _held_steht := true  ## dieser Frame ohne Bewegung (KI-Denkpause)
 var _taschen_fenster: CanvasLayer = null
 ## Offenes Händler-Fenster (HaendlerFenster) oder null.
 var _haendler_fenster: CanvasLayer = null
+## Offenes Fenster der Raststätte (RaststaetteFenster) oder null.
+var _raststaette_fenster: CanvasLayer = null
 
 var _welt: DungeonWelt3D  ## 3D-Darstellung (reine Anzeige, siehe STIL-3D.md)
 var _hud: DungeonHud
@@ -172,8 +174,10 @@ func _ready() -> void:
 	for event in map.events:
 		if _floor_id(event["id"]) in GameState.current_run["events_used"]:
 			continue
-		# Händler und Gefangener gibt es nur im eigenen Spielstand (nicht im Koop).
-		if DungeonEreignisse.ist_sonderereignis(event["type"]) \
+		# Händler, Gefangener und Raststätte gibt es nur im eigenen Spielstand
+		# (nicht im Koop).
+		if (DungeonEreignisse.ist_sonderereignis(event["type"])
+				or event["type"] == DungeonGenerator.EventType.RASTSTAETTE) \
 				and (Net.is_online() or GameState.coop_guest_run):
 			continue
 		_events.append({"id": event["id"], "type": event["type"],
@@ -277,7 +281,7 @@ func _process(delta: float) -> void:
 	# Hinweis-Fenster (Einstieg u. a.) halten wie Taschen/Händler den Helden an.
 	var fenster_offen := (is_instance_valid(_taschen_fenster) \
 		and not _taschen_fenster.is_queued_for_deletion()) or HaendlerFenster.ist_offen(_haendler_fenster) \
-		or hinweis_offen() or verlassen_offen()
+		or RaststaetteFenster.ist_offen(_raststaette_fenster) or hinweis_offen() or verlassen_offen()
 	# Fenster im Hintergrund (allein): die Welt steht still.
 	var pausiert := _fokus_weg and not Net.is_online()
 	if fenster_offen or pausiert:
@@ -336,6 +340,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if HaendlerFenster.ist_offen(_haendler_fenster):
 		if event.keycode == KEY_ESCAPE:
 			HaendlerFenster.schliessen(_haendler_fenster)
+			get_viewport().set_input_as_handled()
+		return
+	if RaststaetteFenster.ist_offen(_raststaette_fenster):
+		if event.keycode == KEY_ESCAPE:
+			RaststaetteFenster.schliessen(_raststaette_fenster)
 			get_viewport().set_input_as_handled()
 		return
 	# Rückfrage offen: Esc nimmt sie zurück, sonst bedient die Tastatur das Fenster.
@@ -710,6 +719,9 @@ func ereignis_benutzen() -> void:
 	if event["type"] == DungeonGenerator.EventType.HAENDLER:
 		_haendler_oeffnen(event)
 		return
+	if event["type"] == DungeonGenerator.EventType.RASTSTAETTE:
+		_raststaette_oeffnen()
+		return
 	if event["type"] == DungeonGenerator.EventType.GEFANGENER:
 		if _waechter_besiegt(event):
 			_gefangenen_befreien(event)
@@ -1026,6 +1038,16 @@ func _haendler_oeffnen(event: Dictionary) -> void:
 			_consume_event(event)
 			_ereignis_nah = {}
 			_show_message(Loc.pick("Der Händler zieht weiter.", "The merchant moves on."))
+		GameState.save_game())
+
+
+## Raststätte: Fenster mit ihren Funktionen (Brauen, Umpacken). Sie bleibt
+## stehen und ist beliebig oft benutzbar.
+func _raststaette_oeffnen() -> void:
+	if RaststaetteFenster.ist_offen(_raststaette_fenster):
+		return
+	_raststaette_fenster = RaststaetteFenster.oeffnen(self, func() -> void:
+		_raststaette_fenster = null
 		GameState.save_game())
 
 

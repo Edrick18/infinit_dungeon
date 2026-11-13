@@ -16,8 +16,10 @@ enum Layout { CAVES, ROOMS, TUNNELS }
 ## Beute — oder einem Mimic.
 ## HAENDLER/GEFANGENER (2026-11-02): seltene Ereignisse aus DungeonEreignisse
 ## (eigener Würfel, hinten angehängt — alte Typ-Nummern bleiben gleich).
+## RASTSTAETTE (2026-11-13): eine je normaler Ebene (Raststaette), ebenso
+## hinten angehängt.
 enum EventType { SHRINE_HEAL, SHRINE_MANA, SHRINE_POWER, SHRINE_WARD, SACRIFICE, RISK_CHEST,
-	HAENDLER, GEFANGENER }
+	HAENDLER, GEFANGENER, RASTSTAETTE }
 
 const FLOOR_RATIO := 0.30       ## Zielanteil Boden (CAVES)
 const TUNNEL_RATIO := 0.22      ## Zielanteil Boden (TUNNELS — enger)
@@ -304,6 +306,8 @@ static func generate(card: DungeonCard, floor_index := 0,
 	_place_tresor(map, card, floor_index, dist)
 	# Seltene Ereignisse (Händler, Gefangener) — eigener Würfel je Ebene.
 	DungeonEreignisse.platzieren(map, card, floor_index, dist)
+	# Raststätte: eine je normaler Ebene, zuletzt (alle anderen IDs bleiben).
+	Raststaette.platzieren(map, card, floor_index)
 	return map
 
 
@@ -644,6 +648,9 @@ static func ereignis_hinweis(typ: int, taste: String) -> String:
 		EventType.GEFANGENER:
 			return Loc.pick("Gefangener Held [%s]: Wächter bewachen ihn. Nach dem Sieg über sie wartet er in der Taverne auf der Bank.",
 				"Captive hero [%s]: guards watch over him. Once they are defeated he waits on the tavern bench.") % taste
+		EventType.RASTSTAETTE:
+			return Loc.pick("Raststätte [%s]: Tränke aus Materialien brauen, Tränke zwischen den Helden umpacken.",
+				"Rest site [%s]: brew potions from materials, move potions between heroes.") % taste
 	return ""
 
 

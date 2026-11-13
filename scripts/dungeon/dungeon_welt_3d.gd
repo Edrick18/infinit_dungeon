@@ -887,6 +887,8 @@ func _event_figur(typ: DungeonGenerator.EventType) -> Node3D:
 			return _haendler_figur()
 		DungeonGenerator.EventType.GEFANGENER:
 			return _gefangener_figur()
+		DungeonGenerator.EventType.RASTSTAETTE:
+			return _raststaette_figur()
 	return FigurenBau.schrein(SCHREIN_FARBEN.get(typ, Color.WHITE))
 
 
@@ -930,6 +932,44 @@ static func _gefangener_figur() -> Node3D:
 	return n
 
 
+## Raststätte: Lagerfeuer im Steinring, darüber ein Kessel am Dreibein, daneben
+## ein Sitzstamm. Glut und Flammen leuchten selbst; echtes Licht bekommt sie
+## nicht (der Licht-Pool ist mit Laterne und Fackeln ausgeschöpft), nur
+## Lichtsäule und Bodenglühen wie jedes Ziel.
+static func _raststaette_figur() -> Node3D:
+	var b := Bausatz.new()
+	b.massstab = 1.3
+	var stein := Stil3D.farbe("stein_dunkel")
+	for i in 7:
+		var w := TAU * i / 7.0
+		b.teil(Stil3D.kugel(0.075, 0.1, 8), stein * (0.9 + 0.2 * (i % 2)), Vector3(sin(w) * 0.3, 0.04, cos(w) * 0.3))
+	for grad: float in [20.0, 80.0, 140.0]:
+		b.teil(Stil3D.zylinder(0.035, 0.04, 0.42, 8), Stil3D.farbe("holz"), Vector3(0, 0.06, 0), Vector3(90, grad, 0))
+	b.teil(Stil3D.kugel(0.17, 0.08, 10), Stil3D.farbe("glut"), Vector3(0, 0.07, 0), Vector3.ZERO, false, 0.9)
+	for t in [[Vector3(0, 0.19, 0), 0.09, 0.24], [Vector3(0.07, 0.15, 0.05), 0.055, 0.15],
+			[Vector3(-0.08, 0.15, -0.03), 0.05, 0.13]]:
+		b.teil(Stil3D.kegel(t[1], t[2], 8), Stil3D.farbe("flamme"), t[0], Vector3.ZERO, false, 1.0)
+	# Dreibein: drei Stangen, die sich über dem Feuer treffen.
+	var eisen := Stil3D.farbe("eisen")
+	for i in 3:
+		var w := TAU * i / 3.0 + 0.5
+		var fuss := Vector3(sin(w) * 0.36, 0.0, cos(w) * 0.36)
+		var spitze := Vector3(0, 0.92, 0)
+		var stange := Stil3D.zylinder(0.018, 0.022, fuss.distance_to(spitze), 6)
+		var achse := (spitze - fuss).normalized()
+		var basis := Basis(Quaternion(Vector3.UP, achse))
+		b.teil_t(stange, eisen, Transform3D(basis, (fuss + spitze) * 0.5))
+	b.teil(Stil3D.zylinder(0.012, 0.012, 0.3, 6), eisen, Vector3(0, 0.76, 0))
+	# Kessel mit Trank darin.
+	var kessel := Stil3D.kugel(0.17, 0.26, 12)
+	b.teil(kessel, Stil3D.farbe("eisen") * 0.75, Vector3(0, 0.5, 0))
+	b.teil(Stil3D.zylinder(0.15, 0.15, 0.03, 12), eisen, Vector3(0, 0.6, 0))
+	b.teil(Stil3D.zylinder(0.125, 0.125, 0.02, 12), Stil3D.farbe("mana"), Vector3(0, 0.615, 0), Vector3.ZERO, false, 0.7)
+	# Sitzstamm.
+	b.teil(Stil3D.zylinder(0.1, 0.1, 0.46, 10), Stil3D.farbe("braun"), Vector3(-0.5, 0.1, 0.22), Vector3(90, 30, 0))
+	return b.knoten("Raststaette")
+
+
 ## Leuchtfarbe eines Ereignisses (Schrein-Typ, Opferstein, Risiko-Truhe).
 static func event_farbe(typ: DungeonGenerator.EventType) -> Color:
 	match typ:
@@ -941,6 +981,8 @@ static func event_farbe(typ: DungeonGenerator.EventType) -> Color:
 			return Stil3D.farbe("bernstein")
 		DungeonGenerator.EventType.GEFANGENER:
 			return Stil3D.farbe("silber")
+		DungeonGenerator.EventType.RASTSTAETTE:
+			return Stil3D.farbe("flamme")
 	return SCHREIN_FARBEN.get(typ, Color.WHITE)
 
 

@@ -1352,6 +1352,8 @@ func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaem
 ## Boss-Ebene) ohne Auffrischen, so nah am Spiel wie die Sim es kann:
 ##   VERSCHLEISS=1 [STUFEN=10,30,50,100] [LAEUFE=60] [ABSCHNITTE=6] [VERLAUF=1]
 ##       [AUSSTATTUNG=standard] [ANTEIL=1.0]   (nur diese Zeilen, für schnelle Vergleiche)
+##       [RASTSTAETTE=0] (ohne Raststätte: der Stand vor ihrem Einbau)
+##       [KRAEUTER=0] (Startbestand je Kraut: Heilkraut, Manablüte, Reinigungssalz)
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
 ## Ausgabe: je Anteil bekämpfter Gruppen (alle / jede zweite) eine Tabelle mit
 ## einer Zeile je Kartenstufe und Ausstattung (die volle Tabelle braucht rund
@@ -1366,7 +1368,9 @@ func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaem
 ## Heilung (Combatant.gain_xp), Zustände nach dem Kampf
 ## (Combatant.reset_for_battle(false) wie die Kampfszene), Ticks beim Laufen
 ## (Battle.feld_tick), Feldzauber (FeldZauber), Tränke (ConsumableDef),
-## Schrein-Werte und Segen (DungeonGenerator.SCHREIN_*, segen_status).
+## Schrein-Werte und Segen (DungeonGenerator.SCHREIN_*, segen_status),
+## Materialien aus der Kampfbeute (LootGenerator.roll_battle_loot, Lager =
+## eine GameState-Instanz ohne Szene) und das Brauen (Raststaette.brauen).
 ## Nachgebaut, weil die Regel in einer Szene steckt (der durchlauf_selftest
 ## vergleicht sie mit dem Spiel): Lauftempo und Tick-Takt, Schrein-Wirkung,
 ## Sofortsieg-Anteil und die Frage, ob ein Boss für die Serie zählt.
@@ -1389,7 +1393,16 @@ func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaem
 ##   4. Schreine der Ebene liegen gleichmäßig verteilt am Weg. Heil- und
 ##      Manaschrein nimmt die Party, sobald ihr im Schnitt SCHREIN_AB fehlt,
 ##      spätestens an der Treppe; Kraft und Schutz gelten dem nächsten Kampf,
-##      auf der Ebene vor dem Boss hebt sie einen für den Boss auf.
+##      auf der Ebene vor dem Boss hebt sie einen für den Boss auf;
+##   5. die Raststätte jeder normalen Ebene, einmal, am Ende der Ebene: Sie
+##      liegt kurz vor der Treppe (Raststaette.TREPPE_MAX), dann sind alle
+##      Kräuter der Ebene gefallen. Die Party braut reihum Mana, Heilung, Mana
+##      … (Mana zuerst: es ist der gemessene Engpass), je den größten Trank,
+##      den die Kräuter hergeben (5 Kräuter den großen, sonst 2 den kleinen),
+##      solange ein lebender Held einen Platz frei hat; der Trank geht an den,
+##      der am wenigsten dieser Art trägt. Getrunken wird wie sonst vor dem
+##      nächsten Kampf (3.), nicht eigens an der Raststätte. Kräuter: nur was
+##      im Lauf aus Kämpfen fällt (Startbestand KRAEUTER, sonst 0).
 ## Im Kampf spielt die Sim-KI (_spieler_zug). Dazu trinkt der Held, der dran
 ## ist, aus dem EIGENEN Inventar: einen Heiltrank für den am schwersten
 ## Verwundeten unter TRANK_KAMPF_HP (wenn er selbst nicht heilen kann), einen
@@ -1403,7 +1416,9 @@ func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaem
 ##
 ## Nicht abgebildet: Kampfregeln der Sonder-Dungeons und der Tiefe,
 ## Erstschlag und Hinterhalt, Flucht, Mimics und Risiko-Truhen, Opferstein,
-## fahrender Händler, Gefangene, nachrückende Gegner, Gold und Einkauf.
+## fahrender Händler, Gefangene, nachrückende Gegner, Gold und Einkauf,
+## Materialien aus Truhen (jede zweite Truhe 1–2), Opferstein und
+## Risiko-Truhe, die übrigen Rezepte (Belebungselixier, Kuren).
 const VERSCHLEISS_STUFEN := [10, 30, 50, 100]
 const VERSCHLEISS_LAEUFE := 60
 const VERSCHLEISS_ABSCHNITTE := 6
@@ -1428,6 +1443,10 @@ const MP_RESERVE := 0.5
 const SCHREIN_AB := 0.25
 const TRANK_KAMPF_HP := 0.3
 const TRANK_KAMPF_MP := 0.15
+## Je Art [großer Trank, kleiner Trank, Kraut]; die Reihenfolge ist die des Brauens.
+const RAST_REZEPTE := [[&"grosser_manatrank", &"manatrank", &"manabluete"],
+	[&"grosser_heiltrank", &"heiltrank", &"heilkraut"]]
+const KRAEUTER: Array[StringName] = [&"heilkraut", &"manabluete", &"reinigungssalz"]
 ## Ab diesem HP-Stand der Party vor dem letzten Kampf gilt eine Niederlage als
 ## jäh: Eine einzelne Gruppe hat die Party besiegt, nicht der Verschleiß.
 const JAEH_AB := 0.7
@@ -1459,30 +1478,38 @@ func _verschleiss() -> void:
 	print("Jäh: Anteil der Niederlagen vor dem Boss, deren letzter Kampf mit mindestens %d %% HP begann (– = keine)."
 		% roundi(JAEH_AB * 100))
 	print("Weiter hinab: geschaffte Bosse in Folge ohne Stadt (Median, höchstens %d)." % abschnitte)
+	print("Raststätte: %s; Startbestand je Kraut %d. Kräuter: im ersten Abschnitt gefallen (Heilkraut/Manablüte/Salz)."
+		% ["aus" if OS.get_environment("RASTSTAETTE") == "0" else "an", int(OS.get_environment("KRAEUTER"))])
+	print("Gebraut: Tränke im ersten Abschnitt (Mana groß+klein / Heilung groß+klein). Mittel über alle Läufe.")
 	var anteile: Array = [1.0, 0.5]
 	if OS.get_environment("ANTEIL") != "":
 		anteile = [float(OS.get_environment("ANTEIL"))]
 	for anteil: float in anteile:
 		print("")
 		print("Bekämpfte Gruppen: %s" % ("alle" if anteil >= 1.0 else "jede zweite"))
-		print("Stufe | Ausstattung | Boss erreicht |   Jäh | HP beim Boss | MP beim Boss | Boss-Sieg |  Tränke | Level-Ups | Gefallene | Weiter hinab")
+		print("Stufe | Ausstattung | Boss erreicht |   Jäh | HP beim Boss | MP beim Boss | Boss-Sieg |  Tränke | Level-Ups | Gefallene | Weiter hinab |     Kräuter H/M/S |   Gebraut Mana / Heilung")
 		for stufe in stufen:
 			for ausstattung: String in AUSSTATTUNGEN:
 				if OS.get_environment("AUSSTATTUNG") not in ["", ausstattung]:
 					continue
 				var start := Time.get_ticks_msec()
 				var m := _verschleiss_messen(stufe, ausstattung, anteil, laeufe, abschnitte)
-				print("%5d | %-11s | %11.0f %% | %5s | %5.0f ± %2.0f %% | %5.0f ± %2.0f %% | %7.0f %% | %4.1f/%2d | %9.1f | %9.1f | %6.1f   (%d s)" % [
+				print("%5d | %-11s | %11.0f %% | %5s | %5.0f ± %2.0f %% | %5.0f ± %2.0f %% | %7.0f %% | %4.1f/%2d | %9.1f | %9.1f | %12.1f | %5.1f/%5.1f/%5.1f | %4.1f+%4.1f / %4.1f+%4.1f   (%d s)" % [
 					stufe, ausstattung, m["boss_erreicht"], "%.0f %%" % m["jaeh"] if m["boss_erreicht"] < 100.0 else "–",
 					m["hp"], m["hp_streuung"], m["mp"], m["mp_streuung"],
 					m["boss_sieg"], m["traenke"], (AUSSTATTUNGEN[ausstattung] as Array).size() * PARTY_BAU.size(),
-					m["aufstiege"], m["gefallene"], m["abschnitte"], (Time.get_ticks_msec() - start) / 1000])
+					m["aufstiege"], m["gefallene"], m["abschnitte"],
+					m["heilkraut"], m["manabluete"], m["reinigungssalz"],
+					m["grosser_manatrank"], m["manatrank"], m["grosser_heiltrank"], m["heiltrank"],
+					(Time.get_ticks_msec() - start) / 1000])
 
 
 ## `laeufe` Läufe einer Zelle. Rückgabe: boss_erreicht und boss_sieg in %
 ## (Sieg unter den Läufen, die den Boss erreichen), jaeh in % der Niederlagen
 ## vor dem Boss (siehe JAEH_AB), hp/mp mit Streuung in % beim Boss-Start, traenke, aufstiege (je Held) und gefallene als Mittel im
 ## ersten Abschnitt, abschnitte als Median der geschafften Bosse in Folge.
+## Dazu je Kraut (KRAEUTER) die im ersten Abschnitt gefallene Zahl und je
+## Trank aus RAST_REZEPTE die dort gebraute Zahl (Mittel über alle Läufe).
 func _verschleiss_messen(stufe: int, ausstattung: String, anteil: float, laeufe: int,
 		max_abschnitte: int) -> Dictionary:
 	var erreicht := 0
@@ -1494,8 +1521,11 @@ func _verschleiss_messen(stufe: int, ausstattung: String, anteil: float, laeufe:
 	var aufstiege := 0.0
 	var gefallene := 0.0
 	var abschnitte: Array[int] = []
+	var raststaette := {}
 	for lauf in laeufe:
 		var e := _verschleiss_lauf(stufe, ausstattung, anteil, lauf, max_abschnitte)
+		for id: StringName in e["raststaette"]:
+			raststaette[id] = float(raststaette.get(id, 0.0)) + float(e["raststaette"][id]) / laeufe
 		if e["boss_erreicht"]:
 			erreicht += 1
 			hp.append(e["hp"])
@@ -1514,11 +1544,13 @@ func _verschleiss_messen(stufe: int, ausstattung: String, anteil: float, laeufe:
 		else (abschnitte[mitte - 1] + abschnitte[mitte]) / 2.0
 	var hp_werte := _mittel_streuung(hp)
 	var mp_werte := _mittel_streuung(mp)
-	return {"boss_erreicht": 100.0 * erreicht / laeufe, "boss_sieg": 100.0 * siege / maxi(1, erreicht),
+	var m := {"boss_erreicht": 100.0 * erreicht / laeufe, "boss_sieg": 100.0 * siege / maxi(1, erreicht),
 		"jaeh": 100.0 * jaeh / maxi(1, laeufe - erreicht),
 		"hp": hp_werte[0], "hp_streuung": hp_werte[1], "mp": mp_werte[0], "mp_streuung": mp_werte[1],
 		"traenke": traenke / laeufe, "aufstiege": aufstiege / laeufe, "gefallene": gefallene / laeufe,
 		"abschnitte": median}
+	m.merge(raststaette)
+	return m
 
 
 ## [Mittel, Standardabweichung] in Prozent.
@@ -1554,10 +1586,24 @@ func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int
 	for held in party:
 		for id: String in AUSSTATTUNGEN[ausstattung]:
 			held.item_einstecken(StringName(id))
+	# Materialien der Party: eine GameState-Instanz ohne Szene als Lager, damit
+	# Bezahlen und Brauen der Code des Spiels sind (Raststaette.brauen).
+	var lager: Node = load("res://autoload/game_state.gd").new()
+	lager.party = party
+	for id in KRAEUTER:
+		lager.add_material(id, int(OS.get_environment("KRAEUTER")))
+	# zaehler: gefallene Kräuter und gebraute Tränke des ersten Abschnitts.
+	var zaehler := {}
+	for id in KRAEUTER:
+		zaehler[id] = 0
+	for rezept: Array in RAST_REZEPTE:
+		zaehler[rezept[0]] = 0
+		zaehler[rezept[1]] = 0
 	var z := {"karte": card, "party": party, "serie": 0, "segen": &"", "gefallene": 0, "boss_zaehlt": false,
-		"kaempfe": 0, "hp_vor_kampf": 1.0, "abschnitt": 0}
+		"kaempfe": 0, "hp_vor_kampf": 1.0, "abschnitt": 0, "lager": lager, "zaehler": zaehler, "gebraut": 0,
+		"rast": OS.get_environment("RASTSTAETTE") != "0"}
 	var e := {"boss_erreicht": false, "boss_sieg": false, "hp": 0.0, "mp": 0.0, "traenke": 0,
-		"aufstiege": 0.0, "gefallene": 0, "abschnitte": 0, "hp_letzter_kampf": 0.0}
+		"aufstiege": 0.0, "gefallene": 0, "abschnitte": 0, "hp_letzter_kampf": 0.0, "raststaette": zaehler}
 	var traenke_start := _traenke(party)
 	var ebene := 0
 	while int(e["abschnitte"]) < max_abschnitte:
@@ -1578,7 +1624,8 @@ func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int
 				e["boss_sieg"] = lebt
 		if erster:
 			e["hp_letzter_kampf"] = z["hp_vor_kampf"]
-			e["traenke"] = traenke_start - _traenke(party)
+			e["traenke"] = traenke_start + int(z["gebraut"]) - _traenke(party)
+			e["raststaette"] = zaehler.duplicate()
 			e["gefallene"] = z["gefallene"]
 			var gewonnen := 0
 			for held in party:
@@ -1602,6 +1649,7 @@ func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int
 		print("    Lauf %2d: Ende auf Ebene %d nach %d Kämpfen, %d Bosse, Party Lv %.1f, HP %.0f %%, MP %.0f %%, %d Tränke übrig"
 			% [lauf, ebene + 1, z["kaempfe"], e["abschnitte"], float(level) / party.size(),
 			100.0 * _stand(party, true), 100.0 * _stand(party, false), _traenke(party)])
+	lager.free()
 	return e
 
 
@@ -1636,7 +1684,60 @@ func _verschleiss_ebene(z: Dictionary, ebene: int, anteil: float) -> bool:
 	_laufen(party, weg + float(info["ziel"]))
 	am_weg.append_array(schreine)
 	_schreine_nutzen(z, am_weg, vor_boss, true)
+	if z["rast"]:
+		_rast_brauen(z)
 	return true
+
+
+## Raststätte am Ende der Ebene (Ablauf, 5.): braut reihum je Art den größten
+## Trank, den die Kräuter hergeben, bis kein lebender Held mehr Platz hat oder
+## kein Rezept mehr geht.
+func _rast_brauen(z: Dictionary) -> void:
+	var party: Array[Combatant] = z["party"]
+	var lager: Node = z["lager"]
+	var weiter := true
+	while weiter:
+		weiter = false
+		for rezept: Array in RAST_REZEPTE:
+			var def: ConsumableDef = null
+			for id: StringName in [rezept[0], rezept[1]]:
+				var kandidat := ConsumableLibrary.get_def(id)
+				if def == null and lager.material_count(rezept[2]) >= int(kandidat.craft_materials[rezept[2]]):
+					def = kandidat
+			var ziel: Combatant = null
+			for held in party:
+				if not held.is_alive() or held.items_frei() <= 0:
+					continue
+				if ziel == null or _traenke_der_art(held, rezept) < _traenke_der_art(ziel, rezept):
+					ziel = held
+			if def == null or ziel == null or not Raststaette.brauen(def, ziel, lager):
+				continue
+			weiter = true
+			z["gebraut"] += 1
+			if int(z["abschnitt"]) == 0:
+				z["zaehler"][def.id] += 1
+
+
+static func _traenke_der_art(held: Combatant, rezept: Array) -> int:
+	return held.item_anzahl(rezept[0]) + held.item_anzahl(rezept[1])
+
+
+## Materialien aus der Kampfbeute ins Lager (wie battle_scene: Gegnerstufe
+## der Ebene, Glück der Party, Serienfaktor). Eigener Würfel je Gruppe.
+func _beute_einsammeln(z: Dictionary, gegner: Array[Combatant], ebene: int, gegner_id: int, boss: bool) -> void:
+	var card: DungeonCard = z["karte"]
+	var party: Array[Combatant] = z["party"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([card.seed, ebene, gegner_id, "beute"])
+	var glueck := 0
+	for held in party:
+		glueck += held.stat(&"luck")
+	var beute := LootGenerator.roll_battle_loot(gegner, DungeonGenerator.gegner_stufe(card, ebene), boss, rng,
+		glueck / maxi(1, party.size()), card.legendary, DungeonGenerator.serien_faktor(int(z["serie"])))
+	for id: StringName in beute["materials"]:
+		(z["lager"] as Node).add_material(id)
+		if int(z["abschnitt"]) == 0 and (z["zaehler"] as Dictionary).has(id):
+			z["zaehler"][id] += 1
 
 
 ## Eine Gruppe (oder der Boss) wie im Spiel: Gegner aus dem Seed der Karte,
@@ -1674,6 +1775,8 @@ func _verschleiss_gruppe(z: Dictionary, ebene: int, gegner_id: int, boss: bool) 
 		for foe in battle.enemies:
 			if not foe.is_summon:
 				gegner.append(foe)
+		# Materialien gibt nur ein gewonnener Kampf (der Sofortsieg gibt nur Gold).
+		_beute_einsammeln(z, gegner, ebene, gegner_id, boss)
 	# Ob der Boss für die Serie zählt, entscheidet das Level VOR den Sieg-XP.
 	if boss:
 		z["boss_zaehlt"] = serien_boss_zaehlt(party, stufe)
