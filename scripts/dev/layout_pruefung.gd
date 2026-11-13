@@ -25,6 +25,7 @@ extends Node
 ##     [--inventare=voll|gemischt (Helden-Inventare: alle voll, z. B. für den fahrenden Händler,
 ##       oder 7, 3, 0 und 10 Tränke)]
 ##     [--item-menue (Kampf: Item-Menü des Helden, der dran ist)]
+##     [--gold=N (Goldstand fürs Bild, Mini-Medaillen 7)]
 ##     [--follow (Gegenprobe: alle Scroll-Listen folgen dem Fokus)]
 ##     [--zeit (Szenenaufbau, Sieg-Fenster-Aufbau und längstes Bild danach)]
 ##     [--live [--bilder=Ordner] [--praefix=kampf_live] [--runden-zeit=s] (Kampfbühne im echten
@@ -82,6 +83,10 @@ func _ready() -> void:
 	rng.seed = 4711
 	if _hat("stress"):
 		_stress(rng)
+	# --gold=N: glaubwürdiger Goldstand für Bilder zum Vorzeigen (Stress setzt 999999999).
+	if _wert("gold") != "":
+		GameState.gold = int(_wert("gold"))
+		GameState.medals = 7
 	# Taverne: Bank-Helden mit Wiedergeburten (Aufpreis im Trainingspreis).
 	var wiedergeburten := _wert("wiedergeburten").split(",", false)
 	for i in mini(wiedergeburten.size(), GameState.reserve.size()):
