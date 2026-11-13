@@ -30,8 +30,8 @@ $Godot = Join-Path $Projekt 'godot\Godot_v4.7-stable_win64_console.exe'
 $Arbeit = Join-Path $Projekt 'build\testlauf'
 $Benutzer = Join-Path $Arbeit 'benutzer'
 $Logs = Join-Path $Arbeit 'logs'
-# Gemessen am 2026-11-10: layout rund 47 s, balance rund 21 s, alle anderen
-# unter 11 s. -Schnell lässt diese beiden aus.
+# Gemessen am 2026-11-13: balance rund 77 s, layout rund 49 s, kampfszene rund
+# 16 s, alle anderen unter 11 s. -Schnell lässt balance und layout aus.
 $LangeTests = @('balance', 'layout')
 
 if (-not (Test-Path -LiteralPath $Godot)) {

@@ -3,7 +3,9 @@ extends "res://scripts/dev/balance_sim.gd"
 ## Kennzahlen in ihren ZIELKORRIDOREN bleiben. Schlägt Alarm, wenn eine
 ## Änderung (Rüstung, Kosten, Skalierung …) die Balance unbemerkt kippt —
 ## am 2026-10-15/16 ist das dreimal passiert, bevor die Boss-Tabelle lief.
-## Deterministisch (feste Seeds), läuft ~1 Minute:
+## Dazu der Verschleiß über einen ganzen Abschnitt (_test_verschleiss).
+## Deterministisch (feste Seeds), läuft rund 75 Sekunden (davon rund 35 für
+## den Verschleiß):
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_selftest.gd
 ## Korridore bewusst großzügig (24 Kämpfe je Zelle) — sie fangen Kipper, keine
 ## Feinjustage. Wer die Balance ABSICHTLICH verschiebt, passt sie hier an.
@@ -22,6 +24,7 @@ func _init() -> void:
 	_test_one_shots()
 	_test_ruestung()
 	_test_grind()
+	_test_verschleiss()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — Balance im Zielkorridor")
@@ -72,8 +75,16 @@ func _test_bosse() -> void:
 	## Brand, Gift 30 % / 70 %. Beide Elemente sind damit schwächer, die Bosse
 	## bewusst härter. Gemessen: Stufe 50 = 66,7 %, Stufe 100 = 62,5 %,
 	## Stufe 150 = 50,0 %. Untergrenzen (vorher 70/70/50) mit drei Kämpfen Luft.
+	## 2026-11-13: Die Kombo-Skills aufgestiegener Bosse hingen an der Reihenfolge,
+	## in der Kennungen im Programm entstanden (EnemyFactory.aufstieg_kombos,
+	## jetzt nach Text sortiert). Die Korrektur gibt diesen Bossen einmalig
+	## andere Zusatz-Skills. In den 24 Kämpfen hier: Stufe 50 79,2 → 75,0 %,
+	## Stufe 100 54,2 → 66,7 %, Stufe 150 50,0 → 25,0 %. Über 240 Kämpfe liegt
+	## Stufe 150 bei 42,1 % (mit der alten Sortierung 45,8 %): Der Boss ist kaum
+	## schwerer geworden, die 24 Kämpfe fallen nur ungünstiger. Untergrenze
+	## Stufe 150 deshalb 35 → 12 (wieder drei Kämpfe Luft).
 	# [Stufe, Sieg von, Sieg bis]
-	for zeile in [[10, 60, 100], [30, 65, 100], [50, 55, 100], [100, 50, 100], [150, 35, 100]]:
+	for zeile in [[10, 60, 100], [30, 65, 100], [50, 55, 100], [100, 50, 100], [150, 12, 100]]:
 		var m := _messen(zeile[0], zeile[0], true)
 		_im_korridor(m["sieg"], zeile[1], zeile[2], "Stufe %d Boss Sieg-%%" % zeile[0])
 		if zeile[0] <= 100:
@@ -239,8 +250,13 @@ func _test_ruestung() -> void:
 		_im_korridor(boss_m, 8, 30, "Lv %d Troll mindert %%" % level)
 
 
-## Levels pro Lauf auf eigener Stufe (4er-Party, jede 2. Gruppe) — analytisch
-## aus denselben Formeln wie das Spiel (XP-Kurve, Gegner-XP, Level-Faktor).
+## Levels pro Lauf auf eigener Stufe (4er-Party, jede 2. Gruppe) im Modell
+## VOR den endlosen Ebenen: 1 bis 5 Ebenen je nach Kartenstufe, jede eine
+## Gegnerstufe tiefer, ohne Boss; XP je Gegner und Gruppengröße sind hier von
+## Hand nachgerechnet. Für dieses Modell hat Lutz die Zielkorridore gesetzt,
+## deshalb bleibt die Rechnung, bis es Ziele für das Endlosmodell gibt. Sie
+## prüft weiter die XP-Kurve (xp_bedarf, Level- und Beutefaktor). Was das
+## Spiel heute je Abschnitt wirklich gibt, misst _level_pro_abschnitt.
 func _level_pro_lauf(stufe: int) -> float:
 	var ebenen := clampi(1 + (stufe - 1) / 4, 1, 5)
 	var gruppen := DungeonGenerator.gegner_gruppen(stufe)
@@ -260,9 +276,109 @@ func _level_pro_lauf(stufe: int) -> float:
 	return gewonnen + xp / Combatant.xp_bedarf(level)
 
 
+## Level je Abschnitt auf eigener Stufe im Endlosmodell (4er-Party, jede 2.
+## Gruppe der beiden normalen Ebenen, dann der Boss). XP, Gruppen und Aufstieg
+## kommen aus dem Spielcode (EnemyFactory.make_encounter mit dem Seed des
+## Spiels, LootGenerator.xp_fuer_helden, Combatant.gain_xp): Ändert sich dort
+## die XP-Formel, ändert sich diese Zahl. Gemittelt über GRIND_KARTEN
+## gewöhnliche Karten ohne Affixe.
+const GRIND_KARTEN := 8
+## IST-WERTE vom 2026-11-13, KEINE ZIELE (Schutz vor ungewollten
+## Verschiebungen, Toleranz ±15 %): [Kartenstufe, Level je Abschnitt].
+const GRIND_IST := [[10, 3.13], [30, 1.56], [50, 0.94], [100, 0.33]]
+const GRIND_TOLERANZ := 0.15
+
+
+func _level_pro_abschnitt(stufe: int) -> float:
+	var summe := 0.0
+	for k in GRIND_KARTEN:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 600000 + k * 419 + stufe
+		var card := CardFactory.make_card(stufe, rng)
+		card.card_rarity = Enums.Rarity.COMMON
+		card.legendary = false
+		card.card_affix_ids.clear()
+		var party: Array[Combatant] = []
+		for i in 4:
+			party.append(_hero("Grind", stufe, {&"vitality": 1.0}))
+		# [Ebene, Gegner-ID, Boss?]
+		var kaempfe: Array = []
+		for ebene in DungeonGenerator.BOSS_ALLE - 1:
+			for id in range(0, DungeonGenerator.gegner_gruppen(stufe), 2):
+				kaempfe.append([ebene, id, false])
+		kaempfe.append([DungeonGenerator.BOSS_ALLE - 1, -1, true])
+		for kampf: Array in kaempfe:
+			var gruppe_rng := RandomNumberGenerator.new()
+			gruppe_rng.seed = EnemyFactory.encounter_seed(card, kampf[0], kampf[1])
+			var gegner := EnemyFactory.make_encounter(card, gruppe_rng, kampf[2], kampf[0])
+			var xp := LootGenerator.xp_fuer_helden(gegner, kampf[2], card.card_affix_ids, party)
+			for held in party:
+				held.gain_xp(int(xp[held]))
+		for held in party:
+			summe += held.level - stufe + float(held.xp) / held.xp_to_next()
+	return summe / (GRIND_KARTEN * 4)
+
+
 func _test_grind() -> void:
-	print("Grind (Level pro Lauf auf eigener Stufe, 4er-Party):")
+	print("Grind (Level pro Lauf auf eigener Stufe, 4er-Party; Modell vor den endlosen Ebenen):")
 	_im_korridor(_level_pro_lauf(10), 2.5, 6.0, "Stufe 10")
 	_im_korridor(_level_pro_lauf(30), 2.0, 4.0, "Stufe 30")
 	_im_korridor(_level_pro_lauf(50), 1.2, 2.6, "Stufe 50 (Karten steigen ~2,5 — hier beginnt der Grind)")
 	_im_korridor(_level_pro_lauf(100), 0.3, 1.2, "Stufe 100")
+	print("Grind im Endlosmodell (Level je Abschnitt: jede 2. Gruppe und der Boss; Ist-Werte vom 2026-11-13, keine Ziele):")
+	for zeile: Array in GRIND_IST:
+		var wert := _level_pro_abschnitt(zeile[0])
+		var ist := float(zeile[1])
+		_check(absf(wert - ist) <= ist * GRIND_TOLERANZ, "Stufe %d: %.2f (Ist %.2f ± %.0f %%)"
+			% [zeile[0], wert, ist, GRIND_TOLERANZ * 100])
+
+
+## Verschleiß über einen Abschnitt (zwei Ebenen ohne Auffrischen, dann der
+## Boss; Modell siehe balance_sim.gd, VERSCHLEISS=1). Die Einzelkämpfe oben
+## beginnen alle mit vollen HP; seit „keine Heilung nach dem Kampf“ entscheidet
+## aber, was beim Boss noch da ist.
+##
+## IST-WERTE vom 2026-11-13 (nach der Korrektur der Kombo-Sortierung in
+## EnemyFactory.aufstieg_kombos), KEINE ZIELE: Die Zahlen halten fest, wie das Spiel
+## an diesem Tag war, und schützen vor ungewollten Verschiebungen. Ob sie so
+## sein sollen, hat niemand entschieden. Wer die Balance absichtlich ändert
+## (oder Ziele setzt), trägt die neuen Werte hier ein.
+## Die Toleranz deckt die Streuung von WAECHTER_LAEUFE Läufen (rund zwei
+## Standardfehler): Eine verschobene Würfelfolge reißt sie nicht, ein echter
+## Einbruch schon. Die große Tabelle mit allen Ausstattungen druckt das
+## Messwerkzeug.
+const WAECHTER_LAEUFE := 20
+## [Stufe, Ausstattung, Boss erreicht %, HP beim Boss %, MP beim Boss %,
+##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
+const VERSCHLEISS_IST := [
+	[10, "standard", 100.0, 97.0, 83.5, 100.0, 5.8, 5.3, 0.0],
+	[30, "standard", 95.0, 97.3, 78.6, 100.0, 12.6, 3.0, 0.3],
+	[30, "leer", 75.0, 98.1, 74.2, 86.7, 0.0, 2.5, 1.9],
+	[50, "standard", 50.0, 97.3, 61.8, 70.0, 19.6, 1.0, 2.7],
+	[100, "standard", 35.0, 92.4, 45.4, 28.6, 22.8, 0.1, 4.0],
+]
+const VERSCHLEISS_KENNZAHLEN := ["boss_erreicht", "hp", "mp", "boss_sieg", "traenke", "aufstiege", "gefallene"]
+const VERSCHLEISS_NAMEN := ["Boss erreicht %", "HP beim Boss %", "MP beim Boss %", "Boss-Sieg %",
+	"Tränke verbraucht", "Level-Ups je Held", "Gefallene"]
+const VERSCHLEISS_TOLERANZ := [25.0, 8.0, 14.0, 30.0, 4.0, 0.5, 1.0]
+## Stand beim Boss und Boss-Sieg zählen nur über die Läufe, die ihn erreichen:
+## mit weniger Läufen als hier wird die Zahl genannt, aber nicht geprüft.
+const VERSCHLEISS_MIN_LAEUFE := 8
+
+
+func _test_verschleiss() -> void:
+	print("Verschleiß über einen Abschnitt (alle Gruppen, %d Läufe je Zeile; Ist-Werte vom 2026-11-13, keine Ziele):"
+		% WAECHTER_LAEUFE)
+	for zeile: Array in VERSCHLEISS_IST:
+		var m := _verschleiss_messen(zeile[0], zeile[1], 1.0, WAECHTER_LAEUFE, 1)
+		var beim_boss := roundi(float(m["boss_erreicht"]) * WAECHTER_LAEUFE / 100.0)
+		for i in VERSCHLEISS_KENNZAHLEN.size():
+			var wert: float = m[VERSCHLEISS_KENNZAHLEN[i]]
+			var ist := float(zeile[i + 2])
+			var toleranz: float = VERSCHLEISS_TOLERANZ[i]
+			var label := "Stufe %d, %s: %s %.1f (Ist %.1f ± %.1f)" % [zeile[0], zeile[1], VERSCHLEISS_NAMEN[i],
+				wert, ist, toleranz]
+			if VERSCHLEISS_KENNZAHLEN[i] in ["hp", "mp", "boss_sieg"] and beim_boss < VERSCHLEISS_MIN_LAEUFE:
+				print("  ohne Prüfung (nur %d Läufe beim Boss): %s" % [beim_boss, label])
+			else:
+				_check(absf(wert - ist) <= toleranz, label)

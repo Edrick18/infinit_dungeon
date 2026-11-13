@@ -112,7 +112,7 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   `tooltip_text`. Wunschplatz der Tafel je Bereich: `UiTheme.fokus_tafel_platz`.
 - **Spielstände:** 5 Slots, Autosave an vielen Punkten (Menü, Ebenenwechsel, Hub-Aktionen).
 - **Co-op:** LAN/IP über ENet (`autoload/net.gd`), Karten-Beitritt, Welt- und Kampf-Sync.
-- **Tests:** 42 Headless-Selbsttests (`scripts/dev/*_selftest.gd`, Stand 2026-11-10) + Skript-Check
+- **Tests:** 43 Headless-Selbsttests (`scripts/dev/*_selftest.gd`, Stand 2026-11-13) + Skript-Check
   (`scripts/dev/skript_check.tscn`, lädt alle Skripte mit Autoloads) + Balance-Simulation
   (`scripts/dev/balance_sim.gd`, Modi per Umgebungsvariable).
   - **Testlauf:** `tests-laufen.bat` (Doppelklick) ruft `tests-laufen.ps1`. Das Skript findet die
@@ -124,6 +124,31 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     `SCRIPT ERROR` oder `Parse Error`. Ein Laufzeitfehler bricht in GDScript nur die laufende
     Funktion ab; die Selbsttests melden deshalb den `FehlerWaechter` an
     (`scripts/dev/fehler_waechter.gd`), der solche Fehler als Fehlschlag zählt.
+  - **Durchlauftest (`durchlauf_selftest`):** spielt einen Lauf durch die echten Szenen und ihre
+    Übergaben: Stadt » Portal » Kartenlager » Dungeon » Gegnerkontakt » Kampfszene » Ergebnisfenster »
+    Dungeon, dazu Speichern und Laden mitten im Lauf, Treppe, Ticks beim Laufen, Boss » Rastlager
+    (weiter hinab bzw. zurück in die Stadt), Esc » Verlassen, Niederlage und Flucht. Die Kämpfe sind
+    vorab entschieden (übermächtige bzw. chancenlose Party), gespeichert wird in Slot 97. Bekannte
+    Abweichungen des Spiels von seiner Regel stehen als Zeile „BEKANNT: …“ in der Ausgabe und machen
+    den Lauf nicht rot; Stand 2026-11-13 eine: Speichern und Laden kuriert Brand, Gift und Blutung.
+  - **Verschleiß-Messung (`balance_sim.gd` mit `VERSCHLEISS=1`):** Seit „keine Heilung nach dem
+    Kampf“ entscheidet, was beim Boss noch da ist. Die Messung spielt deshalb ganze Abschnitte (zwei
+    Ebenen, dann der Boss) ohne Auffrischen: Gruppen, Wege und Schreine aus der echten Karte, XP,
+    Aufstieg, Ticks beim Laufen, Feldzauber und Tränke aus dem Spielcode, Tränke nur aus den
+    Helden-Inventaren (Ausstattungen „leer“, „standard“, „voll“), dazu „Weiter hinab“ ohne Stadt.
+    Je Kartenstufe und Ausstattung: Anteil der Läufe bis zum Boss, HP und MP beim Boss-Start,
+    Boss-Sieg, verbrauchte Tränke, Level-Ups, Gefallene, geschaffte Bosse in Folge. Das Modell und
+    seine Lücken (keine Flucht, keine Sonderregeln, keine Mimics, kein Händler) stehen im Kopf des
+    Abschnitts in `balance_sim.gd`. Der `balance_selftest` schreibt fünf Zeilen davon als Wächter
+    fest: **Ist-Werte vom 2026-11-13 mit Toleranz, keine Ziele** — Schutz vor ungewollten
+    Verschiebungen, bis Ziele gesetzt sind.
+    Messstand 2026-11-13 (60 Läufe je Zeile, Party-Level = Kartenstufe, alle Gruppen bekämpft,
+    Ausstattung „standard“): Boss erreicht 100 / 95 / 62 / 30 % auf Stufe 10 / 30 / 50 / 100,
+    Boss-Sieg aus diesem Stand 100 / 91 / 70 / 22 %, MP beim Boss 84 / 73 / 67 / 51 %, HP 87–97 %.
+    Ohne Tränke: Boss erreicht 100 / 67 / 30 / 5 %. Wer nur jede zweite Gruppe bekämpft, erreicht
+    den Boss mit „standard“ in 100 / 100 / 92 / 87 %. Die meisten Niederlagen vor dem Boss sind jäh
+    (der letzte Kampf begann mit mindestens 70 % HP): Eine einzelne Gruppe besiegt die Party, die HP
+    hält der Heiler mit Feldzaubern hoch, verbraucht wird das Mana.
   - **Benutzerordner-Umleitung:** Die Godot-Prozesse des Testlaufs bekommen ein eigenes `APPDATA`
     (`build\testlauf\benutzer`, vor jedem Lauf geleert). `user://` liegt damit dort; die echten
     Spielstände und Einstellungen bleiben unberührt.
@@ -180,7 +205,11 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
 - XP-Bedarf = quadratische Grundkurve × max(0,22; 0,42 × (Level/10)^1,15).
 - **Ziel-Tempo:** bis ~Stufe 45 hält man mit den Belohnungskarten mit, ab Stufe 50 beginnt der Grind.
   Level pro Lauf auf eigener Stufe (4er-Party, jede 2. Gruppe): Stufe 10 ~3,7 · 30 ~3,2 · 50 ~2,0 ·
-  100 ~0,7 (Wächter `balance_selftest`). Die Spielzeit in Stunden muss nach der Umstellung auf
+  100 ~0,7 (Wächter `balance_selftest`). Diese Ziele gelten für das Modell vor den endlosen Ebenen
+  (ein Lauf = 1 bis 5 Ebenen je Kartenstufe, ohne Boss, XP von Hand nachgerechnet). Im Endlosmodell
+  bringt ein Abschnitt (jede 2. Gruppe zweier Ebenen und der Boss, mit den XP-Funktionen des Spiels
+  gerechnet): Stufe 10 3,1 · 30 1,6 · 50 0,9 · 100 0,3 Level (Ist 2026-11-13, als Wächter
+  festgeschrieben, kein Ziel). Ziele für das Endlosmodell stehen aus. Die Spielzeit in Stunden muss nach der Umstellung auf
   weniger Gegner (2026-10-17) neu gemessen werden — vorher lagen auf hohen Stufen 60+ Gruppen pro Ebene.
 
 ---

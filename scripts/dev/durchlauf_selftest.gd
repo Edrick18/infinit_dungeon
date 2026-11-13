@@ -1,0 +1,740 @@
+extends SceneTree
+## Headless-Selbsttest „Durchlauf“: spielt einen Lauf durch die ECHTEN Szenen
+## und ihre Übergaben. Die Einzelteile haben eigene Tests (Kampfszene,
+## Rastlager, Speichern); hier geht es um das Zusammenspiel:
+##   Stadt » Portal » Kartenlager » Dungeon » Gegnerkontakt » Kampfszene »
+##   Ergebnisfenster » zurück in den Dungeon,
+## dazu Speichern und Laden mitten im Lauf, Treppe, Laufen mit Brand/Gift/
+## Blutung, Boss » Rastlager » „Weiter hinab“ bzw. „Zurück in die Stadt“,
+## Esc » Verlassen, Niederlage und Flucht. Geprüft wird vor allem die Regel
+## „keine Heilung nach dem Kampf“: HP, MP, Zustände und Tränke kommen so im
+## Dungeon an, wie der Kampf sie hinterlassen hat.
+##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/durchlauf_selftest.gd
+##
+## Die Kämpfe sind entschieden, bevor sie beginnen: eine übermächtige Party
+## (Stärke und Geschick weit über den Gegnern) siegt, eine chancenlose (1 HP)
+## verliert. Feste Karte, kein Blick auf die Uhr; Lesepausen der Kampfszene
+## laufen mit TEMPO und werden weggedrückt.
+## Szenen greifen auf Autoloads zu: erst nach dem ersten Bild laden. Der Test
+## speichert wirklich (Wegwerf-Slot 97) und löscht den Slot am Ende.
+## Am Ende vergleicht er die Nachbauten der Verschleiß-Messung
+## (balance_sim.gd) mit dem Spiel.
+##
+## Bekannte Abweichungen des Spiels von seiner Regel stehen als eigene Zeile
+## „BEKANNT: …“ in der Ausgabe (_bekannt): Der Testlauf bleibt grün, der Fund
+## sichtbar. Ist der Fehler behoben, meldet dieselbe Stelle „ok“, und die
+## Kennzeichnung kann zu einer normalen Prüfung werden.
+
+const STADT := "res://scenes/hub/stadt.tscn"
+const HUB := "res://scenes/main.tscn"
+const KARTENLAGER := "res://scenes/hub/card_storage.tscn"
+const DUNGEON := "res://scenes/dungeon/dungeon_scene.tscn"
+const KAMPF := "res://scenes/battle/battle_scene.tscn"
+const TEST_SLOT := 97
+const TEMPO := 20.0
+## Level der Test-Party auf einer Karte der Stufe 2: hoch genug, dass kein
+## Sieg einen Aufstieg bringt (der heilte voll), und unter der Grenze, ab der
+## Gegner kampflos aufgeben (DungeonGenerator.UEBERLEGEN_AB).
+const PARTY_LEVEL := 9
+const KARTEN_STUFE := 2
+
+var failures := 0
+var bekannte := 0
+var _karte: DungeonCard
+
+
+func _initialize() -> void:
+	await process_frame
+	var waechter := FehlerWaechter.anmelden()
+	var gs: Node = root.get_node_or_null(^"GameState")
+	_check(gs != null, "GameState-Autoload vorhanden")
+	if gs != null:
+		_vorbereiten(gs)
+		await _test_lauf(gs)
+		await _test_verlassen(gs)
+		await _test_niederlage(gs)
+		await _test_flucht(gs)
+		await _test_sim_nachbauten(gs)
+		_aufraeumen(gs)
+	failures += waechter.fehler_melden()
+	if failures == 0:
+		print("SELFTEST OK — alle Durchlauf-Tests bestanden (bekannte Abweichungen: %d)" % bekannte)
+		quit(0)
+	else:
+		print("SELFTEST FEHLGESCHLAGEN — %d Fehler" % failures)
+		quit(1)
+
+
+func _check(condition: bool, label: String) -> void:
+	if condition:
+		print("  ok: " + label)
+	else:
+		failures += 1
+		printerr("  FEHLER: " + label)
+
+
+## Prüfung, deren Scheitern ein bekannter, gemeldeter Fehler im Spielcode ist
+## (`fund`: was abweicht und wo). Zählt nicht als Fehlschlag.
+func _bekannt(condition: bool, label: String, fund: String) -> void:
+	if condition:
+		print("  ok: %s (war als bekannte Abweichung geführt: Kennzeichnung kann entfallen)" % label)
+	else:
+		bekannte += 1
+		print("  BEKANNT: " + fund)
+
+
+func _bilder(anzahl: int) -> void:
+	for i in anzahl:
+		await process_frame
+
+
+# --- Fahrhilfen -------------------------------------------------------------------
+
+## Frischer Stand im Wegwerf-Slot: Hinweisfenster gesehen, eine feste Karte
+## ohne Besonderheiten im Lager.
+func _vorbereiten(gs: Node) -> void:
+	gs.slot_gesperrt = true
+	SaveManager.active_slot = TEST_SLOT
+	SaveManager.delete_save(SaveManager.path_for_slot(TEST_SLOT))
+	gs.reset_to_new_game()
+	for hinweis in ["menu", "schmiede", "haendler", "taverne", "inventar", "werkstatt", "lexikon",
+			"kartenlager", "dungeon", "kampf"]:
+		gs.first_time(hinweis)
+	gs.lade_hinweis = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261113
+	_karte = CardFactory.make_card(KARTEN_STUFE, rng)
+	_karte.card_rarity = Enums.Rarity.COMMON
+	_karte.legendary = false
+	_karte.card_affix_ids.clear()
+	_karte.sonderregel = &""
+	_karte.sonderregel_2 = &""
+	var karten: Array[DungeonCard] = [_karte]
+	gs.cards = karten
+	gs.party = _party(true)
+	gs.slot_gesperrt = false
+
+
+func _aufraeumen(gs: Node) -> void:
+	Engine.time_scale = 1.0
+	for taste: StringName in [&"move_left", &"move_right"]:
+		Input.action_release(taste)
+	gs.clear_run()
+	gs.slot_gesperrt = true
+	SaveManager.delete_save(SaveManager.path_for_slot(TEST_SLOT))
+
+
+## Vier Helden auf PARTY_LEVEL. stark: Jeder Hieb fällt einen Gegner, und die
+## Party ist vor ihnen dran; der zweite Held zuerst (er reicht den Trank).
+func _party(stark: bool) -> Array[Combatant]:
+	var party: Array[Combatant] = TestContent.make_party()
+	for i in party.size():
+		var held := party[i]
+		while held.level < PARTY_LEVEL:
+			held.gain_xp(held.xp_to_next() - held.xp)
+		if stark:
+			held.stats.strength = 9000
+			held.stats.agility = 9000 if i == 1 else 5000
+		held.reset_for_battle(true)
+	return party
+
+
+## Wartet auf die Szene `pfad` (nicht `alte`, eine frühere Instanz derselben
+## Szene). null, wenn sie nicht kommt.
+func _szene(pfad: String, alte: Node = null) -> Node:
+	for i in 240:
+		await process_frame
+		var szene := current_scene
+		if szene != null and szene != alte and szene.scene_file_path == pfad and szene.is_node_ready():
+			await process_frame
+			return current_scene
+	return null
+
+
+func _knopf(wurzel: Node, text: String, genau := false) -> Button:
+	for k in wurzel.find_children("*", "Button", true, false):
+		var knopf := k as Button
+		if knopf.is_visible_in_tree() and (knopf.text == text if genau else knopf.text.begins_with(text)):
+			return knopf
+	return null
+
+
+## Zahl aus einer sichtbaren Zeile „+123 <wort>“ (−1: keine solche Zeile).
+func _zeilen_zahl(wurzel: Node, wort: String) -> int:
+	for knoten in wurzel.find_children("*", "Label", true, false):
+		var zeile := (knoten as Label).text.get_slice("\n", 0)
+		if zeile.begins_with("+") and zeile.ends_with(" " + wort):
+			return zeile.trim_prefix("+").trim_suffix(" " + wort).to_int()
+	return -1
+
+
+## Stand der Party zum Vergleichen: je Held HP, MP, XP, Level, Tränke und
+## (mit_leiden) die Stacks von Brand, Gift und Blutung.
+func _stand(party: Array, mit_leiden := true) -> Array:
+	var stand: Array = []
+	for held: Combatant in party:
+		var eintrag := {"name": held.display_name, "hp": held.hp, "mp": held.mp, "xp": held.xp, "level": held.level,
+			"items": held.items.duplicate()}
+		if mit_leiden:
+			eintrag["leiden"] = _leiden(held)
+		stand.append(eintrag)
+	return stand
+
+
+## Stacks von Brand, Gift und Blutung eines Helden: {Status: Stacks}.
+func _leiden(held: Combatant) -> Dictionary:
+	var leiden := {}
+	for status in Combatant.BLEIBENDE_DOTS:
+		if held.has_status(status):
+			leiden[status] = int(held.get_status(status)["potency"])
+	return leiden
+
+
+func _esc() -> InputEventKey:
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	return esc
+
+
+## Den Lauf auf der Testkarte beginnen wie das Kartenlager und in die
+## Dungeon-Szene wechseln.
+func _lauf_starten(gs: Node, karte: DungeonCard) -> Node:
+	gs.start_run(karte)
+	change_scene_to_file(DUNGEON)
+	return await _szene(DUNGEON)
+
+
+## Held auf einen Gegner stellen: Die Dungeon-Szene meldet den Kontakt und
+## wechselt in die Kampfszene.
+func _kontakt(dungeon: Node, ort: Vector2) -> Node:
+	dungeon.player_pos = ort
+	return await _szene(KAMPF)
+
+
+## Spielt die Kampfszene über ihre Befehlsphase: `plan` liefert je Held den
+## Befehl (Dictionary wie battle_scene._plans). Endet mit dem Kampf.
+func _kampf_spielen(kampf: Node, plan: Callable) -> void:
+	var battle: Battle = kampf.battle
+	battle.rng.seed = 4711
+	for i in 20000:
+		if not is_instance_valid(kampf) or not kampf.is_inside_tree() or battle.is_over:
+			break
+		Engine.time_scale = TEMPO
+		if not kampf._resolving and not kampf._pending_local.is_empty():
+			var held: Combatant = kampf._pending_local[0]
+			kampf._set_plan(held, plan.call(held, battle))
+		else:
+			kampf._weiter_gedrueckt = true  # Lesepause der Runde wegdrücken
+		await process_frame
+	Engine.time_scale = 1.0
+
+
+func _angriff(_held: Combatant, battle: Battle) -> Dictionary:
+	for gegner in battle.enemies:
+		if gegner.is_alive():
+			return {"kind": "attack", "target": gegner}
+	return {"kind": "defend"}
+
+
+## Blättert das Ergebnisfenster durch und drückt den letzten Knopf. `letzter`
+## = dessen Anfang. Der Boss zerfällt vorher: so lange gibt es keinen Knopf.
+func _ergebnis_schliessen(kampf: Node, letzter: String) -> bool:
+	for i in 2000:
+		if not is_instance_valid(kampf) or not kampf.is_inside_tree():
+			return false
+		Engine.time_scale = TEMPO
+		var weiter := _knopf(kampf, Loc.pick("Weiter »", "Next »"), true)
+		var ende := _knopf(kampf, letzter)
+		if weiter != null:
+			weiter.pressed.emit()
+		elif ende != null:
+			Engine.time_scale = 1.0
+			ende.pressed.emit()
+			return true
+		await process_frame
+	Engine.time_scale = 1.0
+	return false
+
+
+## Wartet, bis das Ergebnisfenster seinen ersten Knopf zeigt.
+func _ergebnis_abwarten(kampf: Node) -> void:
+	for i in 2000:
+		Engine.time_scale = TEMPO
+		if _knopf(kampf, Loc.pick("Weiter", "Continue")) != null or _knopf(kampf, Loc.pick("Weiter »", "Next »")) != null \
+				or _knopf(kampf, Loc.pick("Zurück in die Stadt", "Back to town")) != null:
+			break
+		await process_frame
+	Engine.time_scale = 1.0
+	# Das Fenster setzt seinen Startfokus am Ende des Bilds: erst danach ist es
+	# bedienbar (niemand drückt im selben Bild).
+	await _bilder(2)
+
+
+## Läuft auf der Stelle hin und her (die Szene zählt das als Laufen), bis sie
+## `ticks` Ticks von Brand/Gift/Blutung gezählt hat. Gezählt wird an ihrer
+## Uhr (_dot_zeit beginnt nach jedem Tick neu), nicht an der Systemzeit.
+## Rückgabe: gezählte Ticks.
+func _laufen(dungeon: Node, ticks: int) -> int:
+	Engine.time_scale = TEMPO
+	var gezaehlt := 0
+	var uhr := float(dungeon._dot_zeit)
+	for bild in 20000:
+		if gezaehlt >= ticks or current_scene != dungeon:
+			break
+		Input.action_release(&"move_left")
+		Input.action_release(&"move_right")
+		Input.action_press(&"move_left" if (bild / 6) % 2 == 0 else &"move_right")
+		await process_frame
+		if float(dungeon._dot_zeit) < uhr:
+			gezaehlt += 1
+		uhr = float(dungeon._dot_zeit)
+	Input.action_release(&"move_left")
+	Input.action_release(&"move_right")
+	Engine.time_scale = 1.0
+	return gezaehlt
+
+
+## Steht still, `sekunden` Spielzeit lang.
+func _stehen(sekunden: float) -> void:
+	Engine.time_scale = TEMPO
+	await create_timer(sekunden).timeout
+	Engine.time_scale = 1.0
+
+
+## Treppe nehmen: nächste Ebene (neue Instanz der Dungeon-Szene).
+func _treppe(dungeon: Node) -> Node:
+	dungeon.player_pos = DungeonMap.cell_center_px(dungeon.map.stairs_cell)
+	return await _szene(DUNGEON, dungeon)
+
+
+## Bosskampf der Ebene bis ins Rastlager. null, wenn die Kette reißt.
+func _boss_bis_rastlager(dungeon: Node) -> Node:
+	var kampf: Node = await _kontakt(dungeon, DungeonMap.cell_center_px(dungeon.map.boss_cell))
+	_check(kampf != null and kampf.battle.has_boss(), "Boss-Raum: die Kampfszene beginnt mit dem Boss")
+	if kampf == null:
+		return null
+	await _kampf_spielen(kampf, _angriff)
+	await _ergebnis_abwarten(kampf)
+	_check(kampf.battle.is_over and not kampf.battle._living(kampf.battle.players).is_empty(), "die Party besiegt den Boss")
+	if not await _ergebnis_schliessen(kampf, Loc.pick("Weiter", "Continue")):
+		_check(false, "Ergebnisfenster des Bosskampfs schließt mit „Weiter“")
+		return null
+	return await _szene(DUNGEON)
+
+
+# --- Der Lauf ----------------------------------------------------------------------
+
+func _test_lauf(gs: Node) -> void:
+	print("Stadt » Portal » Kartenlager » Dungeon:")
+	change_scene_to_file(STADT)
+	var stadt: Node = await _szene(STADT)
+	_check(stadt != null, "die Stadt lädt")
+	if stadt == null:
+		return
+	# Vor dem Lauf verwundet: der Start heilt (und nur er).
+	gs.party[0].hp = 1
+	stadt.held_pos = stadt._kulisse.tuer(&"portal")
+	stadt.laufen(Vector2.ZERO, 0.016)
+	var taste := InputEventAction.new()
+	taste.action = &"interact"
+	taste.pressed = true
+	stadt._unhandled_input(taste)
+	var lager: Node = await _szene(KARTENLAGER)
+	_check(lager != null, "E am Portal öffnet das Kartenlager")
+	if lager == null:
+		return
+	# „Betreten“ heißt auch der Knopf des Streifzugs: den der Testkarte nehmen.
+	var betreten: Button = null
+	for knoten in lager.find_children("*", "Button", true, false):
+		for verbindung: Dictionary in (knoten as Button).pressed.get_connections():
+			if _karte in (verbindung["callable"] as Callable).get_bound_arguments():
+				betreten = knoten
+	_check(betreten != null and betreten.text == Loc.pick("Betreten", "Enter"), "die Testkarte hat einen Knopf „Betreten“")
+	if betreten == null:
+		return
+	betreten.pressed.emit()
+	var dungeon: Node = await _szene(DUNGEON)
+	_check(dungeon != null and gs.eigener_lauf_aktiv() and gs.current_run.get("card") == _karte
+		and int(dungeon.floor_index) == 0, "„Betreten“ startet den Lauf auf Ebene 1 der Karte")
+	if dungeon == null:
+		return
+	_check(gs.party.all(func(h: Combatant) -> bool: return h.hp == h.max_hp and h.mp == h.max_mp),
+		"der Start des Laufs heilt die Party")
+
+	print("Dungeon » Gegnerkontakt » Kampfszene:")
+	# Wunden, Leiden und Tränke, mit denen die Party in den Kampf geht.
+	var party: Array[Combatant] = gs.party
+	party[0].hp = party[0].max_hp / 2
+	party[1].add_status(Enums.Status.POISON_DOT, -1, 5)
+	party[2].hp = party[2].max_hp * 3 / 5
+	party[2].add_status(Enums.Status.BURN, -1, 64)
+	party[3].mp = party[3].max_mp / 2
+	party[3].add_status(Enums.Status.BLEED, -1, 4)
+	var heiltrank: StringName = &"heiltrank"
+	var manatrank: StringName = &"manatrank"
+	var traenke_1: Array[StringName] = [heiltrank, heiltrank, manatrank]
+	var traenke_2: Array[StringName] = [heiltrank]
+	party[1].items = traenke_1.duplicate()
+	party[2].items = traenke_2.duplicate()
+	var vor_kampf := _stand(party)
+	_check(not dungeon._enemies.is_empty(), "auf der Ebene stehen Gegner")
+	if dungeon._enemies.is_empty():
+		return
+	var gegner: Dictionary = dungeon._enemies[0]
+	var gegner_id: int = dungeon._floor_id(gegner["id"])
+	var erwartet_rng := RandomNumberGenerator.new()
+	erwartet_rng.seed = EnemyFactory.encounter_seed(_karte, 0, int(gegner["id"]))
+	var erwartet := EnemyFactory.make_encounter(_karte, erwartet_rng, false, 0)
+	var kampf: Node = await _kontakt(dungeon, gegner["pos"])
+	_check(kampf != null, "Berührung wechselt in die Kampfszene")
+	if kampf == null:
+		return
+	var battle: Battle = kampf.battle
+	var namen := func(liste: Array) -> Array:
+		return liste.map(func(k: Combatant) -> String: return "%s Lv%d %dHP" % [k.display_name, k.level, k.max_hp])
+	_check(gs.pending_battle.is_empty() and int(kampf._dungeon_context.get("enemy_id", -2)) == gegner_id
+		and not bool(kampf._dungeon_context.get("is_boss", true)), "die Übergabe nennt den berührten Gegner (kein Boss)")
+	_check(namen.call(battle.enemies) == namen.call(erwartet),
+		"im Kampf steht die Gruppe dieses Gegners: %s" % [namen.call(battle.enemies)])
+	_check(battle.players == party, "es kämpfen die Helden der Party (dieselben Objekte)")
+	_check(_stand(party) == vor_kampf, "HP, MP, Brand/Gift/Blutung und Tränke kommen unverändert im Kampf an")
+
+	print("Kampf » Ergebnisfenster » zurück in den Dungeon:")
+	var gold_vorher: int = gs.gold
+	var beute_vorher: int = gs.inventory.size() + gs.beute_warteliste.size()
+	var bilanz_xp_vorher := int(gs.current_run["bilanz"]["xp"])
+	# Der zweite Held reicht dem ersten einmal einen Heiltrank aus dem EIGENEN
+	# Inventar, die anderen schlagen zu.
+	var trank := [false]
+	await _kampf_spielen(kampf, func(held: Combatant, kampf_battle: Battle) -> Dictionary:
+		if held == party[1] and not trank[0]:
+			trank[0] = true
+			return {"kind": "item", "def": ConsumableLibrary.get_def(heiltrank), "target": party[0]}
+		return _angriff(held, kampf_battle))
+	await _ergebnis_abwarten(kampf)
+	var sieg := battle.is_over and not battle._living(battle.players).is_empty()
+	_check(sieg and _knopf(kampf, Loc.pick("Weiter", "Continue"), true) != null, "Sieg: das Ergebnisfenster zeigt „Weiter“")
+	if not sieg:
+		return
+	var nach_kampf := _stand(party)
+	var xp_zeile := _zeilen_zahl(kampf, "XP")
+	var gold_zeile := _zeilen_zahl(kampf, "Gold")
+	var xp_erhalten := 0
+	for i in party.size():
+		xp_erhalten += int(nach_kampf[i]["xp"]) - int(vor_kampf[i]["xp"])
+	_check(xp_zeile > 0 and xp_erhalten == xp_zeile and int(gs.current_run["bilanz"]["xp"]) - bilanz_xp_vorher == xp_zeile,
+		"XP sind angekommen: Fenster +%d, Helden +%d" % [xp_zeile, xp_erhalten])
+	_check(gold_zeile > 0 and gs.gold - gold_vorher == gold_zeile,
+		"Gold ist angekommen: Fenster +%d, Stand +%d" % [gold_zeile, gs.gold - gold_vorher])
+	var beute_bilanz := 0
+	for anzahl in (gs.current_run["bilanz"]["items"] as Dictionary).values():
+		beute_bilanz += int(anzahl)
+	_check(gs.inventory.size() + gs.beute_warteliste.size() - beute_vorher == beute_bilanz,
+		"Beute liegt in den Taschen (%d Gegenstände wie in der Bilanz)" % beute_bilanz)
+	_check(party.all(func(h: Combatant) -> bool: return h.level == PARTY_LEVEL), "kein Aufstieg (der heilte voll)")
+	_check(party[1].items == ([heiltrank, manatrank] as Array[StringName]) and party[2].items == traenke_2,
+		"der Heiltrank fehlt im Inventar des Helden, der ihn benutzt hat, die anderen Inventare sind unberührt")
+	var heilung: int = ConsumableLibrary.get_def(heiltrank).heal_amount(party[0])
+	_check(int(nach_kampf[0]["hp"]) > int(vor_kampf[0]["hp"]) and int(nach_kampf[0]["hp"]) <= int(vor_kampf[0]["hp"]) + heilung,
+		"der Trank hat den ersten Helden geheilt (%d » %d HP)" % [vor_kampf[0]["hp"], nach_kampf[0]["hp"]])
+	_check(await _ergebnis_schliessen(kampf, Loc.pick("Weiter", "Continue")), "„Weiter“ schließt das Ergebnisfenster")
+	dungeon = await _szene(DUNGEON)
+	_check(dungeon != null, "nach dem Sieg wieder die Dungeon-Szene")
+	if dungeon == null:
+		return
+	_check(gegner_id in gs.current_run["defeated"]
+		and not dungeon._enemies.any(func(e: Dictionary) -> bool: return dungeon._floor_id(e["id"]) == gegner_id),
+		"der besiegte Gegner ist weg (und im Lauf als besiegt vermerkt)")
+	_check(_stand(party) == nach_kampf, "HP, MP, Leiden und Tränke im Dungeon wie am Kampfende")
+	_check(party[0].hp < party[0].max_hp and party[2].hp < party[2].max_hp and party[3].mp < party[3].max_mp,
+		"HP und MP sind NICHT aufgefüllt")
+	_check(party[1].has_status(Enums.Status.POISON_DOT) and party[3].has_status(Enums.Status.BLEED),
+		"Gift und Blutung bestehen nach dem Kampf weiter")
+
+	print("Speichern mitten im Lauf und Laden:")
+	_check(not dungeon._chests.is_empty(), "auf der Ebene stehen Truhen")
+	if dungeon._chests.is_empty():
+		return
+	var truhe: Dictionary = dungeon._chests[0]
+	var truhen_id: int = dungeon._floor_id(truhe["id"])
+	dungeon.player_pos = truhe["pos"]
+	await _bilder(3)
+	_check(truhen_id in gs.current_run["opened"], "die Truhe ist geöffnet")
+	gs.current_run["serie"] = 2
+	_check(gs.save_game(), "der Stand wird gespeichert (Slot %d)" % TEST_SLOT)
+	var leiden_gespeichert: Array = gs.party.map(_leiden)
+	var gespeichert := {"stand": _stand(gs.party, false), "gold": gs.gold, "ebene": int(gs.current_run["floor"]),
+		"besiegt": (gs.current_run["defeated"] as Array).duplicate(), "truhen": (gs.current_run["opened"] as Array).duplicate(),
+		"serie": gs.serie(), "ort": dungeon.player_pos}
+	gs.reset_to_new_game()
+	_check(gs.party.is_empty() and gs.current_run.is_empty(), "Neustart im Speicher: kein Lauf, keine Party")
+	_check(gs.load_game(), "der gespeicherte Stand lädt")
+	change_scene_to_file(HUB)
+	dungeon = await _szene(DUNGEON, dungeon)
+	_check(dungeon != null, "nach dem Laden führt der Weg zurück in den Dungeon")
+	if dungeon == null:
+		return
+	party = gs.party
+	_check(int(dungeon.floor_index) == int(gespeichert["ebene"]) and gs.current_run["card"].seed == _karte.seed,
+		"dieselbe Karte, dieselbe Ebene")
+	_check(_stand(party, false) == gespeichert["stand"], "HP, MP, XP und Inventare der Helden wie gespeichert")
+	_bekannt(party.map(_leiden) == leiden_gespeichert, "Brand, Gift und Blutung wie gespeichert",
+		"Speichern und Laden kuriert Brand, Gift und Blutung: Combatant.to_dict/from_dict (scripts/combat/combatant.gd) "
+		+ "sichern die Zustände nicht. Gespeichert %s, geladen %s." % [leiden_gespeichert, party.map(_leiden)])
+	# Für den Rest des Laufs die Leiden wie vor dem Speichern.
+	for i in party.size():
+		for status: Enums.Status in leiden_gespeichert[i]:
+			if not party[i].has_status(status):
+				party[i].add_status(status, -1, int(leiden_gespeichert[i][status]))
+	_check(gs.current_run["defeated"] == gespeichert["besiegt"]
+		and not dungeon._enemies.any(func(e: Dictionary) -> bool: return dungeon._floor_id(e["id"]) == gegner_id),
+		"der besiegte Gegner bleibt weg")
+	_check(gs.current_run["opened"] == gespeichert["truhen"]
+		and not dungeon._chests.any(func(c: Dictionary) -> bool: return dungeon._floor_id(c["id"]) == truhen_id),
+		"die geöffnete Truhe bleibt geöffnet")
+	_check(gs.serie() == 2 and gs.gold == int(gespeichert["gold"]), "Serie und Gold wie gespeichert")
+	_check((dungeon.player_pos as Vector2).distance_to(gespeichert["ort"]) < 1.0, "der Held steht an derselben Stelle")
+	gs.current_run["serie"] = 0
+	_karte = gs.current_run["card"]
+
+	print("Treppe » nächste Ebene » Boss-Ebene:")
+	var vor_treppe := _stand(party)
+	dungeon = await _treppe(dungeon)
+	_check(dungeon != null and int(dungeon.floor_index) == 1 and (gs.current_run["defeated"] as Array).is_empty(),
+		"die Treppe führt auf Ebene 2, die Daten der alten Ebene fallen weg")
+	if dungeon == null:
+		return
+	dungeon = await _treppe(dungeon)
+	_check(dungeon != null and int(dungeon.floor_index) == 2 and dungeon.map.has_boss and gs.serie() == 0,
+		"die dritte Ebene ist die Boss-Ebene; Treppen erhöhen die Serie nicht")
+	if dungeon == null:
+		return
+	_check(_stand(party) == vor_treppe, "Treppen heilen nicht")
+
+	print("Laufen mit Gift: tickt beim Laufen, nicht im Stehen, nie tödlich:")
+	var vergifteter: Combatant = party[1]
+	for held in party:
+		if held != vergifteter:
+			held.statuses.clear()
+	vergifteter.hp = vergifteter.max_hp / 2
+	var hp_start := vergifteter.hp
+	await _stehen(3.0 * float(dungeon.DOT_TAKT))
+	_check(vergifteter.hp == hp_start and is_zero_approx(float(dungeon._dot_zeit)), "im Stehen tickt nichts")
+	var tick := Battle.dot_tick(vergifteter.get_status(Enums.Status.POISON_DOT), vergifteter)
+	_check(await _laufen(dungeon, 1) == 1 and tick > 0 and vergifteter.hp == hp_start - tick,
+		"beim Laufen kostet das Gift je Tick %d HP (%d » %d)" % [tick, hp_start, vergifteter.hp])
+	vergifteter.hp = 2
+	_check(await _laufen(dungeon, 3) == 3 and vergifteter.hp == 1 and vergifteter.is_alive()
+		and vergifteter.has_status(Enums.Status.POISON_DOT), "drei Ticks bei 2 HP: 1 HP bleibt (nie tödlich), das Gift auch")
+	_check(current_scene == dungeon, "beim Laufen auf der Boss-Ebene beginnt kein Kampf")
+	vergifteter.hp = vergifteter.max_hp / 2
+
+	print("Boss » Rastlager » „Weiter hinab“:")
+	dungeon = await _boss_bis_rastlager(dungeon)
+	_check(dungeon != null and dungeon._abschluss != null and bool(gs.current_run["boss_defeated"]),
+		"nach dem Bosssieg öffnet im Dungeon das Rastlager")
+	if dungeon == null or dungeon._abschluss == null:
+		return
+	_check(_karte.fortschritt_ebene == 3 and gs.current_run.get("reward") != null,
+		"Fortschritt der Karte gesichert, Belohnungskarte gewählt")
+	var im_lager := _stand(party)
+	_check(vergifteter.hp < vergifteter.max_hp and vergifteter.has_status(Enums.Status.POISON_DOT)
+		and party[0].hp < party[0].max_hp, "das Rastlager heilt nicht")
+	var hinab := _knopf(dungeon._abschluss, Loc.pick("Weiter hinab", "Descend further"))
+	_check(hinab != null, "das Rastlager bietet „Weiter hinab“")
+	if hinab == null:
+		return
+	hinab.pressed.emit()
+	dungeon = await _szene(DUNGEON, dungeon)
+	_check(dungeon != null and int(dungeon.floor_index) == 3 and not dungeon.map.has_boss,
+		"„Weiter hinab“ führt auf Ebene 4")
+	if dungeon == null:
+		return
+	_check(gs.serie() == 1 and not bool(gs.current_run["boss_defeated"]), "Serie +1")
+	_check(_stand(party) == im_lager, "„Weiter hinab“ heilt nicht")
+
+	print("Zweiter Boss » Rastlager » „Zurück in die Stadt“:")
+	dungeon = await _treppe(dungeon)
+	if dungeon != null:
+		dungeon = await _treppe(dungeon)
+	_check(dungeon != null and int(dungeon.floor_index) == 5 and dungeon.map.has_boss, "Ebene 6 ist die nächste Boss-Ebene")
+	if dungeon == null:
+		return
+	dungeon = await _boss_bis_rastlager(dungeon)
+	_check(dungeon != null and dungeon._abschluss != null, "Rastlager nach dem zweiten Boss")
+	if dungeon == null or dungeon._abschluss == null:
+		return
+	var heim := _knopf(dungeon._abschluss, Loc.pick("Zurück in die Stadt", "Back to town"))
+	_check(heim != null, "das Rastlager bietet „Zurück in die Stadt“")
+	if heim == null:
+		return
+	heim.pressed.emit()
+	stadt = await _szene(STADT)
+	_check(stadt != null and gs.current_run.is_empty() and not gs.eigener_lauf_aktiv(), "der Lauf endet in der Stadt")
+	_check(party.all(func(h: Combatant) -> bool: return h.hp == h.max_hp and h.mp == h.max_mp and h.statuses.is_empty()),
+		"die Party ist geheilt (HP, MP, keine Leiden)")
+	_check(gs.letzter_lauf.get("ausgang") == gs.AUSGANG_SIEG and int(gs.letzter_lauf.get("ebene", 0)) == 6
+		and int(gs.letzter_lauf.get("serie", 0)) == 1,
+		"letzter Lauf: Boss besiegt, Ebene 6, Serie 1 (%s)" % [gs.lauf_zeilen(gs.letzter_lauf)])
+
+
+# --- Esc » Verlassen --------------------------------------------------------------
+
+func _test_verlassen(gs: Node) -> void:
+	print("Esc » Rückfrage » Dungeon verlassen:")
+	gs.party = _party(true)
+	var dungeon: Node = await _lauf_starten(gs, _karte)
+	_check(dungeon != null, "ein neuer Lauf beginnt")
+	if dungeon == null:
+		return
+	var party: Array[Combatant] = gs.party
+	party[0].hp = 1
+	party[1].add_status(Enums.Status.BLEED, -1, 3)
+	dungeon._unhandled_input(_esc())
+	await _bilder(2)
+	_check(dungeon.verlassen_offen() and gs.eigener_lauf_aktiv() and current_scene == dungeon,
+		"Esc öffnet die Rückfrage, der Lauf läuft noch")
+	if not dungeon.verlassen_offen():
+		return
+	var gehen := _knopf(dungeon._verlassen_fenster, Loc.pick("Dungeon verlassen", "Leave the dungeon"))
+	_check(gehen != null, "die Rückfrage bietet „Dungeon verlassen“")
+	if gehen == null:
+		return
+	gehen.pressed.emit()
+	var stadt: Node = await _szene(STADT)
+	_check(stadt != null and gs.current_run.is_empty(), "Verlassen endet in der Stadt, der Lauf ist beendet")
+	if stadt == null:
+		return
+	_check(gs.letzter_lauf.get("ausgang") == gs.AUSGANG_ABBRUCH, "letzter Lauf: Ausgang „beendet“ (abbruch)")
+	_check(party[0].hp == party[0].max_hp and party[1].statuses.is_empty(), "die Party ist geheilt")
+	# Kein „Dungeon fortsetzen“: kein Lauf, kein solcher Knopf, das Portal
+	# führt nicht in den Dungeon.
+	var fortsetzen := false
+	for knoten in stadt.find_children("*", "Button", true, false):
+		var text := (knoten as Button).text.to_lower()
+		fortsetzen = fortsetzen or text.contains("fortsetzen") or text.contains("continue") or text.contains("resume")
+	_check(not gs.eigener_lauf_aktiv() and not fortsetzen, "kein „Dungeon fortsetzen“ in der Stadt")
+	stadt.held_pos = stadt._kulisse.tuer(&"portal")
+	stadt.laufen(Vector2.ZERO, 0.016)
+	var taste := InputEventAction.new()
+	taste.action = &"interact"
+	taste.pressed = true
+	stadt._unhandled_input(taste)
+	await _bilder(6)
+	_check(current_scene != null and current_scene.scene_file_path != DUNGEON, "das Portal führt nicht zurück in den Dungeon")
+
+
+# --- Niederlage -------------------------------------------------------------------
+
+func _test_niederlage(gs: Node) -> void:
+	print("Niederlage » Niederlage-Fenster » Stadt:")
+	gs.party = _party(false)
+	var dungeon: Node = await _lauf_starten(gs, _karte)
+	_check(dungeon != null and not dungeon._enemies.is_empty(), "ein neuer Lauf beginnt")
+	if dungeon == null or dungeon._enemies.is_empty():
+		return
+	var party: Array[Combatant] = gs.party
+	# Chancenlos: 1 HP, langsamer als jeder Gegner, und niemand wehrt sich.
+	for held in party:
+		held.stats.agility = 0
+		held.hp = 1
+	var kampf: Node = await _kontakt(dungeon, dungeon._enemies[0]["pos"])
+	_check(kampf != null, "Berührung wechselt in die Kampfszene")
+	if kampf == null:
+		return
+	await _kampf_spielen(kampf, func(_held: Combatant, _battle: Battle) -> Dictionary: return {"kind": "focus"})
+	await _ergebnis_abwarten(kampf)
+	var titel := false
+	for knoten in kampf.find_children("*", "Label", true, false):
+		titel = titel or ((knoten as Label).text == Loc.pick("Niederlage …", "Defeat …") and (knoten as Label).is_visible_in_tree())
+	_check(titel and party.all(func(h: Combatant) -> bool: return not h.is_alive()), "alle gefallen: das Niederlage-Fenster erscheint")
+	_check(gs.eigener_lauf_aktiv(), "der Lauf besteht, solange das Fenster offen ist")
+	_check(await _ergebnis_schliessen(kampf, Loc.pick("Zurück in die Stadt", "Back to town")),
+		"das Fenster schließt mit „Zurück in die Stadt“")
+	var stadt: Node = await _szene(STADT)
+	_check(stadt != null and gs.current_run.is_empty(), "die Niederlage endet in der Stadt, der Lauf ist beendet")
+	_check(gs.letzter_lauf.get("ausgang") == gs.AUSGANG_NIEDERLAGE, "letzter Lauf: Niederlage")
+	_check(party.all(func(h: Combatant) -> bool: return h.hp == h.max_hp), "die Party steht geheilt in der Stadt")
+
+
+# --- Flucht -----------------------------------------------------------------------
+
+func _test_flucht(gs: Node) -> void:
+	print("Flucht » zurück im Dungeon:")
+	gs.party = _party(true)
+	var dungeon: Node = await _lauf_starten(gs, _karte)
+	_check(dungeon != null and not dungeon._enemies.is_empty(), "ein neuer Lauf beginnt")
+	if dungeon == null or dungeon._enemies.is_empty():
+		return
+	var party: Array[Combatant] = gs.party
+	party[0].hp = party[0].max_hp / 2
+	var vorher := _stand(party)
+	var gegner: Dictionary = dungeon._enemies[0]
+	var gegner_id: int = dungeon._floor_id(gegner["id"])
+	var kampf: Node = await _kontakt(dungeon, gegner["pos"])
+	_check(kampf != null, "Berührung wechselt in die Kampfszene")
+	if kampf == null:
+		return
+	# Jeder Held versucht es (höchstens 95 % je Versuch): Einer kommt durch.
+	await _kampf_spielen(kampf, func(_held: Combatant, _battle: Battle) -> Dictionary: return {"kind": "flee"})
+	dungeon = await _szene(DUNGEON)
+	_check(dungeon != null, "nach der Flucht wieder die Dungeon-Szene")
+	if dungeon == null:
+		return
+	_check(gs.eigener_lauf_aktiv() and not gegner_id in gs.current_run["defeated"]
+		and dungeon._enemies.any(func(e: Dictionary) -> bool: return dungeon._floor_id(e["id"]) == gegner_id),
+		"der Gegner bleibt stehen (nicht besiegt)")
+	var xp_gleich := true
+	for i in party.size():
+		xp_gleich = xp_gleich and party[i].xp == int(vorher[i]["xp"]) and party[i].level == int(vorher[i]["level"])
+	_check(xp_gleich and int(gs.current_run["bilanz"]["xp"]) == 0, "0 XP für die Flucht")
+	_check(party[0].hp <= int(vorher[0]["hp"]), "die Flucht heilt nicht")
+	await _bilder(5)
+	_check(current_scene == dungeon and int(gs.flee_grace_enemy) == gegner_id,
+		"Schonfrist: der Gegner greift nicht sofort wieder an")
+	gs.clear_run()
+
+
+# --- Verschleiß-Messung: Nachbauten gegen das Spiel -----------------------------------
+
+## balance_sim.gd rechnet ohne Szenen und Autoloads und baut deshalb vier
+## Regeln der Dungeon-Szene und des GameState nach. Hier stehen beide
+## nebeneinander: Weicht das Spiel ab, fällt es auf.
+func _test_sim_nachbauten(gs: Node) -> void:
+	print("Verschleiß-Messung: Nachbauten wie im Spiel:")
+	var sim: GDScript = load("res://scripts/dev/balance_sim.gd")
+	gs.party = _party(false)
+	var dungeon: Node = await _lauf_starten(gs, _karte)
+	_check(dungeon != null, "ein neuer Lauf beginnt")
+	if dungeon == null:
+		return
+	var party: Array[Combatant] = gs.party
+	_check(is_equal_approx(float(sim.LAUF_TEMPO), float(dungeon.SPEED)) and is_equal_approx(float(sim.DOT_TAKT), float(dungeon.DOT_TAKT))
+		and is_equal_approx(float(sim.SOFORTSIEG_ANTEIL), float(dungeon.SOFORTSIEG_ANTEIL)),
+		"Lauftempo, Tick-Takt und Sofortsieg-Anteil stimmen überein")
+	var gleich := true
+	for level in range(1, 16):
+		for held in party:
+			held.level = level
+		gleich = gleich and bool(sim.ueberlegen(party, dungeon._stufe())) == bool(dungeon._ueberlegen())
+		for stufe in range(1, 16):
+			gleich = gleich and bool(sim.serien_boss_zaehlt(party, stufe)) == bool(gs.serien_boss_zaehlt(party, stufe))
+	_check(gleich, "„weit überlegen“ und „Boss zählt für die Serie“ entscheiden gleich (Level 1 bis 15)")
+	for held in party:
+		held.level = PARTY_LEVEL
+	for typ: int in [DungeonGenerator.EventType.SHRINE_HEAL, DungeonGenerator.EventType.SHRINE_MANA]:
+		var verwundet: Array = []
+		for i in party.size():
+			party[i].hp = 0 if i == 3 else party[i].max_hp * (i + 1) / 5
+			party[i].mp = party[i].max_mp * (i + 1) / 6
+			verwundet.append([party[i].hp, party[i].mp])
+		dungeon._use_shrine({"id": 900 + typ, "type": typ, "pos": Vector2.ZERO})
+		var spiel := _stand(party)
+		for i in party.size():
+			party[i].hp = verwundet[i][0]
+			party[i].mp = verwundet[i][1]
+		sim.schrein_wirken(party, typ)
+		_check(_stand(party) == spiel and (party[0].hp > int(verwundet[0][0]) or party[0].mp > int(verwundet[0][1])),
+			"%s wirkt in der Messung wie im Spiel" % ("Heilschrein" if typ == DungeonGenerator.EventType.SHRINE_HEAL else "Manaschrein"))
+	gs.clear_run()

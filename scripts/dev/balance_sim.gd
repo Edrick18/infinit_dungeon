@@ -3,7 +3,8 @@ extends SceneTree
 ## (Party Level L vs. Karte Stufe T) und druckt eine Ergebnistabelle.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
 ## Kein Test (kein OK/FEHLER) — ein Werkzeug, um Skalierungs-Schrauben zu prüfen.
-## Env-Schalter: BOSS=1 (Boss-Tabelle, mit STUFEN=40,50,60 eigene Stufen),
+## Env-Schalter: VERSCHLEISS=1 (Verschleiß über einen Abschnitt mit Tränken,
+## Schreinen und Feldzaubern, siehe unten), BOSS=1 (Boss-Tabelle, mit STUFEN=40,50,60 eigene Stufen),
 ## BOSSDIAG=1 (Sieg-% je Boss-Typ; NACH=mods gruppiert nach Modifikatoren),
 ## KURVE=1 (Schaden Party↔Boss pro Runde je Level), SOLO=1 (Schaden je Held allein,
 ## 6 Runden inkl. Brand/Gift), SKILLS=1 (je Skill, NURBOSS=1 ohne Begleiter),
@@ -24,7 +25,7 @@ var _wiederbelebt := 0  ## GEFAHR: Wiederbelebungen (Zauber + Elixier)
 
 func _init() -> void:
 	print("Party-Level vs. Kartenstufe — %d Läufe pro Zelle" % RUNS_PER_CELL)
-	print("Lauf = %d Kämpfe + Boss, Verschnaufen +25%% nach Siegen, keine Tränke" % BATTLES_PER_RUN)
+	print("Lauf = %d Kämpfe + Boss ohne Heilung dazwischen, keine Tränke (genauer: VERSCHLEISS=1)" % BATTLES_PER_RUN)
 	print("")
 	print("  L=Level T=Tier | Einzelkampf% | Lauf geschafft% | Ø Runden/Kampf")
 	var pairs := [[1, 1], [3, 3], [5, 5], [8, 8], [12, 12], [5, 3], [5, 8], [10, 13],
@@ -36,6 +37,10 @@ func _init() -> void:
 	# EXTREME=1: das Level-1000-Ziel gegenrechnen (dauert etwas länger).
 	if OS.get_environment("EXTREME") == "1":
 		pairs += [[400, 400], [700, 700], [1000, 1000]]
+	if OS.get_environment("VERSCHLEISS") == "1":
+		_verschleiss()
+		quit(0)
+		return
 	# BOSS=1: Gegner-Druck pro Kartenstufe — normale Kämpfe vs. Boss (DQ9-Prinzip:
 	# normale Gegner sind Alltag, der Boss ist die Hürde).
 	if OS.get_environment("GEFAHR") == "1":
@@ -387,77 +392,88 @@ func _boss_is_charging(battle: Battle) -> bool:
 	return false
 
 
-## Typische 4er-Party auf Level L (Skillbau 3.0, 2026-10-15): Tank, Axt-
-## Kämpfer, Magier, Heiler — volle Ausrüstung auf eigenem Level (Selten mit
-## zufälligen Affixen), Waffen-Training in die eigene Waffe, Skills nur aus
-## freigeschalteten Klötzen innerhalb der Sockel. Gear-Level = `tier`.
+## Typische 4er-Party (Skillbau 3.0, 2026-10-15): Tank, Axt-Kämpfer, Magier,
+## Heiler. Je Held: Stat-Gewichte, Ausrüstung, Waffen-Training (der Reihe
+## nach) und Skill-Rezepte (Reihenfolge = Wichtigkeit).
+## Axt: wie ein Spieler baut — der dickste Hieb (Raserei, sonst Überladung)
+## mit Blutung und Hinrichtung, ein Flächenhieb und ein Hieb mit Kampfrausch.
+## Heiler-Rolle (Lutz): heilen, Helden stärken, Gegner schwächen — eigener
+## Schaden ist Nebensache.
+const PARTY_BAU := [
+	{"name": "Tank", "gewichte": {&"vitality": 0.5, &"strength": 0.3, &"agility": 0.2},
+		"ausruestung": [&"schwert", &"schild", &"ruestung_schwer", &"helm_schwer",
+			&"handschuhe_schwer", &"stiefel_schwer", &"ring", &"ring", &"amulett"],
+		"training": [&"schild", &"schwert"],
+		"rezepte": [
+			[&"src_koerper", &"form_self", &"eff_protect"],
+			[&"src_weapon", &"tech_konter", &"mod_wucht"],
+			[&"src_weapon", &"tech_duellstoss", &"mod_praezision"],
+		]},
+	{"name": "Axt", "gewichte": {&"strength": 0.5, &"agility": 0.3, &"vitality": 0.2},
+		"ausruestung": [&"axt", &"ruestung_mittel", &"helm_leicht",
+			&"handschuhe_leicht", &"stiefel_leicht", &"ring", &"ring", &"amulett"],
+		"training": [&"axt", &"bogen"],
+		"rezepte": [
+			[&"src_weapon", &"tech_ax_overload2", &"mod_overload", &"tech_klaffende_wunde",
+				&"tech_kopfspalter", &"mod_praezision", &"mod_schwachstelle"],
+			[&"src_weapon", &"form_aoe", &"mod_wucht", &"tech_klaffende_wunde", &"mod_overload"],
+			[&"src_weapon", &"tech_kampfrausch", &"tech_klaffende_wunde", &"mod_praezision"],
+			[&"src_weapon", &"elem_fire", &"mod_treffer"],
+		]},
+	{"name": "Magier", "gewichte": {&"intelligence": 0.5, &"spirit": 0.3, &"vitality": 0.2},
+		"ausruestung": [&"offensivstab", &"zauberbuch", &"robe_schaden", &"helm_leicht",
+			&"handschuhe_leicht", &"stiefel_leicht", &"ring", &"ring", &"amulett"],
+		"training": [&"offensivstab", &"heiligstab"],
+		"rezepte": [
+			[&"src_spell", &"elem_fire", &"form_aoe", &"tech_elementfokus", &"mod_overload"],
+			[&"src_spell", &"elem_ice", &"mod_praezision", &"mod_overload"],
+			[&"src_spell", &"elem_lightning", &"mod_treffer", &"mod_ziel_wechsel"],
+		]},
+	{"name": "Heiler", "gewichte": {&"spirit": 0.5, &"intelligence": 0.3, &"vitality": 0.2},
+		"ausruestung": [&"heiligstab", &"relikt", &"robe_heil", &"helm_leicht",
+			&"handschuhe_leicht", &"stiefel_leicht", &"ring", &"ring", &"amulett"],
+		"training": [&"heiligstab", &"offensivstab"],
+		"rezepte": [
+			[&"src_spell", &"elem_holy", &"form_ally", &"mod_vollheilung"],
+			[&"src_spell", &"form_aoe", &"eff_weaken", &"eff_ruestung_schwaechen", &"eff_slow"],
+			[&"src_spell", &"elem_holy", &"form_aura", &"eff_regen"],
+			[&"src_spell", &"form_aura", &"eff_def_up", &"eff_atk_up"],
+			[&"src_spell", &"form_aura", &"eff_magieschild", &"eff_elementschutz"],
+			[&"src_spell", &"form_aoe", &"eff_magiebruch", &"eff_elementschwaeche"],
+			[&"src_spell", &"form_aoe", &"eff_entzaubern"],
+			[&"src_spell", &"form_ally", &"eff_revive"],
+		]},
+]
+
+
+## Die Party aus PARTY_BAU auf Level L: volle Ausrüstung auf eigenem Level
+## (Selten mit zufälligen Affixen), Waffen-Training in die eigene Waffe,
+## Skills nur aus freigeschalteten Klötzen innerhalb der Sockel.
+## Gear-Level = `tier`.
 func _make_party(level: int, tier: int) -> Array[Combatant]:
 	var gear_rng := RandomNumberGenerator.new()
 	# GEARMIX=1: je Kampf eine andere Ausrüstung (Mittel über viele Würfe
 	# statt eines einzigen Gear-Satzes je Stufe).
 	gear_rng.seed = level * 7919 + tier + _gear_salz * 104729
 
-	var tank := _hero("Tank", level, {&"vitality": 0.5, &"strength": 0.3, &"agility": 0.2})
-	_ausruesten(tank, tier, gear_rng, [&"schwert", &"schild", &"ruestung_schwer", &"helm_schwer",
-		&"handschuhe_schwer", &"stiefel_schwer", &"ring", &"ring", &"amulett"])
-	_trainieren(tank, [&"schild", &"schwert"])
-	tank.skills = _skills(tank, [
-		[&"src_koerper", &"form_self", &"eff_protect"],
-		[&"src_weapon", &"tech_konter", &"mod_wucht"],
-		[&"src_weapon", &"tech_duellstoss", &"mod_praezision"],
-	])
-
-	var axt := _hero("Axt", level, {&"strength": 0.5, &"agility": 0.3, &"vitality": 0.2})
-	_ausruesten(axt, tier, gear_rng, [&"axt", &"ruestung_mittel", &"helm_leicht",
-		&"handschuhe_leicht", &"stiefel_leicht", &"ring", &"ring", &"amulett"])
-	_trainieren(axt, [&"axt", &"bogen"])
-	# Wie ein Spieler baut: der dickste Hieb (Raserei, sonst Überladung) mit
-	# Blutung und Hinrichtung, ein Flächenhieb und ein Hieb mit Kampfrausch.
-	axt.skills = _skills(axt, [
-		[&"src_weapon", &"tech_ax_overload2", &"mod_overload", &"tech_klaffende_wunde",
-			&"tech_kopfspalter", &"mod_praezision", &"mod_schwachstelle"],
-		[&"src_weapon", &"form_aoe", &"mod_wucht", &"tech_klaffende_wunde", &"mod_overload"],
-		[&"src_weapon", &"tech_kampfrausch", &"tech_klaffende_wunde", &"mod_praezision"],
-		[&"src_weapon", &"elem_fire", &"mod_treffer"],
-	])
-
-	var mage := _hero("Magier", level, {&"intelligence": 0.5, &"spirit": 0.3, &"vitality": 0.2})
-	_ausruesten(mage, tier, gear_rng, [&"offensivstab", &"zauberbuch", &"robe_schaden", &"helm_leicht",
-		&"handschuhe_leicht", &"stiefel_leicht", &"ring", &"ring", &"amulett"])
-	_trainieren(mage, [&"offensivstab", &"heiligstab"])
-	mage.skills = _skills(mage, [
-		[&"src_spell", &"elem_fire", &"form_aoe", &"tech_elementfokus", &"mod_overload"],
-		[&"src_spell", &"elem_ice", &"mod_praezision", &"mod_overload"],
-		[&"src_spell", &"elem_lightning", &"mod_treffer", &"mod_ziel_wechsel"],
-	])
-
-	var heiler := _hero("Heiler", level, {&"spirit": 0.5, &"intelligence": 0.3, &"vitality": 0.2})
-	_ausruesten(heiler, tier, gear_rng, [&"heiligstab", &"relikt", &"robe_heil", &"helm_leicht",
-		&"handschuhe_leicht", &"stiefel_leicht", &"ring", &"ring", &"amulett"])
-	_trainieren(heiler, [&"heiligstab", &"offensivstab"])
-	# Heiler-Rolle (Lutz): heilen, Helden stärken, Gegner schwächen —
-	# eigener Schaden ist Nebensache.
-	heiler.skills = _skills(heiler, [
-		[&"src_spell", &"elem_holy", &"form_ally", &"mod_vollheilung"],
-		[&"src_spell", &"form_aoe", &"eff_weaken", &"eff_ruestung_schwaechen", &"eff_slow"],
-		[&"src_spell", &"elem_holy", &"form_aura", &"eff_regen"],
-		[&"src_spell", &"form_aura", &"eff_def_up", &"eff_atk_up"],
-		[&"src_spell", &"form_aura", &"eff_magieschild", &"eff_elementschutz"],
-		[&"src_spell", &"form_aoe", &"eff_magiebruch", &"eff_elementschwaeche"],
-		[&"src_spell", &"form_aoe", &"eff_entzaubern"],
-		[&"src_spell", &"form_ally", &"eff_revive"],
-	])
+	var party: Array[Combatant] = []
+	for bau: Dictionary in PARTY_BAU:
+		var held := _hero(bau["name"], level, bau["gewichte"])
+		_ausruesten(held, tier, gear_rng, bau["ausruestung"])
+		_trainieren(held, bau["training"])
+		held.skills = _skills(held, bau["rezepte"])
+		party.append(held)
 
 	# GEARWAHL=n: je Slot n Würfe, behalten wird der mit den meisten
 	# Skill-Affixen, die auf die eigenen Skills passen (wie ein Spieler, der
 	# Beute nach seinem Build sortiert). Ohne Skill-Affixe bleibt der erste Wurf.
-	for held in [tank, axt, mage, heiler]:
+	for held in party:
 		if _gear_wahl > 1:
 			_gear_waehlen(held, gear_rng, _gear_wahl)
 		held.recompute_derived()
 		held.hp = held.max_hp
 		held.mp = held.max_mp
-	return [tank, axt, mage, heiler]
+	return party
 
 
 func _gear_waehlen(held: Combatant, rng: RandomNumberGenerator, wahl: int) -> void:
@@ -1212,13 +1228,17 @@ static func _alte_boss_ebene(card: DungeonCard) -> int:
 # --- TIEFE=1: Tiefenlauf über endlose Ebenen (nur Messung) ---------------------
 
 ## Eine Party steigt von Ebene 1 bis TIEFE_EBENEN (60) ab: je normaler Ebene
-## TIEFE_KAEMPFE Kämpfe (Verschnaufen +25 % nach Siegen), jede dritte Ebene
-## der Boss, danach Rastlager (volle Heilung). XP mit der echten Formel
-## (geteilt auf 4 Helden, Level-Faktor), Aufstieg heilt voll; die Ausrüstung
-## folgt dem eigenen Level (wie gefundene Beute). Eine Niederlage beendet den
-## Lauf. Dasselbe auf einer legendären Karte (Legacy +2 je Boss, Deckel +40).
-## Nicht abgebildet: Tränke, Bank-Helden, Kampfregeln der Tiefe (die Sim
-## nutzt keine Befehlssperren), Sofortsiege und Flucht.
+## TIEFE_KAEMPFE Kämpfe, jede dritte Ebene der Boss. Keine Heilung nach dem
+## Kampf und keine am Rastlager: HP und MP bleiben, bis ein Aufstieg voll
+## heilt. XP mit der echten Formel (geteilt auf 4 Helden, Level-Faktor); die
+## Ausrüstung folgt dem eigenen Level (wie gefundene Beute). Eine Niederlage
+## beendet den Lauf. Dasselbe auf einer legendären Karte (Legacy +2 je Boss,
+## Deckel +40). Die Tabelle zeigt, wie Party- und Gegnerlevel über viele
+## Ebenen auseinanderlaufen; wie weit eine versorgte Party wirklich kommt,
+## misst VERSCHLEISS=1.
+## Nicht abgebildet: Tränke, Schreine, Feldzauber, bleibende Zustände
+## (_run_battle löscht sie je Kampf), Bank-Helden, Kampfregeln der Tiefe (die
+## Sim nutzt keine Befehlssperren), Sofortsiege und Flucht.
 ##   TIEFE=1 [TIEFE_STUFEN=1,10,30] [LAEUFE=5] [TIEFE_EBENEN=60] [TIEFE_KAEMPFE=5]
 const TIEFE_BLOCK := 10
 
@@ -1313,3 +1333,657 @@ func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaem
 			"%.1f" % (d["boss_lv"] / d["bosse"]) if d["bosse"] > 0 else "–",
 			100.0 * d["kampf_sieg"] / maxi(1, d["kampf"]),
 			"%d/%d" % [d["boss_sieg"], d["boss"]]])
+
+
+# --- VERSCHLEISS=1: Verschleiß über einen Abschnitt -----------------------------
+
+## Seit „keine Heilung nach dem Kampf“ (Lutz 2026-11-09) entscheidet nicht der
+## einzelne Kampf, sondern was von HP, MP und Tränken beim Boss noch da ist.
+## Diese Messung spielt deshalb ganze Abschnitte (zwei normale Ebenen und die
+## Boss-Ebene) ohne Auffrischen, so nah am Spiel wie die Sim es kann:
+##   VERSCHLEISS=1 [STUFEN=10,30,50,100] [LAEUFE=60] [ABSCHNITTE=6] [VERLAUF=1]
+##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
+## Ausgabe: je Anteil bekämpfter Gruppen (alle / jede zweite) eine Tabelle mit
+## einer Zeile je Kartenstufe und Ausstattung (die volle Tabelle braucht rund
+## 10 Minuten). VERLAUF=1 druckt zusätzlich je Lauf, wo er endete (Ebene, Zahl
+## der Kämpfe, Stand der Party).
+##
+## Aus dem Spielcode (keine Kopien): Karte (CardFactory.make_card), Ebenen mit
+## Gruppen, Schreinen und Wegen (DungeonGenerator.generate), Gruppen und Boss
+## mit dem Seed des Spiels (EnemyFactory.encounter_seed/make_encounter),
+## Gegnerstufe, Boss-Ebene und Serienfaktor (DungeonGenerator), XP mit
+## Nachzügler-Verteilung (LootGenerator.xp_fuer_helden), Aufstieg mit voller
+## Heilung (Combatant.gain_xp), Zustände nach dem Kampf
+## (Combatant.reset_for_battle(false) wie die Kampfszene), Ticks beim Laufen
+## (Battle.feld_tick), Feldzauber (FeldZauber), Tränke (ConsumableDef),
+## Schrein-Werte und Segen (DungeonGenerator.SCHREIN_*, segen_status).
+## Nachgebaut, weil die Regel in einer Szene steckt (der durchlauf_selftest
+## vergleicht sie mit dem Spiel): Lauftempo und Tick-Takt, Schrein-Wirkung,
+## Sofortsieg-Anteil und die Frage, ob ein Boss für die Serie zählt.
+##
+## Ablauf eines Laufs: Die Party startet voll auf Level = Kartenstufe mit
+## eigener gewürfelter Ausrüstung je Lauf; jeder Held trägt die Tränke der
+## Ausstattung (AUSSTATTUNGEN). Je normaler Ebene läuft sie die Gruppen der
+## echten Karte ab (immer zur nächstgelegenen, dann zur Treppe) und bekämpft
+## davon den Anteil `anteil`. Zwischen zwei Kämpfen:
+##   1. gleich nach dem Kampf: Gefallene beleben (Zauber, sonst Elixier),
+##      Gift und Blutung kurieren (Reinigungszauber, sonst Kur-Trank). Brand
+##      bleibt, er halbiert sich mit jedem Tick;
+##   2. der Weg: je DOT_TAKT Sekunden Laufzeit ein Tick (nie tödlich). Die
+##      Dungeon-Szene beginnt nach jedem Kampf neu zu zählen, die Sim auch;
+##   3. vor dem nächsten Kampf: Wer unter VERSORGUNG_HP liegt, wird geheilt —
+##      erst per Feldzauber, solange dem Wirkenden MP_RESERVE seiner MP
+##      bleiben, dann mit Heiltränken (eigene zuerst). Wer unter VERSORGUNG_MP
+##      liegt, trinkt Manatränke. Vor dem Boss gelten die höheren Schwellen
+##      VERSORGUNG_HP_BOSS und VERSORGUNG_MP_BOSS;
+##   4. Schreine der Ebene liegen gleichmäßig verteilt am Weg. Heil- und
+##      Manaschrein nimmt die Party, sobald ihr im Schnitt SCHREIN_AB fehlt,
+##      spätestens an der Treppe; Kraft und Schutz gelten dem nächsten Kampf,
+##      auf der Ebene vor dem Boss hebt sie einen für den Boss auf.
+## Im Kampf spielt die Sim-KI (_spieler_zug). Dazu trinkt der Held, der dran
+## ist, aus dem EIGENEN Inventar: einen Heiltrank für den am schwersten
+## Verwundeten unter TRANK_KAMPF_HP (wenn er selbst nicht heilen kann), einen
+## Manatrank unter TRANK_KAMPF_MP; Belebungselixiere nutzt _spieler_zug.
+## Ist die Party einer Ebene weit überlegen (UEBERLEGEN_AB), geben normale
+## Gruppen kampflos auf (halbe XP). Aufstiege verteilen Punkte, Training und
+## Skills nach PARTY_BAU. Eine Niederlage beendet den Lauf.
+## Nach dem Boss geht es ohne Stadt weiter hinab (Serie +1, wenn der Boss
+## zählt), bis zur Niederlage oder ABSCHNITTE Abschnitten; am Rastlager legt
+## die Party Ausrüstung auf ihrem neuen Level an (wie gefundene Beute).
+##
+## Nicht abgebildet: Kampfregeln der Sonder-Dungeons und der Tiefe,
+## Erstschlag und Hinterhalt, Flucht, Mimics und Risiko-Truhen, Opferstein,
+## fahrender Händler, Gefangene, nachrückende Gegner, Gold und Einkauf.
+const VERSCHLEISS_STUFEN := [10, 30, 50, 100]
+const VERSCHLEISS_LAEUFE := 60
+const VERSCHLEISS_ABSCHNITTE := 6
+
+## Was JEDER Held zu Beginn im Inventar trägt (Combatant.ITEM_PLAETZE = 10).
+## „standard“: was ein vorsorgender Spieler beim Händler mitnimmt (8 Plätze,
+## 355 Gold je Held); „voll“: alle 10 Plätze mit den großen Tränken.
+const AUSSTATTUNGEN := {
+	"leer": [],
+	"standard": ["heiltrank", "heiltrank", "heiltrank", "manatrank", "manatrank",
+		"belebungselixier", "gegengift", "verbandszeug"],
+	"voll": ["grosser_heiltrank", "grosser_heiltrank", "grosser_heiltrank", "grosser_heiltrank",
+		"grosser_manatrank", "grosser_manatrank", "belebungselixier", "belebungselixier",
+		"gegengift", "verbandszeug"],
+}
+
+const VERSORGUNG_HP := 0.5
+const VERSORGUNG_MP := 0.3
+const VERSORGUNG_HP_BOSS := 0.8
+const VERSORGUNG_MP_BOSS := 0.6
+const MP_RESERVE := 0.5
+const SCHREIN_AB := 0.25
+const TRANK_KAMPF_HP := 0.3
+const TRANK_KAMPF_MP := 0.15
+## Ab diesem HP-Stand der Party vor dem letzten Kampf gilt eine Niederlage als
+## jäh: Eine einzelne Gruppe hat die Party besiegt, nicht der Verschleiß.
+const JAEH_AB := 0.7
+
+## Nachbauten von Werten der Dungeon-Szene (dungeon_scene.gd: SPEED, DOT_TAKT,
+## SOFORTSIEG_ANTEIL). Der durchlauf_selftest vergleicht sie mit dem Spiel.
+const LAUF_TEMPO := 170.0
+const DOT_TAKT := 2.0
+const SOFORTSIEG_ANTEIL := 0.5
+
+const SCHREIN_ARTEN := [DungeonGenerator.EventType.SHRINE_HEAL, DungeonGenerator.EventType.SHRINE_MANA,
+	DungeonGenerator.EventType.SHRINE_POWER, DungeonGenerator.EventType.SHRINE_WARD]
+
+## Gruppen, Wege und Schreine je Karte und Ebene (alle Ausstattungen eines
+## Laufs spielen dieselbe Karte).
+var _ebenen_cache := {}
+
+
+func _verschleiss() -> void:
+	var stufen: Array = VERSCHLEISS_STUFEN
+	if OS.get_environment("STUFEN") != "":
+		stufen = Array(OS.get_environment("STUFEN").split(",")).map(func(t): return int(t))
+	var laeufe := int(OS.get_environment("LAEUFE")) if OS.get_environment("LAEUFE") != "" else VERSCHLEISS_LAEUFE
+	var abschnitte := int(OS.get_environment("ABSCHNITTE")) if OS.get_environment("ABSCHNITTE") != "" \
+		else VERSCHLEISS_ABSCHNITTE
+	print("Verschleiß über einen Abschnitt (2 Ebenen + Boss), Party-Level = Kartenstufe, %d Läufe je Zeile" % laeufe)
+	print("HP/MP: Stand der Party beim Boss-Start in % (Mittel ± Streuung der Läufe, die ihn erreichen).")
+	print("Boss-Sieg: Anteil dieser Läufe. Tränke, Level-Ups (je Held) und Gefallene: Mittel im ersten Abschnitt.")
+	print("Jäh: Anteil der Niederlagen vor dem Boss, deren letzter Kampf mit mindestens %d %% HP begann (– = keine)."
+		% roundi(JAEH_AB * 100))
+	print("Weiter hinab: geschaffte Bosse in Folge ohne Stadt (Median, höchstens %d)." % abschnitte)
+	for anteil in [1.0, 0.5]:
+		print("")
+		print("Bekämpfte Gruppen: %s" % ("alle" if anteil >= 1.0 else "jede zweite"))
+		print("Stufe | Ausstattung | Boss erreicht |   Jäh | HP beim Boss | MP beim Boss | Boss-Sieg |  Tränke | Level-Ups | Gefallene | Weiter hinab")
+		for stufe in stufen:
+			for ausstattung: String in AUSSTATTUNGEN:
+				var start := Time.get_ticks_msec()
+				var m := _verschleiss_messen(stufe, ausstattung, anteil, laeufe, abschnitte)
+				print("%5d | %-11s | %11.0f %% | %5s | %5.0f ± %2.0f %% | %5.0f ± %2.0f %% | %7.0f %% | %4.1f/%2d | %9.1f | %9.1f | %6.1f   (%d s)" % [
+					stufe, ausstattung, m["boss_erreicht"], "%.0f %%" % m["jaeh"] if m["boss_erreicht"] < 100.0 else "–",
+					m["hp"], m["hp_streuung"], m["mp"], m["mp_streuung"],
+					m["boss_sieg"], m["traenke"], (AUSSTATTUNGEN[ausstattung] as Array).size() * PARTY_BAU.size(),
+					m["aufstiege"], m["gefallene"], m["abschnitte"], (Time.get_ticks_msec() - start) / 1000])
+
+
+## `laeufe` Läufe einer Zelle. Rückgabe: boss_erreicht und boss_sieg in %
+## (Sieg unter den Läufen, die den Boss erreichen), jaeh in % der Niederlagen
+## vor dem Boss (siehe JAEH_AB), hp/mp mit Streuung in % beim Boss-Start, traenke, aufstiege (je Held) und gefallene als Mittel im
+## ersten Abschnitt, abschnitte als Median der geschafften Bosse in Folge.
+func _verschleiss_messen(stufe: int, ausstattung: String, anteil: float, laeufe: int,
+		max_abschnitte: int) -> Dictionary:
+	var erreicht := 0
+	var siege := 0
+	var jaeh := 0
+	var hp: Array[float] = []
+	var mp: Array[float] = []
+	var traenke := 0.0
+	var aufstiege := 0.0
+	var gefallene := 0.0
+	var abschnitte: Array[int] = []
+	for lauf in laeufe:
+		var e := _verschleiss_lauf(stufe, ausstattung, anteil, lauf, max_abschnitte)
+		if e["boss_erreicht"]:
+			erreicht += 1
+			hp.append(e["hp"])
+			mp.append(e["mp"])
+			if e["boss_sieg"]:
+				siege += 1
+		elif float(e["hp_letzter_kampf"]) >= JAEH_AB:
+			jaeh += 1
+		traenke += e["traenke"]
+		aufstiege += e["aufstiege"]
+		gefallene += e["gefallene"]
+		abschnitte.append(e["abschnitte"])
+	abschnitte.sort()
+	var mitte := abschnitte.size() / 2
+	var median := float(abschnitte[mitte]) if abschnitte.size() % 2 == 1 \
+		else (abschnitte[mitte - 1] + abschnitte[mitte]) / 2.0
+	var hp_werte := _mittel_streuung(hp)
+	var mp_werte := _mittel_streuung(mp)
+	return {"boss_erreicht": 100.0 * erreicht / laeufe, "boss_sieg": 100.0 * siege / maxi(1, erreicht),
+		"jaeh": 100.0 * jaeh / maxi(1, laeufe - erreicht),
+		"hp": hp_werte[0], "hp_streuung": hp_werte[1], "mp": mp_werte[0], "mp_streuung": mp_werte[1],
+		"traenke": traenke / laeufe, "aufstiege": aufstiege / laeufe, "gefallene": gefallene / laeufe,
+		"abschnitte": median}
+
+
+## [Mittel, Standardabweichung] in Prozent.
+static func _mittel_streuung(werte: Array[float]) -> Array[float]:
+	if werte.is_empty():
+		return [0.0, 0.0]
+	var summe := 0.0
+	for wert in werte:
+		summe += wert
+	var mittel := summe / werte.size()
+	var quadrate := 0.0
+	for wert in werte:
+		quadrate += (wert - mittel) * (wert - mittel)
+	return [100.0 * mittel, 100.0 * sqrt(quadrate / werte.size())]
+
+
+## Ein Lauf: Abschnitt für Abschnitt bis zur Niederlage oder max_abschnitte.
+## Die Kennzahlen außer "abschnitte" gelten dem ersten Abschnitt.
+func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int,
+		max_abschnitte: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	# Ohne Ausstattung und Anteil im Seed: alle Varianten spielen dieselbe
+	# Karte mit derselben Ausrüstung, die Zeilen sind direkt vergleichbar.
+	rng.seed = 4200000 + lauf * 7919 + stufe * 131
+	var card := CardFactory.make_card(stufe, rng)
+	card.sonderregel = &""
+	card.sonderregel_2 = &""
+	card.times_completed = 0
+	# Je Lauf eine andere Ausrüstung (ein einzelner Satz verfälscht die Messung).
+	_gear_salz = lauf + 1
+	var party := _make_party(stufe, stufe)
+	_gear_salz = 0
+	for held in party:
+		for id: String in AUSSTATTUNGEN[ausstattung]:
+			held.item_einstecken(StringName(id))
+	var z := {"karte": card, "party": party, "serie": 0, "segen": &"", "gefallene": 0, "boss_zaehlt": false,
+		"kaempfe": 0, "hp_vor_kampf": 1.0}
+	var e := {"boss_erreicht": false, "boss_sieg": false, "hp": 0.0, "mp": 0.0, "traenke": 0,
+		"aufstiege": 0.0, "gefallene": 0, "abschnitte": 0, "hp_letzter_kampf": 0.0}
+	var traenke_start := _traenke(party)
+	var ebene := 0
+	while int(e["abschnitte"]) < max_abschnitte:
+		var erster := int(e["abschnitte"]) == 0
+		var lebt := true
+		while lebt and not DungeonGenerator.ist_boss_ebene(card, ebene):
+			lebt = _verschleiss_ebene(z, ebene, anteil)
+			ebene += 1
+		if lebt:
+			_laufen(party, float(_ebene_lesen(card, ebene)["ziel"]))
+			_versorgen(party, VERSORGUNG_HP_BOSS, VERSORGUNG_MP_BOSS)
+			if erster:
+				e["boss_erreicht"] = true
+				e["hp"] = _stand(party, true)
+				e["mp"] = _stand(party, false)
+			lebt = _verschleiss_gruppe(z, ebene, -1, true)
+			if erster:
+				e["boss_sieg"] = lebt
+		if erster:
+			e["hp_letzter_kampf"] = z["hp_vor_kampf"]
+			e["traenke"] = traenke_start - _traenke(party)
+			e["gefallene"] = z["gefallene"]
+			var gewonnen := 0
+			for held in party:
+				gewonnen += held.level - stufe
+			e["aufstiege"] = float(gewonnen) / party.size()
+		if not lebt:
+			break
+		e["abschnitte"] += 1
+		# Wie GameState.boss_besiegt: der Legacy-Boss einer legendären Karte wächst.
+		card.times_completed += 1
+		_nach_kampf(party)
+		if z["boss_zaehlt"]:
+			z["serie"] += 1
+		_ausruestung_erneuern(party, rng)
+		ebene += 1
+	if OS.get_environment("VERLAUF") == "1":
+		var level := 0
+		for held in party:
+			level += held.level
+		print("    Lauf %2d: Ende auf Ebene %d nach %d Kämpfen, %d Bosse, Party Lv %.1f, HP %.0f %%, MP %.0f %%, %d Tränke übrig"
+			% [lauf, ebene + 1, z["kaempfe"], e["abschnitte"], float(level) / party.size(),
+			100.0 * _stand(party, true), 100.0 * _stand(party, false), _traenke(party)])
+	return e
+
+
+## Eine normale Ebene. false = die Party wurde besiegt.
+func _verschleiss_ebene(z: Dictionary, ebene: int, anteil: float) -> bool:
+	var card: DungeonCard = z["karte"]
+	var party: Array[Combatant] = z["party"]
+	var info := _ebene_lesen(card, ebene)
+	var gruppen: Array = info["gruppen"]
+	var schreine: Array = (info["schreine"] as Array).duplicate()
+	var am_weg: Array = []
+	var gefunden := 0
+	var vor_boss := DungeonGenerator.ist_boss_ebene(card, ebene + 1)
+	var weg := 0.0
+	for i in gruppen.size():
+		weg += float(gruppen[i][1])
+		# Der Anteil verteilt sich gleichmäßig über den Weg (0,5 = jede zweite).
+		if floori((i + 1) * anteil) == floori(i * anteil):
+			continue
+		_laufen(party, weg)
+		weg = 0.0
+		# Schrein j von S liegt hinter dem Anteil (j + 1) / (S + 1) der Gruppen.
+		while not schreine.is_empty() \
+				and (gefunden + 1) * gruppen.size() <= i * ((info["schreine"] as Array).size() + 1):
+			am_weg.append(schreine.pop_front())
+			gefunden += 1
+		_versorgen(party, VERSORGUNG_HP, VERSORGUNG_MP)
+		_schreine_nutzen(z, am_weg, vor_boss, false)
+		if not _verschleiss_gruppe(z, ebene, int(gruppen[i][0]), false):
+			return false
+		_nach_kampf(party)
+	_laufen(party, weg + float(info["ziel"]))
+	am_weg.append_array(schreine)
+	_schreine_nutzen(z, am_weg, vor_boss, true)
+	return true
+
+
+## Eine Gruppe (oder der Boss) wie im Spiel: Gegner aus dem Seed der Karte,
+## Kampf, XP. false = die Party wurde besiegt.
+func _verschleiss_gruppe(z: Dictionary, ebene: int, gegner_id: int, boss: bool) -> bool:
+	var card: DungeonCard = z["karte"]
+	var party: Array[Combatant] = z["party"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = EnemyFactory.encounter_seed(card, ebene, gegner_id)
+	var gegner := EnemyFactory.make_encounter(card, rng, boss, ebene)
+	var stufe := DungeonGenerator.gegner_stufe(card, ebene)
+	var xp_anteil := 1.0
+	if not boss and ueberlegen(party, stufe):
+		xp_anteil = SOFORTSIEG_ANTEIL
+	else:
+		var lebend := _lebende(party)
+		z["kaempfe"] += 1
+		z["hp_vor_kampf"] = _stand(party, true)
+		var kampf := _verschleiss_kampf(party, gegner, hash([card.seed, ebene, gegner_id, "kampf"]), z["segen"])
+		z["segen"] = &""
+		var battle: Battle = kampf["battle"]
+		z["gefallene"] += maxi(0, lebend - _lebende(party))
+		if not kampf["won"]:
+			return false
+		# Wie die Kampfszene: XP für alle echten Gegner des Kampfs.
+		gegner = []
+		for foe in battle.enemies:
+			if not foe.is_summon:
+				gegner.append(foe)
+	# Ob der Boss für die Serie zählt, entscheidet das Level VOR den Sieg-XP.
+	if boss:
+		z["boss_zaehlt"] = serien_boss_zaehlt(party, stufe)
+	var xp := LootGenerator.xp_fuer_helden(gegner, boss, card.card_affix_ids, party,
+		DungeonGenerator.serien_faktor(int(z["serie"])))
+	for i in party.size():
+		if party[i].gain_xp(roundi(int(xp[party[i]]) * xp_anteil)) > 0:
+			_aufstieg_einarbeiten(party[i], PARTY_BAU[i])
+	return true
+
+
+## Nachbau von dungeon_scene._ueberlegen: Party-Schnitt minus Gegnerstufe.
+static func ueberlegen(party: Array, gegner_stufe: int) -> bool:
+	var summe := 0
+	for held: Combatant in party:
+		summe += held.level
+	return float(summe) / maxi(1, party.size()) - gegner_stufe >= DungeonGenerator.UEBERLEGEN_AB
+
+
+## Nachbau von GameState.serien_boss_zaehlt (der Autoload fehlt der Sim):
+## höchstes Level im Kampf minus Gegnerstufe unter UEBERLEGEN_AB.
+static func serien_boss_zaehlt(party: Array, gegner_stufe: int) -> bool:
+	var hoechstes := 0
+	for held: Combatant in party:
+		hoechstes = maxi(hoechstes, held.level)
+	return hoechstes - gegner_stufe < DungeonGenerator.UEBERLEGEN_AB
+
+
+## Kampf mit dem Stand, den die Party mitbringt (wie battle_scene._ready:
+## Wunden und Brand/Gift/Blutung bleiben, der Schrein-Segen wirkt auf diesen
+## Kampf), dazu Tränke aus dem eigenen Inventar.
+func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_value: int,
+		segen: StringName) -> Dictionary:
+	var battle := Battle.new()
+	battle.rng.seed = seed_value
+	for held in party:
+		held.reset_for_battle(false)
+	var wirkung := DungeonGenerator.segen_status(segen)
+	if not wirkung.is_empty():
+		for held in party:
+			if held.is_alive():
+				held.add_status(wirkung[0], DungeonGenerator.SEGEN_RUNDEN, wirkung[1])
+	battle.start(party, gegner)
+	var zuege := 0
+	while not battle.is_over and zuege < MAX_TURNS:
+		_runde_planen(battle, party)
+		var actor := battle.next_turn()
+		if actor == null:
+			break
+		if actor.is_player and not actor.is_summon:
+			if _boss_is_charging(battle):
+				_gegen_aufladung(battle, actor)
+			elif not _trank_zug(battle, actor):
+				# Kein Vorrat für den Kampf (_elixiere_packen leerte die Inventare):
+				# Jeder nutzt die Elixiere, die er selbst trägt.
+				_elixiere[battle] = Combatant.ITEM_PLAETZE
+				_spieler_zug(battle, actor)
+		else:
+			battle.ai_take_turn(actor)
+		zuege += 1
+	_elixiere.erase(battle)
+	return {"won": battle.is_over and not battle._living(party).is_empty(), "battle": battle}
+
+
+## Trank aus dem eigenen Inventar statt des normalen Zugs? true = getrunken.
+func _trank_zug(battle: Battle, actor: Combatant) -> bool:
+	# Gefallene gehen vor: das regelt _spieler_zug (Zauber, sonst Elixier).
+	for ally in battle.allies_of(actor):
+		if not ally.is_alive() and not ally.is_summon and _kann_beleben(actor):
+			return false
+	var heiltrank := _trank_von(actor, Enums.ConsumableEffect.HEAL_HP)
+	var verwundet := battle._am_meisten_verwundet(actor)
+	if heiltrank != null and verwundet != null and not _kann_heilen(actor) \
+			and float(verwundet.hp) / verwundet.max_hp < TRANK_KAMPF_HP \
+			and battle.use_consumable(actor, heiltrank, verwundet):
+		actor.item_nehmen(heiltrank.id)
+		return true
+	var manatrank := _trank_von(actor, Enums.ConsumableEffect.RESTORE_MP)
+	if manatrank != null and float(actor.mp) / maxi(1, actor.max_mp) < TRANK_KAMPF_MP \
+			and battle.use_consumable(actor, manatrank, actor):
+		actor.item_nehmen(manatrank.id)
+		return true
+	return false
+
+
+func _kann_beleben(actor: Combatant) -> bool:
+	if actor.item_anzahl(&"belebungselixier") > 0:
+		return true
+	for skill in actor.skills:
+		if skill.hat_effekt(Enums.Status.REVIVE) and skill.is_valid(actor) and actor.mp >= skill.get_mp_cost(actor):
+			return true
+	return false
+
+
+func _kann_heilen(actor: Combatant) -> bool:
+	for skill in actor.skills:
+		if Battle.ki_rolle(skill) == &"heilen" and skill.is_valid(actor) and skill.usable_with_weapon(actor) \
+				and actor.mp >= skill.get_mp_cost(actor):
+			return true
+	return false
+
+
+## Der stärkste Trank mit dieser Wirkung im Inventar des Helden (null: keiner).
+static func _trank_von(held: Combatant, wirkung: Enums.ConsumableEffect, kuriert := -1) -> ConsumableDef:
+	var bester: ConsumableDef = null
+	for id in held.items:
+		var def := ConsumableLibrary.get_def(id)
+		if def == null or def.effect != wirkung or (kuriert >= 0 and kuriert not in def.cures):
+			continue
+		if bester == null or def.potency_percent > bester.potency_percent:
+			bester = def
+	return bester
+
+
+static func _lebende(party: Array[Combatant]) -> int:
+	var zahl := 0
+	for held in party:
+		if held.is_alive():
+			zahl += 1
+	return zahl
+
+
+## Zahl aller Tränke, die die Party trägt.
+static func _traenke(party: Array[Combatant]) -> int:
+	var summe := 0
+	for held in party:
+		summe += held.items.size()
+	return summe
+
+
+## HP- bzw. MP-Stand der ganzen Party als Anteil (Gefallene zählen mit 0 HP).
+static func _stand(party: Array[Combatant], hp: bool) -> float:
+	var ist := 0
+	var voll := 0
+	for held in party:
+		ist += maxi(0, held.hp) if hp else (held.mp if held.is_alive() else 0)
+		voll += held.max_hp if hp else held.max_mp
+	return float(ist) / maxi(1, voll)
+
+
+## Laufen im Dungeon: je DOT_TAKT Sekunden ein Tick von Brand, Gift und
+## Blutung (Battle.feld_tick, nie tödlich).
+func _laufen(party: Array[Combatant], sekunden: float) -> void:
+	for tick in int(sekunden / DOT_TAKT):
+		var schaden := 0
+		for held in party:
+			schaden += Battle.feld_tick(held)
+		if schaden == 0:
+			return
+
+
+## Trank außerhalb des Kampfs (Wirkung wie Inventar » Tränke): aus dem
+## Inventar des Ziels, sonst von einem anderen Helden. true = benutzt.
+func _trank_geben(party: Array[Combatant], ziel: Combatant, wirkung: Enums.ConsumableEffect,
+		kuriert := -1) -> bool:
+	var traeger: Array[Combatant] = [ziel]
+	for held in party:
+		if held != ziel:
+			traeger.append(held)
+	for held in traeger:
+		var def := _trank_von(held, wirkung, kuriert)
+		if def == null:
+			continue
+		match wirkung:
+			Enums.ConsumableEffect.HEAL_HP:
+				ziel.heal(def.heal_amount(ziel))
+			Enums.ConsumableEffect.RESTORE_MP:
+				ziel.mp = mini(ziel.max_mp, ziel.mp + def.mana_amount(ziel))
+			Enums.ConsumableEffect.CURE_AILMENTS:
+				for eintrag in ziel.statuses.duplicate():
+					if eintrag["status"] in def.cures:
+						ziel.statuses.erase(eintrag)
+			Enums.ConsumableEffect.REVIVE:
+				ziel.hp = maxi(1, roundi(ziel.max_hp * def.potency / 100.0))
+		held.item_nehmen(def.id)
+		return true
+	return false
+
+
+## Feldzauber eines lebenden Helden auf `ziel`, wenn `passt` den Skill annimmt
+## und dem Wirkenden danach `reserve` seiner MP bleibt. true = gewirkt.
+func _feld_wirken(party: Array[Combatant], ziel: Combatant, passt: Callable, reserve: float) -> bool:
+	for wirker in party:
+		if not wirker.is_alive():
+			continue
+		for skill in wirker.skills:
+			if not FeldZauber.ist_feldzauber(skill, wirker) or not passt.call(skill):
+				continue
+			var ziele := FeldZauber.ziele(skill, wirker, ziel, party)
+			if ziel in ziele and FeldZauber.wirkbar(skill, wirker, ziele) \
+					and wirker.mp - FeldZauber.kosten(skill, wirker, ziele) >= wirker.max_mp * reserve:
+				FeldZauber.wirken(skill, wirker, ziele)
+				return true
+	return false
+
+
+## Gleich nach dem Kampf: Gefallene beleben, Gift und Blutung kurieren.
+func _nach_kampf(party: Array[Combatant]) -> void:
+	for held in party:
+		if not held.is_alive() and not _feld_wirken(party, held,
+				func(skill: Skill) -> bool: return skill.hat_effekt(Enums.Status.REVIVE), 0.0):
+			_trank_geben(party, held, Enums.ConsumableEffect.REVIVE)
+	for held in party:
+		for leiden: Enums.Status in [Enums.Status.POISON_DOT, Enums.Status.BLEED]:
+			if held.is_alive() and held.has_status(leiden) and not _feld_wirken(party, held,
+					func(skill: Skill) -> bool: return skill.hat_effekt(Enums.Status.CLEANSE), 0.0):
+				_trank_geben(party, held, Enums.ConsumableEffect.CURE_AILMENTS, leiden)
+
+
+## Vor dem nächsten Kampf: HP und MP bis über die Schwellen bringen, soweit
+## Feldzauber und Tränke reichen.
+func _versorgen(party: Array[Combatant], hp_schwelle: float, mp_schwelle: float) -> void:
+	# Obergrenze: 4 Helden × 10 Tränke plus Zauber.
+	for schritt in 80:
+		var ziel: Combatant = null
+		for held in party:
+			if held.is_alive() and float(held.hp) / held.max_hp < hp_schwelle \
+					and (ziel == null or float(held.hp) / held.max_hp < float(ziel.hp) / ziel.max_hp):
+				ziel = held
+		if ziel == null:
+			break
+		if _feld_wirken(party, ziel, func(skill: Skill) -> bool: return FeldZauber._heilig(skill), MP_RESERVE):
+			continue
+		if not _trank_geben(party, ziel, Enums.ConsumableEffect.HEAL_HP):
+			break
+	for held in party:
+		for schritt in Combatant.ITEM_PLAETZE * party.size():
+			if not held.is_alive() or float(held.mp) / maxi(1, held.max_mp) >= mp_schwelle \
+					or not _trank_geben(party, held, Enums.ConsumableEffect.RESTORE_MP):
+				break
+
+
+## Wirkung von Heil- und Manaschrein auf die Party (Nachbau von
+## dungeon_scene._use_shrine mit den Werten des Generators).
+static func schrein_wirken(party: Array, typ: int) -> void:
+	for held: Combatant in party:
+		if not held.is_alive():
+			continue
+		if typ == DungeonGenerator.EventType.SHRINE_HEAL:
+			held.heal(roundi(held.max_hp * DungeonGenerator.SCHREIN_HEIL_ANTEIL))
+		elif typ == DungeonGenerator.EventType.SHRINE_MANA:
+			held.mp = mini(held.max_mp, held.mp + roundi(held.max_mp * DungeonGenerator.SCHREIN_MANA_ANTEIL))
+
+
+## Schreine am Weg nutzen (siehe Ablauf oben); genutzte verschwinden aus `am_weg`.
+func _schreine_nutzen(z: Dictionary, am_weg: Array, vor_boss: bool, ebenen_ende: bool) -> void:
+	var party: Array[Combatant] = z["party"]
+	var ab := 0.1 if ebenen_ende else SCHREIN_AB
+	for typ: int in am_weg.duplicate():
+		match typ:
+			DungeonGenerator.EventType.SHRINE_HEAL, DungeonGenerator.EventType.SHRINE_MANA:
+				var hp := typ == DungeonGenerator.EventType.SHRINE_HEAL
+				# Wie im Spiel wirkt der Schrein nur, wenn einem Lebenden etwas fehlt.
+				var fehlt := false
+				for held in party:
+					fehlt = fehlt or (held.is_alive() and (held.hp < held.max_hp if hp else held.mp < held.max_mp))
+				if fehlt and 1.0 - _stand(party, hp) >= ab:
+					schrein_wirken(party, typ)
+					am_weg.erase(typ)
+			_:
+				# Ein Segen wartet auf den nächsten Kampf; vor dem Boss für ihn aufheben.
+				if z["segen"] == &"" and (ebenen_ende or not vor_boss):
+					z["segen"] = &"segen_kraft" if typ == DungeonGenerator.EventType.SHRINE_POWER else &"segen_schutz"
+					am_weg.erase(typ)
+
+
+## Gruppen in Laufreihenfolge mit Laufzeit dorthin, Laufzeit zum Ziel der
+## Ebene (Treppe bzw. Boss) und die Schreine — aus der echten Karte.
+## {"gruppen": [[Gegner-ID, Sekunden], …], "ziel": Sekunden, "schreine": [Typ, …]}
+func _ebene_lesen(card: DungeonCard, ebene: int) -> Dictionary:
+	var schluessel := "%d:%d" % [card.seed, ebene]
+	if _ebenen_cache.has(schluessel):
+		return _ebenen_cache[schluessel]
+	var map := DungeonGenerator.generate(card, ebene)
+	var info := {"gruppen": [], "ziel": 0.0, "schreine": []}
+	var ort := map.spawn
+	if map.has_boss:
+		info["ziel"] = _laufzeit(int(map.distances_from(ort).get(map.boss_cell, 0)))
+	else:
+		var offen: Array = map.enemies.duplicate()
+		while not offen.is_empty():
+			var dist := map.distances_from(ort)
+			var naechste: Dictionary = offen[0]
+			for gruppe: Dictionary in offen:
+				if int(dist.get(gruppe["cell"], 1 << 30)) < int(dist.get(naechste["cell"], 1 << 30)):
+					naechste = gruppe
+			(info["gruppen"] as Array).append([int(naechste["id"]), _laufzeit(int(dist.get(naechste["cell"], 0)))])
+			ort = naechste["cell"]
+			offen.erase(naechste)
+		info["ziel"] = _laufzeit(int(map.distances_from(ort).get(map.stairs_cell, 0)))
+		for ereignis in map.events:
+			if int(ereignis["type"]) in SCHREIN_ARTEN:
+				(info["schreine"] as Array).append(int(ereignis["type"]))
+	_ebenen_cache[schluessel] = info
+	return info
+
+
+## Sekunden für einen Weg von `felder` Feldern.
+static func _laufzeit(felder: int) -> float:
+	return felder * DungeonMap.TILE_SIZE / LAUF_TEMPO
+
+
+## Nach einem Aufstieg (Combatant.gain_xp hat schon voll geheilt): die neuen
+## Punkte wie in _hero und _trainieren verteilen, Skills neu bauen.
+func _aufstieg_einarbeiten(held: Combatant, bau: Dictionary) -> void:
+	var gewichte: Dictionary = bau["gewichte"]
+	var punkte := held.stat_points
+	for stat: StringName in gewichte:
+		for i in int(punkte * float(gewichte[stat])):
+			held.spend_stat_point(stat)
+	while held.stat_points > 0:
+		held.spend_stat_point(gewichte.keys()[0])
+	for gattung: StringName in bau["training"]:
+		held.invest_point(gattung, mini(100 - held.invested(gattung), held.skill_points))
+	for gattung: StringName in bau["training"]:
+		if held.invested(gattung) >= 100:
+			held.meisterschaft = gattung
+			break
+	held.skills = _skills(held, bau["rezepte"])
+	held.recompute_derived()
+	held.hp = held.max_hp
+	held.mp = held.max_mp
+
+
+## Rastlager: Ausrüstung auf dem eigenen Level anlegen (wie gefundene Beute).
+## Heilt nicht: HP und MP bleiben, höchstens bis zum neuen Höchstwert.
+func _ausruestung_erneuern(party: Array[Combatant], rng: RandomNumberGenerator) -> void:
+	for i in party.size():
+		var held := party[i]
+		var hp := held.hp
+		var mp := held.mp
+		for slot: Enums.EquipSlot in held.equipment.keys():
+			held.unequip(slot)
+		_ausruesten(held, held.level, rng, PARTY_BAU[i]["ausruestung"])
+		held.recompute_derived()
+		held.hp = mini(hp, held.max_hp)
+		held.mp = mini(mp, held.max_mp)
