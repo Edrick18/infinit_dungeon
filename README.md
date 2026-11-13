@@ -1,6 +1,6 @@
 # Infinit Dungeon
 
-Version 0.2.0 · Windows · Deutsch und Englisch · [English version below](#english)
+Version 0.1.0 · Windows · Deutsch und Englisch · [English version below](#english)
 
 ## Deutsch
 
@@ -14,6 +14,7 @@ Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 - **Rundenkampf mit Befehlsphase:** Erst planen alle Helden, dann handeln alle nach Zugreihenfolge. Was ein Gegner vorhat, zeigt das Spiel nicht an; nur besonders starke Boss-Angriffe werden angekündigt.
 - **Dungeons als Karten:** Jede Karte ist ein gespeicherter, wiederholbarer Dungeon mit Stufe, Biom, Seltenheit und festem Seed. Hinter den normalen Ebenen liegt eine eigene Boss-Ebene.
 - **Fortschritt ohne Obergrenze:** kein Level-Cap, ab Level 100 Wiedergeburt. Kein Permadeath; nach einer Niederlage bleiben XP, Beute und die Karte.
+- **Raststätten:** Auf jeder normalen Ebene steht eine Raststätte. Dort braut man aus gesammelten Materialien Tränke und packt Tränke zwischen den Helden um. Sie heilt nicht.
 - **Stadt:** Taverne (Helden anlegen, Bank, Training), Händler & Alchemist, Schmiede.
 - **Koop:** bis zu vier Spieler über LAN oder direkte IP; jeder Gast bringt einen eigenen Helden aus seinem Spielstand mit.
 - **Alles aus Code:** Figuren und Kulissen sind 3D aus Grundformen, Musik und Soundeffekte werden im Spiel erzeugt.
@@ -23,7 +24,7 @@ Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 | Taste | Funktion |
 |---|---|
 | W A S D oder Pfeiltasten | Bewegen; in Menüs die Auswahl bewegen |
-| E | Interagieren (Schreine, Opferstein); in Menüs bestätigen (auch Enter und Leertaste) |
+| E | Interagieren (Schreine, Opferstein, Raststätte); in Menüs bestätigen (auch Enter und Leertaste) |
 | I | Inventar öffnen (im Dungeon) |
 | K | Skill-Werkstatt öffnen (im Dungeon) |
 | Esc | Zurück; im Dungeon: Dungeon verlassen (nach Rückfrage, der Lauf endet) |
@@ -88,6 +89,7 @@ A solo hobby project, made with Godot Engine 4.7.
 - **Turn-based combat with a command phase:** all heroes plan first, then everyone acts in turn order. The game does not show what an enemy is about to do; only especially strong boss attacks are announced.
 - **Dungeons as maps:** every map is a saved, repeatable dungeon with a level, a biome, a rarity and a fixed seed. Behind the normal floors lies a separate boss floor.
 - **Progress without a ceiling:** no level cap, rebirth from level 100. No permadeath; after a defeat you keep XP, loot and the map.
+- **Rest sites:** every normal floor has a rest site. There you brew potions from collected materials and move potions between heroes. It does not heal.
 - **Town:** tavern (create heroes, bench, training), merchant & alchemist, smithy.
 - **Co-op:** up to four players over LAN or direct IP; every guest brings a hero from their own save.
 - **Everything from code:** characters and scenery are 3D built from basic shapes, music and sound effects are generated in the game.
@@ -97,7 +99,7 @@ A solo hobby project, made with Godot Engine 4.7.
 | Key | Function |
 |---|---|
 | W A S D or arrow keys | Move; move the selection in menus |
-| E | Interact (shrines, sacrifice stone); confirm in menus (also Enter and Space) |
+| E | Interact (shrines, sacrifice stone, rest site); confirm in menus (also Enter and Space) |
 | I | Open the inventory (in the dungeon) |
 | K | Open the skill workshop (in the dungeon) |
 | Esc | Back; in the dungeon: leave the dungeon (after a confirmation, the run ends) |

@@ -55,7 +55,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0release-pruefen.
 if errorlevel 1 goto release_rot
 
 echo [5/5] Packe build\InfinitDungeon.zip ...
-powershell -NoProfile -Command "Compress-Archive -Path 'build\InfinitDungeon.exe' -DestinationPath 'build\InfinitDungeon.zip' -Force"
+powershell -NoProfile -Command "Compress-Archive -Path 'build\InfinitDungeon.exe','README.md','LICENSES.txt' -DestinationPath 'build\InfinitDungeon.zip' -Force"
 
 echo.
 echo Fertig: build\InfinitDungeon.exe
