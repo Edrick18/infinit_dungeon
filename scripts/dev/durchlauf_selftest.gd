@@ -479,9 +479,7 @@ func _test_lauf(gs: Node) -> void:
 	_check(int(dungeon.floor_index) == int(gespeichert["ebene"]) and gs.current_run["card"].seed == _karte.seed,
 		"dieselbe Karte, dieselbe Ebene")
 	_check(_stand(party, false) == gespeichert["stand"], "HP, MP, XP und Inventare der Helden wie gespeichert")
-	_bekannt(party.map(_leiden) == leiden_gespeichert, "Brand, Gift und Blutung wie gespeichert",
-		"Speichern und Laden kuriert Brand, Gift und Blutung: Combatant.to_dict/from_dict (scripts/combat/combatant.gd) "
-		+ "sichern die Zustände nicht. Gespeichert %s, geladen %s." % [leiden_gespeichert, party.map(_leiden)])
+	_check(party.map(_leiden) == leiden_gespeichert, "Brand, Gift und Blutung wie gespeichert (%s)" % [party.map(_leiden)])
 	# Für den Rest des Laufs die Leiden wie vor dem Speichern.
 	for i in party.size():
 		for status: Enums.Status in leiden_gespeichert[i]:

@@ -1203,7 +1203,37 @@ func to_dict() -> Dictionary:
 		"skills": skills_list,
 		"rezeptbuch": buch_list,
 		"items": items.map(func(id: StringName) -> String: return String(id)),
+		"leiden": leiden_to_list(),
 	}
+
+
+## Brand, Gift und Blutung für den Spielstand: Sie überdauern den Kampf und
+## ticken beim Laufen, müssen also auch Speichern und Laden überstehen (sonst
+## kuriert ein Neustart mitten im Dungeon jedes Leiden). Alle anderen Zustände
+## enden mit dem Kampf und werden nicht gesichert.
+func leiden_to_list() -> Array:
+	var result: Array = []
+	for entry in statuses:
+		if entry["status"] in BLEIBENDE_DOTS and int(entry["potency"]) > 0:
+			result.append({"status": int(entry["status"]), "potency": int(entry["potency"])})
+	return result
+
+
+## Gegenstück zu leiden_to_list: übernimmt nur gültige Einträge der bleibenden
+## Leiden; Gefallene tragen keine.
+func leiden_aus_liste(liste: Variant) -> void:
+	if not liste is Array or hp <= 0:
+		return
+	for entry in liste:
+		if not entry is Dictionary:
+			continue
+		var roh: Variant = entry.get("status")
+		var staerke: Variant = entry.get("potency")
+		if not (roh is float or roh is int) or not (staerke is float or staerke is int):
+			continue
+		if not int(roh) in BLEIBENDE_DOTS or int(staerke) <= 0 or has_status(int(roh)):
+			continue
+		add_status(int(roh), -1, int(staerke))
 
 
 static func from_dict(data: Dictionary) -> Combatant:
@@ -1250,6 +1280,8 @@ static func from_dict(data: Dictionary) -> Combatant:
 		combatant.rezeptbuch.append(Skill.from_dict(skill_data))
 	# Stände ohne das Feld: leeres Inventar (die Tränke liegen im Vorrat).
 	combatant.items = items_aufteilen(data.get("items", []))["items"]
+	# Stände ohne das Feld: keine Leiden (wie bisher).
+	combatant.leiden_aus_liste(data.get("leiden", []))
 	combatant.portrait_tile = int(data.get("portrait_tile", -1))
 	combatant.sprite = SpriteLib.tile(combatant.portrait_tile) \
 		if combatant.portrait_tile >= 0 else SpriteLib.hero(combatant.display_name)
