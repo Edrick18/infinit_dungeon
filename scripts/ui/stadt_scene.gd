@@ -536,8 +536,10 @@ func fenster_schliessen() -> void:
 	_fenster = null
 
 
-## Linker Rand der Fensterfläche (Anteil der Bildbreite): rechte Bildhälfte.
-const FENSTER_ANKER_LINKS := 0.5
+## Grenze der beiden Fensterflächen (Anteil der Bildbreite) und ab welcher
+## Lage (x) der Held in der rechten Bildhälfte steht.
+const FENSTER_ANKER := 0.5
+const HELD_RECHTS_AB := 0.3
 
 
 ## Kleines Fenster mit Titel und Knöpfen [[Text, Callable], …] plus
@@ -548,10 +550,12 @@ func wahl_zeigen(titel: String, optionen: Array, zeilen: Array[String] = []) -> 
 	Sfx.play(&"menue")
 	var fenster := Bildschirm.fenster(_fenster_lage)
 	_fenster = fenster["mitte"]
-	# Die Kamera hält den Helden in der Bildmitte: das Fenster steht mittig in
-	# der rechten Bildhälfte, der Held bleibt sichtbar.
-	_fenster.anchor_left = FENSTER_ANKER_LINKS
+	# Das Fenster steht mittig in der Bildhälfte, in der der Held nicht ist.
+	var held_rechts := held_pos.x > HELD_RECHTS_AB
+	_fenster.anchor_left = 0.0 if held_rechts else FENSTER_ANKER
+	_fenster.anchor_right = FENSTER_ANKER if held_rechts else 1.0
 	_fenster.offset_left = 0.0
+	_fenster.offset_right = 0.0
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	fenster["tafel"].add_child(box)

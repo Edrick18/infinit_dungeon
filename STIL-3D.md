@@ -509,6 +509,17 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
 - Menüs: drehende `FigurenVorschau` (Inventar, Taverne, Heldenerstellung),
   Porträts aus `PortraitStudio` auf Knöpfen und Listen.
 
+### Stadt (`scripts/stil3d/stadt_kulisse.gd`, Stand 2026-12-11)
+
+- Kamera weit genug für den ganzen Platz; ihr Anker liegt zwischen Platzmitte
+  und Held (`STADT_MITLAUF`). Fenster der Stadt stehen deshalb in der
+  Bildhälfte, in der der Held nicht ist.
+- Portal: Spiral-Shader statt leuchtender Flächen, nie ganz weiß.
+- Bewohner (Alchemistin am Kessel, Schmied am Amboss) stehen auf gesperrter
+  Fläche und sind reine Optik.
+- Rand: Laternen, Wimpelketten, Bäume; ringsum schwebende Felsen aus den
+  Bausteinen der `TiefeKulisse`.
+
 ## 7e. Oberfläche, Menü-Kulisse & Icons (`scripts/ui/`, `menue_kulisse.gd`, Grafik-Paket 5)
 Leitbild: **Spielbrett-Zubehör aus dunklem Holz mit Messing** über dem
 Diorama — Grundhelligkeit gut lesbar, Laternen-Wärme nur als Akzent.

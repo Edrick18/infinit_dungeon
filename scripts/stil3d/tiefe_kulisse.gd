@@ -109,10 +109,10 @@ func aufbauen(map: DungeonMap, stil: Dictionary, start: Vector3) -> void:
 	var brocken: Array[ArrayMesh] = []
 	var deckel: Array[ArrayMesh] = []  ## Deckplatte im Umriss ihres Brockens
 	for i in FELS_VARIANTEN:
-		fels.append(_fels_mesh(i, _umriss(i, 0.0)))
-		var umriss := _umriss(i + 11, 0.42)
-		brocken.append(_fels_mesh(i + 11, umriss))
-		deckel.append(_platte_mesh(umriss))
+		fels.append(fels_mesh(i, umriss(i, 0.0)))
+		var umriss := umriss(i + 11, 0.42)
+		brocken.append(fels_mesh(i + 11, umriss))
+		deckel.append(platte_mesh(umriss))
 	var mat := _fels_material(stil)
 	_kiele_bauen(map, stil, fels, mat)
 	for nr in LAGEN.size():
@@ -281,7 +281,7 @@ func _dunst_bauen(map: DungeonMap, stil: Dictionary) -> void:
 
 ## Acht Punkte um das Feld (1×1); zackig > 0 zieht sie unterschiedlich weit
 ## nach innen oder außen.
-static func _umriss(nr: int, zackig: float) -> Array[Vector3]:
+static func umriss(nr: int, zackig: float) -> Array[Vector3]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5501 + nr
 	var rand: Array[Vector3] = []
@@ -294,7 +294,7 @@ static func _umriss(nr: int, zackig: float) -> Array[Vector3]:
 
 ## Felszapfen: oben der Umriss, darunter ein gezackter Ring und eine Spitze bei
 ## y = -1. Flache Facetten.
-static func _fels_mesh(nr: int, rand: Array[Vector3]) -> ArrayMesh:
+static func fels_mesh(nr: int, rand: Array[Vector3]) -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 9173 + nr
 	var mitte: Array[Vector3] = []
@@ -314,7 +314,7 @@ static func _fels_mesh(nr: int, rand: Array[Vector3]) -> ArrayMesh:
 
 
 ## Flache Deckplatte (0.12 hoch) im selben Umriss.
-static func _platte_mesh(rand: Array[Vector3]) -> ArrayMesh:
+static func platte_mesh(rand: Array[Vector3]) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var hoch := Vector3(0, 0.12, 0)

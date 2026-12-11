@@ -37,8 +37,42 @@ const TUER_ABSTAND := 0.8
 const BRUNNEN := Vector2(0.0, 1.4)
 const BRUNNEN_RADIUS := 1.0
 const PLATZ_RADIUS := 8.3
-const STADT_KAMERA := Vector3(0.0, 6.4, 8.8)   ## Kamera relativ zum Helden
-const STADT_BLICK := Vector3(0.0, 0.8, -0.6)   ## Blickpunkt relativ zum Helden
+## Kamera und Blickpunkt relativ zum Anker: weit genug, dass die Häuser ganz
+## im Bild stehen.
+const STADT_KAMERA := Vector3(0.0, 10.1, 13.1)
+const STADT_BLICK := Vector3(0.0, 0.8, 0.0)
+## Der Anker liegt zwischen Platzmitte und Held: Die Stadt bleibt als Ganzes
+## zu sehen, die Kamera geht nur ein Stück mit.
+const STADT_MITTE := Vector2(0.0, -0.3)
+const STADT_MITLAUF := 0.45
+## Rand des Platzes (außerhalb der Laufwege): Laternen und Bäume, in Grad
+## (0 = Osten, -90 = Norden), und welche Laternen eine Wimpelkette verbindet.
+const LATERNEN := [-150.0, -112.0, -68.0, -30.0, 6.0, 166.0]
+const WIMPEL := [[0, 1], [2, 3], [3, 4], [5, 0]]
+const BAEUME := [-132.0, -48.0, -170.0, -9.0]
+const SCHMUCK_RADIUS := 7.85
+
+## Portal-Fläche: drei Spiralarme um einen hellen Kern, nie ganz weiß.
+const WIRBEL_CODE := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled;
+uniform vec4 aussen : source_color = vec4(0.37, 0.23, 0.61, 1.0);
+uniform vec4 innen : source_color = vec4(0.56, 0.37, 0.85, 1.0);
+uniform vec4 funke : source_color = vec4(0.49, 1.0, 0.69, 1.0);
+
+void fragment() {
+	vec2 p = (UV - 0.5) * vec2(1.58, 2.3);
+	float r = length(p * vec2(1.0, 0.72));
+	float w = atan(p.y, p.x);
+	float arm = sin(w * 3.0 + r * 11.0 - TIME * 2.0) * 0.5 + 0.5;
+	float ring = sin(r * 21.0 - TIME * 3.2) * 0.5 + 0.5;
+	float nah = 1.0 - smoothstep(0.15, 0.85, r);
+	vec3 c = mix(aussen.rgb * 0.55, innen.rgb, smoothstep(0.35, 0.9, arm) * nah);
+	c += funke.rgb * smoothstep(0.85, 1.0, ring * arm) * nah * 0.5;
+	c = mix(c, mix(innen.rgb, vec3(1.0), 0.35), 1.0 - smoothstep(0.0, 0.2, r));
+	ALBEDO = c;
+}
+"""
 
 ## Bodenposition des Helden (x, z) — setzt StadtSzene jedes Bild.
 var held_pos := Vector2.ZERO
@@ -49,6 +83,11 @@ var _blick := Vector3.ZERO
 ## Co-op: Mitspieler auf dem Platz — Name » {"fig", "schild", "pos", "aus_key"}.
 var _mitspieler: Dictionary = {}
 var _welt_knoten: Node3D
+## Bewohner an den Ständen: [Figur, Zeitversatz, Takt der Arbeit (0 = steht)].
+var _bewohner: Array = []
+## Schwebende Felsen um den Platz: [Knoten, Grundhöhe, Phase].
+var _felsen: Array = []
+static var _wirbel_shader: Shader
 ## Anzeige gleitet etwas schneller als der Held läuft (Netz ~12 Meldungen/s);
 ## weiter weg (Betreten/Teleport) springt sie.
 const MITSPIELER_TEMPO := 3.6 * 1.3
@@ -78,7 +117,6 @@ func springen(pos: Vector2, blick: Vector2) -> void:
 	if _held != null:
 		_held.position = Vector3(pos.x, 0.0, pos.y)
 		_held.rotation.y = atan2(blick.x, blick.y)
-	_blick = Vector3(pos.x, 0.0, pos.y)
 	_kamera_folgen(1.0)
 
 
@@ -154,6 +192,8 @@ func _szene_bauen() -> void:
 	_schmiede_haus(_ort_knoten(w, &"schmiede"))
 	_portal(_ort_knoten(w, &"portal"))
 	_lagerfeuer(_ort_knoten(w, &"lagerfeuer"))
+	_schmuck(w)
+	_umland(w)
 
 	# Eigener Held: im Co-op der mitgebrachte (Gast), sonst der erste der Party.
 	var eigener: Combatant = Net.mein_held() if Net.is_online() else null
@@ -323,6 +363,8 @@ func _haendler_stand(h: Node3D) -> void:
 	truhe.position = Vector3(1.85, 0, 0.55)
 	truhe.rotation.y = -0.4
 	Stil3D.teil(h, Stil3D.box(0.5, 0.5, 0.5), Stil3D.farbe("holz_hell"), Vector3(1.9, 0.25, -0.45), Vector3(0, 12, 0))
+	_bewohner_setzen(h, Stil3D.farbe("moos"), {"bekannt": true, "ruestung": 0, "haar": 4, "element": "gift"},
+		Vector3(-1.9, 0.0, 1.05), 25.0, 1.3, 0.0)
 	# Alchemie-Kessel neben dem Stand
 	Stil3D.teil(h, Stil3D.zylinder(0.34, 0.27, 0.42), Stil3D.farbe("eisen") * 0.6, Vector3(-1.95, 0.32, 0.5))
 	Stil3D.teil(h, Stil3D.zylinder(0.3, 0.3, 0.04), Stil3D.farbe("schleim"), Vector3(-1.95, 0.52, 0.5),
@@ -406,6 +448,8 @@ func _schmiede_haus(s: Node3D) -> void:
 	s.add_child(amboss)
 	amboss.position = Vector3(0.45, 0.2, 0.45)
 	amboss.rotation.y = 0.4
+	_bewohner_setzen(s, Stil3D.farbe("holz"), {"bekannt": true, "waffe": "kriegshammer", "haar": 8},
+		Vector3(-0.25, 0.2, 0.95), 105.0, 0.0, 1.9)
 	# Klingenständer an der Rückwand
 	Stil3D.teil(s, Stil3D.box(1.2, 0.08, 0.2), Stil3D.farbe("holz"), Vector3(0.75, 1.35, -1.0))
 	for i in 3:
@@ -431,16 +475,15 @@ func _portal(p: Node3D) -> void:
 		Vector3.ZERO, false, Stil3D.farbe("kristall") * 1.4)
 	var lila := Stil3D.farbe("lila")
 	Stil3D.teil(p, Stil3D.box(1.58, 2.3, 0.06), Stil3D.farbe("lila_dunkel"), Vector3(0, 1.38, 0),
-		Vector3.ZERO, false, lila * 1.2)
-	Stil3D.teil(p, Stil3D.zylinder(0.62, 0.62, 0.04), lila, Vector3(0, 1.4, 0.05),
-		Vector3(90, 0, 0), false, Stil3D.farbe("seele") * 0.9)
+		Vector3.ZERO, false)
+	_wirbel(p, Vector3(0, 1.38, 0.045))
 	var licht := OmniLight3D.new()
 	licht.light_color = lila
-	licht.light_energy = 1.3
+	licht.light_energy = 0.8
 	licht.omni_range = 4.5
 	licht.omni_attenuation = Stil3D.PUNKTLICHT_ABFALL
 	licht.position = Vector3(0, 1.4, 0.8)
-	licht.set_meta("basis", 1.3)
+	licht.set_meta("basis", 0.8)
 	p.add_child(licht)
 	_flackern.append(licht)
 	var funken := CPUParticles3D.new()
@@ -457,6 +500,105 @@ func _portal(p: Node3D) -> void:
 	funken.gravity = Vector3.ZERO
 	funken.position = Vector3(0, 1.4, 0.1)
 	p.add_child(funken)
+
+
+func _wirbel(p: Node3D, pos: Vector3) -> void:
+	if _wirbel_shader == null:
+		_wirbel_shader = Shader.new()
+		_wirbel_shader.code = WIRBEL_CODE
+	var mat := ShaderMaterial.new()
+	mat.shader = _wirbel_shader
+	mat.set_shader_parameter("aussen", Stil3D.farbe("lila_dunkel"))
+	mat.set_shader_parameter("innen", Stil3D.farbe("lila"))
+	mat.set_shader_parameter("funke", Stil3D.farbe("seele"))
+	var flaeche := QuadMesh.new()
+	flaeche.size = Vector2(1.58, 2.3)
+	var mi := MeshInstance3D.new()
+	mi.mesh = flaeche
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = pos
+	p.add_child(mi)
+
+
+## Ein Bewohner an seinem Platz. Er steht auf gesperrter Fläche, der Held
+## läuft nicht hindurch; takt > 0 = er schlägt in diesem Abstand zu.
+func _bewohner_setzen(eltern: Node3D, farbe: Color, aus: Dictionary, pos: Vector3, dreh: float,
+		versatz: float, takt: float) -> void:
+	var fig := FigurenBau.held_mit(farbe, aus)
+	eltern.add_child(fig)
+	fig.position = pos
+	fig.rotation_degrees.y = dreh
+	_bewohner.append([fig, versatz, takt])
+
+
+## Laternen, Wimpelketten und Bäume am Platzrand.
+func _schmuck(w: Node3D) -> void:
+	var holz := Stil3D.farbe("holz") * 0.7
+	var spitzen: Array[Vector3] = []
+	for grad: float in LATERNEN:
+		var fuss := _rand_punkt(grad, SCHMUCK_RADIUS)
+		Stil3D.teil(w, Stil3D.zylinder(0.07, 0.1, 2.1, 10), holz, fuss + Vector3(0, 1.05, 0))
+		Stil3D.teil(w, Stil3D.box(0.26, 0.3, 0.26), Stil3D.farbe("glut"), fuss + Vector3(0, 2.25, 0),
+			Vector3.ZERO, true, Stil3D.farbe("flamme") * 0.8)
+		Stil3D.teil(w, Stil3D.prisma(0.4, 0.2, 0.4), holz, fuss + Vector3(0, 2.5, 0))
+		spitzen.append(fuss + Vector3(0, 2.05, 0))
+	var farben := ["umhang", "gold", "kristall", "moos"]
+	for paar in WIMPEL:
+		var von: Vector3 = spitzen[paar[0]]
+		var bis: Vector3 = spitzen[paar[1]]
+		var teile := maxi(4, int(von.distance_to(bis) / 0.45))
+		var dreh := -rad_to_deg(atan2(bis.z - von.z, bis.x - von.x))
+		for i in teile + 1:
+			var t := float(i) / float(teile)
+			var ort := von.lerp(bis, t) - Vector3(0, sin(PI * t) * 0.45, 0)
+			Stil3D.teil(w, Stil3D.kugel(0.025, -1.0, 6), holz, ort, Vector3.ZERO, false)
+			if i == 0 or i == teile:
+				continue
+			Stil3D.teil(w, Stil3D.prisma(0.24, 0.3, 0.03), Stil3D.farbe(farben[i % farben.size()]),
+				ort - Vector3(0, 0.17, 0), Vector3(180, dreh, 0), false)
+	var wald := BiomStil.fuer(Enums.Biome.FOREST)
+	for i in BAEUME.size():
+		var baum := BiomKulisse.krone("laubbaum" if i % 2 == 0 else "tanne", wald).knoten("Baum")
+		w.add_child(baum)
+		baum.position = _rand_punkt(BAEUME[i], SCHMUCK_RADIUS - 0.2)
+		baum.rotation.y = float(i) * 1.9
+		baum.scale = Vector3.ONE * (2.1 + 0.2 * float(i % 3))
+
+
+static func _rand_punkt(grad: float, radius: float) -> Vector3:
+	var a := deg_to_rad(grad)
+	return Vector3(cos(a) * radius, 0.0, sin(a) * radius)
+
+
+## Schwebende Felsen rund um den Platz, wie die Brocken unter dem Dungeon.
+func _umland(w: Node3D) -> void:
+	var wald := BiomStil.fuer(Enums.Biome.FOREST)
+	var fels := Stil3D.farbe("hoehle_tief").lerp(Stil3D.farbe("stein"), 0.55)
+	var gras := Stil3D.farbe("moos") * 0.55
+	# [Grad, Abstand, Höhe, Breite]
+	var stellen := [[-163.0, 12.5, -1.4, 2.6], [-128.0, 14.5, -0.2, 3.2], [-52.0, 14.0, 0.2, 2.8],
+		[-17.0, 12.8, -1.8, 3.0], [14.0, 14.5, -2.6, 2.2], [172.0, 15.0, -2.8, 2.4]]
+	for i in stellen.size():
+		var d: Array = stellen[i]
+		var knoten := Node3D.new()
+		knoten.position = _rand_punkt(d[0], d[1]) + Vector3(0, d[2], 0)
+		w.add_child(knoten)
+		var umriss := TiefeKulisse.umriss(i + 3, 0.42)
+		var breite: float = d[3]
+		for teil: Array in [[TiefeKulisse.fels_mesh(i + 3, umriss), fels, Vector3(breite, breite * 0.8, breite)],
+				[TiefeKulisse.platte_mesh(umriss), gras, Vector3(breite, 1.4, breite)]]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = teil[0]
+			mi.material_override = Stil3D.material(teil[1])
+			mi.scale = teil[2]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			knoten.add_child(mi)
+		var baum := BiomKulisse.krone("tanne" if i % 2 == 0 else "laubbaum", wald).knoten("Baum")
+		knoten.add_child(baum)
+		baum.position = Vector3(0.2, 0.15, -0.1)
+		baum.scale = Vector3.ONE * (1.2 + 0.25 * float(i % 3))
+		_felsen.append([knoten, float(d[2]), float(i) * 1.7])
 
 
 ## Lagerfeuer (Südosten): Steinring, Holzscheite, Feuer mit Funken, zwei
@@ -571,7 +713,8 @@ func mitspieler_positionen() -> Dictionary:
 
 
 func _kamera_folgen(gewicht: float) -> void:
-	var ziel := Vector3(held_pos.x, 0.0, held_pos.y)
+	var anker := STADT_MITTE.lerp(held_pos, STADT_MITLAUF)
+	var ziel := Vector3(anker.x, 0.0, anker.y)
 	_blick = _blick.lerp(ziel, clampf(gewicht, 0.0, 1.0))
 	var pos := _blick + STADT_KAMERA
 	_kamera.transform = Transform3D(Basis.looking_at(_blick + STADT_BLICK - pos, Vector3.UP), pos)
@@ -594,6 +737,19 @@ func _process(delta: float) -> void:
 			_held.rotation.x = wurzel.x
 			_held.rotation.z = wurzel.z
 		_letzte = held_pos
+	for b in _bewohner:
+		var fig: Node3D = b[0]
+		if not fig.has_meta("glieder"):
+			continue
+		var t: float = _zeit + float(b[1])
+		var schlag := -1.0
+		if float(b[2]) > 0.0 and fmod(t, float(b[2])) < 0.9:
+			schlag = fmod(t, float(b[2]))
+		var wurzel := Gliederpuppe.beleben(fig, t, schlag, -1.0, false)
+		fig.rotation.x = wurzel.x
+		fig.rotation.z = wurzel.z
+	for f in _felsen:
+		(f[0] as Node3D).position.y = float(f[1]) + sin(_zeit * 0.5 + float(f[2])) * 0.14
 	_kamera_folgen(delta * 6.0)
 	for i in _flackern.size():
 		var licht := _flackern[i]
