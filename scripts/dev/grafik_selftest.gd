@@ -735,9 +735,9 @@ func _test_schmuck() -> void:
 	var kg: Dictionary = koenig.get_meta("glieder")
 	var kn: Dictionary = koenig_normal.get_meta("glieder")
 	_check(koenig.get_meta("hat_krone", false) and not koenig.has_meta("boss_krone")
-		and ((kg["krone"] as Node).get_child(0) as MeshInstance3D).mesh
-			!= ((kn["krone"] as Node).get_child(0) as MeshInstance3D).mesh,
-		"König-Schleim als Boss: eigene Großkrone im Krone-Glied, keine Zusatzkrone")
+		and ((kg["kerne"] as Node).get_child(0) as MeshInstance3D).mesh
+			!= ((kn["kerne"] as Node).get_child(0) as MeshInstance3D).mesh,
+		"König-Schleim als Boss: eigene Boss-Kerne (Siegelrot) im Kerne-Glied, keine Zusatzkrone")
 	koenig_normal.free()
 	var troll_boss := FigurenBau.fuer_archetyp(&"troll", {"boss": true, "massstab": 1.1})
 	var krone: Node3D = troll_boss.get_meta("boss_krone")

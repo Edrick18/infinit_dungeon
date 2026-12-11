@@ -30,7 +30,37 @@ const BOSS_DMG_RAMPE_ENDE := 60
 
 static func boss_schaden_faktor(tier: int) -> float:
 	var stufen := clampi(tier - BOSS_DMG_RAMPE_START, 0, BOSS_DMG_RAMPE_ENDE - BOSS_DMG_RAMPE_START)
-	return BOSS_DMG_MULT + BOSS_DMG_RAMPE * stufen
+	return (BOSS_DMG_MULT + BOSS_DMG_RAMPE * stufen) * boss_frueh_schaden(tier)
+
+
+## Frühe Bosse als Hürde (Lutz 2026-12-09), seit 2026-12-11 kürzer statt zäher:
+## weniger Boss-HP, mehr Boss-Schaden, damit ein früher Bosskampf rund 10 statt
+## 14 bis 19 Runden dauert. Gemessen: Abschnitts-Simulation (40 Läufe je Stufe)
+## rund 90 bis 97 % Boss-Sieg mit Tränken; Sofort-Tode von Nicht-Tanks aus voller
+## HP 1 bis 9 % der Treffer. Stufe 1 und 2 bleiben unverändert leicht, ab Stufe 40
+## gilt wieder 1,0. [Kartenstufe, HP-Faktor, Schadens-Faktor], dazwischen linear.
+const BOSS_FRUEH := [[2, 1.0, 1.0], [3, 0.95, 2.45], [5, 0.55, 2.0], [8, 0.74, 2.76],
+	[10, 0.75, 2.6], [12, 0.9, 2.4], [15, 1.0, 2.2], [20, 1.0, 1.7],
+	[25, 1.15, 2.4], [30, 1.02, 2.47], [40, 1.0, 1.0]]
+
+
+static func boss_frueh_hp(tier: int) -> float:
+	return _boss_frueh(tier, 1)
+
+
+static func boss_frueh_schaden(tier: int) -> float:
+	return _boss_frueh(tier, 2)
+
+
+static func _boss_frueh(tier: int, spalte: int) -> float:
+	if tier <= int(BOSS_FRUEH[0][0]):
+		return float(BOSS_FRUEH[0][spalte])
+	for i in range(1, BOSS_FRUEH.size()):
+		var a: Array = BOSS_FRUEH[i - 1]
+		var b: Array = BOSS_FRUEH[i]
+		if tier <= int(b[0]):
+			return lerpf(float(a[spalte]), float(b[spalte]), float(tier - int(a[0])) / (int(b[0]) - int(a[0])))
+	return float(BOSS_FRUEH[-1][spalte])
 
 ## Signature-Mechanik pro Boss-Archetyp (ausgewertet in Battle):
 ## Wut (Bär), Steinpanzer (Golem), Regeneration (Troll), Adds (Kultist/
@@ -316,7 +346,7 @@ const BRUTAL_RAMPE1_ENDE := 50
 ## HP-Faktor eines Bosses auf einer Kartenstufe.
 static func boss_hp_faktor(tier: int) -> float:
 	var rampe := clampi(tier - BOSS_HP_RAMPE_START, 0, BOSS_HP_RAMPE_ENDE - BOSS_HP_RAMPE_START)
-	return BOSS_HP_MULT * (1.0 + BOSS_HP_RAMPE * rampe)
+	return BOSS_HP_MULT * (1.0 + BOSS_HP_RAMPE * rampe) * boss_frueh_hp(tier)
 
 
 ## Endgame-Schere als Faktor für eine Kartenstufe (1.0 bis Stufe 25).
@@ -746,6 +776,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 			enemy.sprite_scale *= 1.3
 	_apply_dangerous_affix(group, card)
 	_apply_card_rarity(group, card)
+	_apply_auftakt(group, card, ebene)
 	return group
 
 
@@ -931,6 +962,15 @@ static func _compose_name(archetype: EnemyArchetype, modifiers: Array[EnemyModif
 	for modifier in modifiers:
 		names.append(modifier.display_name)
 	return "%s [%s]" % [name, ", ".join(names)]
+
+
+## Auftakt der Startkarte (DungeonGenerator.ist_auftakt): weniger Gruppen,
+## jeder normale Gegner dafür mit mehr XP und Beute.
+static func _apply_auftakt(foes: Array[Combatant], card: DungeonCard, ebene: int) -> void:
+	var faktor := DungeonGenerator.auftakt_faktor(card, ebene)
+	for foe in foes:
+		foe.loot_mult *= faktor
+		foe.xp_mult *= faktor
 
 
 ## Karten-Rarität: seltene Karten zahlen besser (Beute + XP auf allen Gegnern).

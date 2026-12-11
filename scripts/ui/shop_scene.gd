@@ -5,6 +5,8 @@ extends Control
 ## Kur-Tränken zusammen gebraut.
 
 const SHOP_SCENE := "res://scenes/hub/shop_scene.tscn"
+## Spalte „Name · im Vorrat“ der Trank-Liste.
+const NAME_BREITE := 300.0
 
 var _medaillen_ergebnis := ""  ## Text des letzten Medaillen-Tauschs
 var _gold_label: Label
@@ -111,6 +113,7 @@ func _make_section(body: Control, id: StringName) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scroll.follow_focus = true  # Tastatur: der fokussierte Eintrag bleibt im Bild
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED  # nie quer
 	body.add_child(scroll)
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -448,8 +451,18 @@ func _make_buy_row(def: ConsumableDef) -> Control:
 	info.text = _mit_vorrat(def)
 	info.tooltip_text = def.description
 	info.mouse_filter = Control.MOUSE_FILTER_PASS
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.custom_minimum_size.x = NAME_BREITE  # die Wirkungen stehen bündig
 	row.add_child(info)
+
+	# Wirkung sichtbar in der Zeile (den Tooltip sieht man per Tastatur nicht).
+	var wirkung := Label.new()
+	wirkung.text = def.description
+	wirkung.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+	wirkung.modulate = UiTheme.BLASS
+	wirkung.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	wirkung.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wirkung.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(wirkung)
 
 	var buy := Button.new()
 	buy.text = Loc.pick("Kaufen (%d G)", "Buy (%d G)") % def.price
@@ -475,9 +488,11 @@ func _make_craft_row(def: ConsumableDef) -> Control:
 	name_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	info.add_child(name_label)
 	var recipe_label := Label.new()
-	recipe_label.text = Loc.pick("Rezept: ", "Recipe: ") + _recipe_text(def)
+	recipe_label.text = Loc.pick("Rezept: ", "Recipe: ") + Raststaette.rezept_text(def)
 	recipe_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	recipe_label.modulate = UiTheme.BLASS
+	# Umbrechen: Das Allheilmittel schob sonst die Zeile samt Knopf aus dem Bild.
+	recipe_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_child(recipe_label)
 
 	var craft := Button.new()
@@ -495,11 +510,3 @@ static func _mit_vorrat(def: ConsumableDef) -> String:
 		GameState.consumable_count(def.id)]
 
 
-static func _recipe_text(def: ConsumableDef) -> String:
-	var parts: Array[String] = []
-	for id in def.craft_materials:
-		parts.append("%d× %s" % [def.craft_materials[id], MaterialLibrary.display_name(id)])
-	for id in def.craft_consumables:
-		parts.append("%d× %s" % [def.craft_consumables[id],
-			ConsumableLibrary.get_def(id).display_name])
-	return " + ".join(parts)

@@ -111,13 +111,24 @@ static func brauen(def: ConsumableDef, held: Combatant, state: Node) -> bool:
 	return held.item_einstecken(def.id)
 
 
-## „2× Manablüte“ bzw. „1× Brandsalbe + 1× Gegengift + …“.
+## „2× Manablüte“ bzw. „3× Heilkraut + 3× Manablüte“; braucht ein Rezept von
+## vielen Tränken je einen (Allheilmittel): „je 1× Brandsalbe, Gegengift, …“.
 static func rezept_text(def: ConsumableDef) -> String:
 	var teile: Array[String] = []
 	for id in def.craft_materials:
 		teile.append("%d× %s" % [int(def.craft_materials[id]), MaterialLibrary.display_name(id)])
+	var namen: Array[String] = []
+	var je_einer := def.craft_consumables.size() >= 3
 	for id in def.craft_consumables:
-		teile.append("%d× %s" % [int(def.craft_consumables[id]), ConsumableLibrary.get_def(id).display_name])
+		namen.append(ConsumableLibrary.get_def(id).display_name)
+		je_einer = je_einer and int(def.craft_consumables[id]) == 1
+	if je_einer:
+		teile.append(Loc.pick("je 1× ", "1× each: ") + ", ".join(namen))
+	else:
+		var i := 0
+		for id in def.craft_consumables:
+			teile.append("%d× %s" % [int(def.craft_consumables[id]), namen[i]])
+			i += 1
 	return " + ".join(teile)
 
 

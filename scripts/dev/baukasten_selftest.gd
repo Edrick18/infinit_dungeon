@@ -59,11 +59,11 @@ func _gleiche_stats(wert: int) -> StatBlock:
 
 func _test_sockel() -> void:
 	print("Sockel nach Level:")
-	_check(CharacterDef.block_sockets_for(1) == 3 and CharacterDef.block_sockets_for(7) == 3,
-		"Level 1–7: 3 Sockel")
-	_check(CharacterDef.block_sockets_for(8) == 4 and CharacterDef.block_sockets_for(18) == 5
+	_check(CharacterDef.block_sockets_for(1) == 3 and CharacterDef.block_sockets_for(3) == 3,
+		"Level 1–3: 3 Sockel")
+	_check(CharacterDef.block_sockets_for(4) == 4 and CharacterDef.block_sockets_for(18) == 5
 		and CharacterDef.block_sockets_for(30) == 6 and CharacterDef.block_sockets_for(50) == 7,
-		"Level 8/18/30/50: 4/5/6/7 Sockel")
+		"Level 4/18/30/50: 4/5/6/7 Sockel")
 	_check(CharacterDef.block_sockets_for(50, 1) == 8 and CharacterDef.block_sockets_for(200, 5) == 8,
 		"nach der Wiedergeburt 8 — Maximum")
 	_check(CharacterDef.next_socket_level(10) == 18 and CharacterDef.next_socket_level(60) == -1,
@@ -354,7 +354,10 @@ func _test_rezeptbuch() -> void:
 	_check(BlockLibrary.neu_ab_level(1, 3).size() == 3, "Level 1 » 3: drei neue Klötze (Verbündeter, Schwächen, Körper)")
 	var text := BlockLibrary.aufstieg_text(7, 8)
 	_check("Zufallsziel" in text or "Random target" in text, "Level 8: Zufallsziel wird angekündigt (%s)" % text)
-	_check("Sockel" in text or "socket" in text, "Level 8: +1 Sockel wird angekündigt")
+	_check(("Level 9" in text or "level 9" in text) and ("Wucht" in text or "Force" in text or "Might" in text),
+		"Level 8: nennt, was als Nächstes freikommt (%s)" % text)
+	var sockel_text := BlockLibrary.aufstieg_text(3, 4)
+	_check("Sockel" in sockel_text or "socket" in sockel_text, "Level 4: +1 Sockel wird angekündigt")
 	_check(BlockLibrary.aufstieg_text(61, 62).is_empty(), "ohne Neues kein Text")
 
 

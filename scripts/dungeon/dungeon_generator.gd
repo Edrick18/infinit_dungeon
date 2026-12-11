@@ -99,7 +99,11 @@ static func size_steps(tier: int) -> int:
 ## Gegnergruppen pro Ebene (Design-Review 2026-10-17: weniger Gegner, mehr
 ## XP): 8 + 2 je Größenstufe, also 8 bis 16. Vorher 6 + Stufe + 2 je
 ## Größenstufe — auf Stufe 50 über 60 Gruppen pro Ebene.
-const GRUPPEN_BASIS := 8
+## Lutz 2026-12-11: zwei Gruppen weniger je Ebene (vorher 8), bei gleichem Ertrag.
+const GRUPPEN_BASIS := 6
+const GRUPPEN_ERTRAG := 8          ## Maß für XP/Gold/Beute je Ebene (Stand bis 2026-12-11)
+## Auftakt: Auf der Startkarte stehen bis zum ersten Boss noch weniger Gruppen.
+const AUFTAKT_GRUPPEN := 4
 const GRUPPEN_ALT_DECKEL := 68  ## so viele passten früher höchstens auf eine Ebene
 
 
@@ -111,7 +115,25 @@ static func gegner_gruppen(tier: int) -> int:
 ## steigen so, dass eine Ebene insgesamt so viel abwirft wie vorher.
 static func beute_faktor(tier: int) -> float:
 	var alt := mini(6 + maxi(1, tier) + size_steps(tier) * 2, GRUPPEN_ALT_DECKEL)
-	return maxf(1.0, float(alt) / gegner_gruppen(tier))
+	var ertrag := maxi(alt, GRUPPEN_ERTRAG + size_steps(tier) * 2)
+	return maxf(1.0, float(ertrag) / gegner_gruppen(tier))
+
+
+static func ist_auftakt(card: DungeonCard, floor_index: int) -> bool:
+	return card != null and card.name_key == CardFactory.START_NAME_KEY \
+		and floor_index >= 0 and floor_index < BOSS_ALLE - 1
+
+
+## Gegnergruppen dieser Ebene dieser Karte.
+static func gruppen_auf(card: DungeonCard, floor_index: int) -> int:
+	return AUFTAKT_GRUPPEN if ist_auftakt(card, floor_index) else gegner_gruppen(card.tier)
+
+
+## Zusätzlicher XP-/Beute-Faktor, damit der Auftakt gleich viel abwirft.
+static func auftakt_faktor(card: DungeonCard, floor_index: int) -> float:
+	if not ist_auftakt(card, floor_index):
+		return 1.0
+	return float(gegner_gruppen(card.tier)) / AUFTAKT_GRUPPEN
 
 
 ## Endlose Ebenen (Lutz 2026-11-09): Jede Karte hat unendlich viele Ebenen.
@@ -285,7 +307,7 @@ static func generate(card: DungeonCard, floor_index := 0,
 
 	# Karten-Affixe verändern die Bevölkerung der Ebene; größere Karten
 	# bekommen mehr Gegner, Truhen und Events (Dichte bleibt erlebbar).
-	var enemy_count := gegner_gruppen(card.tier)
+	var enemy_count := gruppen_auf(card, floor_index)
 	if &"bevoelkert" in card.card_affix_ids:
 		enemy_count += 3
 	var chest_count := CHEST_COUNT + steps
@@ -683,6 +705,14 @@ static func opfer_meldung(gold: int) -> String:
 
 ## HUD-Text der Ebene: „Ebene 4  (Gegner +1)“, „Boss-Ebene 6“, „Großer Boss · Ebene 15“,
 ## ab Tiefe 1 mit „· Tiefe 1“.
+static func boss_ziel_text(ebene: int, boss_ebene: bool) -> String:
+	if boss_ebene:
+		return ""
+	@warning_ignore("integer_division")
+	var boss := (ebene / BOSS_ALLE + 1) * BOSS_ALLE
+	return Loc.pick("Boss auf Ebene %d", "Boss on floor %d") % boss
+
+
 static func ebenen_text(ebene: int, boss_ebene: bool) -> String:
 	var text: String
 	if boss_ebene and ist_grosser_boss(ebene):

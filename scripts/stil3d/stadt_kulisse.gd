@@ -12,18 +12,26 @@ extends MenueKulisse
 ## Bild (sie wird gesteuert, nicht nur angeschaut).
 
 ## Orte am Platz: Mitte (x, z), Drehung um Y in Grad (die Front zeigt nach
-## lokal +Z), halbe Grundfläche (x, z) und ob sie den Weg versperren.
+## lokal +Z), halbe Grundfläche (x, z), ob sie den Weg versperren und die
+## Höhe des Namensschilds über dem Boden.
 const ORTE := {
-	&"taverne": {"pos": Vector2(0.0, -4.6), "dreh": 0.0, "halb": Vector2(2.35, 1.65), "fest": true},
-	&"haendler": {"pos": Vector2(-4.6, -1.2), "dreh": 60.0, "halb": Vector2(2.3, 1.15), "fest": true},
-	&"schmiede": {"pos": Vector2(4.6, -1.2), "dreh": -60.0, "halb": Vector2(1.85, 1.5), "fest": true},
+	&"taverne": {"pos": Vector2(0.0, -4.6), "dreh": 0.0, "halb": Vector2(2.35, 1.65), "fest": true, "schild": 4.0},
+	&"haendler": {"pos": Vector2(-4.6, -1.2), "dreh": 60.0, "halb": Vector2(2.3, 1.15), "fest": true, "schild": 3.5},
+	&"schmiede": {"pos": Vector2(4.6, -1.2), "dreh": -60.0, "halb": Vector2(1.85, 1.5), "fest": true, "schild": 3.5},
 	# Stadt als Hub (Stufe b, 2026-11-09): Portal zu den Karten im Westen,
 	# Lagerfeuer (Werkstatt, Ausrüstung) im Südosten. Die Kamera schaut von
 	# Süden auf den Helden: vor (südlich) einer Tür darf nichts Hohes stehen,
 	# das Portal steht deshalb nordwestlich seiner Tür, schräg zur Kamera.
-	&"portal": {"pos": Vector2(-6.0, 2.8), "dreh": 45.0, "halb": Vector2(1.25, 0.4), "fest": true},
-	&"lagerfeuer": {"pos": Vector2(3.6, 4.4), "dreh": -140.0, "halb": Vector2(1.35, 0.75), "fest": true},
+	&"portal": {"pos": Vector2(-6.0, 2.8), "dreh": 45.0, "halb": Vector2(1.25, 0.4), "fest": true, "schild": 3.8},
+	&"lagerfeuer": {"pos": Vector2(3.6, 4.4), "dreh": -140.0, "halb": Vector2(1.35, 0.75), "fest": true, "schild": 1.5},
 }
+## Höhe einer Figur samt Hut (Mitspieler: samt Namensschild) — dort steht
+## kein Gebäudeschild.
+const FIGUR_HOEHE := 1.7
+const MITSPIELER_HOEHE := 1.9
+
+## Nach jeder Kamera-Nachführung (die Stadt setzt ihre Namensschilder).
+signal kamera_bewegt
 ## Abstand des Türpunkts vor der Front.
 const TUER_ABSTAND := 0.8
 const BRUNNEN := Vector2(0.0, 1.4)
@@ -72,6 +80,33 @@ func springen(pos: Vector2, blick: Vector2) -> void:
 		_held.rotation.y = atan2(blick.x, blick.y)
 	_blick = Vector3(pos.x, 0.0, pos.y)
 	_kamera_folgen(1.0)
+
+
+## Punkt in dieser Kulisse (Bildschirm) zu einem Weltpunkt — null, wenn er
+## hinter der Kamera liegt.
+func bild_punkt(welt: Vector3) -> Variant:
+	if _kamera == null or not is_inside_tree() or _kamera.is_position_behind(welt) \
+			or _vp.size.x <= 0 or _vp.size.y <= 0:
+		return null
+	return _kamera.unproject_position(welt) * (size / Vector2(_vp.size))
+
+
+## Bildschirm-Rechtecke der Figuren: eigener Held und Mitspieler.
+func figuren_rechtecke() -> Array[Rect2]:
+	var figuren: Array = [[held_pos, FIGUR_HOEHE, 0.35]]
+	for wer in _mitspieler:
+		figuren.append([_mitspieler[wer]["pos"], MITSPIELER_HOEHE, 0.6])
+	var rechtecke: Array[Rect2] = []
+	for f in figuren:
+		var p: Vector2 = f[0]
+		var unten: Variant = bild_punkt(Vector3(p.x, 0.0, p.y))
+		var oben: Variant = bild_punkt(Vector3(p.x, float(f[1]), p.y))
+		if unten == null or oben == null:
+			continue
+		var hoehe: float = (unten as Vector2).y - (oben as Vector2).y
+		var halb := hoehe * float(f[2])
+		rechtecke.append(Rect2((oben as Vector2).x - halb, (oben as Vector2).y, halb * 2.0, hoehe))
+	return rechtecke
 
 
 ## Bodenpunkt (x, z) unter einem Bildschirmpunkt — null, wenn der Strahl
@@ -540,6 +575,7 @@ func _kamera_folgen(gewicht: float) -> void:
 	_blick = _blick.lerp(ziel, clampf(gewicht, 0.0, 1.0))
 	var pos := _blick + STADT_KAMERA
 	_kamera.transform = Transform3D(Basis.looking_at(_blick + STADT_BLICK - pos, Vector3.UP), pos)
+	kamera_bewegt.emit()
 
 
 func _process(delta: float) -> void:

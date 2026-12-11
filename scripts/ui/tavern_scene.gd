@@ -7,8 +7,13 @@ extends Control
 ## Titelbildschirm, danach in die Stadt.
 
 const TITLE_SCENE := "res://scenes/title.tscn"
+## Breite der Heldenerstellung, solange es noch keinen Helden gibt.
+const ERSTER_BREITE := 520.0
 
 var _party_box: VBoxContainer
+## Die Tafel um „Neuer Held“ und die beiden daneben (ohne Helden ausgeblendet).
+var _neu_tafel: Control
+var _helden_tafeln: Array[Control] = []
 var _reserve_box: VBoxContainer
 var _recruit_box: VBoxContainer
 var _msg_label: Label
@@ -55,19 +60,11 @@ func _build_layout() -> void:
 	_zurueck_knopf = b.zurueck
 	_studio = PortraitStudio.new()
 	add_child(_studio)
-	b.setze_untertitel(Loc.pick("Erstelle bis zu %d eigene Helden (Name, Rüstungsfarbe, Start-Kit) — kostenlos. "
-		+ "Jeder startet gleich (Level 1, überall 5), niemand stirbt dauerhaft. "
-		+ "Maximal 4 sind aktiv — der Rest wartet auf der Bank (Platz für Co-op-Gäste!). "
-		+ "XP wird auf die aktiven Helden geteilt — die mit dem niedrigsten Level bekommen zusammen die Hälfte (Nachzügler-Bonus); stellen sie die Mehrheit, wird gleich geteilt. "
-		+ "Helden auf der Bank bekommen keinen Kampf-Anteil. "
-		+ "Bank-Helden trainieren mit (10 %% der Kampf-XP) bis 5 Level unter den Schwächsten der Party — oder sofort gegen Gold.",
-		"Create up to %d heroes of your own (name, armor color, starter kit) — free. "
-		+ "Everyone starts the same (level 1, 5 everywhere), nobody dies permanently. "
-		+ "Up to 4 are active — the rest waits on the bench (room for co-op guests!). "
-		+ "XP is split among the active heroes — the lowest-level ones together get half (catch-up bonus); if they are the majority, it is split equally. "
-		+ "Benched heroes get no share of battle XP. "
-		+ "Benched heroes train along (10%% of battle XP) up to 5 levels below the party's weakest — or instantly for gold.") \
-		% HeroLibrary.MAX_HEROES)
+	# Eine Zeile: XP-Teilung, Nachzügler und Bank-Training stehen im Lexikon
+	# („Level, XP & Party“).
+	b.setze_untertitel(Loc.pick("Neue Helden sind kostenlos. Höchstens %d Helden, davon %d in der Party.",
+		"New heroes are free. At most %d heroes, %d of them in the party.")
+		% [HeroLibrary.MAX_HEROES, HeroLibrary.MAX_PARTY_SIZE])
 	var root := b.inhalt
 
 	var columns := HBoxContainer.new()
@@ -78,6 +75,8 @@ func _build_layout() -> void:
 	_party_box = _column(columns, Loc.pick("Deine Party", "Your party"), 8, 1.15)
 	_reserve_box = _column(columns, Loc.pick("Auf der Bank", "On the bench"), 8, 1.1)
 	_recruit_box = _column(columns, Loc.pick("Neuer Held", "New hero"), 10, 0.75)
+	_helden_tafeln = [columns.get_child(0), columns.get_child(1)]
+	_neu_tafel = columns.get_child(2)
 
 	_msg_label = Label.new()
 	_msg_label.modulate = UiTheme.BELOHNUNG
@@ -113,6 +112,15 @@ func _refresh() -> void:
 	for box in [_party_box, _reserve_box, _recruit_box]:
 		for child in box.get_children():
 			child.queue_free()
+
+	# Erster Held: Party und Bank wären zwei leere Flächen — die Erstellung
+	# steht allein und breit in der Mitte.
+	var erster := _noch_kein_held()
+	for tafel in _helden_tafeln:
+		tafel.visible = not erster
+	_neu_tafel.custom_minimum_size.x = ERSTER_BREITE if erster else 0.0
+	_neu_tafel.size_flags_horizontal = Control.SIZE_EXPAND | Control.SIZE_SHRINK_CENTER if erster \
+		else Control.SIZE_EXPAND_FILL
 
 	for member in GameState.party:
 		_party_box.add_child(_member_row(member, true))
@@ -255,6 +263,10 @@ func _can_bench(member: Combatant) -> bool:
 	return own_count > 1 and not member.has_meta(&"guest_peer")
 
 
+func _noch_kein_held() -> bool:
+	return GameState.party.is_empty() and GameState.reserve.is_empty()
+
+
 ## Charakter-Erstellung: freier Name, wählbares Porträt, Starter-Kit.
 func _creation_form() -> Control:
 	var panel := PanelContainer.new()
@@ -284,7 +296,7 @@ func _creation_form() -> Control:
 
 	# 3D-Vorschau (per Ziehen drehbar), darunter Rüstungsfarbe + Startwaffe
 	# über die volle Spaltenbreite.
-	var preview := FigurenVorschau.new(Vector2i(110, 124))
+	var preview := FigurenVorschau.new(Vector2i(150, 170) if _noch_kein_held() else Vector2i(110, 124))
 	preview.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	box.add_child(preview)
 	var waehler := VBoxContainer.new()

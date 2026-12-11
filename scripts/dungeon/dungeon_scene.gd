@@ -306,6 +306,7 @@ func _process(delta: float) -> void:
 	_hud.aktualisieren(card.display_name, {
 		"stufe": Loc.pick("Stufe %d", "Tier %d") % card.tier,
 		"ebene": DungeonGenerator.ebenen_text(floor_index, map.has_boss),
+		"ziel": DungeonGenerator.boss_ziel_text(floor_index, map.has_boss),
 		"serie": DungeonGenerator.serien_chip(GameState.serie()),
 		"gegner": Loc.pick("Gegner %d", "Enemies %d") % (_enemies.size() + (1 if _boss_alive else 0)),
 		"gold": "Gold %d" % GameState.gold,

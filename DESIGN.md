@@ -1,4 +1,4 @@
-# Infinit Dungeon — Design-Dokument (Stand: 2026-10-17)
+# Mapbound Depths — Design-Dokument (Stand: 2026-10-17)
 
 Klassenloses, rundenbasiertes JRPG mit prozedural erzeugten Dungeons, einer Party aus bis zu
 vier Helden und freiem Skill-Bau aus Klötzen. Ausrüstung, Waffen-Training und selbst gebaute
@@ -193,7 +193,7 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   frei verteilbare Punkte. Glück → Krit mit abnehmendem Ertrag (Asymptote 45 %).
 - **Ausrüstung:** Waffe, Nebenhand/Schild, Helm, Rüstung, Handschuhe, Stiefel, 2 Ringe, Amulett.
   Zweihänder sperren die Nebenhand. Zweites Waffenset, frei wechselbar im Kampf.
-- **Skill-Slots:** 1 + 1 je 5 Level (höchstes je erreichtes Level zählt). Weitere Bauten liegen im
+- **Skill-Slots:** 2 + 1 je 5 Level (seit 2026-12-09, vorher 1 + 1 je 5) (höchstes je erreichtes Level zählt). Weitere Bauten liegen im
   Rezeptbuch.
 - **Rolle** entsteht nur aus Ausrüstung, Punkten, Waffen-Training und Skills — keine Klassen.
 
@@ -227,7 +227,12 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
 - **Bank:** 10 % Mittraining bis 5 Level unter dem Schwächsten der Party; Taverne-Training gegen
   Gold auf dieselbe Grenze (für Wiedergeborene Level unter 100 ×10 je Wiedergeburt, siehe
   Wiedergeburt). Wer einen Helden gezielt leveln will, setzt die anderen auf die Bank.
-- XP-Bedarf = quadratische Grundkurve × max(0,22; 0,42 × (Level/10)^1,15).
+- XP-Bedarf = quadratische Grundkurve × max(0,22; 0,42 × (Level/10)^1,15) × früher Aufschlag.
+- **Gleichmäßiger leveln am Anfang (Lutz 2026-12-09):** Level 1 bis 34 kosten mehr XP
+  (`Combatant.XP_FRUEH`: ×2,6 bis ×4,3 bis Level 10, läuft bis Level 35 auf ×1 aus). Vorher stieg die
+  Party bis Stufe 20 rund 2,5 bis 3,7 Level je Abschnitt, jetzt rund 1,5 (Stufe 10 1,4 · 30 1,4 mit
+  jeder 2. Gruppe). Die Zahlen für Stufe 10 und 30 im nächsten Punkt sind der Stand davor. Offen:
+  Skill-Plätze und Sockel früher freischalten, damit der langsamere Anfang nicht zäh wird.
 - **Ziel-Tempo:** bis ~Stufe 45 hält man mit den Belohnungskarten mit, ab Stufe 50 beginnt der Grind.
   Level pro Lauf auf eigener Stufe (4er-Party, jede 2. Gruppe): Stufe 10 ~3,7 · 30 ~3,2 · 50 ~2,0 ·
   100 ~0,7 (Wächter `balance_selftest`). Diese Ziele gelten für das Modell vor den endlosen Ebenen
@@ -275,7 +280,7 @@ bestimmen nur, *wie* er geliefert wird.
 - **Treffer-Arten:** Krit ×1,5 · Schwachstelle ×2 · beides = Volltreffer ×4.
 
 ### Bauregeln
-- **Sockel:** 3 auf Level 1, je +1 auf Level 8 / 18 / 30 / 50 und nach der ersten Wiedergeburt
+- **Sockel:** 3 auf Level 1, je +1 auf Level 4 / 18 / 30 / 50 (der erste seit 2026-12-09 auf 4 statt 8) und nach der ersten Wiedergeburt
   → max. 8. Gegner haben kein Sockel-Limit.
 - Keine Werte-Anforderungen. Jeder Klotz einmal pro Skill (außer Zusatztreffer).
 - **Gruppen (◆):** je höchstens ein Klotz (Quellen, Form/Zielwahl, Element, Varianten-Gruppen —
@@ -455,6 +460,12 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - Dynamischer Bestand: Gegner ziehen nach 2–4 min weiter, freie Plätze werden weit weg neu besetzt.
 
 ### Bosse
+- **Frühe Bosse als Hürde (Lutz 2026-12-09), kürzer statt zäher (2026-12-11):**
+  `EnemyFactory.BOSS_FRUEH` führt je Stufe getrennt einen HP- und einen Schadensfaktor (Stufe 3 bis
+  39). Weniger Boss-HP (×0,55 bis ×1,15), mehr Boss-Schaden (×1,7 bis ×2,76): Ein früher Bosskampf
+  dauert rund 10 bis 12 statt 14 bis 19 Runden. Ziel bleibt rund 90 % Boss-Sieg über einen Abschnitt
+  mit Tränken (gemessen 85 bis 100 %). Ohne Tränke im Einzelkampf: Stufe 10 rund 36 %, Stufe 30 rund
+  65 %. Sofort-Tode von Nicht-Tanks aus voller HP: 1 bis 9 % der Treffer. Stufe 1 und 2 bleiben leicht.
 - 12 Grundtypen können Boss sein, 3 nur als Boss (Schleimgott, Todesmeister, Dämonen-König).
 - **Signaturen** ab Stufe 3: Wut (Bär), Steinpanzer (Golem), Regeneration (Troll), Beschwören
   (Kultist, Nekromant), Gefolge (Hexenmeisterin, Verfluchter Bock, Kristallkönigin: Phase 2 ein,
@@ -477,6 +488,14 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 ---
 
 ## 6. Dungeons & Karten
+- **Weniger Gruppen (Lutz 2026-12-11):** je Ebene 6 + 2 je Größenstufe (vorher 8 + 2); XP, Gold und
+  Beute je Ebene bleiben (`DungeonGenerator.beute_faktor`). Folge: weniger Wiederholung und weniger
+  Trankverbrauch, die Kämpfe selbst sind nicht schwerer geworden.
+- **Auftakt:** Auf der Startkarte stehen auf Ebene 1 und 2 nur 4 Gruppen mit entsprechend mehr Ertrag.
+- **Wiedereinstieg:** Wer eine Boss-Ebene erreicht hat, steigt nach einer Niederlage auf ihr wieder
+  ein (nur Karten im eigenen Lager).
+- **Nächstes Ziel sichtbar:** Die Dungeon-Kopfzeile nennt die nächste Boss-Ebene, der Level-Aufstieg
+  die Klötze der nächsten Freischaltung.
 - **Karten** sind gespeicherte, wiederholbare Dungeons: Stufe = Gegnerlevel, Biom, Rarität
   (5 Stufen), 0–2 Karten-Affixe (Reich, Bevölkert, Schatz, Elitär, Uralt, Gefährlich), fester
   Seed. Legendäre Karten mit mitwachsendem Boss, Schatzkarten.
@@ -568,6 +587,8 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 ---
 
 ## 7. Beute & Wirtschaft
+- **Klotz-Affixe früher (2026-12-11):** Affixe, die auf früh verfügbare Klötze wirken, fallen ab
+  Stufe 1 bis 8 (vorher 5 bis 10). Gemessen: auf jeder Stufe trägt rund jeder vierte Fund eines.
 - **Items:** 32 Basen, 34 Affixe (16 Präfixe, 18 Suffixe), 5 Raritäten, Affix-Qualität.
   Affixe wirken in Prozent.
 - **Tränke:** % der Max-HP/MP oder ein Festwert, je nachdem was höher ist. Keine Trank-Drops —

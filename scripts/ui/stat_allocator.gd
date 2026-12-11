@@ -22,6 +22,11 @@ const HOLD_FIRST_DELAY := 0.4
 const HOLD_MIN_WAIT := 0.03
 const HOLD_ACCEL := 0.85
 
+## Mindestbreiten je Zeile: Attribut-Knopf (Spalte bündig) und Wirkungstext
+## (reicht auch im Sieg-Fenster für höchstens zwei Zeilen; es wird dafür breiter).
+const ATTRIBUT_BREITE := 160.0
+const WIRKUNG_BREITE := 240.0
+
 var hero: Combatant
 ## Bestätigen speichert den Spielstand. Auf der Kampf-Ergebnisseite aus: dort
 ## ist der Kampf noch nicht abgeschlossen (Boss-Belohnung erst mit „Weiter“),
@@ -135,12 +140,21 @@ func _build() -> void:
 		var stat_label := Button.new()
 		stat_label.flat = true
 		stat_label.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		stat_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		stat_label.custom_minimum_size = Vector2(ATTRIBUT_BREITE, 0)
 		stat_label.add_theme_font_size_override("font_size", 12)
 		stat_label.gui_input.connect(_zeilen_taste.bind(stat))
 		stat_label.focus_entered.connect(func() -> void: stat_label.flat = false)
 		stat_label.focus_exited.connect(func() -> void: stat_label.flat = true)
 		row.add_child(stat_label)
+		var wirkung := Label.new()
+		wirkung.text = _stat_wirkung(stat)
+		wirkung.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wirkung.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		wirkung.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		wirkung.custom_minimum_size = Vector2(WIRKUNG_BREITE, 0)
+		wirkung.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		wirkung.modulate = UiTheme.BLASS
+		row.add_child(wirkung)
 		var minus := _nudge_button(stat, -1)
 		row.add_child(minus)
 		var plus := _nudge_button(stat, 1)
@@ -244,6 +258,27 @@ func fokus_setzen() -> void:
 		if _rows.has(stat):
 			(_rows[stat]["label"] as Button).grab_focus.call_deferred()
 			return
+
+
+## Was das Attribut im Code bewirkt: Combatant.recompute_derived (HP/MP),
+## Battle (Waffen-/Zauberschaden, Heilung, Geist- und Vitalitäts-Faktor,
+## Beschwörung, Initiative, Flucht, Krit), Skill.get_mp_cost (INT) und
+## LootGenerator.roll_battle_loot (Glück).
+static func _stat_wirkung(stat: StringName) -> String:
+	match stat:
+		&"strength": return Loc.pick("Schaden von Angriff und Waffen-Skills",
+			"Damage of attacks and weapon skills")
+		&"intelligence": return Loc.pick("Zauberschaden und Heilzauber; Zauber kosten mehr MP",
+			"Spell damage and healing; spells cost more MP")
+		&"vitality": return Loc.pick("Max-HP; stärkt Körper-Skills",
+			"Max HP; strengthens body skills")
+		&"spirit": return Loc.pick("Max-MP, Heilung, Schild und Regeneration, HP von Beschwörungen",
+			"Max MP, healing, shield and regeneration, summon HP")
+		&"agility": return Loc.pick("Zugreihenfolge und Fluchtchance",
+			"Turn order and flee chance")
+		&"luck": return Loc.pick("Krit-Chance, Gold und Item-Funde",
+			"Crit chance, gold and item drops")
+	return ""
 
 
 static func _stat_short(stat: StringName) -> String:

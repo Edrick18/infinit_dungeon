@@ -28,6 +28,8 @@ extends Node
 ##     [--gold=N (Goldstand fürs Bild, Mini-Medaillen 7)]
 ##     [--follow (Gegenprobe: alle Scroll-Listen folgen dem Fokus)]
 ##     [--zeit (Szenenaufbau, Sieg-Fenster-Aufbau und längstes Bild danach)]
+##     [--fuehrung=N (Werkstatt, mit --hinweise: geführter Einstieg bis Schritt N, 2 = Slot gewählt,
+##       3 = Waffenangriff eingesetzt und Reiter Element, 4 = Feuer eingesetzt)]
 ##     [--live [--bilder=Ordner] [--praefix=kampf_live] [--runden-zeit=s] (Kampfbühne im echten
 ##       Kampfablauf: 6 » Teilung 7 » Verstärkung 8 » Runden » Zerfall 6, je Bild gemessen)]
 ##     [--zahlen (Kampf: je eine Schadenszahl jeder Art über den Gegnern, Treffer, Heilung und
@@ -222,6 +224,17 @@ func _ready() -> void:
 			szene.call(StringName(m))
 			for i in 10:
 				await get_tree().process_frame
+	if _wert("fuehrung") != "" and "_fuehrung_slot" in szene and szene._fuehrung_slot >= 0:
+		var schritt := int(_wert("fuehrung"))
+		if schritt >= 2:
+			szene._slot_zeigen(szene._fuehrung_slot)
+		if schritt >= 3:
+			szene.klotz_hinzufuegen(BlockLibrary.get_block(&"src_weapon"))
+			szene._kategorie_waehlen(2)
+		if schritt >= 4:
+			szene.klotz_hinzufuegen(BlockLibrary.get_block(&"elem_fire"))
+		for i in 10:
+			await get_tree().process_frame
 	for klick in _wert("klicks").split("|", false):
 		await _klick(szene, klick)
 	if _hat("follow"):

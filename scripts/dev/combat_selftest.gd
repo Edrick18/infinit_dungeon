@@ -29,6 +29,7 @@ func _init() -> void:
 	_test_spieltest5()
 	_test_widerstand_und_ausweichen()
 	_test_verteidigen_ereignis()
+	_test_ruestungsluecke()
 
 
 ## Die Bühnen-Effekte greifen auf Autoloads zu (Sfx, Settings) und kompilieren
@@ -1185,3 +1186,32 @@ func _test_schrift_rueckmeldung() -> void:
 	failures += waechter.fehler_melden()
 	buehne.queue_free()
 	ui.queue_free()
+
+
+## Hiebe durch die Lücke der Rüstung melden sich (wie Element-Schwächen).
+func _test_ruestungsluecke() -> void:
+	print("Rüstungslücke:")
+	var held := _fighter("Held", 10, true)
+	var ziel := _fighter("Panzer", 5, false, 5, 40)
+	ziel.armor = 60
+	ziel.natur_klasse = Enums.ArmorClass.PLATE
+	var kampf := _make_battle()
+	kampf.start([held], [ziel])
+	var luecke := ziel.ruestungs_luecke(held.level)
+	_check(not luecke.is_empty() and luecke.size() < 3, "Platte hat eine Lücke (%s)" % [luecke])
+	var treffer: Array = []
+	kampf.effekt.connect(func(d: Dictionary) -> void:
+		if d.get("art") == &"luecke":
+			treffer.append(d))
+	var durch: Array[Enums.PhysicalSubtype] = [luecke[0]]
+	kampf._deal_damage(held, ziel, 20.0, Enums.DamageAxis.PHYSICAL, durch)
+	_check(treffer.size() == 1 and treffer[0].get("an") == ziel, "Hieb durch die Lücke: ein Ereignis")
+	for art in [Enums.PhysicalSubtype.SLASH, Enums.PhysicalSubtype.PIERCE, Enums.PhysicalSubtype.BLUNT]:
+		if not art in luecke:
+			treffer.clear()
+			var daneben: Array[Enums.PhysicalSubtype] = [art]
+			kampf._deal_damage(held, ziel, 20.0, Enums.DamageAxis.PHYSICAL, daneben)
+			_check(treffer.is_empty(), "Hieb auf die Panzerung: kein Ereignis")
+			break
+	ziel.armor = 0
+	_check(ziel.ruestungs_luecke(held.level).is_empty(), "ohne Rüstung keine Lücke")

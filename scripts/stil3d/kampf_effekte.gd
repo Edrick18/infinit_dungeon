@@ -414,7 +414,7 @@ static func dot_merkmale(e: Dictionary) -> Dictionary:
 
 static func _hat_popup(e: Dictionary) -> bool:
 	match e.get("art"):
-		&"krit", &"block", &"widerstand", &"ausweichen":
+		&"krit", &"block", &"widerstand", &"ausweichen", &"luecke":
 			return true
 		&"element":
 			return not is_equal_approx(float(e.get("faktor", 1.0)), 1.0)
@@ -1149,6 +1149,10 @@ func _popup(e: Dictionary, punkt: Vector2) -> void:
 		&"block":
 			text = Loc.pick("Block!", "Block!")
 			farbe = ABWEHR_FARBE
+		&"luecke":
+			text = Loc.pick("RÜSTUNGSLÜCKE!", "ARMOR GAP!")
+			farbe = UiTheme.GOLD
+			groesse = 20
 		&"widerstand":
 			text = Loc.pick("widersteht", "resists")
 			farbe = ABWEHR_FARBE

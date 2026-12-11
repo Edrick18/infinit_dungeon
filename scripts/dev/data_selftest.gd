@@ -178,9 +178,9 @@ func _test_character() -> void:
 
 	_check(hero.stats_at_level(1).strength == 5, "Level 1 = Basiswerte")
 	_check(hero.stats_at_level(10).strength == 23, "Level 10: 5 + 9×2 = 23")
-	_check(CharacterDef.skill_slots_for_level(1) == 1, "Level 1: 1 Skill-Slot")
-	_check(CharacterDef.skill_slots_for_level(5) == 2, "Level 5: 2 Slots")
-	_check(CharacterDef.skill_slots_for_level(23) == 5, "Level 23: 5 Slots")
+	_check(CharacterDef.skill_slots_for_level(1) == 2, "Level 1: 2 Skill-Slots")
+	_check(CharacterDef.skill_slots_for_level(5) == 3, "Level 5: 3 Slots")
+	_check(CharacterDef.skill_slots_for_level(23) == 6, "Level 23: 6 Slots")
 
 
 func _test_dungeon_card() -> void:

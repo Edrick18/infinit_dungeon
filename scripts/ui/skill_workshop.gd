@@ -55,6 +55,20 @@ var _kategorie := 0
 var _kat_tabs: Array[Button] = []
 var _suche: LineEdit
 var _filter: CheckButton
+## Geführter Einstieg (einmal je Spielstand): der erste eigene Skill in vier
+## Schritten. Die Tafel sperrt nichts; der Schritt ergibt sich allein aus dem
+## Zustand des Ziel-Slots. Der Merker wird gesetzt, wenn die Führung endet
+## (fertig, übersprungen oder nichts zu führen) — bis dahin setzt sie beim
+## nächsten Besuch fort.
+const FUEHRUNG_MERKER := "werkstatt"
+const FUEHRUNG_SCHRITTE := 4
+var _fuehrung_held: Combatant = null  ## null = keine Führung
+var _fuehrung_slot := -1              ## Ziel-Slot (Index in den Skills des Helden)
+var _fuehrung_schritt := 0            ## 1..FUEHRUNG_SCHRITTE, 0 = keine Führung
+var _fuehrung_tafel: PanelContainer
+var _fuehrung_zaehler: Label
+var _fuehrung_text: Label
+var _fuehrung_knopf: Button
 
 
 func _ready() -> void:
@@ -67,10 +81,7 @@ func _ready() -> void:
 	_selected = GameState.eigene_helden()[0]  # nie ein Co-op-Gast-Held
 	_rebuild_all()
 	UiTheme.focus_first_button(self)
-	if GameState.first_time("werkstatt"):
-		UiTheme.show_hint(self, Loc.pick("Die Skill-Werkstatt", "The skill workshop"),
-			Loc.pick("Skills baust du selbst aus BAUSTEINEN: eine Quelle (Waffenangriff oder Zauber), dazu Form, Element und Zutaten nach Geschmack.\n\nZiehe einen Klotz in einen Sockel oder klicke ihn an (er landet im gold umrandeten Skill). Beim Ziehen zeigen die Sockel GRÜN, wenn er passt, und ROT mit Grund, wenn nicht. Unter jedem Skill steht live, was er tut.\n\nDie Klötze bilden eine KETTE in fester Reihenfolge: Quelle, Form, Element, Effekte, Eigenschaften. Die Kerben links zeigen, an welche Quellen ein Klotz passt (oben eckig Waffe, Mitte rund Zauber, unten spitz Körper); passende Klötze sind in der Bibliothek hell.\n\nJeder Skill hat SOCKEL (3 zu Beginn, mehr mit höherem Level). Jeder Klotz passt nur einmal hinein, ◆-Klötze nur einer pro Gruppe, ★-Kern-Klötze nur einer pro Skill. Eigenschaften multiplizieren MP-Kosten und Schaden; der Zusatztreffer darf mehrfach hinein.\n\nKeine Idee? Unter \"Vorlage\" stecken fertige Rezepte aus deinen freigeschalteten Klötzen.",
-			"You build skills yourself from BLOCKS: a source (weapon attack or spell), plus form, element and ingredients to taste.\n\nDrag a block into a socket or click it (it goes into the gold-framed skill). While dragging, sockets show GREEN when it fits and RED with a reason when not. Each skill shows live what it does.\n\nBlocks form a CHAIN in a fixed order: source, form, element, effects, traits. The notches on the left show which sources a block fits (top square weapon, middle round spell, bottom pointed body); fitting blocks are bright in the library.\n\nEvery skill has SOCKETS (3 at first, more at higher levels). Each block fits only once, ◆ blocks only one per group, ★ core blocks only one per skill. Traits multiply MP cost and damage; the extra hit may go in several times.\n\nNo idea? \"Template\" holds ready-made recipes from your unlocked blocks."))
+	_fuehrung_starten()
 
 
 func _notification(what: int) -> void:
@@ -142,7 +153,7 @@ class SocketSlot:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.clip_text = true
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		label.custom_minimum_size = Vector2(76, 0)
+		label.custom_minimum_size = Vector2(82, 0)  # „Weapon attack“ braucht 80 px
 		label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		box.add_child(label)
@@ -360,6 +371,129 @@ func _vorlage_anwenden(skill: Skill, vorlage: Skill) -> void:
 	Sfx.play(&"bestaetigen")
 	_test_log.text = ""  # der Ersetzen-Hinweis ist erledigt
 	_rebuild_editors()
+
+
+# --- Geführter Einstieg ----------------------------------------------------------
+
+## Schmale Zeile über den Skills: „Schritt n von m“, ein Satz, ein Knopf.
+## Sie nimmt sich nie selbst den Fokus; der Knopf ist per WASD erreichbar.
+func _fuehrung_tafel_bauen() -> PanelContainer:
+	_fuehrung_tafel = PanelContainer.new()
+	_fuehrung_tafel.visible = false
+	_fuehrung_tafel.set_meta(&"nicht_zuerst", true)  # nie der Start-Fokus
+	var zeile := HBoxContainer.new()
+	zeile.add_theme_constant_override("separation", 12)
+	_fuehrung_tafel.add_child(zeile)
+	_fuehrung_zaehler = Label.new()
+	_fuehrung_zaehler.add_theme_color_override("font_color", UiTheme.GOLD)
+	zeile.add_child(_fuehrung_zaehler)
+	_fuehrung_text = Label.new()
+	_fuehrung_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_fuehrung_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	zeile.add_child(_fuehrung_text)
+	_fuehrung_knopf = Button.new()
+	_fuehrung_knopf.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_fuehrung_knopf.pressed.connect(_fuehrung_beenden)
+	zeile.add_child(_fuehrung_knopf)
+	return _fuehrung_tafel
+
+
+func _fuehrung_starten() -> void:
+	if FUEHRUNG_MERKER in GameState.hints_seen:
+		return
+	_fuehrung_held = _selected
+	_fuehrung_slot = _fuehrung_ziel(_selected)
+	_fuehrung_aktualisieren()
+
+
+## Ziel-Slot: der erste leere; sonst (Führung beim letzten Besuch begonnen)
+## der erste hinter Slot 1, in dem bisher nur eine Quelle steckt. -1 = keiner.
+static func _fuehrung_ziel(held: Combatant) -> int:
+	var anzahl := mini(held.skills.size(), held.skill_slots())
+	for i in anzahl:
+		if held.skills[i].blocks.is_empty():
+			return i
+	for i in range(1, anzahl):
+		if held.skills[i].blocks.all(func(b: SkillBlock) -> bool: return b is SourceBlock):
+			return i
+	return -1
+
+
+## Der Schritt, der für den Ziel-Slot jetzt ansteht (0 = nichts zu führen):
+## 1 Slot wählen, 2 Quelle, 3 Feuer, 4 fertig.
+func _fuehrung_schritt_jetzt() -> int:
+	var held := _fuehrung_held
+	var feuer := BlockLibrary.get_block(&"elem_fire")
+	if feuer == null or _fuehrung_slot < 0 \
+			or _fuehrung_slot >= mini(held.skills.size(), held.skill_slots()):
+		return 0
+	var skill: Skill = held.skills[_fuehrung_slot]
+	if skill.blocks.any(func(b: SkillBlock) -> bool: return b is ElementBlock):
+		# Mit Element gebaut (Feuer oder ein anderes): fertig, wenn er einsetzbar ist.
+		return FUEHRUNG_SCHRITTE if KlotzKette.werkstatt_fehler(skill, held).is_empty() \
+			and skill.usable_with_weapon(held) else 0
+	if not GameState.is_block_unlocked(feuer, held.level, held):
+		return 0
+	var schritt := 3
+	if skill.get_sources().is_empty():
+		var quelle_frei := BlockLibrary.all_blocks().any(func(b: SkillBlock) -> bool:
+			return b is SourceBlock and GameState.is_block_unlocked(b, held.level, held))
+		if not skill.blocks.is_empty() or not quelle_frei:
+			return 0
+		schritt = 2
+	elif not KlotzKette.passt_einfuegen(skill, KlotzKette.einfuege_index(skill, feuer), feuer, held).is_empty():
+		return 0  # Feuer passt an diesen Bau nicht
+	return schritt if _aktiv_index == _fuehrung_slot else 1
+
+
+static func _fuehrung_satz(schritt: int, slot_nummer: int) -> String:
+	match schritt:
+		1: return Loc.pick("Wähle oben rechts Slot %d für deinen neuen Skill.",
+			"Select slot %d at the top right for your new skill.") % slot_nummer
+		2: return Loc.pick("Setze eine Quelle ein: Reiter „Quelle“, dann Klick oder E auf einen Klotz.",
+			"Add a source: tab \"Source\", then click a block or press E on it.")
+		3: return Loc.pick("Setze das Element Feuer ein (Reiter „Element“). Viele Gegner der ersten Karten sind gegen Feuer schwach.",
+			"Add the fire element (tab \"Element\"). Many enemies on the first maps are weak to fire.")
+		4: return Loc.pick("Fertig. Im Kampf steht der Skill unter „Skills“ zur Wahl.",
+			"Done. In battle the skill is available under \"Skills\".")
+	return ""
+
+
+## Nach jeder Änderung (_refresh_editors): Schritt aus dem Zustand ablesen.
+func _fuehrung_aktualisieren() -> void:
+	if _fuehrung_held == null or _fuehrung_tafel == null:
+		return
+	if _fuehrung_schritt == FUEHRUNG_SCHRITTE:
+		return  # Abschluss steht, bis „Schließen“ gedrückt wird
+	if _selected != _fuehrung_held:
+		_fuehrung_tafel.visible = false  # anderer Held: Pause, kein Ende
+		return
+	_fuehrung_schritt = _fuehrung_schritt_jetzt()
+	if _fuehrung_schritt == 0:
+		_fuehrung_beenden()
+		return
+	if _fuehrung_schritt == FUEHRUNG_SCHRITTE:
+		GameState.first_time(FUEHRUNG_MERKER)  # gebaut: kommt nicht wieder
+	_fuehrung_zaehler.text = Loc.pick("Schritt %d von %d", "Step %d of %d") % [_fuehrung_schritt, FUEHRUNG_SCHRITTE]
+	_fuehrung_text.text = _fuehrung_satz(_fuehrung_schritt, _fuehrung_slot + 1)
+	_fuehrung_knopf.text = Loc.pick("Schließen", "Close") if _fuehrung_schritt == FUEHRUNG_SCHRITTE \
+		else Loc.pick("Überspringen", "Skip")
+	_fuehrung_tafel.visible = true
+
+
+## Ende für diesen Spielstand: „Überspringen“, „Schließen“ oder nichts zu
+## führen. Lag der Fokus auf dem Knopf der Tafel, geht er an die Sockel.
+func _fuehrung_beenden() -> void:
+	GameState.first_time(FUEHRUNG_MERKER)
+	_fuehrung_held = null
+	_fuehrung_schritt = 0
+	var hatte_fokus := _fuehrung_knopf.has_focus()
+	_fuehrung_tafel.visible = false
+	if not hatte_fokus or _editors.is_empty():
+		return
+	var sockel: Array = _editors[clampi(_aktiv_index, 0, _editors.size() - 1)]["sockets"]
+	if not sockel.is_empty() and is_instance_valid(sockel[0]):
+		(sockel[0] as Control).grab_focus()
 
 
 # --- Skill-Test ----------------------------------------------------------------
@@ -633,6 +767,8 @@ func _build_layout() -> void:
 	_slot_leiste.add_theme_constant_override("h_separation", 4)
 	_slot_leiste.add_theme_constant_override("v_separation", 4)
 	kopf.add_child(_slot_leiste)
+
+	main.add_child(_fuehrung_tafel_bauen())
 
 	# Hauptbereich: oben die Skills (Ziel), darunter die Bibliothek (Quelle) —
 	# Klötze wandern von unten nach oben in die Sockel.
@@ -1094,6 +1230,7 @@ func _refresh_editors() -> void:
 			editor["vorschau"].text = ""
 	_slot_leiste_aktualisieren()
 	_bibliothek_markieren()
+	_fuehrung_aktualisieren()
 	# Texte ändern die Skill-Höhe (Zeilen kommen und gehen).
 	_skill_hoehe_setzen.call_deferred()
 

@@ -1,6 +1,6 @@
 @echo off
 rem Doppelklick: laesst erst alle Selbsttests laufen, baut dann
-rem build\InfinitDungeon.exe (alles in einer Datei), prueft deren Inhalt und
+rem build\MapboundDepths.exe (alles in einer Datei), prueft deren Inhalt und
 rem packt daneben eine ZIP zum Weitergeben. Ohne gruene Tests wird nicht gebaut.
 rem Braucht die portable Godot-Engine in godot\ und die Export-Vorlagen 4.7
 rem (sind installiert).
@@ -43,10 +43,10 @@ goto bauen
 echo [2/5] ACHTUNG: Selbsttests UEBERSPRUNGEN (Aufruf mit ohne-tests).
 
 :bauen
-echo [3/5] Baue build\InfinitDungeon.exe ...
-"%GODOT%" --headless --path . --export-release "Windows Desktop" build\InfinitDungeon.exe
+echo [3/5] Baue build\MapboundDepths.exe ...
+"%GODOT%" --headless --path . --export-release "Windows Desktop" build\MapboundDepths.exe
 if errorlevel 1 goto fehler
-if not exist build\InfinitDungeon.exe goto fehler
+if not exist build\MapboundDepths.exe goto fehler
 
 rem Vor dem Packen: Eine EXE mit KI-Bruecke oder Entwicklerwerkzeugen soll gar
 rem nicht erst in der ZIP landen.
@@ -54,11 +54,11 @@ echo [4/5] Pruefe den Inhalt der EXE ...
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "%~dp0release-pruefen.ps1"
 if errorlevel 1 goto release_rot
 
-echo [5/5] Packe build\InfinitDungeon.zip ...
-powershell -NoProfile -Command "Compress-Archive -Path 'build\InfinitDungeon.exe','README.md','LICENSES.txt' -DestinationPath 'build\InfinitDungeon.zip' -Force"
+echo [5/5] Packe build\MapboundDepths.zip ...
+powershell -NoProfile -Command "Compress-Archive -Path 'build\MapboundDepths.exe','README.md','LICENSES.txt' -DestinationPath 'build\MapboundDepths.zip' -Force"
 
 echo.
-echo Fertig: build\InfinitDungeon.exe
+echo Fertig: build\MapboundDepths.exe
 if "%TESTS%"=="schnell" echo ACHTUNG: SCHNELL-BUILD mit verkuerztem Testlauf. Nicht zum Weitergeben.
 if "%TESTS%"=="keine" echo ACHTUNG: BUILD OHNE TESTS. Nicht zum Weitergeben.
 explorer build
@@ -80,7 +80,7 @@ exit /b 1
 
 :release_rot
 echo.
-echo Abbruch: Die neue build\InfinitDungeon.exe hat die Inhaltspruefung nicht
+echo Abbruch: Die neue build\MapboundDepths.exe hat die Inhaltspruefung nicht
 echo bestanden. NICHT weitergeben. Die ZIP wurde nicht neu gepackt und stammt
 echo noch vom vorigen Bau.
 pause

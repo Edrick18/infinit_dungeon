@@ -361,6 +361,25 @@ func _test_lauf(gs: Node) -> void:
 	_check(groessen[100] <= groessen[10] + 2, "Laufdaten wachsen nicht mit der Tiefe (Ebene 11: %d, Ebene 101: %d Zeichen)"
 		% [groessen[10], groessen[100]])
 	gs.clear_run()
+	# Wer eine Boss-Ebene erreicht hat, steigt nach einer Niederlage dort ein.
+	var neue_karte := CardFactory.make_starter_card()
+	var nur_neue: Array[DungeonCard] = [neue_karte]
+	gs.cards = nur_neue
+	gs.start_run(neue_karte)
+	gs.ebene_wechseln(1)
+	_check(neue_karte.fortschritt_ebene == 0, "normale Ebene: noch kein Wiedereinstieg")
+	gs.ebene_wechseln(2)
+	_check(neue_karte.fortschritt_ebene == 2 and neue_karte.times_completed == 0,
+		"Boss-Ebene erreicht: Wiedereinstieg dort, ohne Abschluss")
+	gs.clear_run(GameState.AUSGANG_NIEDERLAGE)
+	_check(neue_karte.fortschritt_ebene == 2, "Niederlage lässt den Wiedereinstieg stehen")
+	gs.start_run(neue_karte, 2)
+	gs.coop_guest_run = true
+	gs.ebene_wechseln(5)
+	_check(neue_karte.fortschritt_ebene == 2, "Lauf eines Co-op-Hosts merkt nichts")
+	gs.coop_guest_run = false
+	gs.clear_run()
+	gs.cards = karten
 
 
 func _test_alte_laeufe(gs: Node) -> void:

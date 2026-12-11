@@ -1,10 +1,10 @@
-# Infinit Dungeon
+# Mapbound Depths
 
 Version 0.1.0 · Windows · Deutsch und Englisch · [English version below](#english)
 
 ## Deutsch
 
-Infinit Dungeon ist ein klassenloses, rundenbasiertes JRPG mit prozedural erzeugten Dungeons und einer Party aus bis zu vier Helden. Die Skills baut man selbst aus Klötzen; Ausrüstung, Waffen-Training und die eigenen Skills bestimmen, welche Rolle ein Held spielt.
+Mapbound Depths ist ein klassenloses, rundenbasiertes JRPG mit prozedural erzeugten Dungeons und einer Party aus bis zu vier Helden. Die Skills baut man selbst aus Klötzen; Ausrüstung, Waffen-Training und die eigenen Skills bestimmen, welche Rolle ein Held spielt.
 
 Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 
@@ -39,7 +39,7 @@ Die Tasten für Bewegen, Interagieren, Inventar und Werkstatt lassen sich unter 
 
 ### Starten
 
-ZIP entpacken und `InfinitDungeon.exe` starten; eine Installation gibt es nicht.
+ZIP entpacken und `MapboundDepths.exe` starten; eine Installation gibt es nicht.
 
 Die EXE ist nicht signiert. Windows SmartScreen meldet beim ersten Start deshalb „Der Computer wurde durch Windows geschützt“. Über „Weitere Informationen“ und dann „Trotzdem ausführen“ startet das Spiel.
 
@@ -73,13 +73,13 @@ Das Projekt ist in GDScript für Godot 4.7 geschrieben; das Design-Dokument ist 
 
 #### Bauen
 
-`EXE-bauen.bat` (Doppelklick) startet zuerst den vollen Testlauf und baut nur, wenn alle Tests bestehen; danach liegen `build\InfinitDungeon.exe` und die ZIP zum Weitergeben im Ordner `build`. Nach dem Export prüft `release-pruefen.ps1`, dass die EXE weder die KI-Brücke noch Entwicklerwerkzeuge enthält. Für bewusste Schnell-Builds gibt es `EXE-bauen.bat schnell` (verkürzter Testlauf) und `EXE-bauen.bat ohne-tests`. Gebraucht werden die portable Godot-Engine 4.7 im Ordner `godot\` und die Export-Vorlagen 4.7.
+`EXE-bauen.bat` (Doppelklick) startet zuerst den vollen Testlauf und baut nur, wenn alle Tests bestehen; danach liegen `build\MapboundDepths.exe` und die ZIP zum Weitergeben im Ordner `build`. Nach dem Export prüft `release-pruefen.ps1`, dass die EXE weder die KI-Brücke noch Entwicklerwerkzeuge enthält. Für bewusste Schnell-Builds gibt es `EXE-bauen.bat schnell` (verkürzter Testlauf) und `EXE-bauen.bat ohne-tests`. Gebraucht werden die portable Godot-Engine 4.7 im Ordner `godot\` und die Export-Vorlagen 4.7.
 
 ---
 
 ## English
 
-Infinit Dungeon is a classless, turn-based JRPG with procedurally generated dungeons and a party of up to four heroes. You build your skills yourself from blocks; equipment, weapon training and your own skills decide which role a hero plays.
+Mapbound Depths is a classless, turn-based JRPG with procedurally generated dungeons and a party of up to four heroes. You build your skills yourself from blocks; equipment, weapon training and your own skills decide which role a hero plays.
 
 A solo hobby project, made with Godot Engine 4.7.
 
@@ -114,7 +114,7 @@ The keys for moving, interacting, inventory and workshop can be rebound under Op
 
 ### Starting the game
 
-Unpack the ZIP and run `InfinitDungeon.exe`; there is no installer.
+Unpack the ZIP and run `MapboundDepths.exe`; there is no installer.
 
 The EXE is not signed. Windows SmartScreen therefore reports "Windows protected your PC" on first start. "More info" and then "Run anyway" starts the game.
 
@@ -148,4 +148,4 @@ The project is written in GDScript for Godot 4.7; the design document is `DESIGN
 
 #### Building
 
-`EXE-bauen.bat` (double-click) first runs the full test run and only builds if every test passes; afterwards `build\InfinitDungeon.exe` and the ZIP for sharing are in the `build` folder. After the export, `release-pruefen.ps1` checks that the EXE contains neither the AI bridge nor developer tools. For deliberate quick builds there are `EXE-bauen.bat schnell` (shortened test run) and `EXE-bauen.bat ohne-tests` (no tests). It needs the portable Godot Engine 4.7 in the `godot\` folder and the 4.7 export templates.
+`EXE-bauen.bat` (double-click) first runs the full test run and only builds if every test passes; afterwards `build\MapboundDepths.exe` and the ZIP for sharing are in the `build` folder. After the export, `release-pruefen.ps1` checks that the EXE contains neither the AI bridge nor developer tools. For deliberate quick builds there are `EXE-bauen.bat schnell` (shortened test run) and `EXE-bauen.bat ohne-tests` (no tests). It needs the portable Godot Engine 4.7 in the `godot\` folder and the 4.7 export templates.

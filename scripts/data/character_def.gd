@@ -16,15 +16,16 @@ extends Resource
 @export var growth_per_level: StatBlock
 
 
-## Skill-Slots: 1 auf Level 1, +1 alle 5 Level, kein Cap.
+## Skill-Slots: 2 auf Level 1 (seit 2026-12-09, vorher 1: der Skill-Bau soll
+## von Anfang an eine Wahl lassen), +1 alle 5 Level, kein Cap.
 static func skill_slots_for_level(level: int) -> int:
-	return 1 + maxi(0, level) / 5
+	return 2 + maxi(0, level) / 5
 
 
 ## Sockel pro Skill (Baukasten 2.0): 3 ab Start, je +1 auf diesen Leveln,
 ## +1 nach der ersten Wiedergeburt — Maximum 8.
 const SOCKEL_START := 3
-const SOCKEL_LEVEL: Array[int] = [8, 18, 30, 50]
+const SOCKEL_LEVEL: Array[int] = [4, 18, 30, 50]
 
 
 static func block_sockets_for(level: int, rebirths := 0) -> int:

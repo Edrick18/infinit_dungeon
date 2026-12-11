@@ -2611,6 +2611,12 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 				total += per_part * (1.0 - Combatant.minderung(
 					target.armor_against(subtype) * (1.0 - pierce), angreifer_level(attacker)))
 			amount = roundi(total)
+			# Rückmeldung wie bei einer Element-Schwäche: Der ganze Hieb ging
+			# durch die Lücke in der Rüstung.
+			if attacker.is_player and not target.is_player:
+				var luecke := target.ruestungs_luecke(angreifer_level(attacker))
+				if not luecke.is_empty() and parts.all(func(art: int) -> bool: return art in luecke):
+					_fx(&"luecke", attacker, target)
 		Enums.DamageAxis.MAGICAL:
 			amount = roundi(raw * (1.0 - Combatant.minderung(
 				target.total_magic_resist() * (1.0 - pierce), angreifer_level(attacker))))

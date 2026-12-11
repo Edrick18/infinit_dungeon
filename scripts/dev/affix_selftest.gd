@@ -213,12 +213,18 @@ func _test_wuerfeln() -> void:
 				normale += 1
 		voll = voll and normale == 4
 	_check(voll, "Legendär: immer 4 Affixe trotz Gruppen-Ausschluss")
-	# Unter Stufe 5 gibt es keine Skill-Affixe — dann nur Werte-Affixe.
+	# Auf Stufe 1 steht nur ein Klotz-Affix im Topf (seit 2026-12-11). Ist es
+	# vergeben, ist der Skill-Pool leer: Die übrigen Plätze werden Werte-Affixe.
 	var frueh_ok := true
 	for n in 200:
-		for affix in LootGenerator.roll_item_with_rarity(3, Enums.Rarity.EPIC, rng).affixes:
-			frueh_ok = frueh_ok and not affix.ist_skill_affix()
-	_check(frueh_ok, "Stufe 3: leerer Skill-Pool » nur Werte-Affixe")
+		var item := LootGenerator.roll_item_with_rarity(1, Enums.Rarity.EPIC, rng)
+		var klotz := item.affixes.filter(func(a: Affix) -> bool: return a.ist_skill_affix())
+		frueh_ok = frueh_ok and item.affixes.size() == 3 and klotz.size() <= 1
+	_check(frueh_ok, "Stufe 1: leerer Skill-Pool » die übrigen Plätze sind Werte-Affixe")
+	# Früh verfügbare Klötze haben früh passende Beute.
+	var bezuege := ItemLibrary.skill_affixes_for_tier(2).map(func(a: Affix) -> StringName: return a.klotz_bezug)
+	_check(&"element:feuer" in bezuege and &"gattung:schwert" in bezuege and &"klotz:mod_treffer" in bezuege,
+		"Stufe 2: Klotz-Affixe für Feuer, Schwert und Zusatztreffer im Topf")
 
 
 func _test_prozent_rechenweg() -> void:

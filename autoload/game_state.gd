@@ -1202,6 +1202,7 @@ func ebene_wechseln(neue_ebene: int) -> void:
 		current_run["serie"] = serie_nach_abstieg()
 	current_run.erase("boss_zaehlt")
 	current_run["floor"] = maxi(0, neue_ebene)
+	_boss_ebene_merken(maxi(0, neue_ebene))
 	current_run["player_pos"] = Vector2.ZERO
 	current_run["boss_defeated"] = false
 	for liste in EBENEN_DATEN:
@@ -1283,6 +1284,19 @@ func boss_besiegt(run_card: DungeonCard, ebene: int) -> void:
 	for karte in karten:
 		karte.times_completed += 1
 		karte.fortschritt_ebene = maxi(karte.fortschritt_ebene, ebene + 1)
+
+
+## Wer eine Boss-Ebene erreicht hat, steigt nach einer Niederlage dort wieder
+## ein (Lutz 2026-12-11: Härte ja, Zeitverlust nein). Gilt nur für Karten im
+## eigenen Lager; der Streifzug und der Lauf eines Co-op-Hosts merken nichts.
+func _boss_ebene_merken(ebene: int) -> void:
+	var karte: Variant = current_run.get("card")
+	if coop_guest_run or not karte is DungeonCard or not DungeonGenerator.ist_boss_ebene(karte, ebene):
+		return
+	var im_lager := lager_karte(karte)
+	for eintrag: DungeonCard in [karte, im_lager]:
+		if eintrag != null:
+			eintrag.fortschritt_ebene = maxi(eintrag.fortschritt_ebene, ebene)
 
 
 ## Dieselbe Karte in Lager oder Archiv (gleicher Seed), sonst null — z.B.

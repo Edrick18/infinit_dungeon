@@ -933,10 +933,11 @@ func _markierungen() -> void:
 func _refresh_aktionen() -> void:
 	for child in _aktion_zeile.get_children():
 		child.queue_free()
+	# Umbrechen statt abschneiden: Hinweis, Meldung und Item-Name bleiben ganz lesbar.
 	var info := Label.new()
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info.clip_text = true
-	info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	info.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_aktion_zeile.add_child(info)
 	if _auswahl == null:
 		if not _meldung.is_empty():
@@ -945,6 +946,7 @@ func _refresh_aktionen() -> void:
 		else:
 			info.text = Loc.pick("Ziehen auf einen Slot rüstet aus, zurück in die Taschen legt ab · Doppelklick oder zweimal E geht auch · Maus oder Fokus zeigt die Werte",
 				"Drag onto a slot to equip, back into the bags to unequip · double-click or E twice works too · hover or focus shows the stats")
+			info.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 			info.modulate = UiTheme.BLASS
 	else:
 		info.text = _auswahl.get_display_name()

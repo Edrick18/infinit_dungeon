@@ -1,9 +1,9 @@
-Infinit Dungeon — Lizenzen / Licenses
+Mapbound Depths — Lizenzen / Licenses
 ======================================
 
 Spiel / Game
 ------------
-Infinit Dungeon — ein Spiel von Lutz (Edrick18).
+Mapbound Depths — ein Spiel von Lutz (Edrick18).
 https://github.com/Edrick18/infinit_dungeon
 
 Grafik / Art

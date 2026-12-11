@@ -21,7 +21,7 @@ var sprite_scale := 1.0  ## Anzeige-Skalierung im Kampf (Koenig-Schleim & Co.)
 ## Bei der Erstellung gewähltes Helden-Porträt (Kenney-Tile-Index).
 ## -1 = Altbestand: Porträt kommt über den Namen (SpriteLib.hero).
 var portrait_tile := -1
-var level := 1  ## Bestimmt u.a. Skill-Slots (1 + Level/5) und Baustein-Freischaltung
+var level := 1  ## Bestimmt u.a. Skill-Slots (2 + Level/5) und Baustein-Freischaltung
 var xp := 0
 var stat_points := 0  ## Noch nicht verteilte Statuspunkte
 
@@ -391,6 +391,19 @@ func armor_against(subtype: Enums.PhysicalSubtype) -> int:
 	if not def_up.is_empty():
 		total *= 1.0 + def_up["potency"] / 100.0  # Wappnen: Prozent, skaliert mit
 	return _after_armor_mods(total)
+
+
+## Schadensarten, die bei diesem Ziel deutlich besser durchgehen: Spanne der
+## Minderung ab 3 Prozentpunkten, wie die Chips über dem Gegner. Leer = keine
+## Lücke.
+func ruestungs_luecke(angreifer: int) -> Array:
+	var werte := {}
+	for art in [Enums.PhysicalSubtype.SLASH, Enums.PhysicalSubtype.PIERCE, Enums.PhysicalSubtype.BLUNT]:
+		werte[art] = roundi(100.0 * minderung(armor_against(art), angreifer))
+	var tiefst: int = werte.values().min()
+	if int(werte.values().max()) - tiefst < 3:
+		return []
+	return werte.keys().filter(func(art: int) -> bool: return werte[art] == tiefst)
 
 
 ## Turmschild-Eigenheit: der Waffenschaden IST die Rüstung (×0,75).
@@ -1054,12 +1067,26 @@ func reset_for_battle(full_heal := true) -> void:
 const XP_KURVE_FAKTOR := 0.42
 const XP_KURVE_EXPONENT := 1.15
 const XP_KURVE_MIN := 0.22
+## Gleichmäßigeres Leveln am Anfang (Lutz 2026-12-09): Früher stieg die Party
+## bis Stufe 20 rund 2,5 bis 3,7 Level je Abschnitt und war dem Dungeon
+## schnell entwachsen. Dieser Aufschlag auf den Bedarf von Level 1 bis 34
+## (Index = Level - 1) bringt sie auf rund 1,5 Level je Abschnitt; er ist aus
+## der gemessenen Ausbeute eines Abschnitts auf eigener Stufe abgeleitet und
+## läuft bis Level 35 aus. Ab dort gilt die Kurve wie zuvor.
+const XP_FRUEH: Array[float] = [2.59, 2.71, 3.27, 3.88, 4.32, 3.98, 3.63, 3.35, 3.26, 3.08,
+	2.70, 2.44, 2.19, 2.15, 2.20, 2.24, 2.10, 1.93, 1.87, 1.83,
+	1.65, 1.54, 1.51, 1.46, 1.34, 1.27, 1.24, 1.23, 1.16, 1.11,
+	1.13, 1.16, 1.18, 1.08]
+
+
+static func xp_frueh_faktor(stufe: int) -> float:
+	return XP_FRUEH[stufe - 1] if stufe >= 1 and stufe <= XP_FRUEH.size() else 1.0
 
 
 static func xp_bedarf(stufe: int) -> int:
 	var basis := 40 + 20 * stufe + 3 * stufe * stufe
 	var faktor := maxf(XP_KURVE_MIN, XP_KURVE_FAKTOR * pow(stufe / 10.0, XP_KURVE_EXPONENT))
-	return maxi(1, roundi(basis * faktor))
+	return maxi(1, roundi(basis * faktor * xp_frueh_faktor(stufe)))
 
 
 func xp_to_next() -> int:

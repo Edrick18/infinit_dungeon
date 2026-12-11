@@ -22,6 +22,12 @@ extends SceneTree
 const TITEL := "res://scenes/title.tscn"
 const OPTIONEN := "res://scenes/hub/options.tscn"
 const SPRACHKNOPF := "Deutsch / English"
+
+
+## Der Knopf neben dem Sprachschalter (öffnet die GitHub-Issues); er folgt der Sprache.
+func _rueckmeldung_knopf() -> String:
+	return Loc.pick("Rückmeldung geben", "Give feedback")
+
 ## Eigene Einstellungsdatei — nie die settings.json des Spielers.
 const TEST_EINSTELLUNGEN := "user://selftest_titel_settings.json"
 const HUB := "res://scenes/main.tscn"
@@ -264,7 +270,7 @@ func _test_ohne_helden(gs: Node) -> void:
 	_check(not Loc.pick("Fortsetzen", "Continue") in texte, "kein Fortsetzen %s" % [texte])
 	_check(not Loc.pick("Co-op", "Co-op") in texte, "kein Co-op ohne Party")
 	_check(texte == [Loc.pick("Neues Spiel", "New game"), Loc.pick("Spielstände", "Save games"),
-		Loc.pick("Optionen", "Options"), Loc.pick("Beenden", "Quit"), SPRACHKNOPF],
+		Loc.pick("Optionen", "Options"), Loc.pick("Beenden", "Quit"), SPRACHKNOPF, _rueckmeldung_knopf()],
 		"Neues Spiel, Spielstände, Optionen, Beenden, Sprachknopf %s" % [texte])
 	# slot_gesperrt nur für die reine Abfrage lösen (schreibt nichts).
 	gs.slot_gesperrt = false
@@ -297,7 +303,7 @@ func _test_mit_helden(gs: Node) -> void:
 	var texte := _knopf_texte(titel)
 	_check(texte == [Loc.pick("Fortsetzen", "Continue"), Loc.pick("Neues Spiel", "New game"),
 		Loc.pick("Spielstände", "Save games"), Loc.pick("Co-op", "Co-op"),
-		Loc.pick("Optionen", "Options"), Loc.pick("Beenden", "Quit"), SPRACHKNOPF], "Knopf-Reihenfolge %s" % [texte])
+		Loc.pick("Optionen", "Options"), Loc.pick("Beenden", "Quit"), SPRACHKNOPF, _rueckmeldung_knopf()], "Knopf-Reihenfolge %s" % [texte])
 	var fokus := titel.get_viewport().gui_get_focus_owner()
 	_check(fokus is Button and (fokus as Button).text == Loc.pick("Fortsetzen", "Continue"),
 		"Fokus auf Fortsetzen")
@@ -390,7 +396,7 @@ func _test_sprachknopf(gs: Node, settings: Node) -> void:
 	await _aktion(&"ui_accept")
 	_check(Loc.language == "en" and gs.language == "en", "E auf dem Sprachknopf schaltet auf Englisch")
 	var texte := _knopf_texte(titel)
-	_check(texte == ["New game", "Save games", "Options", "Quit", SPRACHKNOPF], "Titel sofort englisch beschriftet %s" % [texte])
+	_check(texte == ["New game", "Save games", "Options", "Quit", SPRACHKNOPF, _rueckmeldung_knopf()], "Titel sofort englisch beschriftet %s" % [texte])
 	_check(settings.language == "en" and _gespeicherte_sprache() == "en",
 		"Wahl steht in den Einstellungen und in der Einstellungsdatei (%s)" % _gespeicherte_sprache())
 	_check(not FileAccess.file_exists(pfad) and gs.party.is_empty(), "ohne Helden entsteht kein Spielstand")
@@ -403,7 +409,7 @@ func _test_sprachknopf(gs: Node, settings: Node) -> void:
 	await _aktion(&"ui_accept")
 	texte = _knopf_texte(titel)
 	_check(Loc.language == "de" and settings.language == "de" and _gespeicherte_sprache() == "de"
-		and texte.size() == 5 and texte[0] == "Neues Spiel", "zweiter Druck schaltet zurück auf Deutsch %s" % [texte])
+		and texte.size() == 6 and texte[0] == "Neues Spiel", "zweiter Druck schaltet zurück auf Deutsch %s" % [texte])
 	_check(not FileAccess.file_exists(pfad), "auch nach dem zweiten Druck kein Spielstand")
 	titel.queue_free()
 	await _bilder(2)
@@ -425,7 +431,7 @@ func _test_sprachknopf(gs: Node, settings: Node) -> void:
 		knopf.grab_focus()
 		await _aktion(&"ui_accept")
 		texte = _knopf_texte(titel)
-		_check(Loc.language == "en" and texte == ["Continue", "New game", "Save games", "Co-op", "Options", "Quit", SPRACHKNOPF],
+		_check(Loc.language == "en" and texte == ["Continue", "New game", "Save games", "Co-op", "Options", "Quit", SPRACHKNOPF, _rueckmeldung_knopf()],
 			"mit Helden: Titel sofort englisch beschriftet %s" % [texte])
 		_titel_layout(titel, "en, vier Helden")
 		var jetzt: Array = gs.party.map(func(h: Combatant) -> String: return h.display_name)

@@ -111,12 +111,12 @@ var _ziel_maus: Combatant = null
 ## Bosses (0 = erscheint sofort); Klänge nach der Fanfare rücken mit.
 var _ergebnis_verzug := 0.0
 ## Gegner-Panel: Mindestbreite und Höhe unter einer 64 px hohen Figur (Schild,
-## Vorschau, Status). Die Panels sind um SCHILD_ZUGABE breiter als die Figur
-## braucht — im Schild stehen Rüstung und Magie so in einer Zeile — und stehen
-## dafür um denselben Betrag enger (GEGNER_ABSTAND statt 32): Die Figuren
-## bleiben genau, wo sie waren.
+## Vorschau, Status), dazu die Luft unter der Figur (KampfUi.figur_luft). Die
+## Panels sind um SCHILD_ZUGABE breiter als die Figur braucht und stehen dafür
+## um denselben Betrag enger (GEGNER_ABSTAND statt 32). Ist in der Reihe Platz,
+## gleicht KampfUi.gegnerreihe_einpassen sie auf SCHILD_WUNSCH an.
 const GEGNER_BREITE := 132.0
-const GEGNER_HOEHE := 185.0
+const GEGNER_HOEHE := 168.0
 const GEGNER_ABSTAND := 8
 const SCHILD_ZUGABE := 32.0 - GEGNER_ABSTAND
 var _turn_bar: HBoxContainer
@@ -2127,8 +2127,9 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	var sprite_center := CenterContainer.new()
 	box.add_child(sprite_center)
 	var groesse := roundi(128 * enemy.sprite_scale * (1.2 if enemy.is_boss else 1.0))
+	var luft := KampfUi.figur_luft(groesse)
 	button.custom_minimum_size = Vector2(maxf(GEGNER_BREITE, groesse + 16) + SCHILD_ZUGABE,
-		GEGNER_HOEHE + maxf(0, groesse - 64))
+		GEGNER_HOEHE + maxf(0, groesse - 64) + luft.custom_minimum_size.y)
 	# Unsichtbarer Platzhalter: hier steht die 3D-Figur der Arena. Puls- und
 	# Wackel-Tweens laufen weiter auf ihm, die Figur übernimmt sie.
 	var sprite := Control.new()
@@ -2141,6 +2142,7 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	_buehne.anmelden(enemy, sprite, FigurenBau.fuer_kaempfer(enemy), enemy.is_alive)
 
 	# Schild unter der Figur (KampfUi.gegner_schild): Name, HP, Werte, Chips.
+	box.add_child(luft)
 	var schild := KampfUi.gegner_schild(enemy.display_name, enemy.is_boss)
 	box.add_child(schild["root"])
 	var hp_bar: ProgressBar = schild["hp"]

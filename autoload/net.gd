@@ -1230,7 +1230,7 @@ func _upnp_worker(port: int) -> void:
 			Loc.pick("Kein UPnP-Router gefunden — im LAN geht es trotzdem, für Internet-Spiele Port %d (UDP) manuell freigeben.",
 				"No UPnP router found — LAN still works; for internet play forward port %d (UDP) manually.") % port)
 		return
-	var mapped := upnp.add_port_mapping(port, port, "InfinitDungeon", "UDP")
+	var mapped := upnp.add_port_mapping(port, port, "MapboundDepths", "UDP")
 	if mapped != UPNP.UPNP_RESULT_SUCCESS:
 		call_deferred("_apply_upnp_result", -1, "",
 			Loc.pick("UPnP-Portfreigabe abgelehnt — Port %d (UDP) manuell freigeben.",

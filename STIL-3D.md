@@ -1,4 +1,4 @@
-# STIL-3D — Design-Standard „Infinit Dungeon 3D"
+# STIL-3D — Design-Standard „Mapbound Depths 3D"
 
 Verbindliche Regeln für ALLE 3D-Grafik. Umsetzung: `scripts/stil3d/`
 (`Stil3D` = Bausteine, `FigurenBau` = Figuren/Objekte), Vorschau:
@@ -364,7 +364,7 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   Leiste (`KampfBuehne3D.rahmen_oben`, von `KampfUi.boss_banner` gesetzt und
   mit der Leiste hinaus getweent — der Boss richtet sich dann zu voller
   Größe auf). Betrifft nur hohe Bosse (Dämonenkönig, Bock-Geweih,
-  König-Schleim-Krone). Co-op-Gäste bekommen dieselbe Stimmung,
+  Kristallarm des König-Schleims). Co-op-Gäste bekommen dieselbe Stimmung,
   sobald die Boss-Figur steht (ohne Banner).
 - **Phasenwechsel** (`KampfBuehne3D.boss_phase`, aus `KampfUi.
   phasen_auftritt`): Spot und Umgebung schlagen kurz hellrot auf (0.06 s),
@@ -1190,22 +1190,36 @@ Schleimstapel, König- und Gottschleim sind Gliederpuppen aus
   Runen-Panzerplatten und schwarzen Längsstreifen bis auf die Schnauze (kein
   Panda: heller Kopf, Streifen laufen spitz zur Nase); Bock Geweihkrone mit
   Fluchkristallen und Moos, Hals mit Mähne, weißer Spiegel; Igel voller
-  Stachelkranz; Schleim Tropfen mit Zipfel; Stapel Turm aus drei Lagen mit
-  eigenen Gesichtern; König Krone, Schnurrbart, Hermelin-Umhang, Zepter;
-  Gott Heiligenschein (geneigt, knapp über dem Scheitel), Stirnauge,
-  Trabanten-Orbit, Glutscheibe am Boden (Bodenteil `gott_ring`).
+  Stachelkranz; Schleime siehe nächster Punkt.
+- **Schleime = Gallertkuppel mit Kern** (eigene Gestalt, 2026-12; bewusst
+  KEIN Tropfen mit Zipfel, KEIN Gesicht aus Augen und Lächelmund, KEINE
+  Krone — die alte Form lag zu nah an einer bekannten Figur eines anderen
+  Spiels). `_gallert`: breite, unregelmäßige Kuppel aus Hauptkuppel und zwei
+  Nebenwülsten auf einem Saum mit Scheinfüßchen, Glanzstreifen, halb
+  eingesunkene Bläschen. `_kern`: dunkler Zellkern (Körperfarbe ×0.45) in
+  hellem Hof mit einem Lichtpunkt — er ist das einzige „Gesicht“ und trägt
+  die Rangfarbe (Boss Siegelrot, Elite Akzent). Schleim: ein Kern im
+  Scheitel; Stapel: schiefer Turm aus drei Gallertfladen, jede Lage mit
+  eigenem Kern am Rand (reihum versetzt), Tropfen über den Rändern, großer
+  Kern obenauf; König: drei Kerne (ein großer, zwei kleine), Gürtel aus
+  sieben ungleichen Kristallsplittern rings um die Flanke (schräg nach
+  außen, kein Zackenreif auf dem Scheitel) und ein Scheinfuß-Arm mit
+  Kristallbrocken, als Boss Splitter ×1.3 mit siegelroten Glühspitzen; Gott
+  golden, Dreigestirn aus Kernen (mittlerer Lichtpunkt Kristall),
+  Heiligenschein (geneigt, knapp über dem Scheitel), Trabanten-Orbit aus
+  vier Tropfen mit Kern, Glutscheibe am Boden (Bodenteil `gott_ring`).
 - **Glieder:** `koerper` (Beine + Rumpf, Gelenk an den Hinterpfoten bzw.
   beim Igel in der Kugelmitte) > `kopf` (Hals) > `kiefer`, dazu `schwanz`
-  am Steiß. Schleime: Körper im Rumpf, `zipfel`, `lage1` > `lage2`,
-  `krone` + `zepter`, `schein` + `orbit`. Wolf 8 Zeichenaufrufe statt ~39,
+  am Steiß. Schleime: Körper im Rumpf, `kern`, `lage1` > `lage2`,
+  `kerne` + `arm`, `schein` + `orbit`. Wolf 8 Zeichenaufrufe statt ~39,
   Schleim 4 statt ~19; im Stufe-20-Dungeon 285 statt 363–375 Aufrufe je
   Bild (FPS ohne VSync ~439 statt ~426), im Kampf Wolf/Bär/Schleim mit
   Effekt-Schleife 293 statt 509.
 - **Leuchten** nur an Augen, Runen, Flammen und Spitzen (Vertex-Alpha);
   Elite-Akzent (lila) und Boss-Siegelrot färben Iris und Fluch-Akzente
   (eigener Cache-Schlüssel); Boss: Hörner/Geweih/Stacheln ×1.3 mit
-  glühenden Spitzen, Boss-Krone am Kopf-Glied (König: eigene Großkrone,
-  Gott: Schein statt Krone, beide `hat_krone`).
+  glühenden Spitzen, Boss-Krone am Kopf-Glied (König: glühende
+  Kristallspitzen statt Krone, Gott: Schein statt Krone, beide `hat_krone`).
 - **Animation** (Profile hund, baer, panther, ghul, hoellenhund, katze,
   dachs, bock, igel, schleim, stapel, koenig, gott in
   `Gliederpuppe.PROFILE`): Wolf Sprungbiss mit Zuschnappen, Bär Aufrichten +
@@ -1213,7 +1227,8 @@ Schleimstapel, König- und Gottschleim sind Gliederpuppen aus
   Ghul Kopfschütteln, Höllenhund Ruck-Scan + Ausfall, Katze Hüpfer + drei
   Krallen-Rucke, Dachs Abtauchen, Bock gesenktes Geweih (Phase: Aufsteigen
   + Hufstampfer), Igel Vorwärtsrolle (Koerper 360°), Schleime Stretch und
-  Platsch, Stapel kippende Spitze, König Hüpfer mit Bauchklatscher, Gott
+  Platsch (der Kern schwappt nach und schnellt vor), Stapel kippende Spitze,
+  König Hüpfer mit Bauchklatscher (Kerne schwappen, Kristallarm hebt sich), Gott
   Aufsteigen + Orbit-Wirbel. Höhlen-Familie (2026-11-02): Grubenratte (Profil
   hund, 0.75: Scheibenohren, Nagezähne, rosa Ringelschwanz) und Blindolm
   (Profil dachs: blasser Lurch, drei rote Federkiemen je Seite, Ruderschwanz). Neu: Glied `hub` = [Anheben, Quer-,
@@ -1224,7 +1239,7 @@ Schleimstapel, König- und Gottschleim sind Gliederpuppen aus
 - **Porträt:** Vierbeiner als Brustbild ab Bauchhöhe (`brust_y`), Schleime
   ab Boden — der Kopf füllt das 40-px-Bild, Ringe und Orbit machen es
   nicht klein.
-- **Budget:** Gegner ≤ 6000 Dreiecke (Schleim 2000, Wolf 5600, Dämonenjäger 5950),
+- **Budget:** Gegner ≤ 6000 Dreiecke (Schleim 3300, Wolf 5600, Dämonenjäger 5950),
   Gott/Bosse ≤ 12000; Kleinteile mit grober Unterteilung, Streifen,
   Zähne, Krallen, Runen, Schnurrhaare ohne Hülle.
 - **Showcase:** `stil_showcase.tscn -- --modus=vierbeiner [--fern] [--boss]
@@ -1235,7 +1250,8 @@ Schleimstapel, König- und Gottschleim sind Gliederpuppen aus
 - **Varianten** (Rest Paket 4, Abschnitt 9): Schleim und Schleimstapel
   färben den Körper (`VierbeinerBau.SCHLEIM_VARIANTEN`: Metall silber mit
   zweitem Glanzstreifen, Gift giftgrün mit Leuchtblasen und Gifttropfen,
-  Heil rosé mit leuchtendem Heilkreuz am Zipfel); Vierbeiner tragen ein
+  Heil rosé mit leuchtendem Heilkreuz über dem Kern; der Kern nimmt die
+  abgedunkelte Körperfarbe an); Vierbeiner tragen ein
   Leuchtmal auf der Stirn (`_kopf`, Farbe der Variante bzw. Element-Schicht).
   Sonderposen der Fähigkeiten siehe 7k.
 

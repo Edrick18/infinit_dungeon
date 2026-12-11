@@ -59,7 +59,7 @@ func _init() -> void:
 	_chip_reihe.add_theme_constant_override("v_separation", 2)
 	_chip_reihe.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(_chip_reihe)
-	for schluessel in ["stufe", "ebene", "serie", "gegner", "gold", "regel", "tresor", "segen"]:
+	for schluessel in ["stufe", "ebene", "ziel", "serie", "gegner", "gold", "regel", "tresor", "segen"]:
 		_chip_reihe.add_child(_chip(schluessel))
 	resized.connect(_chips_einpassen)
 

@@ -945,10 +945,10 @@ const PROFILE := {
 		"hub": {"angriff": [[0.0, Vector3.ZERO], [0.08, Vector3(0, 0.05, -0.08)], [0.2, Vector3(0.08, 0, 0)],
 			[0.33, Vector3.ZERO], [0.4, Vector3(0.06, -0.03, 0.05)], [0.5, Vector3.ZERO]]},
 	},
-	# Tropfenschleim: Zipfel wackelt gegenphasig zum Quetschen; Angriff =
-	# Stretch nach oben, Platsch nach vorn, Zipfel schnalzt.
+	# Gallertschleim: der Kern schwappt gegenphasig zum Quetschen; Angriff =
+	# Stretch nach oben, Platsch nach vorn, der Kern schnellt vor.
 	"schleim": {
-		"zipfel": {"idle": [2, 12.0, 0.48, 0.6, 0],
+		"kern": {"idle": [2, 8.0, 0.48, 0.6, 0],
 			"angriff": [[0.0, Vector3.ZERO], [0.12, Vector3(-15, 0, 0)], [0.24, Vector3(30, 0, 0)], [0.45, Vector3.ZERO]],
 			"treffer": [[0.0, Vector3.ZERO], [0.06, Vector3(0, 0, 20)], [0.14, Vector3(0, 0, -15)], [0.24, Vector3(0, 0, 8)],
 				[0.4, Vector3.ZERO]]},
@@ -972,13 +972,14 @@ const PROFILE := {
 		"hub": {"angriff": [[0.0, Vector3.ZERO], [0.15, Vector3(0, -0.06, 0.1)], [0.3, Vector3(0, 0.12, -0.14)],
 			[0.55, Vector3.ZERO]]},
 	},
-	# König-Schleim: würdevolles Wiegen, Krone wackelt nach; Königsplatscher
-	# (großer Hüpfer, Bauchklatscher); Phase = Zepter hoch (Königliche Gnade).
+	# König-Schleim: würdevolles Wiegen, die drei Kerne schwappen nach;
+	# Königsplatscher (großer Hüpfer, Bauchklatscher); Phase = Kristallarm hoch
+	# (Königliche Gnade).
 	"koenig": {
-		"krone": {"idle": [2, 6.0, 0.3, -0.9, 0],
+		"kerne": {"idle": [2, 6.0, 0.3, -0.9, 0],
 			"angriff": [[0.0, Vector3.ZERO], [0.3, Vector3(-12, 0, 0)], [0.42, Vector3(10, 0, 8)], [0.65, Vector3.ZERO]],
 			"treffer": [[0.0, Vector3.ZERO], [0.07, Vector3(0, 0, 15)], [0.2, Vector3(0, 0, 10)], [0.45, Vector3.ZERO]]},
-		"zepter": {"idle": [0, 5.0, 0.6, 0.0, 0],
+		"arm": {"idle": [0, 5.0, 0.6, 0.0, 0],
 			"angriff": [[0.0, Vector3.ZERO], [0.3, Vector3(-30, 0, 0)], [0.42, Vector3(15, 0, 0)], [0.65, Vector3.ZERO]],
 			"phase": [[0.0, Vector3.ZERO], [0.3, Vector3(-60, 0, 0)], [0.9, Vector3(-60, 0, 0)], [1.3, Vector3.ZERO]]},
 		"wurzel": {"idle": [2, 3.0, 0.3, 0.0, 0]},
@@ -1228,9 +1229,9 @@ const POSEN := {
 		"kopf": [[0.0, Vector3.ZERO], [0.2, Vector3(55, 0, 0)], [0.95, Vector3(55, 0, 0)], [1.25, Vector3.ZERO]],
 		"hub": [[0.0, Vector3.ZERO], [0.2, Vector3(-0.02, 0.1, -0.14)], [0.95, Vector3(-0.02, 0.1, -0.14)],
 			[1.25, Vector3.ZERO]]}},
-	# Heilende Aura (Heilschleim): langer Stretch nach oben, Zipfel wedelt.
+	# Heilende Aura (Heilschleim): langer Stretch nach oben, der Kern pendelt.
 	"schleim": {"segen": {
-		"zipfel": [[0.0, Vector3.ZERO], [0.25, Vector3(0, 0, 20)], [0.45, Vector3(0, 0, -20)], [0.65, Vector3(0, 0, 20)],
+		"kern": [[0.0, Vector3.ZERO], [0.25, Vector3(0, 0, 20)], [0.45, Vector3(0, 0, -20)], [0.65, Vector3(0, 0, 20)],
 			[0.85, Vector3(0, 0, -10)], [1.1, Vector3.ZERO]],
 		"hub": [[0.0, Vector3.ZERO], [0.3, Vector3(0.04, -0.12, 0.22)], [0.85, Vector3(0.04, -0.12, 0.22)],
 			[1.1, Vector3.ZERO]]}},
@@ -1242,20 +1243,20 @@ const POSEN := {
 			[0.85, Vector3.ZERO]],
 		"hub": [[0.0, Vector3.ZERO], [0.3, Vector3(0, -0.08, 0.16)], [0.47, Vector3(0, 0.14, -0.16)],
 			[0.85, Vector3.ZERO]]}},
-	# König-Schleim: Gnade = Zepter hoch wie die Phasen-Pose, dazu reckt er
-	# sich würdevoll in die Höhe; Schleimwoge = er schwillt an und klatscht
-	# auf, die Krone hüpft.
+	# König-Schleim: Gnade = Kristallarm hoch wie die Phasen-Pose, dazu reckt
+	# er sich würdevoll in die Höhe; Schleimwoge = er schwillt an und klatscht
+	# auf, die Kerne hüpfen.
 	"koenig": {"segen": {
-		"zepter": [[0.0, Vector3.ZERO], [0.3, Vector3(-60, 0, 0)], [0.9, Vector3(-60, 0, 0)], [1.3, Vector3.ZERO]],
-		"krone": [[0.0, Vector3.ZERO], [0.3, Vector3(-8, 0, 6)], [0.6, Vector3(-8, 0, -6)], [0.9, Vector3(-8, 0, 6)],
+		"arm": [[0.0, Vector3.ZERO], [0.3, Vector3(-60, 0, 0)], [0.9, Vector3(-60, 0, 0)], [1.3, Vector3.ZERO]],
+		"kerne": [[0.0, Vector3.ZERO], [0.3, Vector3(-8, 0, 6)], [0.6, Vector3(-8, 0, -6)], [0.9, Vector3(-8, 0, 6)],
 			[1.3, Vector3.ZERO]],
 		"hub": [[0.0, Vector3.ZERO], [0.3, Vector3(0.1, -0.08, 0.16)], [0.9, Vector3(0.1, -0.08, 0.16)],
 			[1.3, Vector3.ZERO]]},
 		"woge": {
 		"hub": [[0.0, Vector3.ZERO], [0.35, Vector3(0.12, -0.12, 0.3)], [0.55, Vector3(0.12, -0.12, 0.3)],
 			[0.68, Vector3(0, 0.36, -0.34)], [1.1, Vector3.ZERO]],
-		"krone": [[0.0, Vector3.ZERO], [0.55, Vector3(-10, 0, 0)], [0.7, Vector3(14, 0, 10)], [1.1, Vector3.ZERO]],
-		"zepter": [[0.0, Vector3.ZERO], [0.35, Vector3(-70, 0, 0)], [0.55, Vector3(-70, 0, 0)], [0.68, Vector3(20, 0, 0)],
+		"kerne": [[0.0, Vector3.ZERO], [0.55, Vector3(-10, 0, 0)], [0.7, Vector3(14, 0, 10)], [1.1, Vector3.ZERO]],
+		"arm": [[0.0, Vector3.ZERO], [0.35, Vector3(-70, 0, 0)], [0.55, Vector3(-70, 0, 0)], [0.68, Vector3(20, 0, 0)],
 			[1.1, Vector3.ZERO]]}},
 	# Gottschleim: Flut = Phasen-Pose (Orbit wirbelt), Segen = Schein neigt sich
 	# nach vorn, er hebt sich leuchtend an.

@@ -79,9 +79,22 @@ func _test_placements() -> void:
 		"normale Ebene: Treppe statt Boss")
 	_check(dist[map.stairs_cell] >= 10, "Treppe liegt weit weg vom Spawn (%d Tiles)" % dist[map.stairs_cell])
 	_check(map.enemies.size() == DungeonGenerator.gegner_gruppen(3),
-		"Gegneranzahl = 8 + 2 je Größenstufe (%d)" % map.enemies.size())
-	_check(DungeonGenerator.gegner_gruppen(200) == 16 and DungeonGenerator.beute_faktor(200) > 3.5,
-		"höchstens 16 Gruppen, dafür lohnendere Gegner (Faktor %.2f)" % DungeonGenerator.beute_faktor(200))
+		"Gegneranzahl = 6 + 2 je Größenstufe (%d)" % map.enemies.size())
+	_check("3" in DungeonGenerator.boss_ziel_text(0, false) and "3" in DungeonGenerator.boss_ziel_text(1, false)
+		and "6" in DungeonGenerator.boss_ziel_text(3, false) and DungeonGenerator.boss_ziel_text(2, true).is_empty(),
+		"Kopfzeile nennt die nächste Boss-Ebene")
+	var start := CardFactory.make_starter_card()
+	var auftakt := DungeonGenerator.generate(start, 0)
+	var danach := DungeonGenerator.generate(start, 3)
+	_check(auftakt.enemies.size() == DungeonGenerator.AUFTAKT_GRUPPEN
+		and danach.enemies.size() == DungeonGenerator.gegner_gruppen(start.tier),
+		"Startkarte: %d Gruppen bis zum ersten Boss, danach %d" % [auftakt.enemies.size(), danach.enemies.size()])
+	_check(is_equal_approx(DungeonGenerator.auftakt_faktor(start, 0) * auftakt.enemies.size(),
+		float(DungeonGenerator.gegner_gruppen(start.tier)))
+		and DungeonGenerator.auftakt_faktor(start, 3) == 1.0,
+		"Auftakt: je Ebene gleich viel XP und Beute")
+	_check(DungeonGenerator.gegner_gruppen(200) == 14 and DungeonGenerator.beute_faktor(200) > 3.5,
+		"höchstens 14 Gruppen, dafür lohnendere Gegner (Faktor %.2f)" % DungeonGenerator.beute_faktor(200))
 
 	var all_valid := true
 	for enemy in map.enemies:
@@ -521,7 +534,9 @@ func _test_boss_figur() -> void:
 ## die Raststätte, gemessen am Stand vor ihrem Einbau (Commit eccb899): Layout,
 ## Spawn, Treppe, Tresor, Schlüsselträger, Gegner, Truhen und alle anderen
 ## Ereignisse (mit ihren IDs) müssen gleich bleiben.
-const KARTEN_PRUEFSUMME := 2691046181
+## 2026-12-11: neu gemessen, weil je Ebene zwei Gruppen weniger stehen. Boden,
+## Start, Treppe und Tresor sind dabei unverändert geblieben (verglichen).
+const KARTEN_PRUEFSUMME := 2422401076
 
 
 func _karten_pruefsumme() -> int:

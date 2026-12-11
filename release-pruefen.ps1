@@ -2,7 +2,7 @@
 # Entwicklerwerkzeuge enthalten. Die Selbsttests lesen nur den Ausschlussfilter
 # in export_presets.cfg; hier zählt, was wirklich im gebauten Paket liegt.
 #
-#   release-pruefen.ps1                  prüft build\InfinitDungeon.exe
+#   release-pruefen.ps1                  prüft build\MapboundDepths.exe
 #   release-pruefen.ps1 -Datei <Pfad>    prüft eine andere EXE oder .pck
 #
 # Gesucht wird nach Dateipfaden im eingebetteten Paket (liest nur, startet die
@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 
 $Projekt = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($Datei -eq '') {
-	$Datei = Join-Path $Projekt 'build\InfinitDungeon.exe'
+	$Datei = Join-Path $Projekt 'build\MapboundDepths.exe'
 }
 
 # Darf im Paket nicht vorkommen: Entwicklerordner, KI-Brücke, Prüf- und Schauwerkzeuge.

@@ -108,9 +108,15 @@ func _im_korridor(wert: float, von: float, bis: float, label: String) -> void:
 ## Was die Zeilen sagen sollen, bleibt (Design 2026-10-16, Feuer/Gift
 ## 2026-11-11): auf gleichem Level fair, aber gefährlich; Rückstand tut weh
 ## und bleibt gewinnbar (darum dort auch eine Obergrenze); Farmen hilft.
+## Stufe 10 und 30 neu am 2026-12-09 (frühe Bosse als Hürde,
+## EnemyFactory.BOSS_FRUEH): vorher Mittel 70,8 und 75,7. Der einzelne Kampf
+## hier läuft ohne Tränke; mit Tränken über einen Abschnitt sind es rund 90 %
+## (VERSCHLEISS_IST).
+## 2026-12-11 (frühe Bosse kürzer statt zäher, ~10 statt ~16 Runden): Stufe 10
+## Mittel 37,8 → 36,1, Stufe 30 56,4 → 64,5; Grenzen wieder drei Streuungen darunter.
 ## [Party-Level, Kartenstufe, Sieg von, Sieg bis, Mittel, Streuung]
 const BOSS_KORRIDORE := [
-	[10, 10, 55, 100, 70.8, 5.1], [30, 30, 63, 100, 75.7, 4.2], [50, 50, 49, 100, 61.5, 4.1],
+	[10, 10, 19, 100, 36.1, 5.7], [30, 30, 47, 100, 64.5, 5.7], [50, 50, 49, 100, 61.5, 4.1],
 	[100, 100, 43, 100, 56.9, 4.5], [150, 150, 31, 100, 44.8, 4.3],
 	[45, 50, 10, 41, 25.5, 4.9], [95, 100, 20, 42, 31.0, 3.6], [90, 100, 3, 21, 12.1, 2.8],
 	[110, 100, 88, 100, 94.9, 2.1],
@@ -309,7 +315,8 @@ func _level_pro_lauf(stufe: int) -> float:
 const GRIND_KARTEN := 8
 ## IST-WERTE vom 2026-11-13, KEINE ZIELE (Schutz vor ungewollten
 ## Verschiebungen, Toleranz ±15 %): [Kartenstufe, Level je Abschnitt].
-const GRIND_IST := [[10, 3.13], [30, 1.56], [50, 0.94], [100, 0.33]]
+## Stufe 10 und 30 neu am 2026-12-09 (Combatant.XP_FRUEH, vorher 3,13 und 1,56).
+const GRIND_IST := [[10, 1.42], [30, 1.41], [50, 0.94], [100, 0.33]]
 const GRIND_TOLERANZ := 0.15
 
 
@@ -345,7 +352,9 @@ func _level_pro_abschnitt(stufe: int) -> float:
 
 func _test_grind() -> void:
 	print("Grind (Level pro Lauf auf eigener Stufe, 4er-Party; Modell vor den endlosen Ebenen):")
-	_im_korridor(_level_pro_lauf(10), 2.5, 6.0, "Stufe 10")
+	# Stufe 10: Korridor am 2026-12-09 von 2,5-6,0 gesenkt (gleichmäßigeres
+	# Leveln am Anfang, Lutz).
+	_im_korridor(_level_pro_lauf(10), 1.0, 2.5, "Stufe 10")
 	_im_korridor(_level_pro_lauf(30), 2.0, 4.0, "Stufe 30")
 	_im_korridor(_level_pro_lauf(50), 1.2, 2.6, "Stufe 50 (Karten steigen ~2,5 — hier beginnt der Grind)")
 	_im_korridor(_level_pro_lauf(100), 0.3, 1.2, "Stufe 100")
@@ -391,8 +400,10 @@ const WAECHTER_LAEUFE := 30
 ## [Stufe, Ausstattung, Boss erreicht %, HP beim Boss %, MP beim Boss %,
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
 const VERSCHLEISS_IST := [
-	[10, "standard", 100.0, 97.1, 85.3, 100.0, 5.1, 5.1, 0.0],
-	[30, "standard", 100.0, 96.5, 86.7, 93.3, 11.9, 2.9, 0.4],
+	# Stufe 10 und 30: Ist-Werte vom 2026-12-11 (6 statt 8 Gruppen je Ebene,
+	# kürzere frühe Bosse); vorher 12 bzw. 13 Tränke je Abschnitt.
+	[10, "standard", 100.0, 97.1, 84.0, 100.0, 6.8, 2.9, 0.1],
+	[30, "standard", 100.0, 96.3, 90.2, 93.3, 10.9, 2.7, 0.4],
 	[50, "standard", 93.3, 98.0, 82.1, 89.3, 20.0, 1.6, 0.9],
 	[100, "standard", 73.3, 97.1, 77.9, 63.6, 27.2, 0.1, 2.5],
 ]

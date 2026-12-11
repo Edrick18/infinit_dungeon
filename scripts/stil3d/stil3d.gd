@@ -1,6 +1,6 @@
 class_name Stil3D
 extends RefCounted
-## DESIGN-STANDARD "Infinit Dungeon 3D" — die Bausteine, aus denen ALLES
+## DESIGN-STANDARD "Mapbound Depths 3D" — die Bausteine, aus denen ALLES
 ## gebaut wird (Regeln: docs/STIL-3D.md).
 ## - Formen nur aus Grundkörpern: Kugel, Box, Zylinder/Kegel, Kapsel, Prisma.
 ## - Toon-Licht mit zwei harten Stufen; Schattenseiten färbt das violette

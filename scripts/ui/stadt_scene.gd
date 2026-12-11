@@ -36,6 +36,7 @@ const TEMPO := 3.6        ## Welt-Einheiten pro Sekunde
 const HALB := 0.3         ## halbe Breite des Helden (Kollision)
 const LAUF_RADIUS := 7.2  ## so weit vom Platzmittelpunkt darf er laufen
 const NAH := 1.25         ## Abstand zum Türpunkt, ab dem das Schild erscheint
+const SCHILD_RAND := 8.0  ## Namensschilder bleiben so weit vom Bildrand
 
 ## Ort, aus dessen Menü man zurückkommt (leer = am Portal ankommen).
 static var herkunft: StringName = &""
@@ -47,6 +48,8 @@ var _nah: StringName = &""
 var _klick_ziel: Variant = null  ## Vector2 oder null
 var _kulisse: StadtKulisse
 var _schild: Button
+var _ortsschilder: Dictionary = {}  ## Ort » Label (Name über dem Gebäude)
+var _menue_knopf: Button
 var _info: Label
 var _kopf_tafel: PanelContainer  ## Holztafel hinter Titel und Stand
 var _verlassen_laeuft := false
@@ -93,8 +96,8 @@ func _ready() -> void:
 	GameState.autosave()
 	# Onboarding: der Spiel-Loop in einem Absatz (einmal pro Spielstand).
 	if GameState.first_time("menu"):
-		UiTheme.show_hint(self, Loc.pick("Willkommen in Infinit Dungeon!",
-			"Welcome to Infinit Dungeon!"), Loc.pick(
+		UiTheme.show_hint(self, Loc.pick("Willkommen in Mapbound Depths!",
+			"Welcome to Mapbound Depths!"), Loc.pick(
 			"Dein Loop: Am PORTAL eine Dungeon-Karte aus dem Kartenlager öffnen, drinnen kämpfen und looten, jede dritte Ebene ist eine Boss-Ebene. Nach jedem Boss gibt es eine Belohnungskarte und die Wahl: weiter hinab oder zurück in die Stadt — die Karten sind endlos tief.\n\nZwischendurch: In TAVERNE, beim HÄNDLER und in der SCHMIEDE Helden anheuern, einkaufen und schmieden, am LAGERFEUER Skills aus Bausteinen bauen und Ausrüstung anlegen. Esc öffnet das Stadt-Menü (Lexikon, Speichern, Hauptmenü).",
 			"Your loop: at the PORTAL open a dungeon map from map storage, fight and loot inside, every third floor is a boss floor. After each boss you get a reward map and the choice: descend further or return to town — the maps are endlessly deep.\n\nIn between: recruit heroes at the TAVERN, shop at the MERCHANT and forge at the SMITHY, build skills from blocks and equip loot at the CAMPFIRE. Esc opens the town menu (encyclopedia, save, main menu)."))
 	_lade_hinweis_zeigen()
@@ -110,6 +113,18 @@ func _lade_hinweis_zeigen() -> void:
 
 
 func _oberflaeche_bauen() -> void:
+	# Namen über den Gebäuden — zuerst eingehängt, die Tafeln liegen darüber.
+	for id in StadtKulisse.ORTE:
+		var name_schild := Label.new()
+		name_schild.text = ort_name(id, false)
+		name_schild.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		name_schild.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
+		name_schild.add_theme_stylebox_override("normal", UiHolz.chip_box(UiTheme.MESSING))
+		name_schild.visible = false
+		add_child(name_schild)
+		_ortsschilder[id] = name_schild
+	_kulisse.kamera_bewegt.connect(_ortsschilder_setzen)
+
 	var rand := MarginContainer.new()
 	rand.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	rand.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -146,14 +161,14 @@ func _oberflaeche_bauen() -> void:
 	_info.add_theme_font_size_override("font_size", 13)
 	_info.add_theme_color_override("font_color", Color(UiTheme.TEXT, 0.85))
 	links.add_child(_info)
-	var menue_knopf := Button.new()
-	menue_knopf.text = Loc.pick("Menü (Esc)", "Menu (Esc)")
-	menue_knopf.custom_minimum_size = Vector2(120, 38)
-	menue_knopf.size_flags_vertical = Control.SIZE_SHRINK_BEGIN  # nicht so hoch wie die Kopftafel
-	menue_knopf.focus_mode = Control.FOCUS_NONE
-	menue_knopf.set_meta(&"nicht_zuerst", true)
-	menue_knopf.pressed.connect(stadt_menue_zeigen)
-	kopf.add_child(menue_knopf)
+	_menue_knopf = Button.new()
+	_menue_knopf.text = Loc.pick("Menü (Esc)", "Menu (Esc)")
+	_menue_knopf.custom_minimum_size = Vector2(120, 38)
+	_menue_knopf.size_flags_vertical = Control.SIZE_SHRINK_BEGIN  # nicht so hoch wie die Kopftafel
+	_menue_knopf.focus_mode = Control.FOCUS_NONE
+	_menue_knopf.set_meta(&"nicht_zuerst", true)
+	_menue_knopf.pressed.connect(stadt_menue_zeigen)
+	kopf.add_child(_menue_knopf)
 
 	# Namensschild unten in der Mitte — nur sichtbar vor einem Ort.
 	_schild = Button.new()
@@ -184,13 +199,62 @@ static func stand_text() -> String:
 		GameState.cards.size(), GameState.card_capacity, GameState.medals]
 
 
-## Name eines Ortes fürs Schild; beim Händler mit abgebbaren Belohnungen.
-static func ort_name(id: StringName) -> String:
+## Namen über die Gebäude setzen, im Bild gehalten. Ein Schild, das Held,
+## Mitspieler, Kopftafel, Menü-Knopf, Hinweistafel oder ein anderes Schild
+## verdecken würde, rückt darunter bzw. darüber; passt es nirgends, bleibt es weg.
+func _ortsschilder_setzen() -> void:
+	var flaeche := Rect2(Vector2.ZERO, _kulisse.size)
+	var belegt: Array[Rect2] = [_kopf_tafel.get_global_rect(), _menue_knopf.get_global_rect()]
+	if _schild.visible:
+		belegt.append(_schild.get_global_rect())
+	belegt.append_array(_kulisse.figuren_rechtecke())
+	for id in _ortsschilder:
+		var name_schild: Label = _ortsschilder[id]
+		name_schild.visible = false
+		var ort: Vector2 = StadtKulisse.ORTE[id]["pos"]
+		var haus: Variant = _kulisse.bild_punkt(Vector3(ort.x, 1.0, ort.y))
+		var dach: Variant = _kulisse.bild_punkt(
+			Vector3(ort.x, float(StadtKulisse.ORTE[id]["schild"]), ort.y))
+		# Gebäude außerhalb des Bilds: kein Schild am Rand.
+		if haus == null or dach == null or not flaeche.grow(80.0).has_point(haus):
+			continue
+		var groesse := name_schild.get_combined_minimum_size()
+		var innen := flaeche.grow(-SCHILD_RAND)
+		var lage := Rect2((dach as Vector2) - Vector2(groesse.x * 0.5, groesse.y), groesse)
+		lage.position = lage.position.clamp(innen.position, innen.end - groesse)
+		var platz: Variant = _freier_platz(lage, belegt, innen)
+		if platz == null:
+			continue
+		name_schild.position = (platz as Rect2).position.round()
+		name_schild.size = groesse
+		name_schild.visible = true
+		belegt.append(platz)
+
+
+## `lage` selbst oder knapp unter/über dem, was dort steht — null, wenn alles
+## belegt ist oder aus `innen` ragt. Unter zuerst: über einer Figur sähe der
+## Name wie ihrer aus.
+static func _freier_platz(lage: Rect2, belegt: Array[Rect2], innen: Rect2) -> Variant:
+	var stellen: Array[Rect2] = [lage]
+	for feld in belegt:
+		if feld.intersects(lage):
+			stellen.append(Rect2(Vector2(lage.position.x, feld.end.y + 4.0), lage.size))
+			stellen.append(Rect2(Vector2(lage.position.x, feld.position.y - lage.size.y - 4.0), lage.size))
+	for stelle in stellen:
+		if innen.encloses(stelle) \
+				and not belegt.any(func(feld: Rect2) -> bool: return feld.intersects(stelle)):
+			return stelle
+	return null
+
+
+## Name eines Ortes fürs Schild; beim Händler mit abgebbaren Belohnungen
+## (`mit_abholbar`, das Schild über dem Stand nennt nur den Namen).
+static func ort_name(id: StringName, mit_abholbar := true) -> String:
 	match id:
 		&"taverne":
 			return Loc.pick("Taverne", "Tavern")
 		&"haendler":
-			var abholbar := GameState.abholbar_anzahl()
+			var abholbar := GameState.abholbar_anzahl() if mit_abholbar else 0
 			var text := Loc.pick("Händler & Alchemist", "Merchant & alchemist")
 			if abholbar > 0:
 				text += Loc.pick(" (%d abgebbar)", " (%d to claim)") % abholbar

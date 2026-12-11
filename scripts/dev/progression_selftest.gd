@@ -44,9 +44,9 @@ func _hero(agility := 5) -> Combatant:
 func _test_xp_and_levelup() -> void:
 	print("XP & Level-Up (Statuspunkte, kein Cap):")
 	var hero := _hero()
-	# Level 1 » 2: Grundkurve 63 XP (40 + 20×1 + 3×1²) × Mindestfaktor.
+	# Level 1 » 2: Grundkurve 63 XP (40 + 20×1 + 3×1²) × Mindestfaktor × früher Aufschlag.
 	var bedarf := hero.xp_to_next()
-	_check(bedarf == roundi(63 * Combatant.XP_KURVE_MIN), "XP-Kurve: Level 1 » 2 kostet %d XP" % bedarf)
+	_check(bedarf == roundi(63 * Combatant.XP_KURVE_MIN * Combatant.xp_frueh_faktor(1)), "XP-Kurve: Level 1 » 2 kostet %d XP" % bedarf)
 	var str_before := hero.stats.strength
 	_check(hero.gain_xp(bedarf - 1) == 0 and hero.level == 1, "eine XP zu wenig: noch kein Level-Up")
 	_check(hero.gain_xp(1) == 1 and hero.level == 2, "letzte XP löst Level-Up aus")
@@ -71,10 +71,10 @@ func _test_xp_and_levelup() -> void:
 
 	var slots_hero := _hero()
 	slots_hero.level = 4
-	_check(slots_hero.skill_slots() == 1, "Level 4: 1 Skill-Slot")
+	_check(slots_hero.skill_slots() == 2, "Level 4: 2 Skill-Slots")
 	slots_hero.gain_xp(slots_hero.xp_to_next())
-	_check(slots_hero.level == 5 and slots_hero.skill_slots() == 2,
-		"Level 5 durch XP » 2. Skill-Slot")
+	_check(slots_hero.level == 5 and slots_hero.skill_slots() == 3,
+		"Level 5 durch XP » 3. Skill-Slot")
 
 	# Die Kurve wächst schneller als quadratisch (Grind ab Level 50).
 	var late := _hero()

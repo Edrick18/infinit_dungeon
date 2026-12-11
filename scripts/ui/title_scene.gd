@@ -15,6 +15,8 @@ const TITLE_SCENE := "res://scenes/title.tscn"
 const OPTIONS_SCENE := "res://scenes/hub/options.tscn"
 const COOP_SCENE := "res://scenes/hub/coop.tscn"
 const SAVES_SCENE := "res://scenes/hub/saves.tscn"
+## Ziel des Knopfs „Rückmeldung geben“ (öffnet den Browser).
+const FEEDBACK_URL := "https://github.com/Edrick18/infinit_dungeon/issues"
 
 ## Beschriftung des Sprachschalters: in beiden Sprachen gleich, damit ihn auch
 ## findet, wer die gerade gezeigte Sprache nicht liest.
@@ -67,7 +69,7 @@ func _spalte_bauen() -> void:
 
 	# Schriftzug in der Kopfzone der Tafel (Holzleiste mit Messingfaden), mit
 	# tiefem Schatten unter der Kontur: Er steht plastisch vor dem Holz.
-	var title := Bildschirm.fenster_titel("Infinit Dungeon")
+	var title := Bildschirm.fenster_titel("Mapbound Depths")
 	title.add_theme_font_size_override("font_size", SCHRIFTZUG_GROESSE)
 	title.add_theme_color_override("font_shadow_color", Color(UiTheme.KERBE, 0.85))
 	title.add_theme_constant_override("shadow_offset_x", 0)
@@ -114,7 +116,23 @@ func _spalte_bauen() -> void:
 	_sprach_knopf.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_sprach_knopf.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
 	_sprach_knopf.pressed.connect(_sprache_wechseln, CONNECT_DEFERRED)
-	box.add_child(_sprach_knopf)
+	# Sprachschalter und Rückmeldung teilen sich eine Zeile: Eine eigene Zeile
+	# schob die Tafel mit vier Helden über die Versionszeile.
+	var fuss := HBoxContainer.new()
+	fuss.alignment = BoxContainer.ALIGNMENT_CENTER
+	fuss.add_theme_constant_override("separation", 12)
+	box.add_child(fuss)
+	fuss.add_child(_sprach_knopf)
+	# Rückmeldung: öffnet die GitHub-Issues im Browser (Lutz 2026-12-09).
+	var feedback := Button.new()
+	feedback.text = Loc.pick("Rückmeldung geben", "Give feedback")
+	feedback.tooltip_text = Loc.pick("Öffnet die GitHub-Issues des Spiels im Browser.",
+		"Opens the game's GitHub issues in the browser.")
+	feedback.custom_minimum_size = Vector2(200, 32)
+	feedback.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	feedback.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
+	feedback.pressed.connect(func() -> void: OS.shell_open(FEEDBACK_URL))
+	fuss.add_child(feedback)
 
 
 ## Sprache umschalten: gilt sofort (die Spalte entsteht neu beschriftet) und

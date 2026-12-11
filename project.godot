@@ -10,12 +10,14 @@ config_version=5
 
 [application]
 
-config/name="Infinit Dungeon"
+config/name="Mapbound Depths"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/Infinit Dungeon"
 config/description="Klassenloses Roguelite-JRPG mit prozeduralen Dungeons und freiem Skill-Crafting"
 config/version="0.1.0"
 run/main_scene="res://scenes/title.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-config/icon="res://icon.svg"
+config/icon="res://icon.png"
 
 [autoload]
 

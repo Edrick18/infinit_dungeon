@@ -148,6 +148,23 @@ static func _fuellen(layer: CanvasLayer, fokus: String) -> void:
 		if ziel == null:
 			ziel = kandidat
 	ziel.grab_focus.call_deferred()
+	_ins_bild(ziel)
+
+
+## Die Liste scrollt dem Fokus beim Fokussieren nach — ein umbrochenes Rezept
+## bekommt seine volle Höhe aber erst danach und stünde unten abgeschnitten.
+## Steht das Fenster, den Knopf ganz ins Bild rücken.
+static func _ins_bild(knopf: Button) -> void:
+	var baum := Engine.get_main_loop() as SceneTree
+	for i in 2:
+		await baum.process_frame
+	if not is_instance_valid(knopf) or not knopf.is_inside_tree() or not knopf.has_focus():
+		return
+	var knoten := knopf.get_parent()
+	while knoten != null and not knoten is ScrollContainer:
+		knoten = knoten.get_parent()
+	if knoten != null:
+		(knoten as ScrollContainer).ensure_control_visible(knopf)
 
 
 static func _helden() -> Array[Combatant]:

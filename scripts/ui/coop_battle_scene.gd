@@ -834,6 +834,7 @@ func _make_panel(unit: Dictionary) -> void:
 		func() -> bool: return bool(_units.get(id, {}).get("alive", true)))
 	# Schild unter der Figur wie beim Host (Name, HP, entdeckte Schwächen);
 	# die Abwehrwerte rechnet nur der Host.
+	box.add_child(KampfUi.figur_luft(groesse))
 	var schild := KampfUi.gegner_schild(String(unit.get("name", "?")), bool(unit.get("boss", false)))
 	box.add_child(schild["root"])
 	var status_label := Label.new()

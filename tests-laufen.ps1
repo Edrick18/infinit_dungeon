@@ -1,4 +1,4 @@
-﻿# Testlauf für Infinit Dungeon: erst der Skript-Check, dann alle Selbsttests
+﻿# Testlauf für Mapbound Depths: erst der Skript-Check, dann alle Selbsttests
 # aus scripts\dev\*_selftest.gd, nacheinander und ohne Fenster (--headless).
 #
 #   tests-laufen.ps1                    alle Tests
@@ -132,7 +132,7 @@ function Start-GodotLauf([string]$Argumente) {
 }
 
 
-Write-Host "Infinit Dungeon: Testlauf, Anzahl Tests: $($Liste.Count) (nacheinander)"
+Write-Host "Mapbound Depths: Testlauf, Anzahl Tests: $($Liste.Count) (nacheinander)"
 Write-Host "Benutzerordner umgeleitet nach: $Benutzer"
 if ($Ausgelassen.Count -gt 0) {
 	Write-Host ("SCHNELL-LAUF: ausgelassen werden " + ($Ausgelassen -join ', ')) -ForegroundColor Yellow

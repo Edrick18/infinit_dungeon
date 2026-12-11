@@ -47,6 +47,13 @@ const REZEPTE := [
 	["Eile", "Haste", [&"src_spell", &"form_aura", &"eff_eile"], &"eile"],
 	["Schweigen", "Silence", [&"src_spell", &"eff_schweigen"], &"schweigen"],
 	["Kraftschlag", "Reckless blow", [&"src_weapon", &"mod_rueckschlag"], &"kraftschlag"],
+	# Wasser (ab Level 8) und Erde (ab Level 12) hatten bis 2026-12-09 keine Vorlage.
+	["Wasserstrahl", "Water jet", [&"src_spell", &"elem_water"], &"wasserstrahl"],
+	["Flutwelle", "Tidal wave", [&"src_spell", &"elem_water", &"form_aoe"], &"flutwelle"],
+	["Wogenhieb", "Surge slash", [&"src_weapon", &"elem_water"], &"wogenhieb"],
+	["Steinwurf", "Rock throw", [&"src_spell", &"elem_earth"], &"steinwurf"],
+	["Erdrutsch", "Landslide", [&"src_spell", &"elem_earth", &"form_aoe"], &"erdrutsch"],
+	["Felsschlag", "Rock slam", [&"src_weapon", &"elem_earth"], &"felsschlag"],
 ]
 
 ## Was passiert, wenn `block` in Sockel `index` kommt? "" = passt, sonst der

@@ -646,7 +646,23 @@ static func aufstieg_text(von: int, bis: int, rebirths := 0, peak_vorher := 0) -
 	var sockel := CharacterDef.block_sockets_for(bis, rebirths) - CharacterDef.block_sockets_for(von, rebirths)
 	if sockel > 0:
 		teile.append(Loc.pick("+%d Sockel pro Skill", "+%d socket per skill") % sockel)
+	# Sichtbares nächstes Ziel: was als Erstes danach freikommt.
+	if not teile.is_empty():
+		var naechstes := _naechstes_freie(maxi(bis, peak_vorher))
+		if not naechstes.is_empty():
+			var folgende: Array[String] = []
+			for block in naechstes:
+				folgende.append(block.display_name)
+			teile.append(Loc.pick("Als Nächstes (Level %d): %s", "Next (level %d): %s")
+				% [naechstes[0].unlock_level, ", ".join(folgende)])
 	return "  ·  ".join(teile)
+
+
+## Die Klötze der nächsten Freischalt-Stufe über `level` (leer: keine mehr).
+static func _naechstes_freie(level: int) -> Array[SkillBlock]:
+	var spaeter := neu_ab_level(level, 100000)
+	var stufe := spaeter[0].unlock_level if not spaeter.is_empty() else 0
+	return spaeter.filter(func(b: SkillBlock) -> bool: return b.unlock_level == stufe)
 
 
 ## Alle Technik-Bausteine eines Trainings-Baums, nach Schwelle sortiert.

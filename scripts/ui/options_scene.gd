@@ -356,7 +356,7 @@ static func _credits_text() -> String:
 ## Die Credits in Abschnitten: Kopfzeile, je einer pro Überschrift, danach je
 ## einer pro Lizenztext der Engine-Komponenten.
 static func _credits_abschnitte() -> Array[String]:
-	var kopf := "INFINIT DUNGEON"
+	var kopf := "MAPBOUND DEPTHS"
 	var version := str(ProjectSettings.get_setting("application/config/version", ""))
 	if not version.is_empty():
 		kopf += "  ·  Version " + version

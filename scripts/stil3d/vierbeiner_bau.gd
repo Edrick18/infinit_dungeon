@@ -10,11 +10,12 @@ extends RefCounted
 ## Kapsel mit Brust-, Schulter- und Keulenkugeln, die Beine kurze konische
 ## Zylinder mit Pfote bzw. Huf. Jede Art trägt EIN Kennzeichen außen an der
 ## Silhouette (Ohren + Buschschwanz, Schulterbuckel, Rückenkamm, Geweih,
-## Stachelkranz, Krone, Schein) — es trägt bei Zoom 16 und im Porträt.
+## Stachelkranz, Kern, Kristallgürtel, Schein) — es trägt bei Zoom 16 und im
+## Porträt.
 ##
 ## Glieder: "koerper" (Beine + Rumpf, Gelenk an den Hinterpfoten: Ducken,
 ## Aufbäumen), darin "kopf" (Gelenk am Hals) mit "kiefer" und "schwanz" am
-## Steiß. Schleime: Körper im Rumpf, dazu Zipfel, Lagen, Krone, Zepter,
+## Steiß. Schleime: Körper im Rumpf, dazu Kern, Lagen, Kerne, Arm,
 ## Schein oder Orbit. Je Glied 2 Zeichenaufrufe (Wolf 8 statt ~39).
 
 const GRAD := PI / 180.0
@@ -37,9 +38,9 @@ const ANIM := {&"wolf": "hund", &"baer": "baer", &"schattenbestie": "panther", &
 
 
 ## Schleim-Varianten (EnemyFactory, Gruppe "schleim"): Körperfarbe,
-## Bläschen und ein kleines Zeichen — die Tropfen-Silhouette bleibt.
+## Bläschen und ein kleines Zeichen — die Kuppel-Silhouette bleibt.
 ## Metall = Silber mit doppeltem Glanz, Gift = Giftgrün mit leuchtenden
-## Blasen und Gifttropfen, Heil = Rosé mit leuchtendem Heilkreuz am Zipfel.
+## Blasen und Gifttropfen, Heil = Rosé mit leuchtendem Heilkreuz über dem Kern.
 const SCHLEIM_VARIANTEN := {
 	"metall": {"farbe": Color("a9b3c9"), "hell": Color("f4f7ff"), "blasen_leuchten": 0.3},
 	"gift": {"farbe": Color("86c43a"), "hell": Color("e2ff7a"), "blasen_leuchten": 0.7},
@@ -752,34 +753,46 @@ static func _olm(pu: Gliederpuppe, k: Dictionary) -> void:
 
 # --- Schleime ----------------------------------------------------------------------------
 
-## Schleimkörper (Rumpf): Tropfen mit Glanzfleck, Glanzpunkt und Bläschen,
-## zwei großen Augen, Brauen und offenem Mund. o: farbe, hell (Bläschen),
-## glanz, brauen (Winkel), mund ("laecheln"/"o"/"grinsen"), pfuetze.
-static func _schleim_koerper(b: Bausatz, o: Dictionary) -> void:
+## Gallertkörper (Rumpf): flache, breite, unregelmäßige Kuppel aus Hauptkuppel
+## und zwei Nebenwülsten auf einem Saum mit Scheinfüßchen, dazu Glanzstreifen
+## und halb eingesunkene Bläschen. Kein Gesicht, kein Zipfel — das Zeichen
+## der Art ist der dunkle Kern (_kern). o: farbe, hell (Bläschen), glanz,
+## blasen_leuchten.
+static func _gallert(b: Bausatz, o: Dictionary) -> void:
 	var c: Color = o.get("farbe", _p("schleim"))
 	var hell: Color = o.get("hell", c.lightened(0.45))
-	if o.get("pfuetze", true):
-		b.teil(Stil3D.zylinder(0.46, 0.5, 0.05), c * 0.85, Vector3(0, 0.025, 0))
-	b.teil(Stil3D.kugel(0.42, 0.62), c, Vector3(0, 0.31, 0))
+	b.teil(Stil3D.kugel(0.5, 0.2), c * 0.85, Vector3(0.01, 0.07, 0))  # Saum
+	for f in [[0.44, 0.24, 0.17], [-0.47, 0.1, 0.14], [-0.14, -0.46, 0.15], [0.3, -0.36, 0.12], [-0.3, 0.4, 0.12]]:
+		b.teil(Stil3D.kugel(float(f[2]), float(f[2]) * 0.7), c * 0.85, Vector3(float(f[0]), 0.045, float(f[1])))
+	b.teil(Stil3D.kugel(0.44, 0.64), c, Vector3(-0.02, 0.31, 0))  # Hauptkuppel
+	b.teil(Stil3D.kugel(0.3, 0.46), c, Vector3(0.24, 0.22, -0.1))  # Wulst rechts hinten
+	b.teil(Stil3D.kugel(0.21, 0.32), c, Vector3(-0.32, 0.16, 0.14))  # Wulst links vorn
 	var glanz: Color = o.get("glanz", _p("weiss"))
-	b.teil(Stil3D.kapsel(0.045, 0.17), glanz, Vector3(-0.24, 0.46, 0.25), Vector3(0, 30, 35), false, 0.3)
-	b.teil(Stil3D.kugel(0.03), glanz, Vector3(-0.15, 0.56, 0.24), Vector3.ZERO, false, 0.3)
-	for v in [Vector3(0.28, 0.2, 0.27), Vector3(0.33, 0.36, 0.14), Vector3(-0.3, 0.16, 0.26)]:
-		b.teil(Stil3D.kugel(0.03), hell, v, Vector3.ZERO, false, float(o.get("blasen_leuchten", 0.15)))
-	var iris: Array = o.get("iris", [_p("schwarz"), 0.0])
-	var brauen: float = o.get("brauen", -20.0)
-	for s: float in [-1.0, 1.0]:
-		Gliederpuppe.auge(b, Vector3(0.13 * s, 0.38, 0.33), 0.1, {"seite": s, "iris": iris[0], "iris_leuchten": iris[1]})
-		if not is_zero_approx(brauen):
-			Gliederpuppe.braue(b, Vector3(0.13 * s, 0.5, 0.37), 0.12, s, brauen)
-	b.teil(Stil3D.kugel(0.1, 0.09), _p("mund"), Vector3(0, 0.22, 0.385), Vector3.ZERO, false)
-	b.teil(Stil3D.kugel(0.05, 0.03), _p("pilz_rot"), Vector3(0, 0.2, 0.43), Vector3.ZERO, false)
-	b.teil(Stil3D.box(0.03, 0.035, 0.02), _p("weiss"), Vector3(-0.03, 0.255, 0.44), Vector3.ZERO, false)
+	b.teil(Stil3D.kapsel(0.04, 0.16), glanz, Vector3(-0.27, 0.44, 0.22), Vector3(0, 30, 50), false, 0.3)
+	var leuchten := float(o.get("blasen_leuchten", 0.15))
+	for f in [[0.27, 0.27, 0.31, 0.05], [0.38, 0.36, 0.1, 0.035], [0.1, 0.16, 0.42, 0.04], [-0.14, 0.24, 0.41, 0.028]]:
+		b.teil(Stil3D.kugel(float(f[3])), hell, Vector3(float(f[0]), float(f[1]), float(f[2])), Vector3.ZERO, false,
+			leuchten)
 
 
-## Tropfenschleim: zwei große Augen mit besorgten Brauen, offenes Lächeln mit
-## Zunge und einem Zahn, gebogener Zipfel als Glied. farbe (k) = Beschwörung
-## bzw. bunter Fallback-Schleim, Bläschen dann aus farbe.lightened(0.45).
+## Zellkern: dunkle Kugel in einem hellen Hof, vorn ein Lichtpunkt (punkt =
+## [Farbe, Leuchten]: Boss Siegelrot, Elite Akzent, sonst die helle Farbe).
+## pos = Mitte des Kerns, r = Radius.
+static func _kern(b: Bausatz, pos: Vector3, r: float, c: Color, hell: Color, punkt: Array) -> void:
+	b.teil(Stil3D.kugel(r * 1.4, r * 0.9), hell, pos + Vector3(0, -r * 0.5, -r * 0.1), Vector3(14, 0, 0), false)
+	b.teil(Stil3D.kugel(r, r * 1.7), c.darkened(0.55), pos, Vector3(14, 0, 0))
+	b.teil(Stil3D.kugel(r * 0.3), punkt[0], pos + Vector3(-r * 0.2, r * 0.4, r * 0.72), Vector3.ZERO, false,
+		float(punkt[1]))
+
+
+## Lichtpunkt der Kerne: Boss/Elite färben ihn (wie sonst die Iris).
+static func _kernpunkt(k: Dictionary, hell: Color) -> Array:
+	return _glut(k, hell.lightened(0.3), 0.5)
+
+
+## Gallertschleim: flache Kuppel, der Kern ragt als Glied "kern" aus dem
+## Scheitel und schwappt nach. farbe (k) = Beschwörung bzw. bunter
+## Fallback-Schleim, Bläschen dann aus farbe.lightened(0.45).
 static func _schleim(pu: Gliederpuppe, k: Dictionary) -> void:
 	pu.meta("wippen", 0.0).meta("quetschen", 0.06).meta("drehung", 0.0)
 	var c: Color = k["farbe"] if k.get("farbe") != null else _p("schleim")
@@ -787,129 +800,138 @@ static func _schleim(pu: Gliederpuppe, k: Dictionary) -> void:
 	var v: Dictionary = SCHLEIM_VARIANTEN.get(k.get("variante", ""), {})
 	c = v.get("farbe", c)
 	hell = v.get("hell", hell)
-	_schleim_koerper(pu.rumpf, {"farbe": c, "hell": hell, "iris": _glut(k, _p("schwarz")),
-		"blasen_leuchten": v.get("blasen_leuchten", 0.15)})
+	_gallert(pu.rumpf, {"farbe": c, "hell": hell, "blasen_leuchten": v.get("blasen_leuchten", 0.15)})
 	_schleim_zeichen(pu.rumpf, String(k.get("variante", "")), c, hell)
-	var z := pu.glied("zipfel", Vector3(0, 0.58, -0.02))
-	z.teil(Stil3D.kegel(0.13, 0.26), c, Vector3(0.03, 0.1, 0), Vector3(0, 0, -18))
-	z.teil(Stil3D.kugel(0.045), c, Vector3(0.09, 0.22, 0))
-	if k.get("variante", "") == "heil":  # leuchtendes Heilkreuz schwebt am Zipfel
+	var gelenk := Vector3(-0.02, 0.26, 0.04)
+	var z := pu.glied("kern", gelenk)
+	_kern(z, Vector3(-0.02, 0.64, 0.1) - gelenk, 0.15, c, hell, _kernpunkt(k, hell))
+	if k.get("variante", "") == "heil":  # leuchtendes Heilkreuz schwebt über dem Kern
 		for dreh in [0.0, 90.0]:
-			z.teil(Stil3D.box(0.11, 0.032, 0.032), hell, Vector3(0.2, 0.3, 0.02), Vector3(0, 0, dreh - 18.0), true,
+			z.teil(Stil3D.box(0.13, 0.038, 0.038), hell, Vector3(0.17, 0.93, 0.06) - gelenk, Vector3(0, 0, dreh - 12.0), true,
 				0.8)
-	pu.meta("anker_kopf", Vector3(-0.08, 0.62, 0.02)).meta("anker_ruecken", Vector3(0, 0.42, -0.36))
+	pu.meta("anker_kopf", Vector3(-0.02, 0.75, 0.06)).meta("anker_ruecken", Vector3(0, 0.42, -0.38))
 	pu.meta("brust_y", 0.0)
 
 
-## Kleine Varianten-Zeichen am Schleimkörper (Rumpf, Maße des Tropfens):
+## Kleine Varianten-Zeichen am Gallertkörper (Rumpf, Maße der Kuppel):
 ## Metall = zweiter Glanzstreifen, Gift = Gifttropfen an der Flanke.
 static func _schleim_zeichen(b: Bausatz, variante: String, c: Color, hell: Color) -> void:
 	match variante:
 		"metall":
-			b.teil(Stil3D.kapsel(0.03, 0.12), _p("weiss"), Vector3(0.22, 0.5, 0.24), Vector3(0, -30, -35), false, 0.4)
+			b.teil(Stil3D.kapsel(0.03, 0.13), _p("weiss"), Vector3(0.2, 0.48, 0.2), Vector3(0, -30, -50), false, 0.4)
 		"gift":
-			b.teil(Stil3D.kegel(0.05, 0.15), c, Vector3(0.36, 0.13, 0.17), Vector3(180, 0, -12))
-			b.teil(Stil3D.kugel(0.04, 0.06), hell, Vector3(0.375, 0.035, 0.17), Vector3.ZERO, false, 0.8)
+			b.teil(Stil3D.kegel(0.05, 0.15), c, Vector3(0.45, 0.24, 0.17), Vector3(180, 0, -12))
+			b.teil(Stil3D.kugel(0.04, 0.06), hell, Vector3(0.465, 0.14, 0.17), Vector3.ZERO, false, 0.8)
 
 
-## Eine Lage des Schleimstapels (lokal um ihre Mitte, Gesicht nach +Z):
-## gesicht 0 grimmig (böse Brauen, Strichmund), 1 überrascht (O-Mund),
-## 2 grinsend (breiter Mund, eigener kleiner Zipfel).
-static func _lage(pu: Gliederpuppe, r: float, h: float, c: Color, gesicht: int, iris: Array) -> Bausatz:
+## Eine Lage des Schleimstapels (lokal um ihre Mitte, Vorderseite +Z): flacher
+## Gallertfladen mit Nebenwulst, Bläschen und einem kleinen Kern am Rand
+## (kern_grad = Richtung um die Hochachse); tropfen = Faden über den Rand der
+## Lage darunter.
+static func _lage(pu: Gliederpuppe, r: float, h: float, c: Color, hell: Color, kern_grad: float, punkt: Array,
+		tropfen: bool) -> Bausatz:
 	var b := pu.teilsatz()
 	b.teil(Stil3D.kugel(r, h), c, Vector3.ZERO)
-	b.teil(Stil3D.kugel(r * 0.1), _p("weiss"), Vector3(-r * 0.55, h * 0.26, r * 0.6), Vector3.ZERO, false, 0.3)
-	for s: float in [-1.0, 1.0]:
-		var ap := Vector3(r * 0.32 * s, h * 0.1, r * 0.82)
-		Gliederpuppe.auge(b, ap, r * 0.22, {"seite": s, "iris": iris[0], "iris_leuchten": iris[1]})
-		if gesicht == 0:
-			Gliederpuppe.braue(b, ap + Vector3(0, r * 0.28, r * 0.08), r * 0.34, s, 24.0)
-		elif gesicht == 1:
-			Gliederpuppe.braue(b, ap + Vector3(0, r * 0.36, r * 0.04), r * 0.3, s, -18.0)
-	match gesicht:
-		0:
-			b.teil(Stil3D.box(r * 0.4, r * 0.06, r * 0.1), _p("mund"), Vector3(0, -h * 0.17, r * 0.93), Vector3.ZERO, false)
-		1:
-			b.teil(Stil3D.kugel(r * 0.12, r * 0.18), _p("mund"), Vector3(0, -h * 0.16, r * 0.92), Vector3.ZERO, false)
-		2:
-			Gliederpuppe.mund(b, Vector3(0, -h * 0.13, r * 0.9), r * 0.6, "grinsen", {"zaehne": 4})
-			b.teil(Stil3D.kegel(0.08, 0.16), c, Vector3(-0.02, h * 0.5 + 0.04, -0.02), Vector3(0, 0, 15))
-	if gesicht > 0:  # Tropfnase über den Rand der Lage darunter
-		b.teil(Stil3D.kegel(0.04, 0.12), c, Vector3(r * 0.55, -h * 0.42, r * 0.5), Vector3(180, 0, 0))
+	b.teil(Stil3D.kugel(r * 0.6, h * 0.7), c, Vector3(-r * 0.5, -h * 0.1, -r * 0.2))
+	b.teil(Stil3D.kapsel(r * 0.07, r * 0.3), _p("weiss"), Vector3(-r * 0.5, h * 0.3, r * 0.5), Vector3(0, 30, 55), false, 0.3)
+	b.teil(Stil3D.kugel(r * 0.1), hell, Vector3(r * 0.1, h * 0.05, r * 0.95), Vector3.ZERO, false, 0.15)
+	var w := kern_grad * GRAD
+	_kern(b, Vector3(sin(w) * r * 0.62, h * 0.3, cos(w) * r * 0.62), r * 0.24, c, hell, punkt)
+	if tropfen:
+		b.teil(Stil3D.kegel(0.04, 0.14), c, Vector3(r * 0.62, -h * 0.42, r * 0.55), Vector3(180, 0, 0))
+		b.teil(Stil3D.kegel(0.03, 0.09), c, Vector3(-r * 0.7, -h * 0.4, r * 0.35), Vector3(180, 0, 0))
 	return b
 
 
-## Schleimstapel: Wackelturm aus drei Schleimen, jede Lage mit eigenem
-## Gesicht; die Mitte hält die Spitze mit zwei Stummelärmchen.
+## Schleimstapel: schiefer Turm aus drei Gallertfladen, jede Lage mit eigenem
+## Kern (reihum versetzt); Schleimfäden und Tropfen hängen über die Ränder,
+## obenauf sitzt ein großer Kern.
 static func _stapel(pu: Gliederpuppe, k: Dictionary) -> void:
 	pu.meta("wippen", 0.0).meta("quetschen", 0.05).meta("drehung", 0.0)
-	var c: Color = (SCHLEIM_VARIANTEN.get(k.get("variante", ""), {}) as Dictionary).get("farbe", _p("schleim"))
-	var iris := _glut(k, _p("schwarz"))
-	pu.rumpf.teil(Stil3D.zylinder(0.42, 0.46, 0.05), c * 0.8, Vector3(0, 0.025, 0))
-	_einfuegen(pu, pu.rumpf, _lage(pu, 0.38, 0.5, c * 0.92, 0, iris), Transform3D(Basis(Vector3.UP, -12.0 * GRAD),
-		Vector3(0, 0.25, 0)))
-	var g1 := Vector3(0.03, 0.47, 0)
+	var v: Dictionary = SCHLEIM_VARIANTEN.get(k.get("variante", ""), {})
+	var c: Color = v.get("farbe", _p("schleim"))
+	var hell: Color = v.get("hell", _p("schleim_hell"))
+	var punkt := _kernpunkt(k, hell)
+	pu.rumpf.teil(Stil3D.kugel(0.47, 0.16), c * 0.8, Vector3(0, 0.06, 0))
+	for f in [[0.42, 0.2, 0.15], [-0.44, 0.12, 0.13], [-0.1, -0.44, 0.14]]:
+		pu.rumpf.teil(Stil3D.kugel(float(f[2]), float(f[2]) * 0.7), c * 0.8, Vector3(float(f[0]), 0.045, float(f[1])))
+	_einfuegen(pu, pu.rumpf, _lage(pu, 0.41, 0.44, c * 0.92, hell, -32.0, punkt, false),
+		Transform3D(Basis(), Vector3(0, 0.22, 0)))
+	var g1 := Vector3(0.03, 0.4, 0)
 	var l1 := pu.glied("lage1", g1)
-	_einfuegen(pu, l1, _lage(pu, 0.3, 0.42, c, 1, iris), Transform3D(Basis(), Vector3(0.03, 0.62, 0) - g1))
-	for s: float in [-1.0, 1.0]:  # Stummelärmchen halten die Spitze
-		l1.teil(Stil3D.kapsel(0.045, 0.17), c, Vector3(0.25 * s, 0.75, 0.05) - g1, Vector3(0, 0, -55 * s))
-	var g2 := Vector3(0.0, 0.8, 0)
+	_einfuegen(pu, l1, _lage(pu, 0.33, 0.38, c, hell, 34.0, punkt, true), Transform3D(Basis(), Vector3(0.06, 0.55, 0) - g1))
+	var g2 := Vector3(0.0, 0.7, 0)
 	var l2 := pu.glied("lage2", g2, Vector3.ZERO, "lage1")
-	_einfuegen(pu, l2, _lage(pu, 0.23, 0.34, c * 1.08, 2, iris), Transform3D(Basis(Vector3.UP, 12.0 * GRAD),
-		Vector3(-0.02, 0.93, 0) - g2))
-	pu.meta("anker_kopf", Vector3(-0.02, 0.93 + 0.22, 0) - g2).meta("anker_kopf_glied", "lage2")
-	pu.meta("anker_ruecken", Vector3(0, 0.62, -0.3)).meta("brust_y", 0.0)
+	var oben := Vector3(-0.04, 0.83, 0.01)
+	_einfuegen(pu, l2, _lage(pu, 0.25, 0.32, c * 1.08, hell, 200.0, punkt, true), Transform3D(Basis(), oben - g2))
+	_kern(l2, oben + Vector3(0.02, 0.2, 0.04) - g2, 0.1, c, hell, punkt)
+	pu.meta("anker_kopf", oben + Vector3(0.02, 0.3, 0.02) - g2).meta("anker_kopf_glied", "lage2")
+	pu.meta("anker_ruecken", Vector3(0, 0.6, -0.3)).meta("brust_y", 0.0)
 
 
-## König-Schleim (DQ-Hommage): blau mit Kristall-Glanz, schwere Lider,
-## Schnurrbart, Hermelin-Umhang als Sockel, Krone und Zepter als Glieder.
-## Boss: Großkrone (sieben Zacken, roter Mittelstein) statt Zusatzkrone.
+## Kristallsplitter (fünfkantig), Fuß bei pos, Spitze entlang richtung;
+## spitze != null = glühende Spitze (Boss).
+static func _splitter(b: Bausatz, pos: Vector3, richtung: Vector3, laenge: float, r: float, farbe: Color,
+		spitze: Variant = null) -> void:
+	var basis := _zu(richtung)
+	b.teil_t(Stil3D.kegel(r, laenge, 5), farbe, Transform3D(basis, pos + basis.y * laenge * 0.5), true, 0.45)
+	if spitze != null:
+		b.teil_t(Stil3D.kegel(r * 0.45, laenge * 0.4, 5), spitze, Transform3D(basis, pos + basis.y * laenge * 0.82), false, 0.8)
+
+
+## König-Schleim: große blaue Gallertkuppel, die Kristalle verschluckt hat —
+## ein Gürtel aus ungleichen Splittern ragt ringsum aus der Flanke, drei
+## Kerne (ein großer, zwei kleine) sitzen als Glied "kerne" im Scheitel, ein
+## Scheinfuß (Glied "arm") hält einen Kristallbrocken. Boss: Splitter ×1.3 mit
+## glühenden Spitzen statt Zusatzkrone (hat_krone).
 static func _koenig(pu: Gliederpuppe, k: Dictionary) -> void:
 	pu.meta("wippen", 0.0).meta("quetschen", 0.05).meta("drehung", 0.0).meta("hat_krone", true)
 	var c := _p("ruestung")
+	var hell := _p("kristall")
 	var b := pu.rumpf
-	b.teil(Stil3D.zylinder(0.53, 0.55, 0.05), _p("weiss"), Vector3(0, 0.025, 0))  # Hermelin-Saum
-	for i in 10:
-		var w := deg_to_rad(i * 36.0)
-		b.teil(Stil3D.kugel(0.024), _p("schwarz"), Vector3(sin(w) * 0.545, 0.03, cos(w) * 0.545), Vector3.ZERO, false)
-	b.teil(Stil3D.zylinder(0.47, 0.51, 0.1), _p("umhang"), Vector3(0, 0.09, 0))  # Umhang
-	_schleim_koerper(b, {"farbe": c, "hell": _p("kristall"), "pfuetze": false, "brauen": 0.0,
-		"iris": _glut(k, _p("schwarz"))})
-	for s: float in [-1.0, 1.0]:
-		b.teil(Stil3D.kugel(0.105, 0.075), c * 0.85, Vector3(0.13 * s, 0.445, 0.355), Vector3(-12, 0, 0))  # Lider
-		b.teil(Stil3D.kapsel(0.03, 0.17), _p("schwarz") * 1.5, Vector3(0.085 * s, 0.29, 0.415), Vector3(0, 0, 72 * s))
-		b.teil(Stil3D.kugel(0.032), _p("schwarz") * 1.5, Vector3(0.17 * s, 0.315, 0.39))
-	var kr := pu.glied("krone", Vector3(0, 0.6, -0.02))
-	if k.get("boss", false):
-		Gliederpuppe.krone(kr, Transform3D(Basis.from_euler(Vector3(0, 0, -6) * GRAD), Vector3(0, -0.03, 0)), 0.16, 7,
-			_p("gold"), _p("drachenblut"), 0.3, _p("umhang"))
-	else:
-		kr.teil(Stil3D.zylinder(0.15, 0.14, 0.12), _p("gold"), Vector3.ZERO)
-		for i in 5:
-			var w := deg_to_rad(i * 72.0)
-			kr.teil(Stil3D.kegel(0.04, 0.12), _p("gold"), Vector3(sin(w) * 0.12, 0.11, cos(w) * 0.12))
-		kr.teil(Stil3D.kugel(0.035), _p("umhang"), Vector3(0, 0.0, 0.15), Vector3.ZERO, false, 0.3)
-	var zg := Vector3(0.36, 0.3, 0.1)
-	var z := pu.glied("zepter", zg)
-	z.teil(Stil3D.kapsel(0.06, 0.18), c, Vector3(0.05, 0.03, 0), Vector3(0, 0, -50))
-	z.teil(Stil3D.zylinder(0.018, 0.018, 0.42), _p("gold"), Vector3(0.12, 0.17, 0.02))
-	z.teil(Stil3D.kugel(0.05), _p("kristall"), Vector3(0.12, 0.4, 0.02), Vector3.ZERO, true, 0.6)
-	pu.meta("anker_kopf", Vector3(0, 0.62, 0.04)).meta("anker_ruecken", Vector3(0, 0.42, -0.36)).meta("brust_y", 0.0)
+	var boss: bool = k.get("boss", false)
+	_gallert(b, {"farbe": c, "hell": hell})
+	var spitze: Variant = _p("boss_siegel") if boss else null
+	# Kristallgürtel: [Winkel um die Hochachse, Länge, Höhe am Körper]; vorn
+	# bleibt eine Lücke für die Kerne, rechts vorn eine für den Arm.
+	for f in [[-40.0, 0.2, 0.3], [-82.0, 0.27, 0.38], [-128.0, 0.17, 0.33], [-168.0, 0.24, 0.42], [150.0, 0.19, 0.34],
+			[108.0, 0.26, 0.4], [22.0, 0.15, 0.22]]:
+		var w := float(f[0]) * GRAD
+		var aussen := Vector3(sin(w), 0, cos(w))
+		_splitter(b, aussen * 0.37 + Vector3(0, float(f[2]), 0), aussen + Vector3(0, 0.6, 0), float(f[1]) * _horn(k),
+			0.065 * _horn(k), hell, spitze)
+	var gelenk := Vector3(0, 0.28, 0.04)
+	var kr := pu.glied("kerne", gelenk)
+	var punkt := _kernpunkt(k, hell)
+	_kern(kr, Vector3(0.0, 0.66, 0.08) - gelenk, 0.17, c, hell, punkt)
+	_kern(kr, Vector3(-0.23, 0.53, 0.22) - gelenk, 0.09, c, hell, punkt)
+	_kern(kr, Vector3(0.2, 0.56, 0.19) - gelenk, 0.075, c, hell, punkt)
+	var ag := Vector3(0.38, 0.3, 0.12)
+	var arm := pu.glied("arm", ag)
+	arm.teil(Stil3D.zylinder(0.05, 0.11, 0.3), c, Vector3(0.06, 0.12, 0.02), Vector3(0, 0, -24))
+	arm.teil(Stil3D.kugel(0.07), c, Vector3(0.12, 0.27, 0.02))
+	_splitter(arm, Vector3(0.12, 0.27, 0.02), Vector3(0.25, 1, 0.1), 0.26 * _horn(k), 0.075, hell, spitze)
+	_splitter(arm, Vector3(0.13, 0.27, 0.02), Vector3(1, 0.5, 0.2), 0.13, 0.045, hell)
+	_splitter(arm, Vector3(0.11, 0.27, 0.02), Vector3(-0.8, 0.7, 0.3), 0.12, 0.04, hell)
+	pu.meta("anker_kopf", Vector3(0, 0.79, 0.06)).meta("anker_ruecken", Vector3(0, 0.42, -0.38)).meta("brust_y", 0.0)
 
 
-## Gottschleim (nur Boss): golden, Glanz und Bläschen in Glut, Stirnauge
-## (Dreigestirn), Heiligenschein knapp über dem Scheitel (geneigt), Orbit mit
-## vier Trabanten-Schleimen. Die Glutscheibe mit Runen liegt als Bodenteil
-## (gegner()), der Schein ersetzt die Krone.
+## Gottschleim (nur Boss): goldene Gallertkuppel, Glanz und Bläschen in Glut,
+## Dreigestirn aus Kernen (der mittlere mit Kristall-Lichtpunkt),
+## Heiligenschein knapp über dem Scheitel (geneigt), Orbit mit vier
+## Trabanten-Tropfen samt eigenem Kern. Die Glutscheibe mit Runen liegt als
+## Bodenteil (gegner()), der Schein ersetzt die Krone.
 static func _gott(pu: Gliederpuppe, k: Dictionary) -> void:
 	pu.meta("wippen", 0.04).meta("quetschen", 0.04).meta("schwebt", 0.05).meta("drehung", 0.0)
 	pu.meta("hat_krone", true).meta("hoerner", true)
 	var b := pu.rumpf
-	var iris := _glut(k, _p("schwarz"))
-	_schleim_koerper(b, {"farbe": _p("gold"), "hell": _p("glut"), "glanz": _p("glut").lightened(0.45), "pfuetze": false,
-		"brauen": 18.0, "iris": iris})
-	Gliederpuppe.auge(b, Vector3(0, 0.555, 0.27), 0.065, {"iris": _p("kristall"), "iris_leuchten": 0.9})
-	var schein := pu.glied("schein", Vector3(0, 0.74, -0.08), Vector3(-15, 0, 0))
+	var c := _p("gold")
+	var punkt := _kernpunkt(k, _p("glut"))
+	_gallert(b, {"farbe": c, "hell": _p("glut"), "glanz": _p("glut").lightened(0.45), "blasen_leuchten": 0.5})
+	_kern(b, Vector3(0.0, 0.65, 0.1), 0.15, c, _p("glut"), [_p("kristall"), 0.9])
+	_kern(b, Vector3(-0.21, 0.52, 0.24), 0.09, c, _p("glut"), punkt)
+	_kern(b, Vector3(0.2, 0.54, 0.2), 0.09, c, _p("glut"), punkt)
+	var schein := pu.glied("schein", Vector3(0, 0.9, -0.06), Vector3(-15, 0, 0))
 	var tor := TorusMesh.new()
 	tor.inner_radius = 0.2
 	tor.outer_radius = 0.25
@@ -920,12 +942,9 @@ static func _gott(pu: Gliederpuppe, k: Dictionary) -> void:
 	var farben := [_p("schleim"), _p("lila"), _p("ruestung"), _p("moos")]
 	for i in 4:
 		var w := deg_to_rad(i * 90.0 + 45.0)
-		var pos := Vector3(sin(w) * 0.62, 0.0, cos(w) * 0.62)
-		orbit.teil(Stil3D.kugel(0.09, 0.12), farben[i], pos)
-		orbit.teil(Stil3D.kugel(0.018), _p("weiss"), pos + Vector3(-0.04, 0.035, 0.05), Vector3.ZERO, false, 0.3)
-		var aussen := pos.normalized()
-		var quer := Vector3.UP.cross(aussen)
-		for s: float in [-1.0, 1.0]:
-			orbit.teil(Stil3D.kugel(0.017), _p("schwarz"), pos + aussen * 0.085 + quer * 0.03 * s + Vector3(0, 0.015, 0),
-				Vector3.ZERO, false)
-	pu.meta("anker_kopf", Vector3(0, 0.66, 0.0)).meta("anker_ruecken", Vector3(0, 0.42, -0.36)).meta("brust_y", 0.0)
+		var pos := Vector3(sin(w) * 0.66, 0.0, cos(w) * 0.66)
+		var fc: Color = farben[i]
+		orbit.teil(Stil3D.kugel(0.1, 0.12), fc, pos)
+		orbit.teil(Stil3D.kugel(0.045, 0.06), fc.darkened(0.55), pos + Vector3(0, 0.045, 0))
+		orbit.teil(Stil3D.kugel(0.016), _p("weiss"), pos + Vector3(-0.012, 0.07, 0.02), Vector3.ZERO, false, 0.4)
+	pu.meta("anker_kopf", Vector3(0, 0.8, 0.0)).meta("anker_ruecken", Vector3(0, 0.42, -0.38)).meta("brust_y", 0.0)

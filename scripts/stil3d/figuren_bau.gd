@@ -153,7 +153,7 @@ static func gegner_optionen(boss: bool, rang: String, variante: String, element:
 
 # --- Schleime und Vierbeiner (Figuren 2.0, VierbeinerBau) -----------------------
 
-## Tropfenschleim als Gliederpuppe; p.farbe = Beschwörung bzw. bunter
+## Gallertschleim als Gliederpuppe; p.farbe = Beschwörung bzw. bunter
 ## Fallback-Schleim (gleiches Modell, Bläschen aus farbe.lightened(0.45)).
 static func schleim(p := {}) -> Node3D:
 	return VierbeinerBau.gegner(&"schleim", 1.0, false, null, p.get("farbe", null))
@@ -467,9 +467,9 @@ static func schmuecken(figur: Node3D, rang: String, gulden: bool, sonder := "", 
 
 ## Boss-Krone am Kopf-Anker (hängt am Kopf-Glied, nickt also mit): goldener
 ## Reif, fünf Zacken mit Drachenblut-Steinen, 10° schräg aufgesetzt. Figuren
-## mit eigener Krone (Meta "hat_krone": König-Schleim, Todesmeister,
-## Dämonenkönig — als Boss mit Großkrone im Bausatz; Gottschleim: Schein)
-## bekommen keine Zusatzkrone.
+## mit eigenem Zeichen (Meta "hat_krone": Todesmeister, Dämonenkönig — als
+## Boss mit Großkrone im Bausatz; König-Schleim: Kristallgürtel mit glühenden
+## Spitzen, bewusst OHNE Krone; Gottschleim: Schein) bekommen keine Zusatzkrone.
 static func boss_krone(figur: Node3D) -> void:
 	if figur.has_meta("boss_krone"):
 		return

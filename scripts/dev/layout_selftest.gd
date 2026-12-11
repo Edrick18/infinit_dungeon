@@ -566,7 +566,9 @@ func _test_raststaette(gs: Node) -> void:
 ## Panel. Bei 7–8 Gegnern ist der Boss in Höhe UND Fläche die größte Figur
 ## (Ring/Siegel/Orbit zählen nicht zur Breite, Boss-Panel breiter). Wo schon
 ## alles passt (normale Kämpfe mit 1–6 Gegnern, Boss mit 2 Begleitern), bleibt
-## alles unverändert: nicht eng, Faktor genau 1, Panels wie vorgesehen.
+## alles unverändert: nicht eng, Faktor genau 1. Panels: bis SCHILD_WUNSCH_BIS
+## Gegner mindestens SCHILD_WUNSCH breit (flache Schilder), bei 6 wie
+## vorgesehen.
 func _test_kampf_figuren(gs: Node) -> void:
 	print("Kampfbühne: breite Figuren, Verkleinern nach Messung:")
 	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
@@ -617,6 +619,7 @@ func _test_kampf_figuren(gs: Node) -> void:
 		var unter_panel := true
 		var faktor_eins := true
 		var panels_soll := true
+		var panels_wunsch := true
 		for f in feinde:
 			rechtecke.append(buehne.bild_umriss(f))
 			var panel: Control = szene._enemy_buttons[f]
@@ -625,14 +628,19 @@ func _test_kampf_figuren(gs: Node) -> void:
 			unter_panel = unter_panel and fuss_x > pr.position.x and fuss_x < pr.end.x
 			faktor_eins = faktor_eins and float(buehne._eintraege[f]["breite_faktor"]) == 1.0 \
 				and float(buehne._eintraege[f]["platz_glatt"]) < 0.0
-			panels_soll = panels_soll and is_equal_approx(panel.custom_minimum_size.x,
-				floorf(float(panel.get_meta(&"soll_breite"))))
+			var soll := float(panel.get_meta(&"soll_breite"))
+			panels_soll = panels_soll and is_equal_approx(panel.custom_minimum_size.x, floorf(soll))
+			panels_wunsch = panels_wunsch and is_equal_approx(panel.custom_minimum_size.x,
+				floorf(maxf(soll, kampf_ui.SCHILD_WUNSCH)))
 		var name: String = fall[0]
 		if String(fall[2]) == "passt":
 			_check(not bool(messung["eng"]) and faktor_eins,
 				"%s: unverändert (passt, Faktor genau 1; Ränder %.0f/%.0f px, Überlappung %.0f %%)" % [name,
 				messung["links"], messung["rechts"], float(messung["ueberlapp"]) * 100.0])
-			if feinde.size() < ab:
+			if feinde.size() <= int(kampf_ui.SCHILD_WUNSCH_BIS):
+				_check(panels_wunsch, "%s: Panels mindestens in Wunschbreite (Boss-Panel nur ab %d Gegnern breiter)"
+					% [name, ab])
+			elif feinde.size() < ab:
 				_check(panels_soll, "%s: Panels so breit wie vorgesehen (Boss-Panel nur ab %d Gegnern breiter)"
 					% [name, ab])
 		else:
@@ -858,6 +866,10 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 
 	print("Sieg mit 8-facher Beute, Aufstiegen und langen Bank-Namen:")
 	var battle = szene.battle
+	# Jeder Held steht eine XP vor dem Aufstieg: Die Level-Seite kommt sicher,
+	# egal wie viel XP die Gruppe gibt (XP-Kurve geändert am 2026-12-09).
+	for h: Combatant in battle.players:
+		h.xp = h.xp_to_next() - 1
 	for f: Combatant in battle.enemies:
 		f.hp = 0
 	battle.is_over = true
@@ -974,6 +986,7 @@ func _test_dungeon_hud(gs: Node) -> void:
 		var werte := {
 			"stufe": Loc.pick("Stufe %d", "Tier %d") % 100,
 			"ebene": DungeonGenerator.ebenen_text(299, true),
+			"ziel": DungeonGenerator.boss_ziel_text(298, false),
 			"serie": DungeonGenerator.serien_chip(112),
 			"gegner": Loc.pick("Gegner %d", "Enemies %d") % 99,
 			"gold": "Gold %d" % 9999999,

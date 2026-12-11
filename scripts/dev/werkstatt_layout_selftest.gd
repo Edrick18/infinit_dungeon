@@ -8,6 +8,8 @@ extends SceneTree
 ##    Namen und vollem Rezeptbuch; ein ganzer Skill passt in den oberen Teil.
 ##  • Klick, Drag&Drop (unten » oben) und Fokus-Wege (W/S zwischen Skills und
 ##    Reitern) funktionieren weiter.
+##  • Geführter Einstieg: Tafel beim ersten Besuch, Schritte nach Zustand,
+##    „Überspringen“ beendet dauerhaft; Sockel-Beschriftung ungekürzt (DE/EN).
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/werkstatt_layout_selftest.gd
 ##
 ## Szenen hängen an Autoloads: erst nach dem ersten Bild per load() laden.
@@ -41,6 +43,8 @@ func _initialize() -> void:
 	await _test_bibliothek_reiter(gs)
 	await _test_klotz_kette(gs)
 	await _test_protokoll_ueber_zeit(gs)
+	await _test_fuehrung(gs)
+	await _test_sockel_beschriftung(gs)
 	await _test_training(gs)
 	failures += waechter.fehler_melden()
 	_ende()
@@ -487,6 +491,215 @@ func _test_protokoll_ueber_zeit(gs: Node) -> void:
 	szene._geaendert = false  # nie den Spielstand anfassen
 	szene.queue_free()
 	await _bilder(2)
+
+
+const WERKSTATT := "res://scenes/workshop/skill_workshop.tscn"
+
+
+func _werkstatt_oeffnen() -> Node:
+	var szene: Node = load(WERKSTATT).instantiate()
+	root.add_child(szene)
+	await _bilder(4)
+	return szene
+
+
+func _werkstatt_schliessen(szene: Node) -> void:
+	szene._geaendert = false  # nie den Spielstand anfassen
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Geführter Einstieg: einmal je Spielstand (Merker „werkstatt“ in
+## hints_seen, wird gespeichert), nicht blockierend, Schritt aus dem Zustand.
+func _test_fuehrung(gs: Node) -> void:
+	print("Werkstatt: geführter Einstieg:")
+	var held: Combatant = gs.party[0]
+	var level_vorher := held.level
+	var peak_vorher := held.peak_level
+	var skills_vorher := held.skills.duplicate()
+	held.level = 1
+	held.peak_level = 1
+	var b := func(id: StringName) -> SkillBlock: return BlockLibrary.get_block(id)
+	var neu := func(ids: Array) -> Skill:
+		var skill := Skill.new()
+		for id in ids:
+			skill.blocks.append(BlockLibrary.get_block(id))
+		return skill
+	var start := func(zweiter: Array) -> void:
+		held.skills = [neu.call([&"src_weapon"]), neu.call(zweiter)] as Array[Skill]
+		gs.hints_seen.erase("werkstatt")
+	_check(held.skill_slots() == 2 and gs.is_block_unlocked(b.call(&"elem_fire"), 1, held),
+		"Level 1: zwei Slots, Feuer frei")
+
+	# Erster Besuch: Tafel statt Fenster, Schritt 1, nichts gesperrt.
+	start.call([])
+	var szene = await _werkstatt_oeffnen()
+	var tafel: Control = szene._fuehrung_tafel
+	var knopf: Button = szene._fuehrung_knopf
+	_check(tafel.is_visible_in_tree() and szene._fuehrung_schritt == 1 and szene._fuehrung_slot == 1,
+		"erster Besuch: Tafel sichtbar, Schritt 1, Ziel ist der leere Slot 2 (Schritt %d, Slot %d)" % [
+			szene._fuehrung_schritt, szene._fuehrung_slot + 1])
+	_check(szene._fuehrung_zaehler.text == "Schritt 1 von 4" and szene._fuehrung_text.text.contains("Slot 2"),
+		"Tafel nennt „Schritt 1 von 4“ und den Slot (%s | %s)" % [szene._fuehrung_zaehler.text, szene._fuehrung_text.text])
+	_check(szene.find_children("*", "CanvasLayer", true, false).is_empty(),
+		"kein Hinweis-Fenster mehr über der Werkstatt")
+	_check(not "werkstatt" in gs.hints_seen, "Merker erst am Ende der Führung")
+	var fokus: Control = szene.get_viewport().gui_get_focus_owner()
+	_check(fokus != null and fokus != knopf and not tafel.is_ancestor_of(fokus),
+		"die Tafel nimmt sich den Start-Fokus nicht (%s)" % [fokus])
+	# Lage: im Bild, über nichts drüber.
+	var bild := root.get_visible_rect()
+	var r_tafel := tafel.get_global_rect()
+	var bib := szene._library_list.get_parent() as Control
+	_check(bild.encloses(r_tafel) and _ausserhalb(szene).is_empty(),
+		"Tafel liegt im Bild (%s), nichts ragt hinaus %s" % [r_tafel, _ausserhalb(szene).slice(0, 3)])
+	_check(not r_tafel.intersects(bib.get_global_rect())
+		and not r_tafel.intersects((szene._editor_scroll as Control).get_global_rect())
+		and not r_tafel.intersects((szene._tab_bausteine as Control).get_global_rect())
+		and not r_tafel.intersects((szene._slot_leiste as Control).get_global_rect()),
+		"Tafel verdeckt weder Klotz-Auswahl noch Reiter, Skills oder Slot-Leiste")
+	_check(szene._fuehrung_text.get_line_count() == 1 and r_tafel.size.y <= 56.0,
+		"Tafel ist eine Zeile hoch (%d px)" % r_tafel.size.y)
+	_check(bib.size.y >= 165.0, "Bibliothek behält Platz für drei Reihen Klötze (%d px)" % bib.size.y)
+	# Tastatur: „Überspringen“ ist per WASD von einem Nachbarn aus erreichbar.
+	var nachbar := false
+	for c in szene.find_children("*", "Control", true, false):
+		var ctrl := c as Control
+		if ctrl == knopf or ctrl.focus_mode != Control.FOCUS_ALL or not ctrl.is_visible_in_tree():
+			continue
+		for seite in [SIDE_TOP, SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT]:
+			if ctrl.find_valid_focus_neighbor(seite) == knopf:
+				nachbar = true
+	_check(knopf.focus_mode == Control.FOCUS_ALL and nachbar, "„Überspringen“ ist mit WASD erreichbar")
+
+	# Weiterschalten nach Zustand, nicht nach Klicks.
+	(szene._slot_knoepfe[1] as Button).pressed.emit()
+	await _bilder(3)
+	_check(szene._fuehrung_schritt == 2, "Slot 2 gewählt: Schritt 2 (%d)" % szene._fuehrung_schritt)
+	szene.klotz_hinzufuegen(b.call(&"src_weapon"))
+	_check(szene._fuehrung_schritt == 3 and szene._fuehrung_text.text.contains("Feuer")
+		and szene._fuehrung_text.text.contains("schwach"),
+		"Quelle eingesetzt: Schritt 3 mit dem Satz zur Feuerschwäche (%s)" % szene._fuehrung_text.text)
+	await _bilder(2)
+	_check(szene._fuehrung_text.get_line_count() == 1 and _ausserhalb(szene).is_empty(),
+		"Schritt 3: der längste Satz passt bei 1280×720 in eine Zeile")
+	szene.aktiv_waehlen(held.skills[0])
+	_check(szene._fuehrung_schritt == 1, "anderer Slot aktiv: wieder Schritt 1")
+	szene.aktiv_waehlen(held.skills[1])
+	_check(szene._fuehrung_schritt == 3, "zurück im Ziel-Slot: Schritt 3")
+	szene.klotz_hinzufuegen(b.call(&"elem_fire"))
+	_check(szene._fuehrung_schritt == 4 and tafel.visible and "werkstatt" in gs.hints_seen
+		and knopf.text == "Schließen" and szene._fuehrung_zaehler.text == "Schritt 4 von 4",
+		"Feuer eingesetzt: Abschluss (Schritt 4), Merker gesetzt, Knopf „Schließen“")
+	_check(held.skills[1].is_valid(held) and held.skills[1].blocks.size() == 2, "der gebaute Skill ist einsatzbereit")
+	szene.clear_socket(szene._editors[1]["sockets"][1])
+	_check(szene._fuehrung_schritt == 4 and tafel.visible, "Abschluss bleibt stehen, auch wenn weitergebaut wird")
+	knopf.grab_focus()
+	await _bilder(1)
+	knopf.pressed.emit()
+	await _bilder(1)
+	fokus = szene.get_viewport().gui_get_focus_owner()
+	_check(not tafel.visible and fokus != null and fokus in szene._editors[1]["sockets"],
+		"„Schließen“ blendet die Tafel aus, der Fokus geht an die Sockel (%s)" % [fokus])
+	await _werkstatt_schliessen(szene)
+	szene = await _werkstatt_oeffnen()
+	_check(not szene._fuehrung_tafel.visible and szene._fuehrung_schritt == 0, "nach dem Abschluss kommt die Führung nicht wieder")
+	await _werkstatt_schliessen(szene)
+
+	# Überspringen beendet dauerhaft; der Merker übersteht den Spielstand-Rundweg.
+	start.call([])
+	szene = await _werkstatt_oeffnen()
+	_check(szene._fuehrung_tafel.visible and szene._fuehrung_knopf.text == "Überspringen", "neuer Stand: Tafel mit „Überspringen“")
+	szene._fuehrung_knopf.pressed.emit()
+	await _bilder(1)
+	_check(not szene._fuehrung_tafel.visible and "werkstatt" in gs.hints_seen, "„Überspringen“ beendet die Führung und setzt den Merker")
+	szene.aktiv_waehlen(held.skills[1])
+	szene.klotz_hinzufuegen(b.call(&"src_weapon"))
+	_check(not szene._fuehrung_tafel.visible, "nach „Überspringen“ meldet sie sich beim Bauen nicht mehr")
+	_check("werkstatt" in gs.to_save_dict().get("hints_seen", []), "der Merker steht im Spielstand")
+	await _werkstatt_schliessen(szene)
+	szene = await _werkstatt_oeffnen()
+	_check(not szene._fuehrung_tafel.visible, "nach „Überspringen“ kommt sie beim nächsten Besuch nicht wieder")
+	await _werkstatt_schliessen(szene)
+
+	# Erfüllte Schritte werden übersprungen (Quelle steckt schon).
+	start.call([&"src_weapon"])
+	szene = await _werkstatt_oeffnen()
+	_check(szene._fuehrung_slot == 1 and szene._fuehrung_schritt == 1, "begonnener Slot 2 ist wieder das Ziel")
+	(szene._slot_knoepfe[1] as Button).pressed.emit()
+	await _bilder(3)
+	_check(szene._fuehrung_schritt == 3, "Quelle steckt schon: Schritt 2 entfällt (%d)" % szene._fuehrung_schritt)
+	# Anderer Held gewählt: Pause, kein Ende.
+	var kits: Array = load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()
+	gs.recruit("Zweitheld", kits[1 % kits.size()])
+	var zweiter: Combatant = gs.party.back()
+	_check(zweiter != held, "zweiter Held angeheuert")
+	szene._select_character(zweiter)
+	await _bilder(2)
+	_check(not szene._fuehrung_tafel.visible and not "werkstatt" in gs.hints_seen, "anderer Held gewählt: Tafel pausiert, kein Merker")
+	szene._select_character(held)
+	await _bilder(2)
+	_check(szene._fuehrung_tafel.visible and szene._fuehrung_schritt >= 1, "zurück beim Helden: Tafel wieder da")
+	gs.party.erase(zweiter)
+	await _werkstatt_schliessen(szene)
+
+	# Nichts zu führen: stilles Ende.
+	start.call([&"src_spell", &"elem_holy"])
+	szene = await _werkstatt_oeffnen()
+	_check(not szene._fuehrung_tafel.visible and "werkstatt" in gs.hints_seen, "kein freier Slot: stilles Ende mit Merker")
+	await _werkstatt_schliessen(szene)
+	start.call([&"src_weapon", &"mod_treffer", &"form_aoe"])
+	held.skills[1].blocks = Skill.sortiert(held.skills[1].blocks)
+	held.skills[0].blocks.clear()
+	szene = await _werkstatt_oeffnen()
+	_check(szene._fuehrung_slot == 0 and szene._fuehrung_schritt == 2, "leerer Slot 1 ist Ziel und schon aktiv: gleich Schritt 2")
+	held.skills[0].blocks = held.skills[1].blocks.duplicate()  # alle drei Sockel voll, kein Element
+	szene._rebuild_editors()
+	_check(not szene._fuehrung_tafel.visible and "werkstatt" in gs.hints_seen, "Feuer passt nicht mehr hinein: stilles Ende")
+	await _werkstatt_schliessen(szene)
+
+	# Englisch: Wortlaut und Lage.
+	Loc.set_language("en")
+	start.call([])
+	szene = await _werkstatt_oeffnen()
+	_check(szene._fuehrung_zaehler.text == "Step 1 of 4" and szene._fuehrung_knopf.text == "Skip"
+		and _ausserhalb(szene).is_empty(), "en: „Step 1 of 4“, „Skip“, alles im Bild")
+	(szene._slot_knoepfe[1] as Button).pressed.emit()
+	await _bilder(3)
+	szene.klotz_hinzufuegen(BlockLibrary.get_block(&"src_weapon"))
+	await _bilder(2)
+	_check(szene._fuehrung_schritt == 3 and szene._fuehrung_text.text.contains("weak to fire")
+		and szene._fuehrung_text.get_line_count() == 1, "en: Schritt 3 in einer Zeile (%s)" % szene._fuehrung_text.text)
+	await _werkstatt_schliessen(szene)
+	Loc.set_language("de")
+
+	gs.hints_seen.erase("werkstatt")
+	gs.first_time("werkstatt")
+	held.skills = skills_vorher
+	held.level = level_vorher
+	held.peak_level = peak_vorher
+
+
+## Sockel-Beschriftung: der Klotzname steht ungekürzt da („Weapon attack“
+## war im Englischen „Weapon atta…“).
+func _test_sockel_beschriftung(gs: Node) -> void:
+	print("Werkstatt: Sockel-Beschriftung ungekürzt:")
+	var held: Combatant = gs.party[0]
+	var skills_vorher := held.skills.duplicate()
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var skill := Skill.new()
+		skill.blocks.append(BlockLibrary.get_block(&"src_weapon"))
+		held.skills = [skill] as Array[Skill]
+		var szene = await _werkstatt_oeffnen()
+		var label: Label = szene._editors[0]["sockets"][0].label
+		var breite := label.get_theme_font(&"font").get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			label.get_theme_font_size(&"font_size")).x
+		_check(label.text == Loc.pick("Waffenangriff", "Weapon attack") and breite <= label.size.x,
+			"%s: „%s“ passt in den Sockel (%d px in %d px)" % [sprache, label.text, breite, label.size.x])
+		await _werkstatt_schliessen(szene)
+	Loc.set_language("de")
+	held.skills = skills_vorher
 
 
 ## Alle Zahlen, die `muster` (eine Fanggruppe) im Text findet.

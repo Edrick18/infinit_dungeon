@@ -27,6 +27,17 @@ const KAMPF_RAND_X := 32.0
 ## Figur bleibt. Weniger Gegner: Panels unverändert.
 const FIGUR_BREITE_AB := 7
 const BOSS_PANEL_BREITE := 1.4
+## Wunschbreite eines Gegner-Panels: Darin stehen Rüstung und Magie im Schild
+## in EINER Zeile, die Tafel bleibt flach. Bis SCHILD_WUNSCH_BIS Gegner und
+## wenn die Reihe so in die Bildbreite passt, sonst gelten die Sollbreiten:
+## Ab 6 schöbe die breitere Reihe breite Figuren über den Bildrand, und die
+## Bühne müsste sie verkleinern.
+const SCHILD_WUNSCH := 190.0
+const SCHILD_WUNSCH_BIS := 5
+## Luft zwischen Figur-Platzhalter und Schild (Anteil der Figurgröße): Durch
+## den Blick von schräg oben ragen die Füße unter den Platz — ohne Luft
+## verdeckt die Tafel sie.
+const FIGUR_LUFT := 0.16
 
 
 ## Unterer Bereich: links Log (oben) + Party-Karten (unten), rechts die
@@ -162,6 +173,15 @@ static func gegnerreihe_einpassen(reihe_oder_frei: Variant, abstand_soll: int) -
 			soll_b *= BOSS_PANEL_BREITE  # Boss bleibt bei vielen Gegnern der Größte
 		soll_je.append(soll_b)
 		summe += soll_b
+	# Platz übrig: schmale Panels auf die Wunschbreite (flachere Schilder). Die
+	# Figur-Plätze bleiben so groß wie vorgesehen.
+	var summe_wunsch := 0.0
+	for soll_b in soll_je:
+		summe_wunsch += maxf(soll_b, SCHILD_WUNSCH)
+	if n <= SCHILD_WUNSCH_BIS and summe_wunsch + abstand_soll * (n - 1) <= breite:
+		for i in n:
+			soll_je[i] = maxf(soll_je[i], SCHILD_WUNSCH)
+		summe = summe_wunsch
 	var abstand := abstand_soll
 	if n > 1 and summe + abstand_soll * (n - 1) > breite:
 		abstand = clampi(floori((breite - summe) / (n - 1)), 4, abstand_soll)
@@ -374,7 +394,15 @@ static func chip(text: String, farbe: Color) -> Control:
 	return panel
 
 
-## Schild unter einer Gegner-Figur (Host + Co-op-Gast): eine kompakte
+## Unsichtbarer Abstandhalter zwischen Figur-Platzhalter und Schild (FIGUR_LUFT).
+static func figur_luft(groesse: float) -> Control:
+	var luft := Control.new()
+	luft.custom_minimum_size = Vector2(0, roundf(groesse * FIGUR_LUFT))
+	luft.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return luft
+
+
+## Schild unter einer Gegner-Figur (Host + Co-op-Gast): eine flache
 ## Rauchglas-Plakette mit Name, HP-Balken im Rahmen, einer Wertzeile (Rüstung,
 ## Magie) und einer Chip-Zeile (Lücke der Rüstung, Typen, entdeckte Schwächen).
 ## Vorher standen diese Zeilen klein und ohne Grund auf dem Hallenboden.
@@ -386,23 +414,24 @@ static func gegner_schild(name: String, boss := false) -> Dictionary:
 	var stil := UiTheme.glas_tafel()
 	stil.content_margin_left = 4
 	stil.content_margin_right = 4
-	stil.content_margin_top = 3
-	stil.content_margin_bottom = 5
+	stil.content_margin_top = 1
+	stil.content_margin_bottom = 3
 	if boss:
 		stil.border_color = Color(Stil3D.PAL["boss_siegel"], 0.85)
 	tafel.add_theme_stylebox_override("panel", stil)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 3)
+	box.add_theme_constant_override("separation", 2)
 	tafel.add_child(box)
 	var name_label := Label.new()
 	name_label.text = name
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_label.add_theme_font_size_override("font_size", 13)
+	name_label.add_theme_constant_override("line_spacing", -2)
 	name_label.add_theme_color_override("font_color",
 		(Stil3D.PAL["boss_siegel"] as Color).lerp(UiTheme.TEXT_HELL, 0.55) if boss else UiTheme.TEXT_HELL)
 	box.add_child(name_label)
-	var hp := balken(12, HP_GUT, true, false, true)
+	var hp := balken(10, HP_GUT, true, false, true)
 	box.add_child(hp)
 	var werte := HFlowContainer.new()
 	werte.alignment = FlowContainer.ALIGNMENT_CENTER
