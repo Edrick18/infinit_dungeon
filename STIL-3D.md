@@ -99,6 +99,12 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
 - **Untergrund:** Sternen-Nebel in Biomfarbe unter der Karte statt schwarzer
   Leere (auch auf der Boss-Ebene), mit künstlicher Parallaxe (das Muster
   wandert mit dem Kamera-Ziel).
+- **Tiefe** (`scripts/stil3d/tiefe_kulisse.gd`, 2026-12-11): unter jeder
+  Randzelle ein Felszapfen (Insel mit Flanken), darunter ein Dunstschleier und
+  zwei Lagen schwebender Brocken mit den Wandkronen des Bioms. Die ferne Lage
+  läuft stärker mit der Kamera mit und wirkt dadurch weiter weg. Der
+  Sternen-Nebel liegt auf y = −7. Alles liegt unter dem Boden, wirft keine
+  Schatten und ändert nichts an Weg oder Sicht.
 - **Atmosphäre:** wenige Partikel um das Kamera-Ziel — Wald Glühwürmchen,
   Höhle Tropfen, Ruinen Asche, Krypta Irrlichter, Höllenschlund aufsteigende
   Glutfunken.

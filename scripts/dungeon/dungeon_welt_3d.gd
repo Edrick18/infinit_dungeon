@@ -28,6 +28,8 @@ const ZOOM_MIN := 6.5
 const ZOOM_MAX := 16.0
 ## Oberkante des Wandsockels = Unterkante des Wandkörpers.
 const SOCKEL_OBEN := 0.14
+## Der Sternen-Nebel liegt unter allen Brocken der Tiefen-Kulisse.
+const UNTERGRUND_HOEHE := -7.0
 const DECKEL_HOEHE := 0.12
 ## Sicht-Regel: so lange braucht eine Wand zum Absenken bzw. Aufrichten.
 const ABSENK_DAUER := 0.3
@@ -100,6 +102,7 @@ var _pool: Array[OmniLight3D] = []
 var _laterne: OmniLight3D
 var _held_mats: Array[ShaderMaterial] = []  ## Materialien mit Uniform held_pos
 var _untergrund_mat: ShaderMaterial
+var _tiefe: TiefeKulisse  ## Felsflanken, schwebende Brocken, Dunst
 var _partikel: CPUParticles3D
 var _blob_mat: ShaderMaterial
 var _ring_mat: ShaderMaterial
@@ -212,7 +215,8 @@ func _licht_bauen() -> void:
 		_pool.append(l)
 
 
-## Sternen-Nebel unter der Karte (statt schwarzer Leere) + Biom-Partikel.
+## Sternen-Nebel tief unter der Karte, darüber die Tiefen-Kulisse, dazu die
+## Biom-Partikel.
 func _untergrund_bauen() -> void:
 	var ebene := PlaneMesh.new()
 	ebene.size = Vector2(_map.width + 90, _map.height + 90)
@@ -222,8 +226,11 @@ func _untergrund_bauen() -> void:
 		"nebel": _stil["nebel"], "schimmer": _stil["fuge"], "stern": Stil3D.farbe("stern")})
 	mi.material_override = _untergrund_mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.position = Vector3(_map.width * 0.5, -2.6, _map.height * 0.5)
+	mi.position = Vector3(_map.width * 0.5, UNTERGRUND_HOEHE, _map.height * 0.5)
 	add_child(mi)
+	_tiefe = TiefeKulisse.new()
+	add_child(_tiefe)
+	_tiefe.aufbauen(_map, _stil, _blickpunkt)
 	_partikel = WeltMaterial.partikel(_stil["partikel"], _stil["funke"], float(_stil.get("partikel_menge", 1.0)))
 	_partikel.position = _blickpunkt + Vector3(0, 0.9, 0)
 	add_child(_partikel)
@@ -1204,6 +1211,7 @@ func _licht_aktualisieren(spieler: Vector3) -> void:
 	for mat in _held_mats:
 		mat.set_shader_parameter("held_pos", spieler)
 	_untergrund_mat.set_shader_parameter("kamera", Vector2(_blickpunkt.x, _blickpunkt.z))
+	_tiefe.nachfuehren(_blickpunkt)
 	_partikel.position = _blickpunkt + Vector3(0, 0.9, 0)
 
 
