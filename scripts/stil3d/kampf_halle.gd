@@ -111,9 +111,11 @@ static func stimmung(stil: Dictionary, phase: int) -> Dictionary:
 	var sonne_e := float(stil.get("licht_energie", 0.8))
 	var fuge: Color = stil.get("fuge", Color(0.6, 0.9, 0.4))
 	var werte := {
-		"ambient": ambient, "ambient_energie": maxf(MIN_UMGEBUNG, ambient_e * 0.9),
-		"sonne": sonne, "sonne_energie": sonne_e * 0.5,
-		"spot": SPOT_FARBE, "spot_energie": 2.9, "fackeln": 1.0,
+		# Düstere Halle (2026-12-11): wenig Grund- und Sonnenlicht, die Fackeln
+		# und der Spot auf die Mitte führen.
+		"ambient": ambient, "ambient_energie": maxf(MIN_UMGEBUNG, ambient_e * 0.68),
+		"sonne": sonne, "sonne_energie": sonne_e * 0.24,
+		"spot": SPOT_FARBE, "spot_energie": 2.1, "fackeln": 2.2,
 		"siegel": fuge, "siegel_staerke": 0.14, "schimmer": fuge, "boss_spot": 0.0, "boss_rand": 0.0,
 	}
 	if phase <= 0:

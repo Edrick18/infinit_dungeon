@@ -479,9 +479,9 @@ func _test_ruhiger_grund() -> void:
 		_kontrast(grund.lerp(ui_theme.TEXT, ui_theme.BLASS.a), grund)])
 	var tafel: Image = holz.bild("tafel")
 	var mitte_x := tafel.get_width() / 2
-	_check(_farbabstand(tafel.get_pixel(mitte_x, 1), ui_theme.MESSING.lightened(0.22).lightened(0.18)) < 0.05
+	_check(_farbabstand(tafel.get_pixel(mitte_x, 1), Stil3D.PAL["ui_bronze"].lightened(0.22).lightened(0.18)) < 0.05
 		and tafel.get_pixel(mitte_x, 6).get_luminance() > tafel.get_pixel(mitte_x, 7).get_luminance() + 0.02,
-		"Tafel: Messingrahmen, dahinter eine klare innere Kante")
+		"Tafel: Bronzerahmen, dahinter eine klare innere Kante")
 	_check(holz._p("grund") == Stil3D.PAL["ui_holz_tief"].lerp(Stil3D.PAL["ui_holz"], 0.3),
 		"der Grund ist eine Mischung zweier Palettenfarben (keine eigene Farbe)")
 	# Knöpfe bleiben Holz, heller als der Grund; die Zustände unterscheiden sich

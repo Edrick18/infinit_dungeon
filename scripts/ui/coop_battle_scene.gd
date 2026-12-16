@@ -58,7 +58,6 @@ func _ready() -> void:
 	_studio = PortraitStudio.new()
 	add_child(_studio)
 	_build_layout()
-	_buehne.deckel = _turn_bar
 	if Net.role != Net.Role.GUEST:
 		# Direktstart/Offline (z.B. Szenen-Smoke-Test): sauber zurück.
 		_info_label.text = Loc.pick("Keine Co-op-Kampfdaten.", "No co-op battle data.")
@@ -133,7 +132,7 @@ func _on_new_battle(data: Dictionary) -> void:
 	_buehne.stimmung_normal()  # Boss-Stimmung des alten Kampfs zurücknehmen
 	for id in _panels:
 		_buehne.abmelden(id)  # Figur weg, bevor ihr Platzhalter frei wird
-		_panels[id]["root"].queue_free()
+		_panels[id].get("spalte", _panels[id]["root"]).queue_free()
 	_panels.clear()
 	for child in _turn_bar.get_children():
 		child.queue_free()
@@ -178,7 +177,7 @@ func _apply_state(data: Dictionary) -> void:
 		# (Schleim-Stapeln etc. ersetzen Kämpfer mitten im Kampf).
 		if _panels.has(id) and String(_units.get(id, {}).get("name", "")) \
 				!= String(unit.get("name", "")):
-			_panels[id]["root"].queue_free()
+			_panels[id].get("spalte", _panels[id]["root"]).queue_free()
 			_panels.erase(id)
 		var war_lebendig := bool(_units.get(id, {}).get("alive", true))
 		_units[id] = unit
@@ -192,10 +191,9 @@ func _apply_state(data: Dictionary) -> void:
 			var lebt := bool(unit.get("alive", true))
 			_buehne.status_setzen(id, unit.get("sid", []) if lebt else [])
 			# Der Boss fällt mit eigener Inszenierung (Klang, Effekte: die Bühne).
-			if war_lebendig and not lebt and not _buehne.stirbt_als_boss(id):
-				var mitte: Variant = _buehne.figur_mitte(id)
-				if mitte != null:
-					_buehne.effekte.tod(mitte)
+			if war_lebendig and not lebt and not _buehne.stirbt_als_boss(id) \
+					and String(unit.get("side", "e")) != "p":
+				_buehne.zerplatzen(id)
 		var panel: Dictionary = _panels[id]
 		panel["hp"].max_value = maxi(1, int(unit.get("maxhp", 1)))
 		panel["hp"].value = int(unit.get("hp", 0))
@@ -206,6 +204,8 @@ func _apply_state(data: Dictionary) -> void:
 			panel["mp"].value = int(unit.get("mp", 0))
 		var status_names: Array = unit.get("st", [])
 		panel["status"].text = ", ".join(status_names)
+		if panel.has("plan"):
+			KampfUi.karte_zeilen(panel)
 		# Element-Wissen des Hosts (▲ schwach · ▼ resistent) — nur bei Änderung neu.
 		if panel.has("wissen") and str(unit.get("sw", [])) != panel["sw"]:
 			panel["sw"] = str(unit.get("sw", []))
@@ -221,7 +221,7 @@ func _apply_state(data: Dictionary) -> void:
 	for id in _panels.keys():
 		if not seen.has(id):
 			_buehne.abmelden(id)
-			_panels[id]["root"].queue_free()
+			_panels[id].get("spalte", _panels[id]["root"]).queue_free()
 			_panels.erase(id)
 			_units.erase(id)
 	_apply_order(data.get("order", []), int(data.get("active", -1)))
@@ -272,6 +272,7 @@ func _apply_plans(data: Dictionary) -> void:
 		var id := int(plan.get("id", -1))
 		if _panels.has(id) and _panels[id].has("plan"):
 			_panels[id]["plan"].text = String(plan.get("text", ""))
+			KampfUi.karte_zeilen(_panels[id])
 
 
 func _on_battle_ended(data: Dictionary) -> void:
@@ -434,6 +435,7 @@ func _show_command_menu() -> void:
 	var knoepfe := {}
 	var attack := Button.new()
 	attack.text = Loc.pick("Angriff", "Attack")
+	BefehlsFenster.befehl(attack, "angriff")
 	attack.pressed.connect(func() -> void:
 		_show_enemy_targets({"kind": "attack"}))
 	_action_box.add_child(attack)
@@ -447,12 +449,14 @@ func _show_command_menu() -> void:
 		if usable > 0:
 			var skills_button := Button.new()
 			skills_button.text = Loc.pick("Skills (%d) »", "Skills (%d) »") % usable
+			BefehlsFenster.befehl(skills_button, "skill")
 			skills_button.pressed.connect(_show_skill_menu)
 			_action_box.add_child(skills_button)
 			knoepfe["skill"] = skills_button
 
 	var defend := Button.new()
 	defend.text = Loc.pick("Verteidigen", "Defend")
+	BefehlsFenster.befehl(defend, "verteidigen")
 	defend.pressed.connect(func() -> void:
 		_send_pick({"kind": "defend"}))
 	_action_box.add_child(defend)
@@ -460,6 +464,7 @@ func _show_command_menu() -> void:
 
 	var focus := Button.new()
 	focus.text = Loc.pick("Konzentrieren", "Focus")
+	BefehlsFenster.befehl(focus, "konzentrieren")
 	focus.tooltip_text = Loc.pick(
 		"Opfert den Zug: nächster Angriff +50% Schaden (stapelbar bis +200%).",
 		"Sacrifices the turn: next attack +50% damage (stacks up to +200%).") + " " + Battle.fokus_regel()
@@ -472,6 +477,7 @@ func _show_command_menu() -> void:
 	if hero != null:
 		var items := Button.new()
 		items.text = Loc.pick("Items »", "Items »")
+		BefehlsFenster.befehl(items, "item")
 		if hero.items_gruppiert().is_empty():
 			items.text = Loc.pick("Items (Inventar leer)", "Items (inventory empty)")
 			items.disabled = true
@@ -481,6 +487,7 @@ func _show_command_menu() -> void:
 
 	var flee := Button.new()
 	flee.text = Loc.pick("Fliehen", "Flee")
+	BefehlsFenster.befehl(flee, "fliehen")
 	flee.tooltip_text = Loc.pick("Geflohen wird nur, wenn alle Spieler in diesem Zug Fliehen wählen.",
 		"The party only flees if every player chooses Flee this turn.")
 	flee.pressed.connect(func() -> void:
@@ -495,6 +502,7 @@ func _show_command_menu() -> void:
 		var other_weapon: ItemInstance = hero.weapon_set_b.get(Enums.EquipSlot.WEAPON)
 		set_swap.text = Loc.pick("Waffenset » %s", "Weapon set » %s") \
 			% (other_weapon.get_display_name() if other_weapon != null else Loc.pick("(leer)", "(empty)"))
+		BefehlsFenster.befehl(set_swap, "waffe")
 		set_swap.pressed.connect(func() -> void:
 			hero.swap_weapon_set()
 			Net.send_to_host("cmd_swap", {})
@@ -598,6 +606,7 @@ func _show_item_menu() -> void:
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
 	back.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(back, "zurueck")
 	back.pressed.connect(_show_command_menu)
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first, back])
@@ -628,6 +637,7 @@ func _show_item_targets(def: ConsumableDef) -> void:
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
 	back.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(back, "zurueck")
 	back.pressed.connect(_show_item_menu)
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first, back])
@@ -661,6 +671,7 @@ func _show_skill_menu() -> void:
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
 	back.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(back, "zurueck")
 	back.pressed.connect(_show_command_menu)
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first_enabled, back])
@@ -710,6 +721,7 @@ func _show_targets(base: Dictionary, side: String, title: String) -> void:
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
 	back.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(back, "zurueck")
 	back.pressed.connect(_show_command_menu)
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first, back])
@@ -790,16 +802,21 @@ func _build_layout() -> void:
 	_turn_bar.custom_minimum_size.y = KampfUi.ZUG_HOEHE
 	turn_center.add_child(_turn_bar)
 
-	var enemy_center := CenterContainer.new()
+	# Gegner stehen unten in ihrem Bereich: über ihnen bleibt Platz für die
+	# Figuren unter dem Meldungsfenster.
+	var enemy_center := VBoxContainer.new()
+	enemy_center.alignment = BoxContainer.ALIGNMENT_END
 	enemy_center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main.add_child(enemy_center)
 	_enemy_row = KampfUi.gegnerreihe(24)  # passt sich der Gegnerzahl an (bis 8)
+	_enemy_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	enemy_center.add_child(_enemy_row)
 
-	var unten := KampfUi.unterer_bereich(main)
+	var unten := KampfUi.unterer_bereich(main, enemy_center)
 	_log_label = unten["log"]
 	_party_row = unten["party"]
 	_action_box = unten["aktionen"]
+	_buehne.deckel = unten["meldung"]  # Riesen-Bosse bleiben unter dem Meldungsfenster
 
 
 func _make_panel(unit: Dictionary) -> void:
@@ -807,12 +824,17 @@ func _make_panel(unit: Dictionary) -> void:
 	var is_party := String(unit.get("side", "e")) == "p"
 	if is_party:
 		var mein := String(unit.get("name", "?")) == _my_name
-		var karte := KampfUi.party_karte(_unit_sprite(unit, 44),
+		var held_platz := Control.new()
+		var karte := KampfUi.party_karte(held_platz,
 			String(unit.get("name", "?")) + (Loc.pick(" (du)", " (you)") if mein else ""),
 			UiTheme.GOLD if mein else UiTheme.TEXT)
 		karte.erase("name")
 		_panels[id] = karte
-		_party_row.add_child(karte["root"])
+		_party_row.add_child(karte["spalte"])
+		var held_figur := _figur_fuer(unit)
+		held_figur.set_meta(&"held", true)
+		_buehne.anmelden(id, held_platz, held_figur,
+			func() -> bool: return bool(_units.get(id, {}).get("alive", true)))
 		return
 	# Gegner: unsichtbarer Rahmen — die 3D-Figur der Arena steht dahinter.
 	var panel := PanelContainer.new()

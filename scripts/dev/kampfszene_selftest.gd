@@ -27,7 +27,10 @@ func _initialize() -> void:
 	gs.slot_gesperrt = true
 	SaveManager.active_slot = 98
 	var waechter := FehlerWaechter.anmelden()
+	# Die Prüfungen messen die ruhende Bühne; Auftritt und Hüpfen eigens.
+	load("res://scripts/stil3d/kampf_leben.gd").set("bewegt", false)
 	await _test_buehne_direkt()
+	await _test_buehne_leben()
 	await _test_buehne_gliederpuppe()
 	await _test_buehne_boss_tod()
 	_test_boss_saeule()
@@ -140,14 +143,15 @@ func _test_buehne_direkt() -> void:
 	_check((buehne._halle["boss_spot"] as SpotLight3D).light_energy == 0.0, "nach dem Vorwärmen ist der Boss-Spot aus")
 	_check((buehne._halle["boss_rand"] as SpotLight3D).light_energy == 0.0, "nach dem Vorwärmen ist das Randlicht aus")
 	_check((teile[0] as MeshInstance3D).layers == KampfHalle.FIGUR_EBENE, "Figurteile liegen auf der Figuren-Ebene")
-	# Hit-Stop nur bei echtem Krit/Volltreffer — „Schwachstelle“ kommt auch
-	# als art krit, ist aber keiner.
+	# Langer Hit-Stop nur bei echtem Krit/Volltreffer — „Schwachstelle“ kommt
+	# auch als art krit, ist aber keiner (kurzer Stopp wie jeder Treffer).
 	buehne._eintraege[&"t"]["stopp"] = 0.0
 	var ort := {"welt": KampfHalle.MITTE, "schluessel": &"t"}
 	buehne.effekte._einschlag({"art": &"krit", "schwach": true}, ort)
-	_check(float(buehne._eintraege[&"t"]["stopp"]) == 0.0, "Schwachstelle löst keinen Hit-Stop aus")
+	var kurz := float(buehne.HIT_STOP_KURZ)
+	_check(float(buehne._eintraege[&"t"]["stopp"]) <= kurz, "Schwachstelle löst keinen langen Hit-Stop aus")
 	buehne.effekte._einschlag({"art": &"krit", "voll": true}, ort)
-	_check(float(buehne._eintraege[&"t"]["stopp"]) > 0.0, "Volltreffer löst Hit-Stop aus")
+	_check(float(buehne._eintraege[&"t"]["stopp"]) > kurz, "Volltreffer löst den langen Hit-Stop aus")
 	buehne.abmelden(&"t")
 	buehne.anmelden(&"a", plaetze[0], Node3D.new(), func() -> bool: return true)
 	buehne.anmelden(&"b", plaetze[1], Node3D.new(), func() -> bool: return true)
@@ -165,6 +169,83 @@ func _test_buehne_direkt() -> void:
 	fig_b.free()
 	buehne._process(0.016)
 	_check(not buehne.hat(&"b"), "Eintrag mit freigegebener Figur wird abgemeldet")
+	buehne.queue_free()
+	ui.queue_free()
+	await _bilder(2)
+
+
+## Lebendige Monster: Auftritt (erst nicht da, dann gelandet), Held im
+## Rücken zum Bild, Blinzeln mit Lidern, kein Lid auf hohlen Augen.
+func _test_buehne_leben() -> void:
+	print("Lebendige Monster (Auftritt, Heldenblick, Lider):")
+	var leben: GDScript = load("res://scripts/stil3d/kampf_leben.gd")
+	leben.set("bewegt", true)
+	var buehne = load("res://scripts/stil3d/kampf_buehne_3d.gd").new()
+	root.add_child(buehne)
+	buehne.aufbauen()
+	var ui := Control.new()
+	ui.size = Vector2(1280, 720)
+	root.add_child(ui)
+	var plaetze: Array[Control] = []
+	for i in 3:
+		var platz := Control.new()
+		platz.position = Vector2(300 + i * 260, 300)
+		platz.size = Vector2(128, 128)
+		ui.add_child(platz)
+		plaetze.append(platz)
+	await _bilder(2)
+	buehne.anmelden(&"erster", plaetze[0], FigurenBau.fuer_archetyp(&"troll"), func() -> bool: return true)
+	buehne.anmelden(&"zweiter", plaetze[1], FigurenBau.fuer_archetyp(&"troll"), func() -> bool: return true)
+	var held_figur := FigurenBau.held_mit(Color.WHITE)
+	held_figur.set_meta(&"held", true)
+	buehne.anmelden(&"held", plaetze[2], held_figur, func() -> bool: return true)
+	buehne._process(0.01)
+	var erster: Node3D = buehne._eintraege[&"erster"]["fig"]
+	var zweiter: Node3D = buehne._eintraege[&"zweiter"]["fig"]
+	var oben := erster.position.y
+	_check(oben > 0.5 and not zweiter.visible and held_figur.visible,
+		"Auftritt: der erste Gegner fällt herein, der zweite folgt, der Held steht schon (Höhe %.1f)" % oben)
+	for i in 80:
+		buehne._process(0.03)
+		buehne._eintraege[&"erster"]["huepf_in"] = 100.0
+	_check(zweiter.visible and erster.position.y < 0.3, "nach dem Auftritt stehen alle am Boden")
+	var blick: Vector3 = held_figur.global_basis.z
+	_check(blick.z < -0.5 and erster.global_basis.z.z > 0.5,
+		"Held mit dem Rücken zum Bild, Gegner blicken nach vorn")
+	var eintrag: Dictionary = buehne._eintraege[&"erster"]
+	eintrag["blink_in"] = 0.01
+	buehne._process(0.03)
+	var lider: Array = eintrag["lider"] if eintrag["lider"] != null else []
+	_check(lider.size() == 2 and (lider[0] as Node3D).visible, "Blinzeln: zwei Lider zu")
+	buehne._process(0.3)
+	_check(not (lider[0] as Node3D).visible, "danach wieder offen")
+	# Schädel haben hohle Augen und bekommen keine Lider.
+	var schaedel := FigurenBau.fuer_archetyp(&"skelett")
+	buehne.anmelden(&"schaedel", plaetze[0], schaedel, func() -> bool: return true)
+	var knochen: Dictionary = buehne._eintraege[&"schaedel"]
+	knochen["blink_in"] = 0.01
+	buehne._process(0.03)
+	var hohl: Array = (schaedel.get_meta(&"augen", []) as Array).filter(func(a: Array) -> bool: return a[4])
+	_check(hohl.size() == 2 and (knochen["lider"] as Array).is_empty(), "hohle Augen blinzeln nicht")
+	# Ein gefallener Gegner bleibt stehen, bis der tödliche Treffer gezeigt ist
+	# und zerplatzen() ihn holt: erst schwillt er an, dann ist er weg.
+	var lebt_noch := {"da": false}
+	buehne.anmelden(&"opfer", plaetze[1], FigurenBau.fuer_archetyp(&"wolf"), func() -> bool: return lebt_noch["da"])
+	var opfer: Dictionary = buehne._eintraege[&"opfer"]
+	opfer["auftritt"] = 5.0
+	for i in 10:
+		buehne._process(0.05)
+	_check((opfer["fig"] as Node3D).visible and float(opfer["tot"]) == 0.0,
+		"gefallen, aber noch nicht zerplatzt: die Figur steht noch")
+	var teile_vorher: int = buehne.effekte.get_child_count()
+	buehne.zerplatzen(&"opfer")
+	buehne._process(0.1)
+	_check((opfer["fig"] as Node3D).visible, "sie schwillt noch an")
+	buehne._process(0.2)
+	_check(not (opfer["fig"] as Node3D).visible, "dann ist sie weg")
+	await create_timer(0.35).timeout
+	_check(buehne.effekte.get_child_count() > teile_vorher, "und die Brocken fliegen")
+	leben.set("bewegt", false)
 	buehne.queue_free()
 	ui.queue_free()
 	await _bilder(2)
@@ -606,9 +687,9 @@ func _test_statuszeichen(gs: Node) -> void:
 		"Verteidigen meldet genau ein Ereignis mit eigenem Klang (%d Ereignisse, Klang „%s“)" % [ereignisse.size(), klang])
 	gegner[0].add_status(Enums.Status.GUARD, 1, 50)
 	szene._refresh_all()
-	_check(not szene._buehne.hat(party[0]) and (szene._panels[party[0]]["status"] as Label).text.contains(
-		Battle.status_display_name(Enums.Status.GUARD)),
-		"Helden stehen als Karte: ihr Zustand bleibt Text auf der Karte")
+	_check(szene._buehne.hat(party[0]) and (szene._buehne._eintraege[party[0]]["kopf"] as Array).is_empty()
+		and (szene._panels[party[0]]["status"] as Label).text.contains(Battle.status_display_name(Enums.Status.GUARD)),
+		"Held in der Arena: sein Zustand steht als Text auf der Karte, ohne Kopfzeichen")
 	_check(str(szene._buehne._eintraege[gegner[0]]["kopf"]) == str([int(Enums.Status.GUARD)]),
 		"ein verteidigender Gegner trägt das Schild-Zeichen über dem Kopf")
 
@@ -642,7 +723,7 @@ func _test_statuszeichen(gs: Node) -> void:
 				"sid": [Enums.Status.WEAKEN, Enums.Status.BURN]}]}))
 	gast._apply_state(stand.call(true))
 	var gast_buehne = gast._buehne
-	_check(gast_buehne.hat(1) and not gast_buehne.hat(0)
+	_check(gast_buehne.hat(1) and gast_buehne.hat(0) and (gast_buehne._eintraege[0]["kopf"] as Array).is_empty()
 		and str(gast_buehne._eintraege[1]["kopf"]) == str([int(Enums.Status.BURN), int(Enums.Status.WEAKEN)])
 		and (gast_buehne._eintraege[1]["status"] as Dictionary).has(int(Enums.Status.BURN)),
 		"Gast: der Gegner trägt die Zeichen aus dem Zustand des Hosts")
@@ -1079,9 +1160,9 @@ func _test_gast_boss_tod() -> void:
 	sfx._zuletzt.erase(&"level_up")
 	var effekte_vorher: int = buehne.effekte.get_child_count()
 	szene._apply_state(zustand.call(false))
-	_check(buehne.effekte.get_child_count() - effekte_vorher >= 6 and buehne.boss_tod_rest() > 0.0,
+	_check(buehne.effekte.get_child_count() - effekte_vorher >= 30 and buehne.boss_tod_rest() > 0.0,
 		"Gast: der Begleiter verpufft wie gehabt, der Boss nicht (er bekommt seine Inszenierung)")
-	_check(buehne.effekte.get_child_count() - effekte_vorher < 12, "Gast: keine zweite Rauchwolke für den Boss")
+	_check(buehne.effekte.get_child_count() - effekte_vorher < 55, "Gast: keine zweite Rauchwolke für den Boss")
 	szene._last_gains = {"xp": 10, "gold": 5, "levels_gained": 1, "hero_level": 2}
 	var start := Time.get_ticks_msec()
 	szene._on_battle_ended({"victory": true})
@@ -1161,8 +1242,10 @@ func _test_boss_sieg(gs: Node) -> void:
 	# weder den gewöhnlichen Besiegt-Klang noch die Rauchwolke.
 	var effekte_vorher: int = buehne.effekte.get_child_count()
 	szene._animate_hp_changes(vorher)
-	_check(buehne.effekte.get_child_count() - effekte_vorher < 12,
-		"nur der Begleiter verpufft mit Rauch — der Boss hat seine eigene Inszenierung")
+	# Ein Zerplatzen sind gut 30 Teile (Brocken, Rauch, Funken, Welle); zwei wären über 60.
+	var teile: int = buehne.effekte.get_child_count() - effekte_vorher
+	_check(teile >= 30 and teile < 55,
+		"nur der Begleiter zerplatzt (%d Teile) — der Boss hat seine eigene Inszenierung" % teile)
 	await create_timer(0.6).timeout
 	_check(sfx._zuletzt.has(&"boss_tod") and not fenster.visible and (buehne._eintraege[boss]["fig"] as Node3D).visible,
 		"gut eine halbe Sekunde später: Boss-Tod-Klang gespielt, der Boss wankt noch, kein Fenster")

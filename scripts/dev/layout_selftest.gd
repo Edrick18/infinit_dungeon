@@ -51,6 +51,8 @@ func _initialize() -> void:
 	for hinweis in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne"]:
 		gs.first_time(hinweis)
 	var waechter := FehlerWaechter.anmelden()
+	# Gemessen wird die ruhende Bühne (ohne Auftritt und Hüpfen).
+	load("res://scripts/stil3d/kampf_leben.gd").set("bewegt", false)
 	_test_fenster_rechteck()
 	_stress(gs)
 	await _test_taschen_voll(gs)

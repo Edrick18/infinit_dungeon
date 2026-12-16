@@ -342,10 +342,10 @@ const ZAHL_SCHATTEN := Color(0.0, 0.0, 0.0, 0.6)
 static func zahl_stil(wert: int, merkmale: Dictionary = {}) -> Dictionary:
 	if merkmale.get("gesamt", false):
 		return {"text": Loc.pick("Gesamt %d", "Total %d") % wert, "farbe": Stil3D.PAL["gold"],
-			"kontur": Color(Stil3D.PAL["nacht"], 0.95), "groesse": 32, "krit": false}
+			"kontur": Color(Stil3D.PAL["nacht"], 0.95), "groesse": 42, "krit": false}
 	if merkmale.get("heilt", false):
 		return {"text": "+%d" % wert, "farbe": Stil3D.PAL["ui_gut"],
-			"kontur": Color(Stil3D.PAL["ui_heil_tief"], 0.95), "groesse": 28 if wert >= 100 else 24, "krit": false}
+			"kontur": Color(Stil3D.PAL["ui_heil_tief"], 0.95), "groesse": 34 if wert >= 100 else 29, "krit": false}
 	var farbe := ZAHL_FARBE
 	var element := int(merkmale.get("element", -1))
 	if ELEMENT_FARBEN.has(element):
@@ -355,7 +355,7 @@ static func zahl_stil(wert: int, merkmale: Dictionary = {}) -> Dictionary:
 	elif merkmale.get("blutung", false):
 		farbe = BLUT_FARBE.lerp(Color.WHITE, ZAHL_AUFHELLUNG)
 	var krit := bool(merkmale.get("krit", false))
-	var groesse := 26 if wert >= 100 else 22
+	var groesse := 35 if wert >= 100 else 29
 	if krit:
 		groesse = roundi(groesse * ZAHL_KRIT_FAKTOR)
 	return {"text": str(wert) + ("!" if krit else ""), "farbe": farbe,
@@ -508,9 +508,16 @@ func _einschlag(e: Dictionary, ort: Variant, stufe := 0) -> void:
 	# dazu ein kurzer Hit-Stop).
 	if art in SCHADEN_ARTEN and not heilt and not e.get("verfehlt", false) \
 			and buehne != null and ort.has("schluessel"):
-		buehne.rueckstoss(ort["schluessel"], 1.8 if art == &"krit" else 1.0)
+		buehne.rueckstoss(ort["schluessel"], 2.2 if art == &"krit" else 1.3)
 		if echter_krit:
 			buehne.trefferstopp(ort["schluessel"])
+		else:
+			buehne.trefferstopp(ort["schluessel"], KampfBuehne3D.HIT_STOP_KURZ)
+			buehne.ruck(0.55)
+		# Aufschlag-Blitz: kurz und hell am Trefferpunkt.
+		if art != &"krit":
+			_kugel(pos, Color(1.0, 0.97, 0.88), 0.75, 0.1)
+			_funken(pos, farbe.lightened(0.25), 10, 4.2)
 	match art:
 		&"element":
 			_element_3d(int(e.get("element", -1)), pos, boden, float(e.get("faktor", 1.0)))
@@ -622,17 +629,67 @@ func _element_3d(element: int, pos: Vector3, boden: Vector3, faktor := 1.0) -> v
 			_kugel(pos, farbe, 0.8, 0.3)
 
 
-## Rauchwolke + Funken, wenn ein Gegner fällt.
-func tod(pos: Vector3) -> void:
+## Gegner fällt: Er schwillt auf der Bühne kurz an (`vorlauf`, wie
+## KampfBuehne3D.PLATZ_VORLAUF) und zerplatzt dann mit Lichtblitz und
+## Bodenwelle in Brocken seiner Farbe, dazu Rauch und Funken.
+func tod(pos: Vector3, farbe := Color(0.55, 0.52, 0.62), vorlauf := KampfBuehne3D.PLATZ_VORLAUF) -> void:
+	if vorlauf <= 0.0 or not KampfLeben.bewegt:
+		_zerplatzen(pos, farbe)
+		return
+	var warten := create_tween()
+	warten.tween_interval(vorlauf)
+	warten.tween_callback(_zerplatzen.bind(pos, farbe))
+
+
+func _zerplatzen(pos: Vector3, farbe: Color) -> void:
+	_licht(pos, Color(1.0, 0.93, 0.78), 5.0, 0.28)
+	_kugel(pos, Color(1.0, 0.97, 0.9), 1.9, 0.2)
+	_bodenwelle(Vector3(pos.x, 0.05, pos.z), farbe.lightened(0.35))
+	for i in 24:
+		var winkel := TAU * i / 24.0 + randf_range(-0.2, 0.2)
+		var weit := Vector3(cos(winkel), 0, sin(winkel)) * randf_range(0.8, 2.3)
+		var hoch := randf_range(0.8, 2.4)
+		var groesse := randf_range(0.1, 0.27)
+		var brocken := _teil(Stil3D.box(groesse, groesse, groesse), farbe, pos)
+		brocken.rotation = Vector3(randf(), randf(), randf()) * TAU
+		var flug := create_tween().set_parallel(true)
+		# Wurfparabel: seitlich gleichmäßig, in der Höhe hinauf und wieder hinab.
+		flug.tween_method(func(k: float) -> void:
+			if is_instance_valid(brocken):
+				brocken.global_position = pos + weit * k + Vector3.UP * hoch * 4.0 * k * (1.0 - k * 0.9),
+			0.0, 1.0, 0.85)
+		flug.tween_property(brocken, "rotation", brocken.rotation + Vector3(5, 7, 4), 0.85)
+		_verblassen(brocken, 0.3, 0.55)
+	_funken(pos, farbe.lightened(0.3), 30, 4.6)
 	for i in 6:
 		var versatz := Vector3(randf_range(-0.4, 0.4), randf_range(0.0, 0.6), randf_range(-0.4, 0.4))
 		var mi := _teil(Stil3D.kugel(0.3), Color(0.55, 0.52, 0.62), pos + versatz)
 		mi.scale = Vector3.ONE * 0.4
 		var tween := create_tween().set_parallel(true)
-		tween.tween_property(mi, "scale", Vector3.ONE * randf_range(1.4, 2.0), 0.6).set_ease(Tween.EASE_OUT)
+		tween.tween_property(mi, "scale", Vector3.ONE * randf_range(1.6, 2.4), 0.6).set_ease(Tween.EASE_OUT)
 		tween.tween_property(mi, "global_position", pos + versatz + Vector3(0, 0.8, 0), 0.6)
 		_verblassen(mi, 0.6)
-	_funken(pos, Color("ffd25a"), 14, 2.5)
+	_funken(pos, Color("ffd25a"), 18, 3.0)
+	if buehne != null:
+		buehne.stoss(1.0)
+
+
+## Auftritt: Ein Gegner schlägt auf — Staubring und Staubwölkchen ringsum,
+## so breit wie sein Körper.
+func landung(boden: Vector3, breite: float) -> void:
+	var weit := clampf(breite, 0.6, 3.2)
+	_ring(boden, Color(0.75, 0.66, 0.55), weit * 1.1)
+	for i in 8:
+		var winkel := TAU * i / 8.0 + randf_range(-0.3, 0.3)
+		var richtung := Vector3(cos(winkel), 0, sin(winkel) * 0.6)
+		var start := boden + richtung * weit * 0.3 + Vector3(0, 0.1, 0)
+		var mi := _teil(Stil3D.kugel(0.16), Color(0.6, 0.54, 0.47), start)
+		mi.scale = Vector3.ONE * 0.5
+		var tween := create_tween().set_parallel(true)
+		tween.tween_property(mi, "scale", Vector3.ONE * randf_range(1.2, 1.9), 0.45).set_ease(Tween.EASE_OUT)
+		tween.tween_property(mi, "global_position", start + richtung * weit * 0.45 + Vector3(0, 0.22, 0), 0.45) \
+			.set_ease(Tween.EASE_OUT)
+		_verblassen(mi, 0.45)
 
 
 ## Licht des Boss-Tods (Ringe, Säule, Funken): warmes Gold nach dem Rot des Kampfs.

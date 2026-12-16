@@ -91,7 +91,7 @@ func _ruhe(glied_name: String) -> Vector3:
 func backen() -> Dictionary:
 	var m := massstab
 	var daten := {"name": name, "metas": metas.duplicate(), "glieder": [], "dreiecke": rumpf.dreiecke(),
-		"rumpf": [rumpf.mesh() if not rumpf.ist_leer() else null, rumpf.huelle()]}
+		"rumpf": [rumpf.mesh() if not rumpf.ist_leer() else null, rumpf.huelle()], "augen": rumpf.augen.duplicate()}
 	for g in _glieder:
 		var pos: Vector3 = g["gelenk"]
 		if g["eltern"] != "":
@@ -102,7 +102,7 @@ func backen() -> Dictionary:
 		daten["dreiecke"] += b.dreiecke()
 		daten["glieder"].append({"name": g["name"], "pos": pos * m, "eltern": g["eltern"],
 			"ruhe": (g["ruhe"] as Vector3) * GRAD, "mesh": b.mesh() if not b.ist_leer() else null,
-			"huelle": b.huelle()})
+			"huelle": b.huelle(), "augen": b.augen.duplicate()})
 	var mm: Dictionary = daten["metas"]
 	for anker in ["anker_kopf", "anker_ruecken", "brust_y"]:
 		if mm.has(anker):
@@ -122,6 +122,9 @@ static func instanz(daten: Dictionary) -> Node3D:
 	if rumpf_daten[0] != null:
 		Bausatz.figur_meshes(wurzel, rumpf_daten[0], rumpf_daten[1])
 	var glieder := {}
+	var augen: Array = []  # [Eltern-Node, Mitte, Radius, Blick, hohl]
+	for a: Array in daten["augen"]:
+		augen.append([wurzel, a[0], a[1], a[2], a[3]])
 	for g in daten["glieder"]:
 		var p := Node3D.new()
 		p.name = g["name"]
@@ -133,7 +136,10 @@ static func instanz(daten: Dictionary) -> Node3D:
 		var eltern: Node3D = glieder.get(g["eltern"], wurzel)
 		eltern.add_child(p)
 		glieder[g["name"]] = p
+		for a: Array in g["augen"]:
+			augen.append([p, a[0], a[1], a[2], a[3]])
 	wurzel.set_meta("glieder", glieder)
+	wurzel.set_meta("augen", augen)
 	return wurzel
 
 
@@ -180,6 +186,7 @@ static func auge(b: Bausatz, pos: Vector3, r: float, o := {}) -> void:
 	var seite: float = o.get("seite", 1.0)
 	var hoch: float = o.get("hoch", 1.12)
 	var quer := Vector3.UP.cross(blick).normalized()
+	b.augen.append([pos * b.massstab, r * b.massstab, blick, bool(o.get("hohl", false))])
 	var iris: Variant = o.get("iris", null)
 	var art: String = o.get("pupille", "rund")
 	var flach := minf(1.0, hoch)

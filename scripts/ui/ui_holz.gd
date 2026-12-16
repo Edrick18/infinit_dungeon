@@ -1,7 +1,8 @@
 class_name UiHolz
 extends RefCounted
-## Oberflächen-Material (STIL-3D.md 7e): Holz und Messing sind RAHMEN und
-## Knopf-Material, der Inhalt steht auf ruhigem Grund. Alles prozedural als
+## Oberflächen-Material (STIL-3D.md 7e): Bronze und Eisen sind RAHMEN und
+## Knopf-Material, der Inhalt steht auf ruhigem, dunklem Grund. (Die Namen
+## „holz“ stammen aus dem früheren Holz-Look.) Alles prozedural als
 ## ImageTexture und StyleBoxTexture (9-Slice) — KEIN Shader auf Knöpfen (ein
 ## CanvasItem-Shader färbte auch den Text). Jede Art entsteht EINMAL und
 ## bleibt gecacht.
@@ -38,7 +39,7 @@ const ARTEN := {
 	"pergament": {"w": 128, "h": 96, "rand": 10, "holz": ["pergament_dunkel", "pergament"], "rahmen": "pergament",
 		"fase": 3.0, "innen": [12, 8, 8], "alpha": 1.0},
 	"knopf": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz", "ui_holz_hell"], "korn": 0.55, "wellen": 0.7,
-		"rahmen": "knopf", "fase": 3.0, "innen": [14, 6, 9], "alpha": 1.0},
+		"rahmen": "knopf", "fase": 3.0, "innen": [14, 6, 9], "alpha": 1.0, "saum": "ui_bronze_tief"},
 	"knopf_hover": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz", "ui_holz_hell"], "korn": 0.55, "wellen": 0.7,
 		"rahmen": "knopf", "fase": 3.0, "innen": [14, 6, 9], "alpha": 1.0, "saum": "messing", "auf": 0.1},
 	"knopf_druck": {"w": 112, "h": 44, "rand": 10, "holz": ["ui_holz_tief", "ui_holz"], "korn": 0.55, "wellen": 0.7,
@@ -244,39 +245,36 @@ static func _l8_tabelle() -> PackedFloat32Array:
 	return _l8
 
 
-## Holzmaserung 0..1, periodisch in (px, py): Jahresringe als Sinus über y,
-## verbogen von nahtlosem Rauschen, dazu feine Fasern (in x gestreckt).
-static func maserung(px: int, py: int, saat: int, wellen := 1.6) -> PackedFloat32Array:
+## Steinkorn 0..1, periodisch in (px, py): grobe Flecken und feine Körnung aus
+## nahtlosem Rauschen. `wellen` = wie viel feine Körnung dazukommt.
+static func steinkorn(px: int, py: int, saat: int, wellen := 1.6) -> PackedFloat32Array:
 	var grob := FastNoiseLite.new()
 	grob.seed = saat
-	grob.frequency = 0.035
+	grob.frequency = 0.05
 	var fein := FastNoiseLite.new()
 	fein.seed = saat + 17
-	fein.frequency = 0.11
+	fein.frequency = 0.28
 	var bild_grob := grob.get_seamless_image(px, py, false, false, 0.1, true)
 	var bild_fein := fein.get_seamless_image(px, py, false, false, 0.1, true)
 	var werte := PackedFloat32Array()
 	werte.resize(px * py)
-	var ringe := maxf(1.0, roundf(py / 9.0))
+	var anteil := clampf(0.3 + wellen * 0.15, 0.2, 0.65)
 	var lut := _l8_tabelle()
 	var l8 := bild_grob.get_format() == Image.FORMAT_L8 and bild_fein.get_format() == Image.FORMAT_L8
 	var grob_b := bild_grob.get_data()
 	var fein_b := bild_fein.get_data()
 	for y in py:
 		var zeile := y * px
-		var faser_zeile := ((y * 3) % py) * px
-		var basis := float(y) / py * ringe
 		for x in px:
-			var verbiegen: float
-			var faser: float
+			var flecken: float
+			var koernung: float
 			if l8:
-				verbiegen = lut[grob_b[zeile + x]]
-				faser = lut[fein_b[faser_zeile + x]]
+				flecken = lut[grob_b[zeile + x]]
+				koernung = lut[fein_b[zeile + x]]
 			else:
-				verbiegen = bild_grob.get_pixel(x, y).r
-				faser = bild_fein.get_pixel(x, (y * 3) % py).r
-			var ring := 0.5 + 0.5 * sin(TAU * (basis + verbiegen * wellen))
-			werte[zeile + x] = clampf(ring * ring * 0.55 + faser * 0.45, 0.0, 1.0)
+				flecken = bild_grob.get_pixel(x, y).r
+				koernung = bild_fein.get_pixel(x, y).r
+			werte[zeile + x] = clampf(lerpf(flecken, koernung, anteil), 0.0, 1.0)
 	return werte
 
 
@@ -303,7 +301,7 @@ static func _malen(d: Dictionary) -> Image:
 	var py := h - 2 * rand
 	var tw := float(w - 2 * schein)  # Tafel ohne Schein
 	var th := float(h - 2 * schein)
-	var holz := maserung(px, py, int(hash(d["holz"])) % 997, d.get("wellen", 1.6))
+	var holz := steinkorn(px, py, int(hash(d["holz"])) % 997, d.get("wellen", 1.6))
 	var staerke: float = d.get("korn", 1.0)
 	var dunkel := _p(d["holz"][0])
 	var hell := _p(d["holz"][1])
@@ -317,14 +315,16 @@ static func _malen(d: Dictionary) -> Image:
 	var gefuellt: bool = d.get("gefuellt", false)
 	var flach: bool = d.get("flach", false)
 	var auf: float = d.get("auf", 0.0)
-	var kante := _p("messing_dunkel")
+	var kante := _p("ui_bronze")
 	var kerbe := _p("ui_kerbe")
 	var glut := _p("glut")
 	var tinte := _p("tinte")
 	var knopf_farben := [_p("messing_dunkel"), _p("ui_kerbe"), _p("gold")]
 	# Held am Zug: Rahmen in Glut statt Gold — Gold und Messing liegen zu
 	# dicht beieinander, die aktive Karte muss auf einen Blick auffallen.
-	var messing := glut if rahmen == "gold" else _p("messing")
+	var metall := glut if rahmen == "gold" else _p("ui_bronze")
+	var messing := _p("messing")
+	var rubin := _p("ui_rubin")
 	var tw_i := int(tw)
 	var th_i := int(th)
 	var daten := PackedByteArray()
@@ -345,7 +345,7 @@ static func _malen(d: Dictionary) -> Image:
 				c.a = alpha
 				match rahmen_art:
 					1:
-						c = _tafel_rand(c, dist, _naechste_seite(x - schein, y - schein, tw_i, th_i), messing, kerbe, kante)
+						c = _tafel_rand(c, dist, _naechste_seite(x - schein, y - schein, tw_i, th_i), metall, kerbe, kante)
 					2:
 						c = _kerbe_rand(c, dist, _naechste_seite(x - schein, y - schein, tw_i, th_i), kerbe)
 					3:
@@ -368,15 +368,15 @@ static func _malen(d: Dictionary) -> Image:
 			daten[i + 3] = clampi(roundi(c.a * 255.0), 0, 255)
 	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, daten)
 	if rahmen == "messing" or rahmen == "gold":
-		var o := schein + 8
+		var o := schein + 7
 		for p in [Vector2i(o, o), Vector2i(w - 1 - o, o), Vector2i(o, h - 1 - o), Vector2i(w - 1 - o, h - 1 - o)]:
-			_niete(img, p, messing)
+			_beschlag(img, p, metall, kerbe, rubin)
 	elif rahmen == "kopf":
-		# Die Leiste verdeckt die oberen Nieten der Tafel: an derselben Stelle
-		# neu setzen (Leiste beginnt RAHMEN_BREITE innerhalb der Tafel).
-		var o := 8 - RAHMEN_BREITE
+		# Die Leiste verdeckt die oberen Beschläge der Tafel zum Teil: an
+		# derselben Stelle fortsetzen (Leiste beginnt RAHMEN_BREITE weiter innen).
+		var o := 7 - RAHMEN_BREITE
 		for p in [Vector2i(o, o), Vector2i(w - 1 - o, o)]:
-			_niete(img, p, messing)
+			_beschlag(img, p, _p("ui_bronze"), kerbe, rubin)
 	return img
 
 
@@ -402,26 +402,26 @@ static func _naechste_seite(x: int, y: int, w: int, h: int) -> int:
 const KANTEN_LICHT := [0.22, 0.0, -0.2, 0.06]
 
 
-## Tafel: dunkle Außenkante, Messingrahmen mit Licht von oben, Kerbe, dann
-## die klare innere Kante (feine Bronzelinie) und ein Innenschatten auf dem
-## ruhigen Grund — der Inhalt liegt sichtbar vertieft im Rahmen.
-static func _tafel_rand(c: Color, dist: float, seite: int, messing: Color, kerbe: Color, kante: Color) -> Color:
+## Tafel: dunkle Außenkante, Bronzeleiste mit Licht von oben, Kerbe, dann die
+## klare innere Kante (feine Bronzelinie) und ein Innenschatten auf dem ruhigen
+## Grund — der Inhalt liegt sichtbar vertieft im Rahmen.
+static func _tafel_rand(c: Color, dist: float, seite: int, metall: Color, kerbe: Color, kante: Color) -> Color:
 	if dist < 1.0:
 		return Color(kerbe, 0.95)
 	if dist < 4.5:
 		var licht: float = KANTEN_LICHT[seite]
-		var m := messing.lightened(maxf(0.0, licht)).darkened(maxf(0.0, -licht))
+		var m := metall.lightened(maxf(0.0, licht)).darkened(maxf(0.0, -licht))
 		if dist < 2.0:
 			m = m.lightened(0.18)  # Glanzkante
 		elif dist > 3.6:
-			m = m.darkened(0.25)
+			m = m.darkened(0.45)
 		return Color(m, 1.0)
 	if dist < 5.5:
 		return Color(kerbe, 1.0)
 	if dist < 6.5:
-		return Color(c.lerp(kante, 0.6), 1.0)
-	if dist < 13.0:
-		return Color(c.darkened(0.45 * (1.0 - (dist - 6.5) / 6.5)), c.a)
+		return Color(c.lerp(kante, 0.7), 1.0)
+	if dist < 14.0:
+		return Color(c.darkened(0.55 * (1.0 - (dist - 6.5) / 7.5)), c.a)
 	return c
 
 
@@ -496,13 +496,25 @@ static func _kopf_rand(c: Color, y: int, h: int, kerbe: Color, messing: Color) -
 	return c
 
 
-## Messingniete (3×3, Licht von oben links).
-static func _niete(img: Image, mitte: Vector2i, messing: Color) -> void:
-	for dy in range(-1, 2):
-		for dx in range(-1, 2):
-			var licht := 0.35 if dx + dy < 0 else (-0.25 if dx + dy > 0 else 0.1)
-			img.set_pixel(mitte.x + dx, mitte.y + dy,
-				messing.lightened(maxf(0.0, licht)).darkened(maxf(0.0, -licht)))
+## Eckbeschlag: Raute aus Metall mit dunkler Kontur und Rubin in der Mitte,
+## Licht von oben links. Was über den Bildrand ragt, entfällt.
+static func _beschlag(img: Image, mitte: Vector2i, metall: Color, kerbe: Color, rubin: Color) -> void:
+	for dy in range(-6, 7):
+		for dx in range(-6, 7):
+			var d := absi(dx) + absi(dy)
+			var x := mitte.x + dx
+			var y := mitte.y + dy
+			if d > 6 or x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+				continue
+			var farbe: Color
+			if d == 6:
+				farbe = kerbe
+			elif d <= 2:
+				farbe = rubin.lightened(0.45) if dx + dy < 0 else rubin
+			else:
+				var licht := 0.3 if dx + dy < 0 else (-0.35 if dx + dy > 0 else 0.0)
+				farbe = metall.lightened(maxf(0.0, licht)).darkened(maxf(0.0, -licht))
+			img.set_pixel(x, y, Color(farbe, 1.0))
 
 
 ## Fokusrahmen (eigene Rolle, STIL-3D.md 7e): kräftiger heller Ring in

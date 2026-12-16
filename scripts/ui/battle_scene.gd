@@ -130,7 +130,6 @@ func _ready() -> void:
 	GameState.stand_vor_kampf_merken()
 	theme = UiTheme.get_theme()
 	_build_layout()
-	_buehne.deckel = _turn_bar  # Riesen-Bosse bleiben unter der Zugleiste
 
 	# Party kommt aus dem GameState (dort ggf. in der Werkstatt umgebaut).
 	var party: Array[Combatant] = GameState.party
@@ -207,6 +206,7 @@ func _ready() -> void:
 		_party_row.add_child(_make_party_panel(member))
 
 	_refresh_all()
+	_on_log(KampfUi.auftritt_meldung(foes.map(func(f: Combatant) -> String: return f.display_name)))
 	if not _blessing_note.is_empty():
 		_on_log(_blessing_note)
 	var musik_biom := Enums.Biome.FOREST
@@ -370,6 +370,7 @@ func _show_waiting_panel() -> void:
 		var undo := Button.new()
 		undo.text = Loc.pick("« Befehl ändern", "« Change command")
 		undo.set_meta(&"zurueck", true)
+		BefehlsFenster.befehl(undo, "zurueck")
 		undo.pressed.connect(_undo_last_plan)
 		_action_box.add_child(undo)
 	if erster != null:
@@ -880,6 +881,7 @@ func _show_actions(actor: Combatant) -> void:
 	var knoepfe := {}
 	var attack := Button.new()
 	attack.text = Loc.pick("Angriff", "Attack")
+	BefehlsFenster.befehl(attack, "angriff")
 	attack.pressed.connect(_begin_target_selection.bind(null))
 	_action_box.add_child(attack)
 	knoepfe["attack"] = attack
@@ -893,6 +895,7 @@ func _show_actions(actor: Combatant) -> void:
 	if skill_count > 0:
 		var skills_button := Button.new()
 		skills_button.text = Loc.pick("Skills (%d) »", "Skills (%d) »") % skill_count
+		BefehlsFenster.befehl(skills_button, "skill")
 		skills_button.pressed.connect(_show_skill_menu)
 		_action_box.add_child(skills_button)
 		knoepfe["skill"] = skills_button
@@ -901,6 +904,7 @@ func _show_actions(actor: Combatant) -> void:
 	if befehl_gesperrt("defend").is_empty():
 		var defend := Button.new()
 		defend.text = Loc.pick("Verteidigen", "Defend")
+		BefehlsFenster.befehl(defend, "verteidigen")
 		defend.pressed.connect(func() -> void:
 			_set_plan(_active, {"kind": "defend"}))
 		_action_box.add_child(defend)
@@ -908,6 +912,7 @@ func _show_actions(actor: Combatant) -> void:
 
 	var focus := Button.new()
 	focus.text = Loc.pick("Konzentrieren", "Focus")
+	BefehlsFenster.befehl(focus, "konzentrieren")
 	focus.tooltip_text = Loc.pick(
 		"Opfert den Zug: nächster Angriff +50% Schaden (stapelbar bis +200%).",
 		"Sacrifices the turn: next attack +50% damage (stacks up to +200%).")
@@ -928,6 +933,7 @@ func _show_actions(actor: Combatant) -> void:
 	if befehl_gesperrt("item").is_empty():
 		var item_button := Button.new()
 		item_button.text = "Item"
+		BefehlsFenster.befehl(item_button, "item")
 		var sperre := _item_sperre(actor)
 		if not sperre.is_empty():
 			item_button.text = "Item (%s)" % sperre
@@ -944,6 +950,7 @@ func _show_actions(actor: Combatant) -> void:
 			% (other_weapon.get_display_name() if other_weapon != null else Loc.pick("(leer)", "(empty)"))
 		set_swap.tooltip_text = Loc.pick("Freie Aktion: Haupt-/Nebenhand tauschen — deckt andere Gegner-Schwächen ab.",
 			"Free action: swap main/off hand — covers different enemy weaknesses.")
+		BefehlsFenster.befehl(set_swap, "waffe")
 		set_swap.pressed.connect(func() -> void:
 			actor.swap_weapon_set()
 			Sfx.play(&"bestaetigen")
@@ -957,6 +964,7 @@ func _show_actions(actor: Combatant) -> void:
 	if not battle.has_boss() and befehl_gesperrt("flee").is_empty():
 		var flee_button := Button.new()
 		flee_button.text = Loc.pick("Fliehen", "Flee")
+		BefehlsFenster.befehl(flee_button, "fliehen")
 		flee_button.tooltip_text = Loc.pick(
 			"Fluchtchance aus dem Geschick-Vergleich (Party vs. Gegner).\nMisslingt die Flucht, ist der Zug verbraucht.",
 			"Escape chance from the agility comparison (party vs. enemies).\nA failed attempt spends the turn.")
@@ -969,6 +977,7 @@ func _show_actions(actor: Combatant) -> void:
 		var undo := Button.new()
 		undo.text = Loc.pick("« Befehl ändern", "« Change command")
 		undo.set_meta(&"zurueck", true)
+		BefehlsFenster.befehl(undo, "zurueck")
 		undo.pressed.connect(_undo_last_plan)
 		_action_box.add_child(undo)
 
@@ -1058,6 +1067,7 @@ func _show_skill_menu() -> void:
 	var back := Button.new()
 	back.text = Loc.pick("« Zurück", "« Back")
 	back.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(back, "zurueck")
 	back.pressed.connect(func() -> void: _show_actions(_active))
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first_enabled, back])
@@ -1134,6 +1144,7 @@ func _show_item_menu() -> void:
 	var back := Button.new()
 	back.text = Loc.pick("Zurück", "Back")
 	back.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(back, "zurueck")
 	back.pressed.connect(func() -> void: _show_actions(_active))
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first, back])
@@ -1163,6 +1174,7 @@ func _show_item_targets(def: ConsumableDef) -> void:
 	var back := Button.new()
 	back.text = Loc.pick("Zurück", "Back")
 	back.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(back, "zurueck")
 	back.pressed.connect(_show_item_menu)
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first, back])
@@ -1204,6 +1216,7 @@ func _begin_ally_selection(skill: Skill) -> void:
 	var cancel := Button.new()
 	cancel.text = Loc.pick("Zurück", "Back")
 	cancel.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(cancel, "zurueck")
 	cancel.pressed.connect(func() -> void: _show_actions(_active))
 	_action_box.add_child(cancel)
 	KampfUi.start_fokus([gemerkt, first, cancel])
@@ -1221,6 +1234,7 @@ func _begin_target_selection(skill: Skill) -> void:
 	var cancel := Button.new()
 	cancel.text = Loc.pick("Zurück", "Back")
 	cancel.set_meta(&"zurueck", true)
+	BefehlsFenster.befehl(cancel, "zurueck")
 	cancel.pressed.connect(func() -> void:
 		_selecting_target = false
 		_set_enemy_buttons_enabled(false)
@@ -2085,16 +2099,21 @@ func _build_layout() -> void:
 	_turn_bar.custom_minimum_size.y = KampfUi.ZUG_HOEHE
 	turn_center.add_child(_turn_bar)
 
-	var enemy_center := CenterContainer.new()
+	# Gegner stehen unten in ihrem Bereich: über ihnen bleibt Platz für die
+	# Figuren unter dem Meldungsfenster.
+	var enemy_center := VBoxContainer.new()
+	enemy_center.alignment = BoxContainer.ALIGNMENT_END
 	enemy_center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main.add_child(enemy_center)
 	_enemy_row = KampfUi.gegnerreihe(GEGNER_ABSTAND)  # passt sich der Gegnerzahl an (bis 8)
+	_enemy_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	enemy_center.add_child(_enemy_row)
 
-	var unten := KampfUi.unterer_bereich(main)
+	var unten := KampfUi.unterer_bereich(main, enemy_center)
 	_log_label = unten["log"]
 	_party_row = unten["party"]
 	_action_box = unten["aktionen"]
+	_buehne.deckel = unten["meldung"]  # Riesen-Bosse bleiben unter dem Meldungsfenster
 	# Tooltip-Tafel der Zielwahl per Tastatur: unter dem Gegner (über Log und
 	# Party-Karten) — die anderen Gegner mit ihrer Schadensvorschau und die
 	# Befehlsspalte mit „Zurück“ bleiben frei.
@@ -2285,19 +2304,23 @@ func _enemy_tooltip(enemy: Combatant) -> String:
 	return "\n".join(lines)
 
 
-## Party-Karte (KampfUi): Porträt, HP/MP mit Zahlen, Status und geplante
-## Aktion („» Angriff » Wolf“) — jeder sieht die Pläne der anderen.
+## Held (KampfUi.party_karte): Figur in der Arena zwischen Lebens- und
+## Mana-Kugel, Status und geplante Aktion („» Angriff » Wolf“) — jeder sieht
+## die Pläne der anderen. Liefert das Ganze für die Gruppenreihe.
 func _make_party_panel(member: Combatant) -> Control:
-	var sprite := _make_sprite(member, 44)
-	var karte := KampfUi.party_karte(sprite, member.display_name)
+	var platz := Control.new()
+	var karte := KampfUi.party_karte(platz, member.display_name)
 	karte["hp"].max_value = member.max_hp
 	karte["hp"].value = member.hp
 	karte["mp"].max_value = member.max_mp
 	karte["mp"].value = member.mp
 	karte.erase("name")
-	karte["sprite"] = sprite
+	karte["sprite"] = platz
 	_panels[member] = karte
-	return karte["root"]
+	var figur := FigurenBau.fuer_kaempfer(member)
+	figur.set_meta(&"held", true)  # steht mit dem Rücken zum Bild (KampfBuehne3D)
+	_buehne.anmelden(member, platz, figur, member.is_alive)
+	return karte["spalte"]
 
 
 func _refresh_all() -> void:
@@ -2328,6 +2351,7 @@ func _refresh_all() -> void:
 		if panel.has("plan"):
 			panel["plan"].text = _plan_text(combatant)
 			KampfUi.aktiv_setzen(panel["root"], combatant == _active and not _resolving)
+			KampfUi.karte_zeilen(panel)
 		if _buehne != null and _buehne.hat(combatant):
 			var ids: Array = []
 			for entry in combatant.statuses:
@@ -2504,7 +2528,7 @@ func _on_combatant_removed(combatant: Combatant) -> void:
 	if _buehne != null:
 		_buehne.abmelden(combatant)
 	if _panels.has(combatant):
-		_panels[combatant]["root"].queue_free()
+		_panels[combatant].get("spalte", _panels[combatant]["root"]).queue_free()
 		_panels.erase(combatant)
 	_enemy_buttons.erase(combatant)
 
@@ -2581,11 +2605,10 @@ func _animate_hp_changes(before: Dictionary) -> void:
 				GameState.chronik_add("helden_gefallen")
 		elif combatant.hp > 0 and before[combatant] <= 0:
 			Sfx.play(&"wiederbelebung")
-		# Gefallen: Rauchwolke an der 3D-Figur.
-		if combatant.hp <= 0 and before[combatant] > 0 and _buehne != null and not boss_tod:
-			var mitte: Variant = _buehne.figur_mitte(combatant)
-			if mitte != null:
-				_buehne.effekte.tod(mitte)
+		# Gefallen: Die 3D-Figur zerplatzt.
+		if combatant.hp <= 0 and before[combatant] > 0 and _buehne != null and not boss_tod \
+				and not combatant.is_player:
+			_buehne.zerplatzen(combatant)
 		_flash_sprite(combatant, diff > 0)
 		if diff < 0:
 			_shake_sprite(combatant)

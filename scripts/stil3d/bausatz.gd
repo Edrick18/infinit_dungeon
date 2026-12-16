@@ -27,6 +27,9 @@ var massstab := 1.0
 ## Sparsam (gebackene Figuren): kleine Kugeln, Kapseln und dünne Zylinder
 ## werden gröber unterteilt (Augen, Nieten, Zähne, Finger — Dreiecks-Budget).
 var sparsam := false
+## Augen für das Blinzeln: [Mitte, Radius, Blickrichtung, hohl] in
+## Mesh-Maßen (Gliederpuppe.auge, KampfLeben).
+var augen: Array = []
 
 
 ## Ein Grundkörper an Position/Drehung (Grad); kontur = Teil der Hülle,
@@ -252,6 +255,8 @@ func bausatz(anderer: Bausatz, t: Transform3D) -> Bausatz:
 		_h_normalen.append((basis_n * anderer._h_normalen[i]).normalized())
 	for i in anderer._h_indizes:
 		_h_indizes.append(start + i)
+	for a: Array in anderer.augen:
+		augen.append([t * (a[0] as Vector3), a[1], (basis_n * (a[2] as Vector3)).normalized(), a[3]])
 	return self
 
 

@@ -78,8 +78,10 @@ const PAL := {
 	# Oberfläche (UiTheme/UiHolz, STIL-3D.md 7e): dunkles Holz mit Messing,
 	# Pergament für Tooltips, eigene Fokus-Rolle (kühles Hell gegen das warme
 	# Holz — nie mit Gold/Hover/Seltenheit zu verwechseln), Text und Balken.
-	"ui_holz_tief": Color("1d130c"), "ui_holz": Color("3a2617"), "ui_holz_hell": Color("5c3d24"),
-	"ui_kerbe": Color("120b07"),
+	"ui_holz_tief": Color("141117"), "ui_holz": Color("2f2218"), "ui_holz_hell": Color("4e3a24"),
+	"ui_kerbe": Color("09070b"),
+	# Metall der Fensterrahmen (2026-12-11): alte Bronze auf Eisen, Rubin im Beschlag.
+	"ui_bronze": Color("9a7740"), "ui_bronze_tief": Color("4c361a"), "ui_rubin": Color("b03642"),
 	"messing_hell": Color("efc979"), "messing_dunkel": Color("6e4a1f"),
 	"fokus": Color("46f0d6"),
 	"ui_text": Color("f3ead8"), "ui_text_hell": Color("fff4d6"),

@@ -18,12 +18,25 @@ const FOV := 38.0
 const KAMERA_POS := Vector3(0.0, 6.0, 8.5)
 const KAMERA_ZIEL := Vector3(0.0, 0.2, -1.5)
 ## Treffer: kurzer Hit-Stop (nur Krit/Volltreffer) und Squash der Figur.
-const HIT_STOP := 0.06
+const HIT_STOP := 0.11
 const QUETSCH_DAUER := 0.4
 ## Boss-Tod statt des schnellen Verpuffens: Der Boss steht noch einen
 ## Augenblick (der tödliche Treffer schlägt erst ein), wankt und glüht auf,
 ## dann zerfällt er langsam. Erst danach zeigt die Kampfszene das Ergebnis
 ## (boss_tod_rest).
+## Gegner stehen größer auf der Bühne als ihr Platz in der Oberfläche (Helden
+## nicht). Passt die Reihe so nicht, wachsen sie nur so weit, wie Platz ist
+## (_reihe_eng); Deckel und Rahmung begrenzen sie zusätzlich.
+const GEGNER_GROESSE := 1.32
+const WUCHS_STUFEN: Array[float] = [GEGNER_GROESSE, 1.24, 1.16, 1.08, 1.0]
+const DECKEL_LUFT := 4.0  ## Abstand des Scheitels zum Meldungsfenster
+## Treffer: jeder Schlag hält die Figur kurz an, ein kritischer länger.
+const HIT_STOP_KURZ := 0.045
+## Ein fallender Gegner schwillt kurz an, ehe er zerplatzt (Sekunden).
+const PLATZ_VORLAUF := 0.22
+## So lange wartet ein gefallener Gegner auf zerplatzen(), ehe er einfach
+## verblasst (der tödliche Treffer soll erst noch zu sehen sein).
+const PLATZ_GEDULD := 1.6
 const BOSS_TOD_VORLAUF := 0.25
 const BOSS_TOD_WANKEN := 0.95
 const BOSS_TOD_ZERFALL := 0.75
@@ -83,6 +96,9 @@ const UMLAUF_GLIEDER := ["orbit"]
 ## wenn sich die Reihe ändert (Fingerabdruck _eng_abdruck).
 var _eng := false
 var _eng_abdruck: Array = []
+## Vergrößerung der Gegner für diese Reihe (Ziel und gleitender Ist-Wert).
+var _wuchs := GEGNER_GROESSE
+var _wuchs_glatt := GEGNER_GROESSE
 ## Kampf-Effekte (Elemente, Treffer, Projektile) — siehe KampfEffekte.
 var effekte: KampfEffekte
 var _stoss := 0.0
@@ -109,7 +125,8 @@ func aufbauen(stil: Dictionary = {}) -> void:
 	_fackeln = _halle["fackeln"]
 	get_viewport().msaa_3d = Viewport.MSAA_4X
 	get_viewport().use_debanding = true  # dunkle Verläufe (Nebel, Lichtinsel) ohne Treppen
-	WeltMaterial.vignette(self, 0.4 + float(_stil.get("vignette_plus", 0.0)))
+	WeltMaterial.vignette(self, 0.55 + float(_stil.get("vignette_plus", 0.0)))
+	_fackel_faktor = float(KampfHalle.stimmung(_stil, 0)["fackeln"])
 
 	_kamera = Camera3D.new()
 	_kamera.fov = FOV
@@ -210,6 +227,28 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 		"phase": float(absi(hash(str(schluessel))) % 628) / 100.0, "teile": teile, "overlay": vorher,
 		"blitz_mat": null, "blitz_tween": null, "stopp": 0.0, "quetsch": QUETSCH_DAUER,
 		"aktion": -1.0, "treffer_t": -1.0, "phase_t": -1.0, "puls_alt": 1.0}
+	var gegner := 0
+	for anderer: Dictionary in _eintraege.values():
+		gegner += 0 if anderer.get("held", false) else 1
+	KampfLeben.anlegen(_eintraege[schluessel], maxi(0, gegner - 1), figur.has_meta(&"held"))
+
+
+## Ein Gegner ist gefallen: Die Figur schwillt kurz an und zerplatzt in Brocken
+## (KampfEffekte.tod mit demselben Vorlauf — auch wenn die Figur inzwischen
+## abgemeldet ist).
+func zerplatzen(schluessel: Variant) -> void:
+	var mitte: Variant = figur_mitte(schluessel)
+	if mitte == null:
+		return
+	_eintraege[schluessel]["platz_t"] = 0.0
+	effekte.tod(mitte, figur_farbe(schluessel))
+
+
+## Hauptfarbe der Figur (Brocken beim Zerplatzen).
+func figur_farbe(schluessel: Variant) -> Color:
+	if not _eintraege.has(schluessel) or not is_instance_valid(_eintraege[schluessel]["fig"]):
+		return Stil3D.farbe("stein_hell")
+	return KampfLeben.hauptfarbe(_eintraege[schluessel]["fig"])
 
 
 func abmelden(schluessel: Variant) -> void:
@@ -401,19 +440,21 @@ func rueckstoss(schluessel: Variant, staerke := 1.0) -> void:
 		_eintraege[schluessel]["treffer_t"] = 0.0
 
 
-## Hit-Stop (nur Krit/Volltreffer): die getroffene Figur friert ~60 ms ein —
+## Hit-Stop: die getroffene Figur friert kurz ein (Krit länger) —
 ## lokal, nicht über Engine.time_scale (Netz-Timer und Tweens laufen weiter).
-func trefferstopp(schluessel: Variant) -> void:
+func trefferstopp(schluessel: Variant, dauer := HIT_STOP) -> void:
 	if _eintraege.has(schluessel):
-		_eintraege[schluessel]["stopp"] = HIT_STOP
+		_eintraege[schluessel]["stopp"] = maxf(float(_eintraege[schluessel]["stopp"]), dauer)
 
 
-## Leichter Kamera-Ruck (Krit/Volltreffer): ein kurzer Stoß nach unten,
+## Kamera-Ruck beim Treffer (Krit stärker): ein kurzer Stoß nach unten,
 ## federt sofort zurück — kein Wackeln.
 func ruck(staerke := 1.0) -> void:
 	if not Settings.bildschirm_wackeln:
 		return
-	_ruck = Vector2(randf_range(-0.35, 0.35), -1.0).normalized() * 0.07 * staerke
+	var stoss_neu := Vector2(randf_range(-0.35, 0.35), -1.0).normalized() * 0.1 * staerke
+	if stoss_neu.length() > _ruck.length():
+		_ruck = stoss_neu
 
 
 # --- Status-Anzeige an den Figuren ------------------------------------------------
@@ -524,9 +565,10 @@ func status_setzen(schluessel: Variant, ids: Array) -> void:
 			var knoten := _status_knoten(id, float(e["hoehe"]) / maxf(0.01, basis.y))
 			(e["fig"] as Node3D).add_child(knoten)
 			aktiv[id] = knoten
+	# Helden tragen keine Kopfzeichen (ihr Zustand steht auf der Karte).
 	var kopf: Array[int] = []
 	for id in KOPF_ZEICHEN:
-		if gewuenscht.has(int(id)):
+		if gewuenscht.has(int(id)) and not e["held"]:
 			kopf.append(int(id))
 	if kopf != e["kopf"]:
 		_kopfreihe_bauen(e, kopf)
@@ -1095,6 +1137,8 @@ func _process(delta: float) -> void:
 	_zeit += delta
 	var kamera_pos := _kamera.global_position
 	_eng = _reihe_eng()
+	# Beim Erscheinen sofort, mitten im Kampf (Teilung, Verstärkung) gleitend.
+	_wuchs_glatt = _wuchs if _zeit < 1.0 else lerpf(_wuchs_glatt, _wuchs, 1.0 - exp(-delta / GLEIT_ZEIT))
 	for schluessel in _eintraege.keys():
 		var e: Dictionary = _eintraege[schluessel]
 		# Erst untypisiert prüfen: eine typisierte Zuweisung einer schon
@@ -1109,7 +1153,8 @@ func _process(delta: float) -> void:
 			e["stopp"] = float(e["stopp"]) - delta  # Hit-Stop: Figur steht still
 			continue
 		var rect := ph.get_global_rect()
-		var grund := _grund_skala(e, figur, rect, true) if rect.size.y >= 2.0 and ph.is_visible_in_tree() else []
+		var grund := _grund_skala(e, figur, rect, true, _wuchs_glatt) \
+			if rect.size.y >= 2.0 and ph.is_visible_in_tree() else []
 		if grund.is_empty():
 			figur.visible = false
 			(e["schatten"] as Node3D).visible = false
@@ -1128,27 +1173,71 @@ func _process(delta: float) -> void:
 		var puls := ph.scale.x
 		var zur_kamera := Vector3(kamera_pos.x - boden.x, 0.0, kamera_pos.z - boden.z).normalized()
 		e["rueck"] = maxf(0.0, float(e["rueck"]) - delta * 4.0)
-		var pos := boden + zur_kamera * ((puls - 1.0) * 2.4 - float(e["rueck"]) * 0.35)
+		# Helden stehen vorn und blicken nach hinten: ihr Ausfallschritt geht
+		# vom Bild weg, der Treffer schiebt sie zum Bild hin.
+		var held: bool = e["held"]
+		var zug := (puls - 1.0) * 2.4 - float(e["rueck"]) * 0.6
+		var pos := boden + zur_kamera * (-zug if held else zug)
+		var auf := KampfLeben.auftritt(e, delta)
+		if held:
+			pos += zur_kamera * auf.x * 1.2
 		var lebendig: bool = e["lebt"].call()
 		var wanken := 0.0
+		var schwellen := 1.0
 		if not lebendig and (e.has("abgang") or stirbt_als_boss(schluessel)):
 			e["tot"] = _boss_tod_takt(schluessel, e, figur, delta)
 			# Wanken: schwillt an, solange der Boss noch steht, und legt sich im Zerfall.
 			var t := float(e["abgang"])
 			if t > 0.0:
 				wanken = sin(_zeit * 41.0) * 0.05 * skala * minf(1.0, t / BOSS_TOD_WANKEN) * (1.0 - float(e["tot"]))
-		else:
+		elif held or not KampfLeben.bewegt:
 			e["tot"] = 0.0 if lebendig else minf(1.0, float(e["tot"]) + delta * 3.0)
 			e.erase("abgang")
-		var rest := 1.0 - float(e["tot"])
-		figur.visible = rest > 0.01
+		else:
+			# Ein gefallener Gegner bleibt stehen, bis zerplatzen() ihn holt: Er
+			# schwillt an, zittert und ist dann auf einen Schlag weg.
+			e.erase("abgang")
+			if lebendig:
+				e["tot"] = 0.0
+				e.erase("platz_t")
+				e.erase("warten")
+			elif e.has("platz_t"):
+				e["platz_t"] = float(e["platz_t"]) + delta
+				if float(e["platz_t"]) >= PLATZ_VORLAUF:
+					e["tot"] = 1.0
+				else:
+					var k := float(e["platz_t"]) / PLATZ_VORLAUF
+					schwellen = 1.0 + 0.22 * k * k
+					wanken = sin(_zeit * 70.0) * 0.06 * skala
+			else:
+				e["warten"] = float(e.get("warten", 0.0)) + delta
+				if float(e["warten"]) >= PLATZ_GEDULD:
+					e["tot"] = minf(1.0, float(e["tot"]) + delta * 3.0)
+		# Gefallene Helden bleiben liegen, Gegner zerfallen.
+		var kippen := float(e["tot"]) if held else 0.0
+		var rest := 1.0 if held else 1.0 - float(e["tot"])
+		figur.visible = rest > 0.01 and auf.y > 0.01
 		var phase: float = e["phase"]
 		var hoehe := (float(figur.get_meta("schwebt", 0.0))
 			+ sin(_zeit * 2.2 + phase) * float(figur.get_meta("wippen", 0.0))) * skala
-		figur.position = pos + Vector3(wanken, hoehe, 0)
-		_boden_zeichen(schluessel, e, figur, pos, skala * rest)
+		var sprung := KampfLeben.huepfen(e, delta, not held and lebendig and e["aktion"] < 0.0
+			and absf(puls - 1.0) < 0.01 and float(figur.get_meta("schwebt", 0.0)) <= 0.0
+			and _boss_schluessel == null and float(e["auftritt"]) >= KampfLeben.AUFTRITT_DAUER)
+		var fall := 0.0 if held else auf.x
+		if not held and KampfLeben.bewegt and auf.z > 0.0 and not e.get("gelandet", false):
+			e["gelandet"] = true
+			var breit := maxf((e["koerper"] as AABB).size.x, (e["koerper"] as AABB).size.z) \
+				* (e["basis"] as Vector3).x * skala
+			effekte.landung(Vector3(pos.x, BODEN_HOEHE, pos.z), breit)
+			stoss(0.9)
+		figur.position = pos + Vector3(wanken, hoehe + (sprung.x + fall) * skala * float(e["hoehe"]), 0)
+		_boden_zeichen(schluessel, e, figur, pos, skala * rest * auf.y)
 		var basis: Vector3 = e["basis"]
-		var s := basis * skala * puls * rest
+		var s := basis * skala * puls * rest * maxf(auf.y, 0.001)
+		var stauch := auf.z + sprung.y
+		s *= Vector3(1.0 + stauch * 0.8, 1.0 - stauch, 1.0 + stauch * 0.8)
+		var atem := KampfLeben.atem(e, _zeit, phase) if lebendig else Vector2.ZERO
+		s *= Vector3(1.0 - atem.x * 0.5, 1.0 + atem.x, 1.0 - atem.x * 0.5) * schwellen
 		var quetsch := float(figur.get_meta("quetschen", 0.0))
 		if quetsch > 0.0 and lebendig:
 			var q := sin(_zeit * 3.0 + phase) * quetsch
@@ -1157,7 +1246,7 @@ func _process(delta: float) -> void:
 		if float(e["quetsch"]) < QUETSCH_DAUER:
 			e["quetsch"] = float(e["quetsch"]) + delta
 			var t := float(e["quetsch"])
-			var qs := exp(-t * 9.0) * cos(t * 26.0) * 0.2
+			var qs := exp(-t * 9.0) * cos(t * 26.0) * 0.32
 			s *= Vector3(1.0 + qs * 0.8, 1.0 - qs, 1.0 + qs * 0.8)
 		figur.scale = s
 		if figur.has_meta("boden_teile"):
@@ -1170,9 +1259,14 @@ func _process(delta: float) -> void:
 		var wurzel := Vector3.ZERO
 		if figur.has_meta("glieder"):
 			wurzel = _glieder_beleben(e, figur, puls, delta)
-		figur.rotation = Vector3(wurzel.x,
-			atan2(kamera_pos.x - boden.x, kamera_pos.z - boden.z) + drehung + (1.0 - rest) * 6.0,
-			-ph.rotation * 1.4 + wurzel.z)
+		var blickwinkel := atan2(kamera_pos.x - boden.x, kamera_pos.z - boden.z)
+		if held:
+			# Rücken zum Bild, leicht zur Mitte gedreht (3/4-Ansicht).
+			drehung = PI - seite * deg_to_rad(28.0)
+		figur.rotation = Vector3(wurzel.x + kippen * 1.45,
+			blickwinkel + drehung + (1.0 - rest) * 6.0,
+			-ph.rotation * 1.4 + wurzel.z + atem.y)
+		KampfLeben.blinzeln(e, figur, delta, kippen > 0.5)
 		_kopfreihe_stellen(e, figur, ph, skala * rest)
 	var wackeln := Vector2.ZERO
 	if _stoss > 0.0:
@@ -1211,7 +1305,7 @@ func _boden_zeichen(schluessel: Variant, e: Dictionary, figur: Node3D, pos: Vect
 ## (eine Standardfigur, 1 Einheit hoch, füllt den Platzhalter; die Eigengröße
 ## der Figur — Troll 1.4, Katze 0.8 — wirkt zusätzlich), Deckel und — mit_rahmen
 ## — Letterbox des Boss-Auftritts. Leer, wenn der Strahl den Boden verfehlt.
-func _grund_skala(e: Dictionary, figur: Node3D, rect: Rect2, mit_rahmen: bool) -> Array:
+func _grund_skala(e: Dictionary, figur: Node3D, rect: Rect2, mit_rahmen: bool, wuchs: float) -> Array:
 	var bild_h := get_viewport().get_visible_rect().size.y
 	var halb_fov := tan(deg_to_rad(FOV * 0.5))
 	var kamera_pos := _kamera.global_position
@@ -1224,11 +1318,14 @@ func _grund_skala(e: Dictionary, figur: Node3D, rect: Rect2, mit_rahmen: bool) -
 	var boden := o + n * (-o.y / n.y)
 	var tiefe := (boden - kamera_pos).dot(blick)
 	var welt_pro_px := 2.0 * tiefe * halb_fov / bild_h
-	var skala := rect.size.y * welt_pro_px * 1.0
-	# Deckel: Riesen (Bosse) dürfen nicht in die Zugleiste ragen.
+	var skala := rect.size.y * welt_pro_px * (1.0 if e.get("held", false) else wuchs)
+	# Deckel: Riesen (Bosse, Golems) ragen nie unter das Meldungsfenster —
+	# gemessen an der ins Bild projizierten Höhe samt Eigengröße der Figur.
 	if deckel != null and is_instance_valid(deckel):
-		var platz_px := fuss.y - deckel.get_global_rect().end.y - 6.0
-		var figur_px := skala * float(e["hoehe"]) / welt_pro_px
+		var platz_px := fuss.y - deckel.get_global_rect().end.y - DECKEL_LUFT
+		var basis: Vector3 = e["basis"]
+		var oben := (float(e["hoehe"]) + float(figur.get_meta("schwebt", 0.0))) * skala * basis.y
+		var figur_px := fuss.y - _kamera.unproject_position(boden + Vector3(0, oben, 0)).y
 		if platz_px > 24.0 and figur_px > platz_px:
 			skala *= platz_px / figur_px
 	if mit_rahmen and rahmen_oben > 0.0:
@@ -1259,7 +1356,15 @@ func _reihe_eng() -> bool:
 			abdruck.append(c.is_visible_in_tree())
 	if abdruck != _eng_abdruck:
 		_eng_abdruck = abdruck
-		_eng = bool(reihe_messung()["eng"])
+		# Größte Vergrößerung, mit der die Reihe noch passt. Passt sie auch
+		# ungewachsen nicht, begrenzt _breite_im_bild jede Figur einzeln.
+		for stufe in WUCHS_STUFEN:
+			_wuchs = stufe
+			_eng = bool(reihe_messung()["eng"])
+			if not _eng:
+				break
+		if _eng:
+			_wuchs = GEGNER_GROESSE
 	return _eng
 
 
@@ -1278,7 +1383,7 @@ func reihe_messung() -> Dictionary:
 			continue
 		# Ruhelage: Puls und Wackeln skalieren/drehen um die Mitte (Pivot).
 		var mitte := ph.get_global_transform() * (ph.size * 0.5)
-		var grund := _grund_skala(e, e["fig"], Rect2(mitte - ph.size * 0.5, ph.size), false)
+		var grund := _grund_skala(e, e["fig"], Rect2(mitte - ph.size * 0.5, ph.size), false, _wuchs)
 		if not grund.is_empty():
 			var x := _umriss_x(e, e["fig"], grund[0], grund[1])
 			# Idle-Quetschen (Schleime) macht die Figur zeitweise breiter.
@@ -1383,7 +1488,7 @@ func _breite_im_bild(e: Dictionary, figur: Node3D, ph: Control, boden: Vector3, 
 		# Volle Figurbreite in Ruhe (ohne Puls/Wackeln): Start- bzw. Zielwert.
 		var voll := max_breite
 		var mitte := ph.get_global_transform() * (ph.size * 0.5)
-		var ruhe := _grund_skala(e, figur, Rect2(mitte - ph.size * 0.5, ph.size), true)
+		var ruhe := _grund_skala(e, figur, Rect2(mitte - ph.size * 0.5, ph.size), true, _wuchs)
 		if not ruhe.is_empty():
 			var x := _umriss_x(e, figur, ruhe[0], ruhe[1])
 			var reserve := 1.0 + 0.5 * float(figur.get_meta("quetschen", 0.0))

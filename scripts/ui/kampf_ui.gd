@@ -1,14 +1,19 @@
 class_name KampfUi
 extends RefCounted
 ## Gemeinsame Bausteine der Kampf-UI (Host + Co-op-Gast): unterer Bereich
-## mit Log über den Party-Karten, Party-Karten mit Zahlen auf den Balken,
-## HP-Farbe nach Füllstand, goldener Rahmen für den Helden am Zug.
+## mit Meldungsfenster über den Helden, je Held ein Platz in der Arena zwischen
+## Lebens- und Mana-Kugel, goldener Rahmen für den Helden am Zug, rechts das
+## Befehlsfenster.
 
 const HP_GUT: Color = Stil3D.PAL["hp_gut"]
 const HP_MITTEL: Color = Stil3D.PAL["gold"]
 const HP_KRITISCH: Color = Stil3D.PAL["warnrot"]
 const MP_FARBE: Color = Stil3D.PAL["mana"]
-const LOG_HOEHE := 96
+const LOG_HOEHE := 60
+## Breite des Meldungsfensters über der Arena.
+const LOG_BREITE := 820.0
+## Platz der Heldenfigur in der Arena (unsichtbarer Platzhalter über der Karte).
+const HELD_PLATZ := Vector2(88, 88)
 ## Befehlsspalte: höchstens so hoch wie das volle Befehlsmenü (Kopf + 8
 ## Knöpfe), höchstens so breit, bevor lange Namen umbrechen.
 const AKTIONEN_MAX_HOEHE := 360.0
@@ -40,9 +45,10 @@ const SCHILD_WUNSCH_BIS := 5
 const FIGUR_LUFT := 0.16
 
 
-## Unterer Bereich: links Log (oben) + Party-Karten (unten), rechts die
-## Befehle. Die Arena darüber bekommt so den ganzen freien Platz.
-static func unterer_bereich(main: VBoxContainer) -> Dictionary:
+## Meldungsfenster und unterer Bereich: Das Fenster mit den Kampf-Meldungen
+## steht über der Arena (vor `arena` eingehängt, mittig), unten links die
+## Gruppe, rechts das Befehlsfenster.
+static func unterer_bereich(main: VBoxContainer, arena: Control) -> Dictionary:
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 16)
 	main.add_child(bottom)
@@ -54,10 +60,14 @@ static func unterer_bereich(main: VBoxContainer) -> Dictionary:
 	var log_label := RichTextLabel.new()
 	log_label.custom_minimum_size = Vector2(0, LOG_HOEHE)
 	log_label.scroll_following = true
-	log_label.add_theme_stylebox_override("normal", UiTheme.glas_tafel())
-	log_label.add_theme_font_size_override("normal_font_size", 13)
+	log_label.add_theme_stylebox_override("normal", UiHolz.box_mit_rand("tafel", 10))
+	log_label.add_theme_font_size_override("normal_font_size", 14)
 	log_label.modulate.a = 0.0  # erst sichtbar mit der ersten Zeile (log_zeile)
-	links.add_child(log_label)
+	log_label.custom_minimum_size.x = LOG_BREITE
+	var meldung := CenterContainer.new()
+	meldung.add_child(log_label)
+	main.add_child(meldung)
+	main.move_child(meldung, arena.get_index())
 	var party_row := HBoxContainer.new()
 	party_row.add_theme_constant_override("separation", 10)
 	links.add_child(party_row)
@@ -65,12 +75,14 @@ static func unterer_bereich(main: VBoxContainer) -> Dictionary:
 	# Tränke oder Skill-Slots schieben weder die Spalte unter die Bildkante noch
 	# Log und Party-Karten aus dem Bild; W/S scrollt den Fokus mit. Zu lange
 	# Skill-/Itemnamen brechen um, statt die Spalte zu verbreitern.
-	var spalte := Bildschirm.HoehenListe.new(6, 0, aktionen_hoehe.bind(main, bottom))
+	# Enge Zeilen: Die Höhe des Befehlsfensters bestimmt, wie viel Platz die
+	# Gegner in der Arena darüber haben.
+	var spalte := Bildschirm.HoehenListe.new(1, 0, aktionen_hoehe.bind(main, bottom))
 	spalte.max_breite = AKTIONEN_MAX_BREITE
-	bottom.add_child(spalte)
+	bottom.add_child(BefehlsFenster.rahmen(spalte))
 	var action_box := spalte.liste
 	action_box.custom_minimum_size = Vector2(240, 0)
-	return {"log": log_label, "party": party_row, "aktionen": action_box, "spalte": spalte}
+	return {"log": log_label, "meldung": meldung, "party": party_row, "aktionen": action_box, "spalte": spalte}
 
 
 ## Startfokus eines Befehlsmenüs (Host + Co-op-Gast): der erste vorhandene
@@ -127,7 +139,7 @@ static func zurueck_knopf(aktionen: Control) -> Button:
 ## nicht zusammenschrumpft.
 static func aktionen_hoehe(main: VBoxContainer, bottom: Control) -> float:
 	var oben := main.get_combined_minimum_size().y - bottom.get_combined_minimum_size().y
-	var frei := main.get_viewport_rect().size.y - KAMPF_RAND_Y - oben
+	var frei := main.get_viewport_rect().size.y - KAMPF_RAND_Y - oben - BefehlsFenster.RAND * 2.0
 	return clampf(frei, 160.0, AKTIONEN_MAX_HOEHE)
 
 
@@ -209,24 +221,36 @@ static func log_zeile(log_label: RichTextLabel, text: String) -> void:
 	log_label.modulate.a = 1.0
 
 
-## Party-Karte: Porträt links, rechts Name, HP- und MP-Balken mit Zahlen,
-## Status und geplante Aktion.
-static func party_karte(portrait: Control, name: String, name_farbe := UiTheme.TEXT) -> Dictionary:
+## Held im Kampf: oben sein Platz in der Arena (`platz`, die 3D-Figur steht
+## darauf) zwischen Lebens- und Mana-Kugel, darunter die Karte mit Name, Status
+## und geplanter Aktion. "spalte" ist das Ganze (in die Gruppenreihe hängen und
+## beim Entfernen freigeben), "root" die Karte (Rahmen, Abdunkeln, Tooltips).
+static func party_karte(platz: Control, name: String, name_farbe := UiTheme.TEXT) -> Dictionary:
+	var spalte := VBoxContainer.new()
+	spalte.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spalte.size_flags_vertical = Control.SIZE_SHRINK_END
+	spalte.add_theme_constant_override("separation", 2)
+	var oben := HBoxContainer.new()
+	oben.alignment = BoxContainer.ALIGNMENT_CENTER
+	oben.add_theme_constant_override("separation", 4)
+	spalte.add_child(oben)
+	var hp := Kugel.new(Stil3D.PAL["warnrot"].darkened(0.2), true)
+	oben.add_child(hp)
+	platz.custom_minimum_size = HELD_PLATZ
+	platz.pivot_offset = HELD_PLATZ * 0.5
+	platz.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	oben.add_child(platz)
+	var mp := Kugel.new(MP_FARBE.darkened(0.2))
+	oben.add_child(mp)
+
 	var panel := PanelContainer.new()
-	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.size_flags_vertical = Control.SIZE_SHRINK_END
-	var reihe := HBoxContainer.new()
-	reihe.add_theme_constant_override("separation", 10)
-	panel.add_child(reihe)
-	var bild := CenterContainer.new()
-	bild.add_child(portrait)
-	reihe.add_child(bild)
+	spalte.add_child(panel)
 	var box := VBoxContainer.new()
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_constant_override("separation", 3)
-	reihe.add_child(box)
+	box.add_theme_constant_override("separation", 2)
+	panel.add_child(box)
 	var name_label := Label.new()
 	name_label.text = name
+	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_label.add_theme_font_size_override("font_size", 15)
 	name_label.add_theme_color_override("font_color", name_farbe)
 	name_label.clip_text = true
@@ -234,20 +258,48 @@ static func party_karte(portrait: Control, name: String, name_farbe := UiTheme.T
 	name_label.tooltip_text = name  # voller Name beim Darüberfahren
 	name_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	box.add_child(name_label)
-	var hp := balken(16, HP_GUT, true)
-	box.add_child(hp)
-	var mp := balken(12, MP_FARBE)
-	box.add_child(mp)
 	var status_label := Label.new()
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	box.add_child(status_label)
 	var plan_label := Label.new()
+	plan_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	plan_label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	plan_label.add_theme_color_override("font_color", UiTheme.GOLD)
 	plan_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(plan_label)
-	return {"root": panel, "hp": hp, "mp": mp, "status": status_label, "plan": plan_label,
-		"name": name_label}
+	# Leere Zeilen brauchen keinen Platz (karte_zeilen).
+	status_label.visible = false
+	plan_label.visible = false
+	return {"root": panel, "spalte": spalte, "platz": platz, "hp": hp, "mp": mp,
+		"status": status_label, "plan": plan_label, "name": name_label}
+
+
+## Status- und Plan-Zeile nur zeigen, wenn etwas darin steht.
+static func karte_zeilen(karte: Dictionary) -> void:
+	for schluessel in ["status", "plan"]:
+		if karte.has(schluessel):
+			var zeile: Label = karte[schluessel]
+			zeile.visible = not zeile.text.is_empty()
+
+
+## Meldung zum Kampfbeginn („Wolf ×2 und Golem erscheinen!“).
+static func auftritt_meldung(namen: Array) -> String:
+	if namen.is_empty():
+		return ""
+	var anzahl := {}
+	for name: String in namen:
+		anzahl[name] = int(anzahl.get(name, 0)) + 1
+	var teile: Array[String] = []
+	for name: String in anzahl:
+		teile.append(name if anzahl[name] == 1 else "%s ×%d" % [name, anzahl[name]])
+	var liste: String = teile[0]
+	if teile.size() > 1:
+		liste = ", ".join(teile.slice(0, -1)) + Loc.pick(" und ", " and ") + teile[-1]
+	if namen.size() == 1:
+		return Loc.pick("%s erscheint!", "%s appears!") % liste
+	return Loc.pick("%s erscheinen!", "%s appear!") % liste
 
 
 ## Balken mit eigener Füllfarbe und mittiger Zahl („156/156"); HP-Balken
