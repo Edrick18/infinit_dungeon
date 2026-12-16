@@ -802,10 +802,30 @@ func _open_chest(chest: Dictionary) -> void:
 		message += "  +%d %s!" % [amount, MaterialLibrary.display_name(material)]
 		icons.append({"material": material})
 	Sfx.play(&"truhe")
-	if rarity >= Enums.Rarity.RARE:
-		_welt.truhen_schein(chest["pos"], LootGenerator.RARITY_COLORS[rarity])
+	_beute_zeigen(chest["pos"], item)
 	_show_message(message, icons)
 	_taschen_pruefen()
+
+
+## Beute-Inszenierung am Fundort: eine Lichtsäule in der Seltenheitsfarbe
+## (höher und länger je seltener; gewöhnliche Funde ohne Säule) und ein
+## Namensschild, das darüber aufsteigt.
+const BEUTE_SAEULE := {
+	Enums.Rarity.MAGIC: [0.9, 2.2], Enums.Rarity.RARE: [1.3, 3.0], Enums.Rarity.EPIC: [1.7, 3.6],
+	Enums.Rarity.LEGENDARY: [2.2, 4.2],
+}
+
+
+func _beute_zeigen(pos: Vector2, item: ItemInstance) -> void:
+	var farbe: Color = LootGenerator.RARITY_COLORS[item.rarity]
+	if BEUTE_SAEULE.has(item.rarity):
+		var stufe: Array = BEUTE_SAEULE[item.rarity]
+		_welt.truhen_schein(pos, farbe, float(stufe[0]), float(stufe[1]))
+	if _hud != null:
+		# Stehen noch Schilder früherer Funde, rückt das neue darüber.
+		var davor := _hud.find_children("*", "BeuteSchild", false, false).size()
+		BeuteSchild.zeigen(_hud, item.get_display_name(), farbe,
+			func() -> Vector2: return _welt.bildschirm_punkt_karte(pos, 1.3), davor)
 
 
 ## Gast-Kontaktprüfung: Truhen öffnet der Gast selbst (eigene Beute),
@@ -975,6 +995,7 @@ func _open_risk_chest(event: Dictionary) -> void:
 	GameState.gold += gold
 	var item := LootGenerator.roll_item(stufe, rng)
 	GameState.item_aufnehmen(item)
+	_beute_zeigen(event["pos"], item)
 	var material := MaterialLibrary.roll(rng, stufe)
 	GameState.add_material(material, 2)
 	GameState.medaille()  # Risiko belohnt: garantierte Mini-Medaille
@@ -1784,6 +1805,7 @@ const TRESOR_GOLD := 5
 
 func _tresor_oeffnen() -> void:
 	GameState.current_run["tresore"].append(floor_index)
+	var tresor_pos: Vector2 = _tresor.get("pos", player_pos)
 	_tresor = {}
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -1791,6 +1813,7 @@ func _tresor_oeffnen() -> void:
 	var stufe := _stufe()
 	var item := LootGenerator.roll_item_with_rarity(stufe, rarity, rng)
 	GameState.item_aufnehmen(item)
+	_beute_zeigen(tresor_pos, item)
 	GameState.bilanz_item(item.rarity)
 	var gold := _serien_gold(roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * TRESOR_GOLD * Scaling.factor(stufe)))
 	GameState.gold += gold

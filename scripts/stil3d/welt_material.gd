@@ -560,6 +560,9 @@ static func shader(art: String) -> Shader:
 		"vignette": s.code = VIGNETTE_CODE
 		"kulisse": s.code = KULISSE_CODE
 		"saeule": s.code = SAEULE_CODE
+		"saeule_dicht": s.code = SAEULE_CODE.replace("blend_add", "blend_mix").replace(
+			"ALBEDO = farbe.rgb * max(a + (rausch - 0.5) / 255.0, 0.0);",
+			"ALBEDO = farbe.rgb;\n\tALPHA = clamp(a + (rausch - 0.5) / 255.0, 0.0, 0.92);")
 		"lichtfleck": s.code = LICHTFLECK_CODE
 		"siegel": s.code = SIEGEL_CODE
 		"arena": s.code = ARENA_CODE

@@ -9,6 +9,7 @@ extends Node
 ##            [--neben-treppe] (Held zwei Felder neben der Treppe, ohne sie zu betreten)
 ##            [--boss-raum] (mit --ebene=Boss-Ebene: Held am Eingang der Boss-Arena)
 ##            [--boss-gang] (Boss-Ebene: Held einige Felder vor der Arena im Gang)
+##            [--truhe=0..4] (Truhe dieser Seltenheit öffnen: Lichtsäule + Namensschild)
 ##     Menüs: [--reiter=werte|traenke|material] (Inventar) [--hinweis] (Hinweis-Popup)
 ##            [--ohne-party] (Hauptmenü: Heldenerstellung, nur im Speicher)
 ##            [--abschnitt=<id>] (Händler-Reiter) [--hover] (Inventar-Karte)
@@ -665,6 +666,14 @@ func _ready() -> void:
 					await get_tree().process_frame
 				await get_tree().create_timer(1.4).timeout
 				print("TOOLTIP unter der Maus: ", get_viewport().gui_get_hovered_control())
+	# --truhe=<0..4>: eine Truhe dieser Seltenheit am Helden öffnen (Beute-
+	# Inszenierung: Lichtsäule und Namensschild), Bild kurz danach.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--truhe=") and "_open_chest" in szene:
+			var kiste := {"id": 9000, "gold": 5, "rarity": int(arg.substr(8)), "pos": szene.player_pos}
+			szene._chests.append(kiste)
+			szene._open_chest(kiste)
+			await get_tree().create_timer(0.45).timeout
 	if taste != "":
 		Input.action_release(StringName(taste))
 		var weg: Vector2 = szene.player_pos - start

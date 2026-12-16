@@ -227,15 +227,20 @@ static func _affix_in_prozent(affix: Affix) -> bool:
 ## „+52 Rüstung [40–64] · 50 %“, „+14 % Rüstung [10–16 %] · 67 %“.
 ## Ohne Qualitäts-Roll (Regelbrecher, „+1 Runde“) nur die Wirkung.
 static func affix_zeile(item: ItemInstance, i: int) -> String:
+	var rolle := affix_rolle(item, i)
+	return affix_text(item, i) if rolle.is_empty() else "%s %s" % [affix_text(item, i), rolle]
+
+
+## Spanne und Güte eines Affixes, „[40–64] · 50 %“ — leer ohne Qualitäts-Roll.
+static func affix_rolle(item: ItemInstance, i: int) -> String:
 	var affix: Affix = item.affixes[i]
-	var text := affix_text(item, i)
 	if not affix.rollt() or affix.grundwert() == 0:
-		return text
+		return ""
 	var spanne := item.affix_spanne(i)
 	# Spanne und Güte bleiben beim Zeilenumbruch zusammen (geschützte
 	# Leerzeichen, Wortverbinder um den Strich).
 	var einheit := Loc.pick(NBSP + "%", "%") if _affix_in_prozent(affix) else ""
-	return "%s [%d%s–%s%d%s]%s·%s%s" % [text, int(spanne.x), WJ, WJ, int(spanne.y), einheit, NBSP, NBSP,
+	return "[%d%s–%s%d%s]%s·%s%s" % [int(spanne.x), WJ, WJ, int(spanne.y), einheit, NBSP, NBSP,
 		Loc.pick("%d" + NBSP + "%%", "%d%%") % roundi(item.affix_guete(i) * 100.0)]
 
 
@@ -279,50 +284,108 @@ static func kurz(item: ItemInstance) -> String:
 	return "  ·  ".join(teile)
 
 
-## Info-Karte: Name (Raritätsfarbe), Rarität/Stufe/Slot, Werte, Eigenschaften.
-## Mit `vergleich` und einem `ausgeruestet`-Item wird jede Zeile mit der
-## Differenz versehen und grün/rot eingefärbt. Mit `studio` steht das
-## Item-Icon links neben Name und Raritätszeile.
-const KOPF_ICON := 44
-const KARTE_BREITE := 280
+## Info-Tafel: Bronzerahmen mit Schmuck (TafelZier) und einem Innenrand in der
+## Seltenheitsfarbe, oben ein Kopfband (Item-Icon groß und mittig mit `studio`,
+## Name in der Seltenheitsfarbe, darunter Seltenheit, Stufe und Platz), darunter
+## Werte und Affixe mittig, getrennt durch Linien in der Seltenheitsfarbe.
+## Spanne und Güte eines Affixes stehen klein und blass daneben. Mit `vergleich`
+## und einem `ausgeruestet`-Item wird jede Zeile mit der Differenz versehen und
+## grün/rot eingefärbt. `flach` (schmale Höhe, z. B. Schmiede) stellt das Icon
+## neben den Namen.
+const KOPF_ICON := 72
+const KOPF_ICON_FLACH := 52
+const KARTE_BREITE := 320
+const RAHMEN_RAND := 11
+const SCHRIFT_NAME := 20
+const SCHRIFT_WERT := 16
+const SCHRIFT_AFFIX := 14
+const SCHRIFT_KLEIN := 12
+
+
+## Dünne Trennlinie in der Seltenheitsfarbe.
+static func _trenner(farbe: Color) -> Control:
+	var linie := ColorRect.new()
+	linie.color = Color(farbe, 0.45)
+	linie.custom_minimum_size = Vector2(0, 1)
+	linie.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return linie
 
 
 static func karte(item: ItemInstance, ausgeruestet: ItemInstance = null, vergleich := false,
-		studio: PortraitStudio = null) -> PanelContainer:
+		studio: PortraitStudio = null, flach := false) -> PanelContainer:
+	var farbe: Color = LootGenerator.RARITY_COLORS[item.rarity]
 	var panel := PanelContainer.new()
-	var stil := StyleBoxFlat.new()
-	stil.bg_color = Color(Stil3D.PAL["ui_holz_tief"], 0.96)
-	stil.border_color = LootGenerator.RARITY_COLORS[item.rarity]
-	stil.set_border_width_all(2)
-	stil.set_corner_radius_all(8)
-	stil.set_content_margin_all(10)
-	panel.add_theme_stylebox_override("panel", stil)
+	panel.add_theme_stylebox_override("panel", UiHolz.box_mit_rand("tafel", RAHMEN_RAND))
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.set_meta(&"item_karte", true)  # Kennzeichen für Tests und Werkzeuge
+	# Innenrand in der Seltenheitsfarbe: auf einen Blick, wie selten das Stück ist.
+	var rand_innen := StyleBoxFlat.new()
+	rand_innen.bg_color = Color(Stil3D.PAL["ui_holz_tief"], 0.96)
+	rand_innen.border_color = Color(farbe, 0.8)
+	rand_innen.set_border_width_all(1)
+	rand_innen.set_content_margin_all(0)
+	var innen := PanelContainer.new()
+	innen.add_theme_stylebox_override("panel", rand_innen)
+	innen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(innen)
+	panel.add_child(TafelZier.new(farbe, int(item.rarity)))
+	var rumpf := VBoxContainer.new()
+	rumpf.add_theme_constant_override("separation", 0)
+	rumpf.custom_minimum_size = Vector2(KARTE_BREITE, 0)
+	rumpf.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	innen.add_child(rumpf)
+
+	# Kopfband: Seltenheitsfarbe, abgedunkelt, mit heller Unterkante.
+	var band_stil := StyleBoxFlat.new()
+	band_stil.bg_color = Color(farbe.darkened(0.72), 0.97)
+	band_stil.border_color = Color(farbe, 0.9)
+	band_stil.border_width_bottom = 2
+	band_stil.content_margin_left = 10
+	band_stil.content_margin_right = 10
+	band_stil.content_margin_top = 8
+	band_stil.content_margin_bottom = 6
+	var band := PanelContainer.new()
+	band.add_theme_stylebox_override("panel", band_stil)
+	band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rumpf.add_child(band)
+	var kopf := VBoxContainer.new()
+	kopf.add_theme_constant_override("separation", 2)
+	kopf.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	band.add_child(kopf)
+	if studio != null and is_instance_valid(studio):
+		var bild := UiHolz.icon(GegenstandIcons.textur(studio, item.base), KOPF_ICON_FLACH if flach else KOPF_ICON)
+		bild.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		if flach:
+			var zeile_kopf := HBoxContainer.new()
+			zeile_kopf.add_theme_constant_override("separation", 8)
+			zeile_kopf.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			band.remove_child(kopf)
+			band.add_child(zeile_kopf)
+			zeile_kopf.add_child(bild)
+			zeile_kopf.add_child(kopf)
+			kopf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			kopf.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		else:
+			kopf.add_child(bild)
+	var name_label := _label(item.get_display_name(), SCHRIFT_NAME, farbe.lightened(0.12))
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	kopf.add_child(_mittig(name_label))
+	kopf.add_child(_mittig(_label("%s  ·  %s  ·  %s" % [raritaet_name(item.rarity),
+		Loc.pick("Stufe %d", "Level %d") % item.item_level, slot_name(item.base.slot)], SCHRIFT_KLEIN,
+		NEBEN)))
+
+	# Werte und Affixe, mittig auf ruhigem Grund.
+	var inhalt_rand := MarginContainer.new()
+	for seite in ["left", "right"]:
+		inhalt_rand.add_theme_constant_override("margin_" + seite, 10)
+	inhalt_rand.add_theme_constant_override("margin_top", 8)
+	inhalt_rand.add_theme_constant_override("margin_bottom", 8)
+	inhalt_rand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rumpf.add_child(inhalt_rand)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	box.custom_minimum_size = Vector2(KARTE_BREITE, 0)
-	panel.add_child(box)
-
-	var kopf: VBoxContainer = box
-	if studio != null and is_instance_valid(studio):
-		var zeile := HBoxContainer.new()
-		zeile.add_theme_constant_override("separation", 8)
-		zeile.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		box.add_child(zeile)
-		zeile.add_child(UiHolz.icon(GegenstandIcons.textur(studio, item.base), KOPF_ICON))
-		kopf = VBoxContainer.new()
-		kopf.add_theme_constant_override("separation", 2)
-		kopf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		kopf.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		kopf.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		zeile.add_child(kopf)
-	var name_label := _label(item.get_display_name(), 16, LootGenerator.RARITY_COLORS[item.rarity])
-	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	kopf.add_child(name_label)
-	kopf.add_child(_label("%s  ·  %s  ·  %s" % [raritaet_name(item.rarity),
-		Loc.pick("Stufe %d", "Level %d") % item.item_level, slot_name(item.base.slot)], 11,
-		NEBEN))
-	box.add_child(HSeparator.new())
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inhalt_rand.add_child(box)
 
 	var alt := {}
 	if vergleich and ausgeruestet != null and ausgeruestet != item:
@@ -335,28 +398,69 @@ static func karte(item: ItemInstance, ausgeruestet: ItemInstance = null, verglei
 		if wert == 0 and (not zeigt_vergleich or alter_wert == 0):
 			continue
 		var text := "%+d %s" % [wert, w[1]]
-		var farbe: Color = Stil3D.PAL["ui_text"]
+		var wert_farbe: Color = Stil3D.PAL["ui_text"]
 		if zeigt_vergleich:
 			var diff := wert - alter_wert
 			if diff != 0:
 				text += "   (%+d)" % diff
-				farbe = BESSER if diff > 0 else SCHLECHTER
-		box.add_child(_label(text, 13, farbe))
+				wert_farbe = BESSER if diff > 0 else SCHLECHTER
+		box.add_child(_mittig(_label(text, SCHRIFT_WERT, wert_farbe)))
 	for eigenschaft in basis_eigenschaften(item):
-		box.add_child(_label("• " + eigenschaft, 12, Stil3D.PAL["ui_info"]))
-	# Je Affix eine Zeile mit Spanne und Güte des Wurfs.
+		var zeile := _label(eigenschaft, SCHRIFT_AFFIX, NEBEN)
+		zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(_mittig(zeile))
+	# Je Affix die Wirkung, Spanne und Güte des Wurfs klein daneben.
 	if not item.affixes.is_empty():
-		box.add_child(HSeparator.new())
+		box.add_child(_trenner(farbe))
 		for i in item.affixes.size():
-			var zeile := _label(affix_zeile(item, i), 12, Stil3D.PAL["ui_info"])
-			zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			box.add_child(zeile)
+			box.add_child(_affix_anzeige(item, i))
 	if vergleich:
-		box.add_child(HSeparator.new())
+		box.add_child(_trenner(farbe))
 		var hinweis := Loc.pick("Vergleich mit: %s", "Compared to: %s") % ausgeruestet.get_display_name() \
 			if zeigt_vergleich else Loc.pick("Nichts ausgerüstet zum Vergleichen", "Nothing equipped to compare")
-		box.add_child(_label(hinweis, 10, NEBEN))
+		var hinweis_label := _label(hinweis, SCHRIFT_KLEIN, NEBEN)
+		hinweis_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(_mittig(hinweis_label))
 	return panel
+
+
+## Ein Affix: Wirkung in Blau, Spanne und Güte klein und blass daneben —
+## passt beides nicht nebeneinander, steht der Zusatz darunter.
+static func _affix_anzeige(item: ItemInstance, i: int) -> Control:
+	var wirkung := affix_text(item, i)
+	var rolle := affix_rolle(item, i)
+	var haupt := _label(wirkung, SCHRIFT_AFFIX, Stil3D.PAL["ui_info"])
+	if rolle.is_empty():
+		haupt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		return _mittig(haupt)
+	var zusatz := _label(rolle, SCHRIFT_KLEIN, Color(Stil3D.PAL["ui_text"], 0.45))
+	# Das Spiel nutzt die Standardschrift (UiTheme setzt keine eigene).
+	var schrift := ThemeDB.fallback_font
+	var breite := schrift.get_string_size(wirkung, HORIZONTAL_ALIGNMENT_LEFT, -1, SCHRIFT_AFFIX).x \
+		+ schrift.get_string_size(rolle, HORIZONTAL_ALIGNMENT_LEFT, -1, SCHRIFT_KLEIN).x + 8.0
+	var platz: BoxContainer
+	if breite <= KARTE_BREITE - 30:
+		platz = HBoxContainer.new()
+		platz.alignment = BoxContainer.ALIGNMENT_CENTER
+		platz.add_theme_constant_override("separation", 8)
+		zusatz.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		platz.add_child(haupt)
+		platz.add_child(zusatz)
+	else:
+		platz = VBoxContainer.new()
+		platz.add_theme_constant_override("separation", -2)
+		haupt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		platz.add_child(_mittig(haupt))
+		platz.add_child(_mittig(zusatz))
+	platz.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return platz
+
+
+## Zeile mittig setzen (Label bleibt Kind; mehrzeilige Texte zentrieren ihre Zeilen).
+static func _mittig(label: Label) -> Label:
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return label
 
 
 static func _label(text: String, groesse: int, farbe: Color) -> Label:

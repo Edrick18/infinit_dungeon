@@ -1407,8 +1407,11 @@ func _test_item_karte_affixe() -> void:
 
 ## Eine Item-Karte (Rand in Raritätsfarbe) mit Icon im Kopf?
 func _karten_icon(szene: Node) -> bool:
+	# Item-Karte (ItemInfo.karte) mit dem Item-Icon im Kopf.
 	for k in szene.find_children("*", "PanelContainer", true, false):
-		var zeile := (k as PanelContainer).get_child(0).get_child(0) if (k as PanelContainer).get_child_count() > 0 			and (k as PanelContainer).get_child(0).get_child_count() > 0 else null
-		if zeile is HBoxContainer and zeile.get_child(0) is TextureRect 				and (zeile.get_child(0) as TextureRect).texture != null:
-			return true
+		if not k.has_meta(&"item_karte"):
+			continue
+		for bild in k.find_children("*", "TextureRect", true, false):
+			if (bild as TextureRect).texture != null:
+				return true
 	return false

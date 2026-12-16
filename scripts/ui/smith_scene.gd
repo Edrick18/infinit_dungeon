@@ -233,8 +233,20 @@ func _kosten() -> Dictionary:
 
 
 func _baue_chancen() -> void:
-	_rechts.add_child(Bildschirm.ueberschrift(Loc.pick("Chancen", "Odds")))
 	var chancen := Smith.raritaets_chancen(_stufe, _rune)
+	if _ergebnis != null:
+		# Unter den Chancen steht schon die Tafel des Ergebnisses: eine Zeile reicht.
+		var teile: Array[String] = []
+		for r in [Enums.Rarity.MAGIC, Enums.Rarity.RARE, Enums.Rarity.EPIC, Enums.Rarity.LEGENDARY]:
+			teile.append("%s %d %%" % [ItemInfo.raritaet_name(r), roundi(float(chancen.get(r, 0.0)) * 100)])
+		var kurz := Label.new()
+		kurz.text = Loc.pick("Chancen: ", "Odds: ") + " · ".join(teile)
+		kurz.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		kurz.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		kurz.modulate = UiTheme.HALB
+		_rechts.add_child(kurz)
+		return
+	_rechts.add_child(Bildschirm.ueberschrift(Loc.pick("Chancen", "Odds")))
 	for r in [Enums.Rarity.MAGIC, Enums.Rarity.RARE, Enums.Rarity.EPIC, Enums.Rarity.LEGENDARY]:
 		var anteil: float = chancen.get(r, 0.0)
 		var zeile := HBoxContainer.new()
@@ -342,7 +354,7 @@ func _baue_neu_wuerfeln() -> void:
 			_refresh())
 		_rechts.add_child(Bildschirm.ueberschrift(Loc.pick("Aktuell", "Current")))
 		if _ergebnis != _reroll_item:
-			_rechts.add_child(ItemInfo.karte(_reroll_item, null, false, _studio))
+			_rechts.add_child(ItemInfo.karte(_reroll_item, null, false, _studio, true))
 	var luecke := Control.new()
 	luecke.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_links.add_child(luecke)
@@ -354,7 +366,7 @@ func _baue_ergebnis() -> void:
 		return
 	_rechts.add_child(HSeparator.new())
 	_rechts.add_child(Bildschirm.ueberschrift(_ergebnis_text))
-	_rechts.add_child(ItemInfo.karte(_ergebnis, null, false, _studio))
+	_rechts.add_child(ItemInfo.karte(_ergebnis, null, false, _studio, true))
 
 
 # --- Helfer --------------------------------------------------------------------

@@ -55,6 +55,7 @@ const BOSS_SAEULE_HOEHE := 9.0
 ## Leidens-Blitz der Heldenfigur und Schein einer geöffneten Truhe (Sekunden).
 const BLITZ_DAUER := 0.45
 const SCHEIN_DAUER := 0.55
+const SCHEIN_STAERKE := 0.8  ## Bodenschein am Fundort
 const SCHREIN_FARBEN := {
 	DungeonGenerator.EventType.SHRINE_HEAL: Color("6fe08a"),
 	DungeonGenerator.EventType.SHRINE_MANA: Color("6fb0f0"),
@@ -163,7 +164,7 @@ func figuren_vorwaermen(arten: Array, boss_id: StringName, held: Combatant) -> v
 ## Bodensockel am Kamera-Ziel (verdeckt, aber gezeichnet), nach ein paar
 ## Bildern wieder weg.
 func _vorwaermen() -> void:
-	for art in ["saeule", "lichtfleck", "siegel", "kulisse", "funke"]:
+	for art in ["saeule", "saeule_dicht", "lichtfleck", "siegel", "kulisse", "funke"]:
 		var probe := MeshInstance3D.new()
 		probe.mesh = Stil3D.box(0.02, 0.02, 0.02)
 		probe.material_override = WeltMaterial.material(art)
@@ -822,14 +823,21 @@ func _blitz_material() -> ShaderMaterial:
 ## Funkenstoß in der Seltenheitsfarbe. Kein echtes Licht — der Licht-Pool ist
 ## mit Laterne und Fackeln ausgeschöpft (WeltBau.POOL_GROESSE); alles additiv,
 ## einmalig, und nach dem Ausbrennen wieder weg.
-func truhen_schein(karten_pos: Vector2, farbe: Color) -> void:
+func truhen_schein(karten_pos: Vector2, farbe: Color, gross := 1.0, dauer := SCHEIN_DAUER) -> void:
 	if not is_inside_tree():
 		return
 	var ort := _welt(karten_pos)
-	var schein := WeltMaterial.bodenbild("lichtfleck", 3.4, {"farbe": farbe, "staerke": 1.5, "tempo": 0.0})
+	var schein := WeltMaterial.bodenbild("lichtfleck", 3.0 * (0.6 + 0.4 * gross),
+		{"farbe": farbe, "staerke": SCHEIN_STAERKE, "tempo": 0.0})
 	schein.position += ort
-	var saeule := WeltMaterial.lichtsaeule(farbe, 2.8, 0.42, SAEULE_STAERKE * 1.6)
+	var saeule := WeltMaterial.lichtsaeule(farbe, 2.8 * gross, 0.46 * (0.6 + 0.4 * gross), SAEULE_STAERKE * 0.8)
 	saeule.position += ort
+	# Deckender Kern in der Seltenheitsfarbe: Reines Leuchten ginge auf hellem
+	# Boden in Weiß unter.
+	var kern := WeltMaterial.lichtsaeule(farbe, 2.6 * gross, 0.2 * (0.7 + 0.3 * gross), SAEULE_STAERKE * 2.4)
+	kern.material_override = WeltMaterial.material("saeule_dicht",
+		{"farbe": farbe.darkened(0.2), "staerke": SAEULE_STAERKE * 2.4, "hoehe": 2.6 * gross})
+	kern.position += ort
 	var funken := WeltMaterial.funken(farbe.lightened(0.3), 16, Vector3(0.2, 0.1, 0.2), 0.4, 0.75, 1.5)
 	funken.one_shot = true
 	funken.preprocess = 0.0
@@ -838,18 +846,22 @@ func truhen_schein(karten_pos: Vector2, farbe: Color) -> void:
 	funken.initial_velocity_min = 0.9
 	funken.initial_velocity_max = 2.0
 	funken.position = ort + Vector3(0, 0.4, 0)
-	var teile: Array[Node3D] = [schein, saeule, funken]
+	var teile: Array[Node3D] = [schein, saeule, kern, funken]
 	for teil in teile:
 		add_child(teil)
 	var schein_mat := schein.material_override as ShaderMaterial
 	var saeule_mat := saeule.material_override as ShaderMaterial
+	var kern_mat := kern.material_override as ShaderMaterial
 	schein.scale = Vector3.ONE * 0.4
 	var tween := create_tween()
-	tween.tween_property(schein, ^"scale", Vector3.ONE, SCHEIN_DAUER) \
+	tween.tween_property(schein, ^"scale", Vector3.ONE, minf(dauer, 0.6)) \
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	# Die Säule steht kurz voll und verblasst dann (Beute-Schild liegt darüber).
 	tween.parallel().tween_method(func(s: float) -> void:
-		schein_mat.set_shader_parameter("staerke", 1.5 * s)
-		saeule_mat.set_shader_parameter("staerke", SAEULE_STAERKE * 1.6 * s), 1.0, 0.0, SCHEIN_DAUER)
+		schein_mat.set_shader_parameter("staerke", SCHEIN_STAERKE * s)
+		saeule_mat.set_shader_parameter("staerke", SAEULE_STAERKE * 0.8 * s)
+		kern_mat.set_shader_parameter("staerke", SAEULE_STAERKE * 2.4 * s), 1.0, 0.0, dauer) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tween.tween_interval(0.4)  # die Funken brennen noch aus
 	tween.tween_callback(func() -> void:
 		for teil in teile:
@@ -1323,6 +1335,11 @@ func sichtbarer_bereich(rand: int) -> Array[int]:
 		max_p = max_p.max(Vector2(p.x, p.z))
 	return [maxi(0, floori(min_p.x) - rand), maxi(0, floori(min_p.y) - rand),
 		mini(_map.width, ceili(max_p.x) + rand), mini(_map.height, ceili(max_p.y) + rand)]
+
+
+## Bildschirmpunkt über einem Kartenort (Beute-Schilder, `hoehe` in Welteinheiten).
+func bildschirm_punkt_karte(karten_pos: Vector2, hoehe := 1.2) -> Vector2:
+	return bildschirm_punkt(_welt(karten_pos) + Vector3(0, hoehe, 0))
 
 
 ## Bildschirmpunkt eines Weltorts (Minimap blendet sich über Zielen aus).

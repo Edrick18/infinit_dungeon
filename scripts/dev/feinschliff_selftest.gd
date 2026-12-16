@@ -580,16 +580,19 @@ func _test_dungeon_rueckmeldung(gs: Node) -> void:
 			fehlend.append(klang)
 	_check(fehlend.is_empty(), "die Klänge der Rückmeldung existieren %s" % [fehlend])
 
-	# Truhen: Klang immer, Schein erst ab „Selten“.
+	# Truhen: Klang und Namensschild immer, Lichtsäule ab „Magisch“.
 	var gewoehnlich := {"id": 900, "gold": 5, "rarity": Enums.Rarity.COMMON, "pos": szene.player_pos}
 	var selten := {"id": 901, "gold": 5, "rarity": Enums.Rarity.RARE, "pos": szene.player_pos}
 	szene._chests.append(gewoehnlich)
 	szene._chests.append(selten)
 	sfx._zuletzt.erase(&"truhe")
 	szene._open_chest(gewoehnlich)
-	_check(sfx._zuletzt.has(&"truhe") and welt._scheine == 0, "gewöhnliche Truhe: Klang „truhe“, kein Schein")
+	_check(sfx._zuletzt.has(&"truhe") and welt._scheine == 0, "gewöhnliche Truhe: Klang „truhe“, keine Lichtsäule")
+	var schilder: Array = szene._hud.find_children("*", "BeuteSchild", false, false)
+	_check(schilder.size() == 1, "gewöhnliche Truhe: das Fundstück bekommt ein Namensschild")
 	szene._open_chest(selten)
-	_check(welt._scheine == 1, "seltene Truhe: Schein in der Seltenheitsfarbe")
+	_check(welt._scheine == 1, "seltene Truhe: Lichtsäule in der Seltenheitsfarbe")
+	_check(szene._hud.find_children("*", "BeuteSchild", false, false).size() == 2, "seltene Truhe: zweites Namensschild")
 
 	# Sicht-Regel: nur Wände zwischen Held und Kamera senken sich.
 	var zelle := Vector2i(-1, -1)
