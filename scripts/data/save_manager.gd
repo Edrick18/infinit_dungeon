@@ -122,6 +122,7 @@ static func info_aus_pfad(path: String) -> Dictionary:
 			int(member_data.get("level", 1))])
 	return {
 		"heroes": ", ".join(hero_parts),
+		"party": data.get("party", []),  # für die Porträts der Slot-Liste
 		"reserve_count": data.get("reserve", []).size(),
 		"gold": int(data.get("gold", 0)),
 		"cards": data.get("cards", []).size(),

@@ -409,13 +409,15 @@ func _test_kartenlager(gs: Node) -> void:
 	var szene: Node = load("res://scenes/hub/card_storage.tscn").instantiate()
 	root.add_child(szene)
 	await _bilder(3)
-	var ab := _knopf_mit(szene._card_list, [Loc.pick("Ab Ebene 7", "From floor 7")])
+	szene._waehlen(karte)
+	var ab := _knopf_mit(szene._detail, [Loc.pick("Ab Ebene 7", "From floor 7")])
 	_check(ab != null, "Knopf „Ab Ebene 7“ bei gesichertem Fortschritt")
+	szene._waehlen(neu)
 	var zeilen := 0
-	for knoten in szene._card_list.find_children("*", "Button", true, false):
+	for knoten in szene._detail.find_children("*", "Button", true, false):
 		if (knoten as Button).text.begins_with(Loc.pick("Ab Ebene", "From floor")):
 			zeilen += 1
-	_check(zeilen == 1, "nur Karten mit Fortschritt haben den Knopf (%d)" % zeilen)
+	_check(zeilen == 0, "nur Karten mit Fortschritt haben den Knopf (%d)" % zeilen)
 	# Verlassen ist verlassen: In der Stadt läuft kein Dungeon, das Kartenlager
 	# fragt deshalb nicht mehr „Laufenden Dungeon verwerfen?“. (Der Knopf selbst
 	# startet den Lauf und wechselt die Szene; geprüft wird der Quelltext.)

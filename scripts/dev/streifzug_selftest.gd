@@ -163,7 +163,7 @@ func _test_szene(gs: Node) -> void:
 	szene._refresh()
 	await _bilder(2)
 	alle.pressed.emit()
-	var einzel := _knopf_mit(szene._card_list, ["Löschen", "Delete"])
+	var einzel := _knopf_mit(szene._detail, ["Löschen", "Delete"])
 	einzel.pressed.emit()
 	_check(alle.text == Loc.pick("Alle löschen", "Delete all") and gs.cards.size() == 2,
 		"Einzel-Löschen nimmt die „Alle löschen“-Rückfrage zurück")

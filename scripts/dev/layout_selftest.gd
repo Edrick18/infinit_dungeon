@@ -69,6 +69,7 @@ func _initialize() -> void:
 	await _test_kampf_figuren(gs)
 	await _test_follow_focus()
 	await _test_haendler_schmiede_icons()
+	await _test_spielstand_portraets(gs)
 	await _test_item_karte_affixe()
 	failures += waechter.fehler_melden()
 	_ende()
@@ -1365,14 +1366,48 @@ func _test_haendler_schmiede_icons() -> void:
 		var soll: int = Smith.moegliche_basen(kategorie, schmiede._level).size()
 		_check(int(icons[0]) == soll and (icons[1] as Array).is_empty(),
 			"Schmiede %s: jede mögliche Basis mit Icon (%d/%d), keins ragt heraus %s" % [kategorie, icons[0], soll, icons[1]])
+		# Große drehende Vorschau: zeigt nur, was entstehen kann, und wechselt durch.
+		var basen: Array = Smith.moegliche_basen(kategorie, schmiede._level)
+		var gesehen := {}
+		for i in basen.size():
+			gesehen[schmiede._vorschau.gezeigt().id] = true
+			schmiede._vorschau.weiter()
+		_check(schmiede._vorschau.is_visible_in_tree() and gesehen.size() == soll,
+			"Schmiede %s: Vorschau zeigt jede mögliche Basis (%d/%d)" % [kategorie, gesehen.size(), soll])
+	var vorher: ItemBase = schmiede._vorschau.gezeigt()
+	schmiede._refresh()
+	_check(schmiede._vorschau.gezeigt() == vorher, "Vorschau läuft beim Neuzeichnen weiter")
 	schmiede._ergebnis = LootGenerator.roll_item_with_rarity(20, Enums.Rarity.RARE, _rng)
 	schmiede._ergebnis_text = "Probe"
 	schmiede._refresh()
 	await _bilder(3)
 	_check(_karten_icon(schmiede), "Schmiede-Ergebnis: Item-Karte mit Icon")
+	_check(not schmiede._vorschau.visible, "mit Ergebnis macht die Vorschau der Karte Platz")
 	var raus := _ausserhalb(schmiede)
 	_check(raus.is_empty(), "Schmiede mit Icons: alles im Bild %s" % [raus.slice(0, 4)])
 	schmiede.queue_free()
+	await _bilder(2)
+
+
+## Spielstände: ein belegter Slot zeigt jeden Helden mit Bild, Name und Level.
+func _test_spielstand_portraets(gs: Node) -> void:
+	print("Spielstände: Heldenporträts in belegten Slots:")
+	var szene: Node = load("res://scenes/hub/saves.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	var party: Array = []
+	for member in gs.party:
+		party.append(member.to_dict())
+	var reihe: Control = szene._helden_reihe(party)
+	szene.add_child(reihe)
+	await _bilder(1)
+	var texte: Array[String] = []
+	for label in reihe.find_children("*", "Label", true, false):
+		texte.append((label as Label).text)
+	var bilder := reihe.find_children("*", "TextureRect", true, false).size()
+	_check(not party.is_empty() and bilder == party.size() and texte.has(gs.party[0].display_name)
+		and texte.has("Lv %d" % gs.party[0].level), "je Held Bild, Name und Level (%d/%d)" % [bilder, party.size()])
+	szene.queue_free()
 	await _bilder(2)
 
 

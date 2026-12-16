@@ -4,15 +4,20 @@ extends Control
 ## der aktive Slot wird in den Einstellungen gemerkt.
 
 const MAIN_SCENE := "res://scenes/main.tscn"
+const PORTRAIT := 48  ## Heldenbild in belegten Slots
+const HELD_BREITE := 84.0
 
 var _slot_list: VBoxContainer
 ## Zerstörerische Aktionen brauchen einen zweiten Klick ("Wirklich?").
 var _pending_confirm := ""
+var _studio: PortraitStudio  ## rendert die Heldenporträts
 
 
 func _ready() -> void:
 	theme = UiTheme.get_theme()
 	Music.play(&"menu")
+	_studio = PortraitStudio.new()
+	add_child(_studio)
 	_build_layout()
 	_refresh()
 	UiTheme.focus_first_button(self)
@@ -56,25 +61,35 @@ func _slot_row(slot: int) -> Control:
 	row.add_theme_constant_override("separation", 12)
 	panel.add_child(row)
 
-	var info := VBoxContainer.new()
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(info)
-
 	var is_active := slot == SaveManager.active_slot
+	var kopf := VBoxContainer.new()
+	kopf.alignment = BoxContainer.ALIGNMENT_CENTER
+	kopf.add_theme_constant_override("separation", 0)
+	kopf.custom_minimum_size = Vector2(96, 0)
+	row.add_child(kopf)
 	var name_label := Label.new()
-	name_label.text = Loc.pick("Slot %d", "Slot %d") % slot \
-		+ (Loc.pick("   — AKTIV", "   — ACTIVE") if is_active else "")
+	name_label.text = Loc.pick("Slot %d", "Slot %d") % slot
 	name_label.add_theme_font_size_override("font_size", 18)
+	kopf.add_child(name_label)
 	if is_active:
 		name_label.modulate = UiTheme.GUT
-	info.add_child(name_label)
+		var aktiv := Label.new()
+		aktiv.text = Loc.pick("AKTIV", "ACTIVE")
+		aktiv.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		aktiv.modulate = UiTheme.GUT
+		kopf.add_child(aktiv)
 
 	var data := SaveManager.slot_info(slot)
 	# Datei vorhanden, aber weder sie noch eine Sicherung ladbar (oder aus
 	# einer neueren Spielversion): nie als leer zeigen (sonst überschreibt
 	# „Neues Spiel“ sie ohne Rückfrage).
 	var defekt := bool(data.get("defekt", false))
+	var belegt := not data.is_empty() and not defekt
+	if belegt:
+		row.add_child(_helden_reihe(data["party"]))
 	var detail := Label.new()
+	detail.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	if defekt:
 		detail.text = Loc.pick("— Stand aus einer neueren Spielversion, wird nicht geladen —",
 			"— saved by a newer game version, not loaded —") if bool(data.get("zu_neu", false)) \
@@ -84,24 +99,22 @@ func _slot_row(slot: int) -> Control:
 		detail.text = Loc.pick("— leer —", "— empty —")
 		detail.modulate = UiTheme.BLASS
 	else:
-		var parts: Array[String] = []
-		if data["heroes"] != "":
-			parts.append(String(data["heroes"]))
+		var stand: Array[String] = []
+		stand.append("%d Gold" % int(data["gold"]))
+		stand.append(Loc.pick("%d Karten", "%d maps") % int(data["cards"]))
 		if int(data["reserve_count"]) > 0:
-			parts.append(Loc.pick("+%d auf der Bank", "+%d on the bench") % int(data["reserve_count"]))
-		parts.append("%d Gold" % int(data["gold"]))
-		parts.append(Loc.pick("%d Karten", "%d maps") % int(data["cards"]))
-		if data["saved_at"] != "":
-			parts.append(Loc.pick("zuletzt gespielt %s", "last played %s") % String(data["saved_at"]))
+			stand.append(Loc.pick("+%d auf der Bank", "+%d on the bench") % int(data["reserve_count"]))
+		var zeilen: Array[String] = ["  ·  ".join(stand)]
 		var minuten := int(float(data["playtime_s"]) / 60.0)
-		parts.append(Loc.pick("Spielzeit %d Std. %02d Min.", "playtime %d h %02d min") % [minuten / 60, minuten % 60])
+		zeilen.append(Loc.pick("Spielzeit %d Std. %02d Min.", "playtime %d h %02d min") % [minuten / 60, minuten % 60])
+		if data["saved_at"] != "":
+			zeilen.append(Loc.pick("zuletzt gespielt %s", "last played %s") % String(data["saved_at"]))
 		if bool(data.get("sicherung", false)):
-			parts.append(Loc.pick("aus der Sicherung (Datei nicht lesbar)",
-				"from the backup (file unreadable)"))
-		detail.text = "   ·   ".join(parts)
+			zeilen.append(Loc.pick("aus der Sicherung (Datei nicht lesbar)", "from the backup (file unreadable)"))
+		detail.text = "\n".join(zeilen)
 		detail.modulate = UiTheme.HALB
 	detail.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.add_child(detail)
+	row.add_child(detail)
 
 	var exists := not data.is_empty()
 	# Während einer Co-op-Session (Host UND Gast) ist der Slot-Wechsel
@@ -168,4 +181,36 @@ func _slot_row(slot: int) -> Control:
 			_refresh())
 		row.add_child(delete_button)
 
+	for kind in row.get_children():
+		if kind is Button:
+			(kind as Button).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			(kind as Button).custom_minimum_size.y = 40
 	return panel
+
+
+## Die Helden eines Stands als Porträts mit Name und Level.
+func _helden_reihe(party: Array) -> HBoxContainer:
+	var reihe := HBoxContainer.new()
+	reihe.add_theme_constant_override("separation", 4)
+	for member_data in party:
+		if not member_data is Dictionary:
+			continue
+		var held := Combatant.from_dict(member_data)
+		var spalte := VBoxContainer.new()
+		spalte.add_theme_constant_override("separation", 0)
+		spalte.custom_minimum_size = Vector2(HELD_BREITE, 0)
+		reihe.add_child(spalte)
+		var bild := UiHolz.icon(_studio.textur(FigurenBau.schluessel_fuer(held),
+			func() -> Node3D: return FigurenBau.fuer_kaempfer(held)), PORTRAIT)
+		bild.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		spalte.add_child(bild)
+		for text in [held.display_name, "Lv %d" % held.level]:
+			var label := Label.new()
+			label.text = text
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			label.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+			if text != held.display_name:
+				label.modulate = UiTheme.BLASS
+			spalte.add_child(label)
+	return reihe

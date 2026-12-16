@@ -16,6 +16,7 @@ var _tab_leiste: HBoxContainer
 var _tabs: Dictionary = {}           ## Kategorie-ID » Button
 var _links: VBoxContainer            ## Auftrag (Stufe, Level, Rune, Kosten)
 var _rechts: VBoxContainer           ## Chancen + Ergebnis
+var _vorschau: GegenstandVorschau    ## drehend: was entstehen kann
 var _kategorie: StringName = &"nahkampf"
 var _stufe := 1
 var _level := 1
@@ -50,8 +51,8 @@ func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Schmiede", "Smithy"), &"schmiede",
 		func() -> void: StadtSzene.zurueck(get_tree(), &"schmiede"), Loc.pick("Stadt", "Town"))
 	_gold_label = b.info("")
-	b.setze_untertitel(Loc.pick("Du bestimmst Art, Werkstoff und Level — was genau der Amboss daraus macht, ist Glück. Edlere Werkstoffe (von Gegnern höherer Karten) erlauben höhere Level und verbessern die Chance auf seltene Stücke; Runen von Bossen garantieren eine Mindest-Rarität.",
-		"You choose type, material and level — what exactly the anvil makes of it is luck. Finer materials (from enemies on higher maps) allow higher levels and improve the odds of rare pieces; runes from bosses guarantee a minimum rarity."))
+	b.setze_untertitel(Loc.pick("Art, Werkstoff und Level sind wählbar, das Ergebnis ist Zufall. Edlere Werkstoffe: höhere Level und bessere Chancen. Runen garantieren eine Mindest-Rarität.",
+		"Type, material and level are your choice, the result is luck. Finer materials: higher levels and better odds. Runes guarantee a minimum rarity."))
 
 	_tab_leiste = HBoxContainer.new()
 	_tab_leiste.add_theme_constant_override("separation", 6)
@@ -70,9 +71,15 @@ func _build_layout() -> void:
 	links_tafel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	links_tafel.size_flags_stretch_ratio = 1.3
 	spalten.add_child(links_tafel)
+	var rechts_spalte := VBoxContainer.new()
+	rechts_spalte.add_theme_constant_override("separation", 8)
+	_vorschau = GegenstandVorschau.new()
+	_vorschau.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rechts_spalte.add_child(_vorschau)
 	_rechts = VBoxContainer.new()
 	_rechts.add_theme_constant_override("separation", 8)
-	var rechts_tafel := Bildschirm.tafel(_rechts)
+	rechts_spalte.add_child(_rechts)
+	var rechts_tafel := Bildschirm.tafel(rechts_spalte)
 	rechts_tafel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spalten.add_child(rechts_tafel)
 
@@ -98,11 +105,15 @@ func _refresh() -> void:
 		child.queue_free()
 	for child in _rechts.get_children():
 		child.queue_free()
+	# Mit Ergebnis (oder beim Neu-Würfeln) braucht die Tafel den Platz.
+	_vorschau.visible = _kategorie != NEU_WUERFELN and _ergebnis == null
 	if _kategorie == NEU_WUERFELN:
 		_baue_neu_wuerfeln()
 	else:
 		_baue_auftrag()
 		_baue_chancen()
+		if _vorschau.visible:
+			_vorschau.setze(Smith.moegliche_basen(_kategorie, _level))
 	_baue_ergebnis()
 
 

@@ -1214,8 +1214,17 @@ func _test_kartenlager(gs: Node) -> void:
 	var szene = load("res://scenes/hub/card_storage.tscn").instantiate()
 	root.add_child(szene)
 	await _bilder(2)
-	var zeile: Control = szene._card_list.get_child(0)
-	var loeschen := _knopf_mit(zeile, ["Löschen", "Delete"])
+	# Kacheln links, Angaben und Knöpfe der gewählten Karte rechts.
+	var kacheln: Array[Button] = szene._kacheln()
+	_check(kacheln.size() == 2 and kacheln[0].has_focus(), "zwei Kacheln, die erste hat den Fokus")
+	kacheln[1].grab_focus()
+	await _bilder(1)
+	_check(szene._gewaehlt == karte_b, "Fokus auf einer Kachel zeigt diese Karte")
+	kacheln[1].pressed.emit()
+	await _bilder(1)
+	var am_fokus := root.gui_get_focus_owner() as Button
+	_check(am_fokus != null and am_fokus.text == Loc.pick("Betreten", "Enter"), "E auf der Kachel springt auf „Betreten“")
+	var loeschen := _knopf_mit(szene._detail, ["Löschen", "Delete"])
 	_check(loeschen != null, "Löschen-Knopf da")
 	if loeschen != null:
 		loeschen.pressed.emit()
@@ -1229,7 +1238,7 @@ func _test_kartenlager(gs: Node) -> void:
 	szene._notiz_bearbeiten(karte)
 	await _bilder(2)
 	var feld: TextEdit = szene.find_children("*", "TextEdit", true, false)[0]
-	var zeilen_knopf := _knopf_mit(szene._card_list, ["Betreten", "Enter"])
+	var zeilen_knopf := _knopf_mit(szene._detail, ["Betreten", "Enter"])
 	_check(zeilen_knopf != null and zeilen_knopf.focus_mode == Control.FOCUS_NONE, "Fokus im Notiz-Fenster gesperrt")
 	feld.text = "Runen-Farm"
 	var taste := InputEventKey.new()
@@ -1239,7 +1248,7 @@ func _test_kartenlager(gs: Node) -> void:
 	feld.gui_input.emit(taste)
 	await _bilder(2)
 	_check(karte.notiz == "Runen-Farm", "Strg+Enter speichert die Notiz")
-	zeilen_knopf = _knopf_mit(szene._card_list, ["Betreten", "Enter"])
+	zeilen_knopf = _knopf_mit(szene._detail, ["Betreten", "Enter"])
 	_check(zeilen_knopf != null and zeilen_knopf.focus_mode != Control.FOCUS_NONE, "Sperre nach dem Speichern frei")
 	_check(szene.find_children("*", "TextEdit", true, false).is_empty(), "Notiz-Fenster geschlossen")
 	szene.queue_free()
