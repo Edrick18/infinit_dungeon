@@ -71,6 +71,29 @@ static func _strebe(b: Bausatz, a: Vector3, z: Vector3, r: float, farbe: Color, 
 	b.teil_t(m, farbe, Transform3D(_ausrichtung(d), (a + z) * 0.5), kontur, leuchten)
 
 
+## Sich verjüngender Zylinder von a nach z (Hörner, Krallen, Dornen) — 6
+## Seiten, damit die Dreiecke für die Silhouette reichen.
+static func _kegel_strebe(b: Bausatz, a: Vector3, z: Vector3, r_a: float, r_z: float, farbe: Color,
+		leuchten := 0.0, kontur := true) -> void:
+	var d := z - a
+	b.teil_t(Stil3D.zylinder(r_z, r_a, d.length(), 6), farbe, Transform3D(_ausrichtung(d), (a + z) * 0.5), kontur,
+		leuchten)
+
+
+static func _dorn(b: Bausatz, a: Vector3, spitze: Vector3, r: float, farbe: Color, leuchten := 0.0) -> void:
+	_kegel_strebe(b, a, spitze, r, 0.0, farbe, leuchten)
+
+
+## Flughaut: flaches Dreieck mit der Spitze in wurzel und der Kante von e1
+## nach e2 (Flügelstreben).
+static func _membran(b: Bausatz, wurzel: Vector3, e1: Vector3, e2: Vector3, farbe: Color) -> void:
+	var mitte := (e1 + e2) * 0.5
+	var y := (wurzel - mitte).normalized()
+	var quer := (e1 - e2) - y * (e1 - e2).dot(y)
+	b.teil_t(Stil3D.prisma(quer.length(), (wurzel - mitte).length(), 0.012), farbe,
+		Transform3D(_ausrichtung(y, quer), (wurzel + mitte) * 0.5))
+
+
 ## Kuppel (obere Halbkugel, Ursprung = Grundfläche): hoehe = Kuppelhöhe.
 static func _halbkugel(r: float, hoehe: float) -> SphereMesh:
 	var m := Stil3D.kugel(r, hoehe)
@@ -1326,69 +1349,140 @@ static func _nekromant(pu: Gliederpuppe, k: Dictionary) -> void:
 	_fertig(pu, kb, 0.24)
 
 
-## Skelett: durchbrochene Silhouette (Wirbelsäule, Rippenbögen, Becken,
-## dünne Knochen mit Gelenkkugeln), großer Schädel mit Glühaugen und
-## separatem Kiefer, Lendenschurz, rostiges Schwert, Plankenschild.
+## Skelett-Grabkrieger: vergilbte Knochen, rostiger Hornhelm mit abgebrochenem
+## Horn, zerfetzter Umhang, glühender Seelenkern zwischen den Rippen, Pfeil
+## im Brustkorb, offener Kiefer mit Spitzzähnen, Stachelschulter, Schädelschild.
 static func _skelett(pu: Gliederpuppe, k: Dictionary) -> void:
-	var kn := _p("knochen")
+	var kn := _p("knochen").lerp(_p("braun_hell"), 0.28).darkened(0.06)
+	var horn_f := kn.darkened(0.4)
+	var rost := _p("eisen").lerp(_p("braun"), 0.55)
+	var tuch := _p("robe_schwarz").darkened(0.2)
+	var glut := _glut(k, _p("flamme"))
 	var b := pu.rumpf
+	var hoch := Vector3(0, BEIN_PLUS, 0)
 	for s in [-1.0, 1.0]:
-		var x: float = 0.08 * s
-		_strebe(b, Vector3(x, 0.32, 0), Vector3(x, 0.18, 0.01), 0.03, kn)
-		b.teil(Stil3D.kugel(0.038, -1, 8), kn, Vector3(x, 0.18, 0.01))
-		_strebe(b, Vector3(x, 0.18, 0.01), Vector3(x, 0.05, 0), 0.026, kn)
-		b.teil(Stil3D.box(0.07, 0.04, 0.12), kn * 0.95, Vector3(x, 0.025, 0.03))
-	b.teil(Stil3D.box(0.24, 0.08, 0.12), kn * 0.92, Vector3(0, 0.33, 0))
-	b.teil(Stil3D.prisma(0.16, 0.18, 0.02), _p("robe_schwarz"), Vector3(0.04, 0.22, 0.07), Vector3(180, 0, 6))
-	b.teil(Stil3D.prisma(0.12, 0.14, 0.02), _p("robe_schwarz"), Vector3(-0.07, 0.24, 0.068), Vector3(180, 0, -10))
+		var x: float = 0.08 * BREIT * s
+		var knie := Vector3(x * 1.2, 0.18 + BEIN_PLUS * 0.5, 0.03)
+		_strebe(b, Vector3(x, 0.32 + BEIN_PLUS, 0), knie, 0.034, kn, true, true)
+		b.teil(Stil3D.box(0.075, 0.07, 0.075), kn, knie, Vector3(0, 45, 0))
+		_strebe(b, knie, Vector3(x * 1.25, 0.05, 0), 0.03, kn, true, true)
+		b.teil(Stil3D.box(0.08, 0.045, 0.14), kn * 0.9, Vector3(x * 1.25, 0.025, 0.035))
+	b.teil(Stil3D.zylinder(0.045, 0.05, 0.13, 8), rost, Vector3(0.11, 0.14, 0.02))  # Beinschiene
+	b.teil(Stil3D.box(0.26, 0.08, 0.13), kn * 0.85, Vector3(0, 0.33, 0) + hoch)
+	b.teil(Stil3D.box(0.28, 0.035, 0.15), rost * 0.7, Vector3(0, 0.355, 0) + hoch, Vector3(0, 0, -5), false)
+	b.teil(Stil3D.prisma(0.17, 0.24, 0.02), tuch, Vector3(0.05, 0.2, 0.085) + hoch, Vector3(180, 0, 6))
+	b.teil(Stil3D.prisma(0.12, 0.17, 0.02), tuch * 1.3, Vector3(-0.08, 0.23, 0.08) + hoch, Vector3(180, 0, -10))
+	# Oberkörper 9° vorgebeugt um das Becken
+	var drehpunkt := Vector3(0, 0.36, 0)
+	var neig := Basis.from_euler(Vector3(9, 0, 0) * GRAD)
+	var t_ob := Transform3D(neig, hoch + drehpunkt - neig * drehpunkt)
+	var ob := pu.teilsatz()
 	for i in 4:
-		b.teil(Stil3D.kugel(0.036, -1, 8), kn, Vector3(0, 0.39 + i * 0.065, -0.05))
+		ob.teil(Stil3D.box(0.065, 0.05, 0.065), kn * 0.9, Vector3(0, 0.39 + i * 0.065, -0.05), Vector3(0, 45, 0))
 	for i in 3:
-		var r := 0.16 - i * 0.022
-		b.teil_t(_ring(r - 0.026, r, 16, 4), kn, Transform3D(Basis.from_scale(Vector3(1, 1, 0.75)),
+		var r := 0.17 - i * 0.022
+		ob.teil_t(_ring(r - 0.028, r, 14, 4), kn, Transform3D(Basis.from_scale(Vector3(BREIT, 1, 0.75)),
 			Vector3(0, 0.6 - i * 0.07, 0)))
-	b.teil(Stil3D.zylinder(0.03, 0.03, 0.26, 8), kn, Vector3(0, 0.64, 0), Vector3(0, 0, 90))
-	# Schädel mit Wangenbein, Höhlen, Nasenloch, Zahnreihe; Kiefer separat
-	var kz := Vector3(0, 0.88, 0)
-	b.teil(Stil3D.kugel(0.21, 0.4), kn, kz)
-	b.teil(Stil3D.box(0.3, 0.07, 0.14), kn * 0.96, kz + Vector3(0, -0.07, 0.08))
-	var glut := _glut(k, _p("daemon"))
+	ob.teil(Stil3D.zylinder(0.032, 0.032, 0.3, 6), kn, Vector3(0, 0.645, 0), Vector3(0, 0, 90))
+	ob.teil(Stil3D.kugel(0.062, -1.0, 8), glut, Vector3(0, 0.53, 0.02), Vector3.ZERO, false, 1.0)  # Seelenkern
+	ob.teil(Stil3D.prisma(0.05, 0.09, 0.03), glut, Vector3(0, 0.6, 0.025), Vector3.ZERO, false, 1.0)
+	# Pfeil schräg durch die rechte Brusthälfte
+	var ende := Vector3(0.14, 0.46, 0.3)
+	var drin := Vector3(0.01, 0.55, -0.02)
+	_kegel_strebe(ob, drin, ende, 0.012, 0.012, _p("holz_hell"))
+	var feder := Basis(_ausrichtung(ende - drin))
 	for s in [-1.0, 1.0]:
-		Gliederpuppe.auge(b, kz + Vector3(0.075 * s, 0.0, 0.15), 0.06, {"hohl": true, "iris": glut, "seite": s})
-	b.teil(Stil3D.prisma(0.04, 0.05, 0.02), _p("schwarz"), kz + Vector3(0, -0.06, 0.205), Vector3.ZERO, false)
-	for i in 6:
-		b.teil(Stil3D.box(0.024, 0.032, 0.02), kn * 1.05, kz + Vector3(-0.06 + i * 0.024, -0.12, 0.168), Vector3.ZERO, false)
-	var kiefer := pu.glied("kiefer", kz + Vector3(0, -0.11, -0.04))
-	kiefer.teil(Stil3D.box(0.22, 0.06, 0.2), kn * 0.94, Vector3(0, -0.04, 0.1))
+		ob.teil_t(Stil3D.prisma(0.045, 0.09, 0.008), _p("umhang"),
+			Transform3D(feder * Basis.from_euler(Vector3(180, 0, 0) * GRAD), ende - (ende - drin).normalized() * 0.04
+			+ feder.x * 0.024 * s), false)
+	# Zerfetzter Umhang und Kragen hinten
+	ob.teil(Stil3D.box(0.46, 0.09, 0.07), tuch * 1.25, Vector3(0, 0.68, -0.1), Vector3(12, 0, 0))
 	for i in 5:
-		kiefer.teil(Stil3D.box(0.024, 0.028, 0.02), kn * 1.05, Vector3(-0.048 + i * 0.024, -0.005, 0.19), Vector3.ZERO, false)
-	pu.meta("anker_kopf", kz + Vector3(0, 0.22, 0)).meta("anker_ruecken", Vector3(0, 0.55, -0.15))
-	pu.meta("brust_y", 0.36)
+		var x := -0.22 + i * 0.11
+		var lang := 0.44 + 0.12 * float(i % 2)
+		ob.teil(Stil3D.prisma(0.15, lang, 0.022), tuch * (1.0 if i % 2 == 0 else 0.75),
+			Vector3(x, 0.68 - lang * 0.5, -0.17 - 0.008 * float(i % 2)), Vector3(188, 0, (i - 2) * 7.0))
+	# Rostige Stachelschulter auf der Schwertseite
+	var sch := Vector3(0.21, 0.67, 0)
+	ob.teil(_halbkugel(0.12, 0.09), rost, sch, Vector3(0, 0, -22))
+	_dorn(ob, sch + Vector3(0.03, 0.06, 0.02), sch + Vector3(0.13, 0.2, 0.03), 0.034, rost * 1.35)
+	_dorn(ob, sch + Vector3(-0.02, 0.07, -0.04), sch + Vector3(0.02, 0.22, -0.07), 0.028, rost * 1.35)
+	# Schädel
+	var kz := Vector3(0, 0.88, 0)
+	var kopf := pu.teilsatz()
+	var kb := {"ob": ob, "t": t_ob, "kz": kz, "kb": kopf, "sx": 0.15 * BREIT, "sy": 0.64}
+	kopf.teil(Stil3D.kugel(0.21, 0.4), kn, kz)
+	kopf.teil(Stil3D.box(0.31, 0.075, 0.14), kn * 0.9, kz + Vector3(0, -0.075, 0.08))
+	for s in [-1.0, 1.0]:
+		Gliederpuppe.auge(kopf, kz + Vector3(0.078 * s, -0.005, 0.15), 0.066,
+			{"hohl": true, "iris": glut, "iris_leuchten": 1.0, "seite": s})
+		kopf.teil(Stil3D.box(0.13, 0.042, 0.06), kn.darkened(0.3), kz + Vector3(0.08 * s, 0.06, 0.19),
+			Vector3(0, 0, 24.0 * s), false)  # böse Brauenwülste
+	kopf.teil(Stil3D.prisma(0.045, 0.06, 0.02), _p("schwarz"), kz + Vector3(0, -0.065, 0.205), Vector3.ZERO, false)
+	for i in 5:
+		var l := 0.055 if i == 0 or i == 4 else 0.038
+		kopf.teil(Stil3D.prisma(0.028, l, 0.02), kn * 1.1, kz + Vector3(-0.064 + i * 0.032, -0.115 - l * 0.4, 0.168),
+			Vector3(180, 0, 0), false)
+	kopf.teil(Stil3D.box(0.012, 0.09, 0.01), _p("schwarz"), kz + Vector3(0.125, 0.02, 0.17), Vector3(0, 30, 24), false)
+	kopf.teil(Stil3D.box(0.01, 0.05, 0.01), _p("schwarz"), kz + Vector3(0.145, -0.02, 0.16), Vector3(0, 30, -30), false)
+	# Rostiger Helm mit Nasensteg, ein langes und ein abgebrochenes Horn
+	kopf.teil(_halbkugel(0.225, 0.17), rost, kz + Vector3(0, 0.085, -0.015), Vector3(-10, 0, 0))
+	kopf.teil(Stil3D.zylinder(0.232, 0.24, 0.04, 12), rost * 0.65, kz + Vector3(0, 0.095, -0.012), Vector3(-10, 0, 0))
+	kopf.teil(Stil3D.box(0.042, 0.13, 0.025), rost * 0.65, kz + Vector3(0, 0.055, 0.228), Vector3(-6, 0, 0))
+	kopf.teil(Stil3D.box(0.03, 0.05, 0.24), rost * 0.65, kz + Vector3(0, 0.245, -0.03), Vector3(-10, 0, 0))
+	var h0 := kz + Vector3(-0.19, 0.13, -0.01)
+	var h1 := kz + Vector3(-0.34, 0.21, 0.02)
+	_kegel_strebe(kopf, h0, h1, 0.062, 0.042, horn_f)
+	_kegel_strebe(kopf, h1, kz + Vector3(-0.36, 0.42, 0.07), 0.042, 0.0, horn_f)
+	_kegel_strebe(kopf, kz + Vector3(0.19, 0.13, -0.01), kz + Vector3(0.31, 0.19, 0.01), 0.062, 0.045, horn_f)
+	# Kiefer hängt offen
+	var lage := _kopf_lage(kb)
+	var kiefer_glied := pu.glied("kiefer", t_ob * (lage * (kz + Vector3(0, -0.11, -0.04))), Vector3(17, 0, 0))
+	var kiefer := pu.teilsatz()
+	kiefer.teil(Stil3D.box(0.21, 0.055, 0.2), kn * 0.88, Vector3(0, -0.045, 0.1))
+	for i in 4:
+		var l := 0.05 if i == 0 or i == 3 else 0.032
+		kiefer.teil(Stil3D.prisma(0.028, l, 0.02), kn * 1.1, Vector3(-0.048 + i * 0.032, -0.02 + l * 0.45, 0.19),
+			Vector3.ZERO, false)
+	kiefer_glied.bausatz(kiefer, Transform3D(lage.basis, Vector3.ZERO))
+	_fertig(pu, kb, 0.28)
+	pu.meta("anker_ruecken", t_ob * Vector3(0, 0.55, -0.2)).meta("brust_y", 0.36 + BEIN_PLUS)
 	# Arme dünn mit Ellbogen und Knochenhand
 	var arme := []
 	for s in [1.0, -1.0]:
-		var arm := pu.glied("arm_r" if s > 0 else "arm_l", Vector3(0.15 * s, 0.64, 0), Vector3(-20, 0, 10 * s))
-		_strebe(arm, Vector3(0, 0, 0), Vector3(0, -0.13, 0), 0.026, kn)
-		arm.teil(Stil3D.kugel(0.034, -1, 8), kn, Vector3(0, -0.13, 0))
-		_strebe(arm, Vector3(0, -0.13, 0), Vector3(0, -0.25, 0.02), 0.022, kn)
-		arm.teil(Stil3D.kugel(0.045, -1, 8), kn, Vector3(0, -0.27, 0.02))
-		arme.append({"b": arm, "hand": Vector3(0, -0.27, 0.02), "ruhe": Vector3(-20, 0, 10 * s)})
-	var rost := _p("eisen") * 0.85
-	var t := _lage(arme[0], Vector3(0.1, 0.8, 0.6))
+		var arm := pu.glied("arm_r" if s > 0 else "arm_l", t_ob * Vector3(0.15 * BREIT * s, 0.64, 0),
+			Vector3(-24, 0, 12 * s))
+		_strebe(arm, Vector3(0, 0, 0), Vector3(0, -0.13, 0), 0.03, kn, true, true)
+		arm.teil(Stil3D.box(0.065, 0.06, 0.065), kn, Vector3(0, -0.13, 0), Vector3(0, 45, 0))
+		_strebe(arm, Vector3(0, -0.13, 0), Vector3(0, -0.25, 0.02), 0.025, kn, true, true)
+		arm.teil(Stil3D.kugel(0.052, -1, 8), kn, Vector3(0, -0.27, 0.02))
+		arme.append({"b": arm, "hand": Vector3(0, -0.27, 0.02), "ruhe": Vector3(-24, 0, 12 * s)})
+	(arme[0]["b"] as Bausatz).teil(Stil3D.zylinder(0.05, 0.042, 0.09, 8), rost, Vector3(0, -0.2, 0.012))  # Armschiene
+	var klinge := _p("eisen").lerp(_p("braun"), 0.2)
+	var t := _lage(arme[0], Vector3(0.46, 0.82, 0.34))
 	_messen("waffe", "arm_r", t)
-	_messen("kopf", "", kz, 0.21)
-	_schwert(arme[0]["b"], t, 0.44, rost, {"parier": _p("eisen") * 0.7, "grat": rost * 0.8})
-	for v in [Vector3(0.028, 0.3, 0), Vector3(-0.028, 0.42, 0)]:
-		(arme[0]["b"] as Bausatz).teil_t(Stil3D.prisma(0.02, 0.03, 0.022), _p("schwarz"), _at(t, v, Vector3(0, 0, 90 * signf(v.x))), false)
-	(arme[0]["b"] as Bausatz).teil_t(Stil3D.box(0.04, 0.06, 0.021), _p("braun"), _at(t, Vector3(0.006, 0.22, 0)), false)
-	var ts := _lage(arme[1], Vector3.UP, Vector3(0.94, 0, -0.34), Vector3(0.02, 0.03, 0.08))
+	_messen_kopf(kb, kz, 0.21)
+	_schwert(arme[0]["b"], t, 0.5, klinge, {"parier": rost * 0.7, "grat": klinge * 0.75})
+	for v in [Vector3(0.03, 0.3, 0), Vector3(-0.03, 0.45, 0)]:
+		(arme[0]["b"] as Bausatz).teil_t(Stil3D.prisma(0.035, 0.045, 0.022), _p("schwarz"),
+			_at(t, v, Vector3(0, 0, 90 * signf(v.x))), false)
+	(arme[0]["b"] as Bausatz).teil_t(Stil3D.box(0.042, 0.08, 0.021), _p("drachenblut"), _at(t, Vector3(0.004, 0.46, 0)), false)
+	var ts := _lage(arme[1], Vector3.UP, Vector3(0.94, 0, -0.34), Vector3(0.02, 0.0, 0.095))
 	_messen("schild", "arm_l", ts)
 	var lb: Bausatz = arme[1]["b"]
+	var holz := _p("holz").darkened(0.35)
 	for i in 3:
-		var hoch := 0.38 if i < 2 else 0.28
-		lb.teil_t(Stil3D.box(0.12, hoch, 0.035), _p("holz") * (1.0 if i % 2 == 0 else 0.88),
-			_at(ts, Vector3(-0.12 + i * 0.12, (0.38 - hoch) * 0.5 if i == 2 else 0.0, 0)))
-	lb.teil_t(Stil3D.kugel(0.05, 0.05, 10), _p("eisen"), _at(ts, Vector3(0, 0, 0.02)))
+		var brett := 0.38 if i < 2 else 0.27
+		lb.teil_t(Stil3D.box(0.12, brett, 0.035), holz * (1.0 if i % 2 == 0 else 0.82),
+			_at(ts, Vector3(-0.12 + i * 0.12, (0.38 - brett) * 0.5 if i == 2 else 0.0, 0)))
+	for y in [0.15, -0.13]:
+		lb.teil_t(Stil3D.box(0.38, 0.035, 0.045), rost, _at(ts, Vector3(0, y, 0)))
+	lb.teil_t(Stil3D.box(0.13, 0.11, 0.02), kn, _at(ts, Vector3(0, 0.03, 0.026)), false)  # Schädelzeichen
+	lb.teil_t(Stil3D.box(0.08, 0.04, 0.02), kn, _at(ts, Vector3(0, -0.045, 0.026)), false)
+	for s in [-1.0, 1.0]:
+		lb.teil_t(Stil3D.box(0.035, 0.035, 0.008), _p("schwarz"), _at(ts, Vector3(0.033 * s, 0.035, 0.04)), false)
+	_dorn(lb, ts * Vector3(-0.15, 0.17, 0.01), ts * Vector3(-0.24, 0.27, 0.05), 0.028, rost * 1.35)
+	_dorn(lb, ts * Vector3(-0.17, -0.15, 0.01), ts * Vector3(-0.27, -0.22, 0.05), 0.028, rost * 1.35)
 
 
 ## Toddiener: schiefer Gruft-Laternenträger mit Buckel, zerlumpter Livree,
@@ -1598,73 +1692,123 @@ static func _todesmeister(pu: Gliederpuppe, k: Dictionary) -> void:
 	_fertig(pu, kb, 0.3)
 
 
-## Kleindämon (Imp): extrem chibi, Riesenkopf mit spitzen Ohren und kurzen
-## Hörnern (W-Silhouette), Kugelbauch, Krallenfüße, Fledermausflügel,
-## Pfeilschwanz, freches Grinsen, Feuerball in der rechten Hand.
+## Kleindämon (Imp): gebückter Teufel — große gebogene Hörner, Glutschlitz-
+## Augen unter schwarzen Brauen, Reißzahn-Grinsen, weit gespannte Flügel mit
+## Krallen, Rückendornen, Schädelkette, gesprengte Fesseln, Dreizack mit
+## Glutspitzen und Feuerball.
 static func _kleindaemon(pu: Gliederpuppe, k: Dictionary) -> void:
-	var d := _p("daemon")
-	var dd := _p("daemon_dunkel")
+	var d := _p("daemon").darkened(0.16)
+	var dd := _p("daemon_dunkel").darkened(0.22)
+	var horn_f := _p("schwarz").lerp(_p("knochen"), 0.24)
+	var kralle := _p("knochen").darkened(0.15)
+	var haut_fl := d.darkened(0.3)
 	var glut := _glut(k, _p("glut"))
-	var horn := 1.3 if k.get("boss", false) else 1.0
+	var horn := 1.2 if k.get("boss", false) else 1.0
 	var b := pu.rumpf
 	pu.meta("wippen", 0.05).meta("hoerner", true)
+	var hoch := Vector3(0, BEIN_PLUS, 0)
 	for s in [-1.0, 1.0]:
-		b.teil(Stil3D.kapsel(0.05, 0.16), dd, Vector3(0.08 * s, 0.11, 0))
+		b.teil(Stil3D.kapsel(0.062, 0.16 + BEIN_PLUS), dd, Vector3(0.09 * s, 0.11 + BEIN_PLUS * 0.5, 0), Vector3(0, 0, 8.0 * s))
 		for i in 3:
-			b.teil(Stil3D.kegel(0.018, 0.06, 6), _p("knochen"), Vector3(0.08 * s + (i - 1) * 0.028, 0.02, 0.07),
-				Vector3(90, 0, 0), false)
-		b.teil(Stil3D.kugel(0.055, 0.05), dd, Vector3(0.08 * s, 0.03, 0.02))
-	b.teil(Stil3D.kugel(0.2, 0.36), d * 1.1, Vector3(0, 0.33, 0.01))
-	b.teil(Stil3D.kugel(0.13, 0.2), d * 1.3, Vector3(0, 0.3, 0.1), Vector3.ZERO, false)
+			b.teil(Stil3D.prisma(0.034, 0.09, 0.022), kralle, Vector3(0.1 * s + (i - 1) * 0.04, 0.02, 0.11), Vector3(90, 0, 0),
+				false)
+		b.teil(Stil3D.box(0.1, 0.055, 0.11), dd, Vector3(0.1 * s, 0.03, 0.02), Vector3(0, 12.0 * s, 0))
+	b.teil(Stil3D.kugel(0.2, 0.36), d, Vector3(0, 0.33, 0.01) + hoch)
+	b.teil(Stil3D.kugel(0.13, 0.2), _p("daemon"), Vector3(0, 0.3, 0.1) + hoch, Vector3.ZERO, false)
+	for i in 3:
+		_dorn(b, Vector3(0, 0.45 - i * 0.09, -0.15 - i * 0.015) + hoch, Vector3(0, 0.54 - i * 0.1, -0.29 - i * 0.01) + hoch,
+			0.038, horn_f)
 	var kz := Vector3(0, 0.7, 0.02)
-	b.teil(Stil3D.kugel(0.26, 0.48), d, kz)
+	var kopf := pu.teilsatz()
+	# Kopfsatz um den Nacken verkleinert, vorgestreckt und gesenkt (Lauerhaltung)
+	var nacken := kz + Vector3(0, -0.21, -0.02)
+	var basis := Basis.from_euler(Vector3(7, 0, 0) * GRAD) * Basis.from_scale(Vector3.ONE * KOPF_SKALA)
+	var lage := Transform3D(basis, nacken - basis * nacken + hoch + Vector3(0, -0.015, 0.03))
+	kopf.teil(Stil3D.kugel(0.25, 0.44), d, kz)
+	kopf.teil(Stil3D.box(0.27, 0.11, 0.14), d, kz + Vector3(0, -0.14, 0.1), Vector3(8, 0, 0))  # breiter Kiefer
 	for s in [-1.0, 1.0]:
-		b.teil(Stil3D.prisma(0.14, 0.24, 0.035), d, kz + Vector3(0.25 * s, 0.06, -0.02), Vector3(0, 0, -62 * s))
-		b.teil(Stil3D.prisma(0.08, 0.15, 0.02), dd, kz + Vector3(0.25 * s, 0.06, 0.0), Vector3(0, 0, -62 * s), false)
-		Gliederpuppe.kette(b, _t(kz + Vector3(0.1 * s, 0.2, 0.0), Vector3(0, 0, -18 * s)), 2, 0.13 * horn, 0.04, 0.008,
-			Vector3(-10, 0, 10 * s), _p("knochen"), _p("boss_siegel") if horn > 1.0 else null, 0.6 if horn > 1.0 else 0.0)
-		Gliederpuppe.auge(b, kz + Vector3(0.095 * s, 0.03, 0.2), 0.072, {"iris": glut, "iris_leuchten": 0.7,
-			"pupille": "schlitz", "seite": s})
-		Gliederpuppe.braue(b, kz + Vector3(0.1 * s, 0.12, 0.22), 0.09, s, 24.0)
-	Gliederpuppe.mund(b, kz + Vector3(0, -0.12, 0.2), 0.16, "grinsen", {"farbe": _p("schwarz"), "zaehne": 5})
-	pu.meta("anker_kopf", kz + Vector3(0, 0.27, 0)).meta("anker_ruecken", Vector3(0, 0.42, -0.18)).meta("brust_y", 0.2)
-	# Flügel, Schwanz, Feuerball-Arm; linker Arm gebacken
+		kopf.teil(Stil3D.prisma(0.14, 0.38, 0.035), d, kz + Vector3(0.31 * s, 0.04, -0.03), Vector3(0, 0, -74.0 * s))
+		kopf.teil(Stil3D.prisma(0.07, 0.24, 0.02), dd, kz + Vector3(0.3 * s, 0.04, -0.01), Vector3(0, 0, -74.0 * s), false)
+		# Gebogene Hörner: erst nach außen, dann hoch und nach vorn
+		var h0 := kz + Vector3(0.12 * s, 0.17, 0.0)
+		var h1 := h0 + Vector3(0.15 * s, 0.1, 0.0) * horn
+		var h2 := h1 + Vector3(0.04 * s, 0.17, 0.02) * horn
+		var spitze := h2 + Vector3(-0.07 * s, 0.11, 0.08) * horn
+		var hf := _p("boss_siegel").darkened(0.3) if horn > 1.0 else horn_f
+		_kegel_strebe(kopf, h0, h1, 0.072, 0.054, horn_f)
+		_kegel_strebe(kopf, h1, h2, 0.056, 0.033, horn_f)
+		_kegel_strebe(kopf, h2, spitze, 0.034, 0.0, hf, 0.6 if horn > 1.0 else 0.0)
+		Gliederpuppe.auge(kopf, kz + Vector3(0.095 * s, 0.015, 0.195), 0.082,
+			{"weiss": _p("schwarz"), "iris": glut, "iris_leuchten": 1.0, "pupille": "keine", "glanz": false, "hoch": 0.85, "iris_r": 0.9,
+				"seite": s})
+		kopf.teil(Stil3D.box(0.15, 0.05, 0.07), dd.darkened(0.25), kz + Vector3(0.095 * s, 0.092, 0.225),
+			Vector3(0, 0, 28.0 * s), false)
+		_dorn(kopf, kz + Vector3(0.085 * s, -0.105, 0.22), kz + Vector3(0.08 * s, -0.215, 0.25), 0.024, _p("weiss"))  # Fang
+	Gliederpuppe.mund(kopf, kz + Vector3(0, -0.125, 0.215), 0.2, "fies", {"farbe": _p("schwarz"), "zaehne": 6,
+		"zahn": _p("weiss")})
+	_dorn(kopf, kz + Vector3(0, -0.18, 0.14), kz + Vector3(0, -0.29, 0.17), 0.045, horn_f)  # Kinnstachel
+	pu.meta("anker_kopf", lage * (kz + Vector3(0, 0.42, 0))).meta("anker_ruecken", Vector3(0, 0.42, -0.18) + hoch)
+	pu.meta("brust_y", 0.2 + BEIN_PLUS)
+	# Schädelkette quer über der Brust
+	for i in 3:
+		var w := (-42.0 + i * 42.0) * GRAD
+		var p := Vector3(sin(w) * 0.19, 0.42 - cos(w) * 0.035, cos(w) * 0.185) + hoch
+		b.teil(Stil3D.box(0.062, 0.055, 0.04), _p("knochen"), p, Vector3(0, rad_to_deg(w), 0))
+		for s in [-1.0, 1.0]:
+			b.teil(Stil3D.box(0.015, 0.015, 0.008), _p("schwarz"), p + Vector3(0.015 * s, 0.004, 0.023), Vector3.ZERO, false)
+	# Weit gespannte Flügel
 	for s in [-1.0, 1.0]:
-		var fl := pu.glied("fluegel_r" if s > 0 else "fluegel_l", Vector3(0.1 * s, 0.45, -0.14), Vector3(0, 25 * s, 0))
+		var fl := pu.glied("fluegel_r" if s > 0 else "fluegel_l", Vector3(0.1 * s, 0.45, -0.14) + hoch, Vector3(0, 16 * s, 0))
+		var enden: Array[Vector3] = []
 		for i in 3:
-			var w := (35.0 - i * 30.0) * GRAD
-			_strebe(fl, Vector3.ZERO, Vector3(cos(w) * 0.3 * s, sin(w) * 0.3 + 0.05, -0.04), 0.018, dd)
+			var w := (52.0 - i * 34.0) * GRAD
+			var l := 0.5 - 0.05 * i
+			var ende := Vector3(cos(w) * l * s, sin(w) * l + 0.02, -0.04)
+			_kegel_strebe(fl, Vector3.ZERO, ende, 0.022, 0.012, dd)
+			enden.append(ende)
 		for i in 2:
-			var w := (20.0 - i * 30.0) * GRAD
-			fl.teil(Stil3D.prisma(0.12, 0.26, 0.012), dd * 1.2, Vector3(cos(w) * 0.15 * s, sin(w) * 0.15 + 0.0, -0.04),
-				Vector3(0, 0, -90 * s + rad_to_deg(w) * s))
-	var sw := pu.glied("schwanz", Vector3(0, 0.22, -0.17))
-	_strebe(sw, Vector3.ZERO, Vector3(0, -0.05, -0.14), 0.022, d)
-	_strebe(sw, Vector3(0, -0.05, -0.14), Vector3(0.05, 0.05, -0.26), 0.018, d)
-	_strebe(sw, Vector3(0.05, 0.05, -0.26), Vector3(0.06, 0.18, -0.3), 0.016, d)
-	sw.teil(Stil3D.prisma(0.1, 0.1, 0.02), dd, Vector3(0.06, 0.23, -0.3), Vector3(0, 90, 0))
-	var links := pu.teilsatz()
-	Gliederpuppe.arm(links, 0.18, 0.035, d, d, 0.045)
-	pu.uebernehmen(links, _t(Vector3(-0.17, 0.43, 0), Vector3(-30, 0, -30)))
+			_membran(fl, Vector3(0, 0, -0.05), enden[i] * 0.93 + Vector3(0, 0, -0.01), enden[i + 1] * 0.93 + Vector3(0, 0, -0.01),
+				haut_fl * (1.0 if i % 2 == 0 else 0.85))
+		_dorn(fl, enden[0], enden[0] + Vector3(0.02 * s, 0.11, 0.02), 0.022, kralle)
+	var sw := pu.glied("schwanz", Vector3(0, 0.22, -0.17) + hoch)
+	_strebe(sw, Vector3.ZERO, Vector3(0, -0.05, -0.14), 0.026, d, true, true)
+	_strebe(sw, Vector3(0, -0.05, -0.14), Vector3(0.08, 0.05, -0.27), 0.021, d, true, true)
+	_strebe(sw, Vector3(0.08, 0.05, -0.27), Vector3(0.14, 0.21, -0.3), 0.018, d, true, true)
+	sw.teil(Stil3D.prisma(0.14, 0.15, 0.03), horn_f, Vector3(0.15, 0.28, -0.3), Vector3(0, 30, -12))
 	# Dreizack in der linken Hand, Lendenschurz mit Totenkopf, Goldringe
-	var faust := Vector3(-0.17, 0.43, 0) + Basis.from_euler(Vector3(-30, 0, -30) * GRAD) * Vector3(0, -0.18, 0)
+	var links := pu.teilsatz()
+	Gliederpuppe.arm(links, 0.18, 0.038, d, dd, 0.05)
+	pu.uebernehmen(links, _t(Vector3(-0.17 * BREIT, 0.43, 0) + hoch, Vector3(-30, 0, -30)))
+	var faust := Vector3(-0.17 * BREIT, 0.43, 0) + hoch + Basis.from_euler(Vector3(-30, 0, -30) * GRAD) * Vector3(0, -0.18, 0)
 	var gabel := _t(faust, Vector3(0, 0, 9))
-	b.teil_t(Stil3D.zylinder(0.016, 0.019, 0.82, 8), _p("holz") * 0.7, _at(gabel, Vector3(0, 0.17, 0)))
-	b.teil_t(Stil3D.box(0.17, 0.028, 0.028), _p("eisen"), _at(gabel, Vector3(0, 0.58, 0)))
+	var stahl := _p("schwarz").lerp(_p("eisen"), 0.45)
+	b.teil_t(Stil3D.zylinder(0.017, 0.02, 0.86 + BEIN_PLUS, 6), _p("holz").darkened(0.45),
+		_at(gabel, Vector3(0, 0.19 - BEIN_PLUS * 0.5, 0)))
+	b.teil_t(Stil3D.box(0.2, 0.035, 0.035), stahl, _at(gabel, Vector3(0, 0.62, 0)))
 	for s in [-1.0, 0.0, 1.0]:
-		b.teil_t(Stil3D.prisma(0.046, 0.17 if s == 0.0 else 0.12, 0.028), _p("eisen") * 1.2,
-			_at(gabel, Vector3(0.074 * s, 0.67 if s == 0.0 else 0.645, 0)))
-	b.teil(Stil3D.zylinder(0.19, 0.19, 0.045, 10), _p("leder") * 0.7, Vector3(0, 0.245, 0.01), Vector3.ZERO, false)
-	b.teil(Stil3D.prisma(0.17, 0.15, 0.02), _p("robe_schwarz") * 1.3, Vector3(0, 0.17, 0.185), Vector3(180, 0, 0))
-	b.teil(Stil3D.box(0.07, 0.065, 0.04), _p("knochen"), Vector3(0, 0.25, 0.2))
+		var oben := 0.73 if s == 0.0 else 0.7
+		b.teil_t(Stil3D.prisma(0.048, 0.19 if s == 0.0 else 0.14, 0.028), stahl * 1.25,
+			_at(gabel, Vector3(0.088 * s, oben, 0)))
+		b.teil_t(Stil3D.prisma(0.022, 0.06, 0.032), _p("flamme"), _at(gabel, Vector3(0.088 * s, oben + (0.07 if s == 0.0
+			else 0.052), 0)), false, 1.0)
+	b.teil(_ring(0.035, 0.055, 8, 3), _p("eisen"), faust + Vector3(0.012, 0.045, 0), Vector3(20, 0, -28), false)  # Fessel
+	b.teil(Stil3D.zylinder(0.19, 0.19, 0.045, 10), _p("leder") * 0.6, Vector3(0, 0.245, 0.01) + hoch, Vector3.ZERO, false)
+	b.teil(Stil3D.prisma(0.17, 0.17, 0.02), _p("robe_schwarz"), Vector3(0, 0.16, 0.185) + hoch, Vector3(180, 0, 0))
+	b.teil(Stil3D.box(0.07, 0.065, 0.04), _p("knochen"), Vector3(0, 0.25, 0.2) + hoch)
 	for s in [-1.0, 1.0]:
-		b.teil(Stil3D.box(0.018, 0.018, 0.01), _p("schwarz"), Vector3(0.016 * s, 0.258, 0.222), Vector3.ZERO, false)
-		b.teil(_ring(0.02, 0.033, 6, 3), _p("gold"), kz + Vector3(0.3 * s, -0.03, 0.0), Vector3(90, 0, 0), false)
-	var arm_r := _arm(pu, "arm_r", Vector3(0.17, 0.43, 0), Vector3(-60, 0, 25), {"farbe": d, "hand": d,
-		"laenge": 0.18, "r": 0.035, "hand_r": 0.045})
-	var fb := (arm_r["hand"] as Vector3) + Basis.from_euler(Vector3(-60, 0, 25) * GRAD).inverse() * Vector3(0, 0.08, 0.02)
-	(arm_r["b"] as Bausatz).teil(Stil3D.kugel(0.065, -1, 12), _p("flamme"), fb, Vector3.ZERO, false, 1.0)
-	(arm_r["b"] as Bausatz).teil(Stil3D.kegel(0.04, 0.08, 8), glut, fb + Vector3(0, 0.06, 0), Vector3.ZERO, false, 1.0)
+		b.teil(Stil3D.box(0.018, 0.018, 0.01), _p("schwarz"), Vector3(0.016 * s, 0.258, 0.222) + hoch, Vector3.ZERO, false)
+		kopf.teil(_ring(0.02, 0.033, 6, 3), _p("gold"), kz + Vector3(0.36 * s, -0.04, -0.01), Vector3(90, 0, 0), false)
+	pu.uebernehmen(kopf, lage)
+	var arm_r := _arm(pu, "arm_r", Vector3(0.17 * BREIT, 0.43, 0) + hoch, Vector3(-60, 0, 30), {"farbe": d, "hand": dd,
+		"laenge": 0.19, "r": 0.038, "hand_r": 0.05})
+	var rb: Bausatz = arm_r["b"]
+	rb.teil(_ring(0.035, 0.055, 8, 3), _p("eisen"), Vector3(0, -0.14, 0), Vector3.ZERO, false)  # gesprengte Fessel
+	for i in 2:
+		rb.teil(_ring(0.01, 0.022, 6, 3), _p("eisen"), Vector3(0.045, -0.17 - i * 0.04, 0), Vector3(90, 90 * i, 0), false)
+	var fb := (arm_r["hand"] as Vector3) + Basis.from_euler(Vector3(-60, 0, 30) * GRAD).inverse() * Vector3(0, 0.09, 0.02)
+	rb.teil(Stil3D.kugel(0.075, -1, 8), _p("flamme"), fb, Vector3.ZERO, false, 1.0)
+	for v in [Vector3(0, 0.1, 0), Vector3(0.05, 0.07, 0), Vector3(-0.045, 0.065, 0.01)]:
+		_dorn(rb, fb + v * 0.45, fb + v * 1.5, 0.032, glut, 1.0)
 
 
 ## Dämonenbeschwörer: Widder-Hohepriester — Robe mit glühenden Runen,
@@ -1726,98 +1870,160 @@ static func _beschwoerer(pu: Gliederpuppe, k: Dictionary) -> void:
 	_fertig(pu, kb, 0.28)
 
 
-## Dämonenfürst (Boss): massige Keilbrust mit glühendem Kern, Obsidian-
-## Pauldrons mit Glutrissen, Stierhörner um eine goldene Zackenkrone,
-## Hufbeine, gefaltete Fledermausflügel, Flammenschwert einhändig.
+## Dämonenfürst (Boss): tiefrote Keilbrust mit glühendem Kern und Lavarissen,
+## Obsidian-Pauldrons mit langen Dornen, Schädel an der Kette, riesige
+## Stierhörner um eine schwarze Eisenkrone, Reißzahn-Maul, Hufbeine, halb
+## gespannte Flügel mit Krallen, zerfetzter Umhang, Flammenschwert einhändig.
 static func _daemonenfuerst(pu: Gliederpuppe, k: Dictionary) -> void:
 	var boss: bool = k.get("boss", false)
-	var d := _p("daemon")
-	var dd := _p("daemon_dunkel")
+	var d := _p("daemon").darkened(0.3)
+	var dd := _p("daemon_dunkel").darkened(0.3)
+	var eisen_s := _p("obsidian").darkened(0.15)
+	var horn_f := _p("schwarz").lerp(_p("knochen"), 0.32)
 	var glut := _glut(k, _p("glut"))
-	var horn := 1.3 if boss else 1.0
+	var lava := _glut(k, _p("flamme"))
+	var horn := 1.2 if boss else 1.0
 	pu.meta("hat_krone", true).meta("hoerner", true).meta("wippen", 0.01)
 	var b := pu.rumpf
-	# Hufbeine: Oberschenkel vor, Unterschenkel zurück, Hufe
+	var hoch := Vector3(0, BEIN_PLUS, 0)
+	# Hufbeine: Oberschenkel vor, Unterschenkel zurück, Hufe mit Fellbüschel
 	for s in [-1.0, 1.0]:
-		var x: float = 0.12 * s
-		_strebe(b, Vector3(x, 0.36, 0), Vector3(x, 0.22, 0.08), 0.075, dd)
-		_strebe(b, Vector3(x, 0.22, 0.08), Vector3(x, 0.07, -0.02), 0.055, dd)
-		b.teil(Stil3D.zylinder(0.06, 0.075, 0.07, 10), _p("schwarz") * 1.3, Vector3(x, 0.035, 0.0))
-	b.teil(Stil3D.zylinder(0.26, 0.22, 0.12), _p("schwarz") * 1.3, Vector3(0, 0.38, 0))
-	var ob := pu.teilsatz()
-	ob.teil(Stil3D.zylinder(0.32, 0.22, 0.36), d, Vector3(0, 0.6, 0))
-	ob.teil(Stil3D.box(0.3, 0.2, 0.05), d * 0.8, Vector3(0, 0.5, 0.22), Vector3(-10, 0, 0))
-	ob.teil(Stil3D.box(0.31, 0.03, 0.055), _p("gold"), Vector3(0, 0.4, 0.21), Vector3(-10, 0, 0), false)
-	ob.teil(Stil3D.kugel(0.05, -1, 10), glut, Vector3(0, 0.64, 0.275), Vector3.ZERO, false, 0.75)
-	ob.teil(_ring(0.05, 0.075, 16, 4), _p("gold") * 0.85, Vector3(0, 0.64, 0.265), Vector3(78, 0, 0), false)
-	for s in [-1.0, 1.0]:
-		var sch := Vector3(0.34 * s, 0.76, 0)
-		ob.teil(Stil3D.kugel(0.16, 0.18), _p("obsidian"), sch)
+		var x: float = 0.13 * s
+		var knie := Vector3(x, 0.22 + BEIN_PLUS * 0.5, 0.09)
+		_strebe(b, Vector3(x, 0.36 + BEIN_PLUS, 0), knie, 0.09, dd)
+		_strebe(b, knie, Vector3(x, 0.07, -0.02), 0.064, dd)
+		b.teil(Stil3D.zylinder(0.065, 0.09, 0.08, 8), _p("schwarz"), Vector3(x, 0.04, 0.0))
 		for i in 3:
-			ob.teil(Stil3D.box(0.012, 0.08, 0.012), glut, sch + Vector3(0.04 * s - i * 0.04 * s, 0.03, 0.14 - i * 0.03),
-				Vector3(-30, 0, 20 * s), false, 0.7)
-		for i in 2:
-			ob.teil(Stil3D.kegel(0.035, 0.15 * horn, 8), _p("obsidian") * 1.2, sch + Vector3(0.05 * s, 0.08, -0.05 + i * 0.09),
-				Vector3(0, 0, -35 * s))
-	# Umhang mit Futter, Pfeilschwanz
-	ob.teil(Stil3D.box(0.56, 0.62, 0.035), _p("schwarz") * 1.2, Vector3(0, 0.46, -0.27), Vector3(10, 0, 0))
-	ob.teil(Stil3D.box(0.5, 0.56, 0.01), dd, Vector3(0, 0.47, -0.25), Vector3(10, 0, 0), false)
-	_strebe(b, Vector3(0, 0.3, -0.2), Vector3(0.1, 0.12, -0.42), 0.025, d)
-	b.teil(Stil3D.prisma(0.1, 0.1, 0.02), dd, Vector3(0.13, 0.08, -0.47), Vector3(0, 90, 120))
-	var kb := {"ob": ob, "t": Transform3D(), "kz": Vector3.ZERO, "kb": ob, "sx": 0.38, "sy": 0.74, "kr": 0.2}
-	# Kopf-Glied: breiter Kiefer, Unterbiss mit Fängen, Glutaugen, Brauen-
-	# wulst, Spitzbart, Stierhörner um die goldene Zackenkrone
+			b.teil(Stil3D.prisma(0.05, 0.1, 0.03), _p("schwarz") * 1.6, Vector3(x + (i - 1) * 0.04, 0.11, 0.055 - absf(i - 1) * 0.015),
+				Vector3(180, 0, (i - 1) * 12.0), false)
+		_dorn(b, knie + Vector3(0, 0, 0.05), knie + Vector3(0.02 * s, 0.07, 0.17), 0.032, horn_f)
+	b.teil(Stil3D.zylinder(0.27, 0.22, 0.12), eisen_s, Vector3(0, 0.38, 0) + hoch)
+	for i in 3:
+		b.teil(Stil3D.prisma(0.11, 0.2 if i == 1 else 0.15, 0.025), _p("schwarz") * 1.3,
+			Vector3(-0.14 + i * 0.14, 0.27 - (0.02 if i == 1 else 0.0), 0.22 - absf(i - 1) * 0.04) + hoch, Vector3(180, (i - 1) * 24.0, 0))
+	var ob := pu.teilsatz()
+	ob.teil(Stil3D.zylinder(0.34, 0.22, 0.36), d, Vector3(0, 0.6, 0))
+	ob.teil(Stil3D.box(0.3, 0.2, 0.05), d * 0.75, Vector3(0, 0.5, 0.22), Vector3(-10, 0, 0))
+	ob.teil(Stil3D.box(0.32, 0.035, 0.055), _p("gold") * 0.7, Vector3(0, 0.4, 0.215), Vector3(-10, 0, 0), false)
+	ob.teil(Stil3D.kugel(0.065, -1, 10), lava, Vector3(0, 0.63, 0.275), Vector3.ZERO, false, 1.0)
+	ob.teil(_ring(0.064, 0.095, 12, 4), eisen_s, Vector3(0, 0.63, 0.27), Vector3(78, 0, 0), false)
+	# Lavarisse vom Kern aus
+	for r in [[-0.11, 0.69, 38.0, 0.12], [0.12, 0.7, -42.0, 0.13], [-0.1, 0.55, -30.0, 0.11], [0.11, 0.54, 34.0, 0.1],
+			[-0.19, 0.74, 62.0, 0.09], [0.2, 0.75, -60.0, 0.09]]:
+		ob.teil(Stil3D.box(0.017, float(r[3]), 0.014), lava, Vector3(float(r[0]), float(r[1]), 0.285 - absf(float(r[0])) * 0.22),
+			Vector3(-8, 0, float(r[2])), false, 0.9)
+	for s in [-1.0, 1.0]:
+		var sch := Vector3(0.36 * s, 0.77, 0)
+		ob.teil(Stil3D.kugel(0.175, 0.2), eisen_s, sch)
+		for i in 3:
+			ob.teil(Stil3D.box(0.014, 0.09, 0.014), lava, sch + Vector3(0.04 * s - i * 0.04 * s, 0.03, 0.155 - i * 0.03),
+				Vector3(-30, 0, 20 * s), false, 0.9)
+		_dorn(ob, sch + Vector3(0.08 * s, 0.09, 0.0), sch + Vector3(0.23 * s, 0.34, -0.02) * Vector3(1, 1, 1), 0.06, eisen_s * 1.5)
+		_dorn(ob, sch + Vector3(0.11 * s, 0.02, 0.06), sch + Vector3(0.3 * s, 0.11, 0.1), 0.045, eisen_s * 1.5)
+		_dorn(ob, sch + Vector3(0.05 * s, 0.1, -0.08), sch + Vector3(0.1 * s, 0.27, -0.14), 0.042, eisen_s * 1.5)
+		# Kette über die Brust
+		for i in 4:
+			ob.teil(_ring(0.014, 0.032, 6, 3), _p("eisen"), Vector3((0.24 - i * 0.065) * s, 0.72 - i * 0.075 + (i * i) * 0.004,
+				0.255 + i * 0.012), Vector3(70, 0, (35.0 + 90.0 * (i % 2)) * s), false)
+	# Schädeltrophäe in der Kettenmitte
+	var sk := Vector3(0, 0.47, 0.32)
+	ob.teil(Stil3D.box(0.11, 0.09, 0.06), _p("knochen"), sk)
+	ob.teil(Stil3D.box(0.075, 0.04, 0.05), _p("knochen") * 0.85, sk + Vector3(0, -0.06, -0.005))
+	for s in [-1.0, 1.0]:
+		ob.teil(Stil3D.box(0.028, 0.028, 0.01), _p("schwarz"), sk + Vector3(0.026 * s, 0.008, 0.033), Vector3.ZERO, false)
+	# Zerfetzter Umhang, Pfeilschwanz
+	ob.teil(Stil3D.box(0.58, 0.4, 0.035), _p("schwarz") * 1.2, Vector3(0, 0.56, -0.26), Vector3(10, 0, 0))
+	for i in 5:
+		var lang := 0.3 + 0.1 * float(i % 2)
+		ob.teil(Stil3D.prisma(0.14, lang, 0.02), _p("schwarz") * (1.2 if i % 2 == 0 else 0.9),
+			Vector3(-0.24 + i * 0.12, 0.38 - lang * 0.5, -0.3 - 0.006 * float(i % 2)), Vector3(190, 0, (i - 2) * 6.0))
+	ob.teil(Stil3D.box(0.5, 0.36, 0.01), dd, Vector3(0, 0.57, -0.24), Vector3(10, 0, 0), false)
+	_strebe(b, Vector3(0, 0.3, -0.2) + hoch, Vector3(0.14, 0.13, -0.46), 0.028, d)
+	b.teil(Stil3D.prisma(0.14, 0.14, 0.03), eisen_s, Vector3(0.18, 0.09, -0.52), Vector3(0, 90, 120))
+	var kb := {"ob": ob, "t": Transform3D(Basis(), hoch), "kz": Vector3.ZERO, "kb": ob, "sx": 0.4, "sy": 0.74,
+		"kr": 0.2}
+	# Kopf-Glied: breiter Kiefer, Maul mit Fängen, Glutaugen, Brauenwulst,
+	# Stachelbart, riesige Stierhörner um die schwarze Eisenkrone
 	var hals := Vector3(0, 0.84, 0.04)
-	var kopf := pu.glied("kopf", hals)
+	var kopf_glied := pu.glied("kopf", hals + hoch)
+	var kopf := pu.teilsatz()  # am Ende um den Hals verkleinert übernommen
 	kb["kb"] = kopf
 	kb["hals"] = hals
 	var kz := Vector3(0, 0.16, 0.04)
 	kb["kz"] = kz
 	kopf.teil(Stil3D.kugel(0.2, 0.38), d, kz)
-	kopf.teil(Stil3D.kugel(0.17, 0.2), d * 0.92, kz + Vector3(0, -0.11, 0.07))
-	kopf.teil(Stil3D.box(0.26, 0.05, 0.07), dd, kz + Vector3(0, 0.075, 0.15), Vector3(14, 0, 0), false)
+	kopf.teil(Stil3D.box(0.32, 0.15, 0.2), d * 0.9, kz + Vector3(0, -0.12, 0.07), Vector3(6, 0, 0))
+	kopf.teil(Stil3D.box(0.34, 0.065, 0.09), dd, kz + Vector3(0, 0.085, 0.15), Vector3(14, 0, 0), false)
 	for s in [-1.0, 1.0]:
-		Gliederpuppe.auge(kopf, kz + Vector3(0.075 * s, 0.025, 0.155), 0.045, {"iris": glut, "iris_leuchten": 0.8,
-			"pupille": "schlitz", "seite": s})
-		Gliederpuppe.kette(kopf, _t(kz + Vector3(0.16 * s, 0.1, 0.0), Vector3(0, 0, -80 * s)), 3, 0.32 * horn, 0.06, 0.015,
-			Vector3(-25, 0, 32 * s), _p("knochen") * 0.9, _p("boss_siegel") if boss else null, 0.6 if boss else 0.0)
-	Gliederpuppe.mund(kopf, kz + Vector3(0, -0.13, 0.17), 0.14, "unterbiss", {"hauer": 0.07})
-	kopf.teil(Stil3D.kegel(0.05, 0.12, 8), _p("schwarz"), kz + Vector3(0, -0.24, 0.12), Vector3(165, 0, 0))
+		Gliederpuppe.auge(kopf, kz + Vector3(0.082 * s, 0.018, 0.17), 0.064,
+			{"weiss": _p("schwarz"), "iris": glut, "iris_leuchten": 1.0, "pupille": "keine", "glanz": false, "hoch": 0.85, "iris_r": 0.9,
+				"seite": s})
+		kopf.teil(Stil3D.box(0.14, 0.045, 0.05), eisen_s, kz + Vector3(0.085 * s, 0.078, 0.19), Vector3(0, 0, 26.0 * s), false)
+		# Stierhörner: weit ausladend, dann nach oben und vorn
+		var h0 := kz + Vector3(0.15 * s, 0.07, -0.01)
+		var h1 := h0 + Vector3(0.22 * s, 0.01, 0.01) * horn
+		var h2 := h1 + Vector3(0.11 * s, 0.16, 0.07) * horn
+		var spitze := h2 + Vector3(-0.05 * s, 0.2, 0.1) * horn
+		_kegel_strebe(kopf, h0, h1, 0.095, 0.072, horn_f)
+		_kegel_strebe(kopf, h1, h2, 0.074, 0.046, horn_f)
+		_kegel_strebe(kopf, h2, spitze, 0.047, 0.0, _p("boss_siegel") if boss else horn_f, 0.6 if boss else 0.0)
+		kopf.teil(_ring(0.07, 0.092, 8, 3), _p("gold") * 0.75, h1, Vector3(0, 0, 70.0 * s), false)  # Hornring
+		_dorn(kopf, kz + Vector3(0.085 * s, -0.17, 0.17), kz + Vector3(0.095 * s, -0.055, 0.2), 0.03, _p("knochen"))  # Hauer
+		_dorn(kopf, kz + Vector3(0.14 * s, -0.16, 0.06), kz + Vector3(0.26 * s, -0.22, 0.09), 0.036, horn_f)
+	Gliederpuppe.mund(kopf, kz + Vector3(0, -0.125, 0.172), 0.18, "fies", {"farbe": _p("schwarz"), "zaehne": 6})
+	for i in 3:
+		var x := -0.06 + i * 0.06
+		_dorn(kopf, kz + Vector3(x, -0.19, 0.13), kz + Vector3(x * 1.3, -0.3 - (0.04 if i == 1 else 0.0), 0.14), 0.035, horn_f)
+	var krone_t := _t(kz + Vector3(0, 0.15, -0.02))
 	if boss:
-		Gliederpuppe.krone(kopf, _t(kz + Vector3(0, 0.15, -0.02)), 0.15, 7, _p("gold"), _p("drachenblut"), 0.35, _p("umhang"))
+		Gliederpuppe.krone(kopf, krone_t, 0.15, 7, _p("eisen").darkened(0.45), _p("drachenblut"), 0.6, _p("boss_siegel"))
 	else:
-		Gliederpuppe.krone(kopf, _t(kz + Vector3(0, 0.15, -0.02)), 0.14, 5, _p("gold"), d, 0.3)
-	# Flügel gefaltet hinten
+		Gliederpuppe.krone(kopf, krone_t, 0.14, 5, _p("eisen").darkened(0.45), lava, 0.7)
+	# Halb gespannte Flügel mit Krallen
 	for s in [-1.0, 1.0]:
-		var fl := pu.glied("fluegel_r" if s > 0 else "fluegel_l", Vector3(0.14 * s, 0.76, -0.2), Vector3(0, 30 * s, 0))
+		var fl := pu.glied("fluegel_r" if s > 0 else "fluegel_l", Vector3(0.14 * s, 0.76, -0.2) + hoch, Vector3(0, 17 * s, 0))
+		var erstes := Vector3.ZERO
+		var enden: Array[Vector3] = []
 		for i in 4:
-			var w := (70.0 - i * 28.0) * GRAD
-			_strebe(fl, Vector3.ZERO, Vector3(cos(w) * 0.42 * s, sin(w) * 0.42, -0.05), 0.022, dd)
+			var w := (66.0 - i * 27.0) * GRAD
+			var l := 0.6 - 0.03 * i
+			var ende := Vector3(cos(w) * l * s, sin(w) * l, -0.05)
+			_kegel_strebe(fl, Vector3.ZERO, ende, 0.03, 0.014, dd)
+			enden.append(ende)
+			if i == 0:
+				erstes = ende
 		for i in 3:
-			var w := (56.0 - i * 28.0) * GRAD
-			fl.teil(Stil3D.prisma(0.16, 0.38, 0.015), dd * 1.25, Vector3(cos(w) * 0.2 * s, sin(w) * 0.2, -0.05),
-				Vector3(0, 0, -90 * s + rad_to_deg(w) * s))
+			_membran(fl, Vector3(0, 0, -0.06), enden[i] * 0.94 + Vector3(0, 0, -0.01), enden[i + 1] * 0.94 + Vector3(0, 0, -0.01),
+				dd * (1.35 if i % 2 == 0 else 1.15))
+		_dorn(fl, erstes, erstes + Vector3(0.03 * s, 0.14, 0.02), 0.028, _p("knochen"))
 	# Flammenschwert einhändig rechts, steil neben dem Kopf (Gesicht, Augen und
 	# Krone frei); die linke Faust hängt frei seitlich.
-	var arme := _arme(pu, kb, Vector3(-28, -20, 14), Vector3(-20, 0, -14), {"farbe": d, "hand": dd, "laenge": 0.36,
-		"r": 0.085, "hand_r": 0.085})
+	var arme := _arme(pu, kb, Vector3(-28, -20, 16), Vector3(-20, 0, -16), {"farbe": d, "hand": dd, "laenge": 0.36,
+		"r": 0.09, "hand_r": 0.09})
 	var rb: Bausatz = arme[0]["b"]
-	var t := _lage(arme[0], Vector3(0.15, 0.9, 0.35))
+	var t := _lage(arme[0], Vector3(0.36, 0.86, 0.34))
 	_messen("waffe", "arm_r", t)
-	_messen("kopf", "kopf", kz, 0.2)
-	_messen("hand_l", "arm_l", arme[1]["hand"], 0.085)
-	rb.teil_t(Stil3D.zylinder(0.03, 0.03, 0.2, 8), _p("schwarz") * 1.3, t)
+	_messen("kopf", "kopf", kz * KOPF_SKALA, 0.2 * KOPF_SKALA)
+	_messen("hand_l", "arm_l", arme[1]["hand"], 0.09)
+	for arm in arme:
+		var ab: Bausatz = arm["b"]
+		ab.teil(Stil3D.zylinder(0.105, 0.095, 0.1, 8), eisen_s, Vector3(0, -0.24, 0))
+		for i in 3:
+			_dorn(ab, Vector3(0, -0.21 - i * 0.035, -0.08), Vector3(0, -0.19 - i * 0.035, -0.19), 0.028, horn_f)
+	rb.teil_t(Stil3D.zylinder(0.032, 0.032, 0.22, 8), _p("schwarz") * 1.3, t)
 	for s in [-1.0, 1.0]:
-		Gliederpuppe.kette(rb, _at(t, Vector3(0.04 * s, 0.11, 0), Vector3(0, 0, -70 * s)), 2, 0.14, 0.03, 0.008, Vector3(0, 0, 40 * s),
-			_p("obsidian") * 1.2)
+		_dorn(rb, t * Vector3(0.02 * s, 0.11, 0), t * Vector3(0.19 * s, 0.2, 0), 0.04, eisen_s * 1.5)
 	for i in 4:
-		rb.teil_t(Stil3D.box(0.11 - i * 0.012, 0.2, 0.03), _p("obsidian"), _at(t, Vector3(0.012 * (i % 2), 0.2 + i * 0.18, 0)))
-		rb.teil_t(Stil3D.box(0.016, 0.19, 0.036), glut, _at(t, Vector3(0.06 - i * 0.006 + 0.012 * (i % 2), 0.2 + i * 0.18, 0)),
-			false, 0.8)
-	rb.teil_t(Stil3D.prisma(0.07, 0.14, 0.03), _p("obsidian"), _at(t, Vector3(0, 0.9, 0)))
-	pu.meta("anker_ruecken", Vector3(0, 0.66, -0.3)).meta("brust_y", 0.42)
-	pu.uebernehmen(ob, Transform3D())
-	pu.meta("anker_kopf", kz + Vector3(0, 0.3, 0)).meta("anker_kopf_glied", "kopf")
+		rb.teil_t(Stil3D.box(0.13 - i * 0.012, 0.2, 0.03), eisen_s, _at(t, Vector3(0.012 * (i % 2), 0.22 + i * 0.18, 0)))
+		rb.teil_t(Stil3D.box(0.022, 0.19, 0.036), lava, _at(t, Vector3(0.07 - i * 0.006 + 0.012 * (i % 2), 0.22 + i * 0.18, 0)),
+			false, 1.0)
+		rb.teil_t(Stil3D.prisma(0.06, 0.09, 0.02), lava, _at(t, Vector3(-0.085 + i * 0.008, 0.24 + i * 0.18, 0),
+			Vector3(0, 0, 55)), false, 1.0)
+	rb.teil_t(Stil3D.prisma(0.09, 0.16, 0.03), eisen_s, _at(t, Vector3(0, 0.95, 0)))
+	pu.meta("anker_ruecken", Vector3(0, 0.66, -0.34) + hoch).meta("brust_y", 0.42 + BEIN_PLUS)
+	pu.uebernehmen(ob, kb["t"])
+	kopf_glied.bausatz(kopf, Transform3D(Basis.from_scale(Vector3.ONE * KOPF_SKALA), Vector3.ZERO))
+	pu.meta("anker_kopf", (kz + Vector3(0, 0.45, 0)) * KOPF_SKALA).meta("anker_kopf_glied", "kopf")
 
 
 ## Pilzhexe: bucklige kleine Pilzfrau, Flechtenumhang mit Fransen, riesiger

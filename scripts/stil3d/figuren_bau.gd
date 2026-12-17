@@ -664,62 +664,105 @@ static func troll(massstab := 1.0, boss := false, akzent: Variant = null) -> Nod
 static func _troll_puppe(g: float, boss: bool, akzent: Variant) -> Gliederpuppe:
 	var pu := Gliederpuppe.new("Troll", g)
 	pu.meta("anim", "troll").meta("wippen", 0.008).meta("drehung", 12.0)
-	pu.meta("anker_kopf", Vector3(0, 0.74, 0.25)).meta("anker_ruecken", Vector3(0, 0.66, -0.3))
-	var haut := _p("troll")
+	# Längere, dickere Beine, breitere Schultern, Kopf tief und vorgestreckt.
+	var hoch := Vector3(0, 0.07, 0)
+	var kopf := Vector3(0, 0.57, 0.3) + hoch
+	var kopf_skala := 1.07
+	pu.meta("anker_kopf", kopf + Vector3(0, 0.21, 0)).meta("anker_ruecken", Vector3(0, 0.66, -0.34) + hoch)
+	var haut := _p("troll").lerp(_p("stein_dunkel"), 0.26)
+	var knochen := _p("knochen").darkened(0.1)
+	var eisen := _p("eisen").lerp(_p("braun"), 0.3).darkened(0.12)
+	var leder := _p("leder").darkened(0.25)
 	var b := pu.rumpf
-	# Kurze O-Beine mit Klumpfüßen und Knochen-Zehen
+	# Kurze O-Beine mit Klumpfüßen und dunklen Krallen
 	for s in [-1.0, 1.0]:
-		b.teil(Stil3D.kapsel(0.085, 0.22), haut.darkened(0.12), Vector3(0.13 * s, 0.15, 0.0), Vector3(0, 0, -12.0 * s))
-		b.teil(Stil3D.kugel(0.11, 0.09), haut.darkened(0.2), Vector3(0.15 * s, 0.045, 0.05))
+		b.teil(Stil3D.zylinder(0.1, 0.085, 0.3, 8), haut.darkened(0.12), Vector3(0.135 * s, 0.19, 0.0), Vector3(0, 0, -10.0 * s))
+		b.fasenbox(Vector3(0.19, 0.1, 0.23), 0.03, haut.darkened(0.22), Transform3D(Basis(), Vector3(0.155 * s, 0.05, 0.05)))
 		for z in 3:
-			b.teil(Stil3D.kugel(0.026), _p("knochen"), Vector3(0.15 * s + (z - 1) * 0.045, 0.04, 0.15),
-				Vector3.ZERO, false)
-	# Lendenschurz mit Knochengürtel
-	b.teil(Stil3D.zylinder(0.25, 0.3, 0.14), _p("leder"), Vector3(0, 0.27, 0.01))
+			b.teil(Stil3D.prisma(0.04, 0.085, 0.03), knochen.darkened(0.2), Vector3(0.155 * s + (z - 1) * 0.052, 0.033, 0.19),
+				Vector3(90, 0, 0), false)
+	# Zerrissener Lendenschurz, Gürtel mit Schädeltrophäen
+	b.teil(Stil3D.zylinder(0.25, 0.29, 0.11), leder, Vector3(0, 0.29, 0.01) + hoch)
+	for i in 5:
+		var w := (-64.0 + i * 32.0)
+		b.teil(Stil3D.prisma(0.14, 0.15 + 0.06 * float(i % 2), 0.02), leder.darkened(0.2),
+			Vector3(sin(deg_to_rad(w)) * 0.27, 0.2 - 0.03 * float(i % 2), cos(deg_to_rad(w)) * 0.27) + hoch, Vector3(180, w, 0))
 	for i in 3:
-		b.teil(Stil3D.kapsel(0.022, 0.11), _p("knochen"), Vector3(-0.1 + i * 0.1, 0.31, 0.27 - absf(i - 1) * 0.02),
-			Vector3(0, 0, 90), false)
-	# Rumpf: abgeflachte Kugel 15° vor, heller Bauch, Buckel hinten oben,
-	# Schultern höher als der Kopf
-	b.teil(Stil3D.kugel(0.34, 0.54), haut, Vector3(0, 0.5, 0.0), Vector3(15, 0, 0))
-	b.teil(Stil3D.kugel(0.22, 0.3), haut.lightened(0.2), Vector3(0, 0.44, 0.16), Vector3.ZERO, false)  # Bauch: Farbfläche, ohne Hülle
-	b.teil(Stil3D.kugel(0.21, 0.24), haut, Vector3(0, 0.7, -0.12))
+		var w := (-36.0 + i * 36.0)
+		var p := Vector3(sin(deg_to_rad(w)) * 0.3, 0.29, cos(deg_to_rad(w)) * 0.3) + hoch
+		b.teil(Stil3D.box(0.092, 0.082, 0.05), knochen, p, Vector3(0, w, 0))
+		b.teil(Stil3D.box(0.055, 0.032, 0.04), knochen.darkened(0.15), p + Vector3(0, -0.055, 0), Vector3(0, w, 0), false)
+		var vor := Basis.from_euler(Vector3(0, deg_to_rad(w), 0))
+		for s in [-1.0, 1.0]:
+			b.teil(Stil3D.box(0.024, 0.024, 0.01), _p("schwarz"), p + vor * Vector3(0.022 * s, 0.006, 0.027), Vector3(0, w, 0), false)
+	# Rumpf: abgeflachte Kugel 15° vor, Bauch, Buckel hinten oben, Schultern
+	# höher als der Kopf
+	b.teil(Stil3D.kugel(0.34, 0.54), haut, Vector3(0, 0.5, 0.0) + hoch, Vector3(15, 0, 0))
+	b.teil(Stil3D.kugel(0.22, 0.3), haut.lightened(0.1), Vector3(0, 0.44, 0.16) + hoch, Vector3.ZERO, false)  # Bauch: Farbfläche, ohne Hülle
+	b.teil(Stil3D.kugel(0.21, 0.24), haut, Vector3(0, 0.7, -0.12) + hoch)
 	for s in [-1.0, 1.0]:
-		b.teil(Stil3D.kugel(0.15, -1.0, 8), haut, Vector3(0.28 * s, 0.67, 0.03))
-	# Moos-Flecken und Steinwarzen auf dem Rücken
-	for v in [Vector3(-0.07, 0.8, -0.17), Vector3(0.13, 0.72, -0.26), Vector3(-0.04, 0.6, -0.33)]:
-		b.teil(Stil3D.kugel(0.085, 0.07), _p("moos_dunkel"), v, Vector3(-50, 0, 0), false)
-	for v in [Vector3(0.07, 0.81, -0.12), Vector3(-0.15, 0.72, -0.24), Vector3(0.2, 0.6, -0.26),
-			Vector3(-0.07, 0.52, -0.35)]:
-		b.teil(Stil3D.kugel(0.028), _p("stein"), v, Vector3.ZERO, false)
-	# Kleiner Kopf tief vorn: Hängeohren, Brauenwulst, kleine Augen,
-	# Knollennase, Unterbiss mit Hauern
-	var kopf := Vector3(0, 0.58, 0.25)
-	b.teil(Stil3D.kugel(0.16, 0.3), haut, kopf)
+		b.teil(Stil3D.kugel(0.162, -1.0, 8), haut, Vector3(0.305 * s, 0.67, 0.03) + hoch)
+	# Narben über Brust und Bauch, Moos auf dem Rücken
+	for n in [[0.13, 0.5, 0.345, 38.0], [0.17, 0.47, 0.33, 38.0], [-0.09, 0.39, 0.39, -50.0]]:
+		b.teil(Stil3D.box(0.016, 0.14, 0.012), haut.darkened(0.45), Vector3(n[0], n[1], n[2]) + hoch, Vector3(10, 0, n[3]), false)
+	b.teil(Stil3D.kugel(0.085, 0.07), _p("moos_dunkel").darkened(0.2), Vector3(0.14, 0.72, -0.27) + hoch, Vector3(-50, 0, 0), false)
+	# Knochendornen aus dem Buckel
+	for d in [[Vector3(0, 0.86, -0.14), Vector3(0, 1.08, -0.24)], [Vector3(-0.13, 0.82, -0.18), Vector3(-0.23, 0.99, -0.3)],
+			[Vector3(0.13, 0.82, -0.18), Vector3(0.23, 0.99, -0.3)], [Vector3(0, 0.74, -0.3), Vector3(0, 0.86, -0.49)]]:
+		ZweibeinerBau._dorn(b, (d[0] as Vector3) + hoch, (d[1] as Vector3) + hoch, 0.052, knochen)
+	# Eiserne Stachelschulter links mit Riemen quer über die Brust
+	var sch := Vector3(-0.33, 0.73, 0.03) + hoch
+	b.teil(ZweibeinerBau._halbkugel(0.19, 0.15), eisen, sch, Vector3(0, 0, 26))
+	ZweibeinerBau._dorn(b, sch + Vector3(-0.07, 0.11, 0.02), sch + Vector3(-0.2, 0.3, 0.04), 0.05, eisen * 1.5)
+	ZweibeinerBau._dorn(b, sch + Vector3(-0.14, 0.05, -0.03), sch + Vector3(-0.35, 0.11, -0.06), 0.045, eisen * 1.5)
+	ZweibeinerBau._dorn(b, sch + Vector3(0.0, 0.13, -0.04), sch + Vector3(-0.02, 0.31, -0.1), 0.042, eisen * 1.5)
+	b.teil(Stil3D.box(0.075, 0.2, 0.03), leder, Vector3(-0.22, 0.52, 0.29) + hoch, Vector3(-4, -34, 56), false)
+	b.teil(Stil3D.box(0.075, 0.26, 0.03), leder, Vector3(-0.04, 0.41, 0.385) + hoch, Vector3(4, -8, 64), false)
+	# Kopf: zerfetzte Ohren, Brauen als böses V, Glutaugen, Knochen durch die
+	# Nase, vorstehender Kiefer mit Reißzähnen und Hauern, Irokese
+	var k := pu.teilsatz()
+	k.teil(Stil3D.kugel(0.16, 0.3), haut, kopf)
+	k.teil(Stil3D.box(0.23, 0.085, 0.11), haut.darkened(0.1), kopf + Vector3(0, -0.115, 0.1), Vector3(6, 0, 0))
+	var glut: Variant = _p("boss_siegel") if boss else (akzent if akzent != null else _p("flamme"))
 	for s in [-1.0, 1.0]:
-		b.teil(Stil3D.prisma(0.1, 0.12, 0.035), haut.darkened(0.1), kopf + Vector3(0.155 * s, 0.0, -0.02),
-			Vector3(0, -20.0 * s, -78.0 * s))
-	b.teil(Stil3D.box(0.22, 0.05, 0.08), haut.darkened(0.3), kopf + Vector3(0, 0.072, 0.115), Vector3(12, 0, 0), false)
-	var glut: Variant = _p("boss_siegel") if boss else akzent
-	for s in [-1.0, 1.0]:
-		var o := {"seite": s}
-		if glut != null:
-			o["iris"] = glut
-			o["iris_leuchten"] = 0.8
-		Gliederpuppe.auge(b, kopf + Vector3(0.064 * s, 0.022, 0.126), 0.04, o)
-	b.teil(Stil3D.kugel(0.062, 0.07), haut.darkened(0.08), kopf + Vector3(0, -0.035, 0.17))
-	Gliederpuppe.mund(b, kopf + Vector3(0, -0.095, 0.13), 0.13, "unterbiss",
-		{"hauer": 0.075 * (1.3 if boss else 1.0), "hauer_leuchten": 0.4 if boss else 0.0,
-		"hauer_farbe": _p("knochen")})
+		k.teil(Stil3D.prisma(0.11, 0.17, 0.035), haut.darkened(0.1), kopf + Vector3(0.18 * s, 0.025, -0.02),
+			Vector3(0, -20.0 * s, -70.0 * s))
+		k.teil(Stil3D.box(0.13, 0.05, 0.085), haut.darkened(0.42), kopf + Vector3(0.062 * s, 0.075, 0.12),
+			Vector3(12, 0, 22.0 * s), false)
+		Gliederpuppe.auge(k, kopf + Vector3(0.064 * s, 0.022, 0.128), 0.042,
+			{"weiss": _p("schwarz"), "iris": glut, "iris_leuchten": 1.0, "pupille": "keine", "glanz": false, "seite": s})
+		var h0 := kopf + Vector3(0.085 * s, -0.115, 0.15)
+		var h1 := h0 + Vector3(0.05 * s, 0.05, 0.04) * (1.3 if boss else 1.0)
+		ZweibeinerBau._kegel_strebe(k, h0, h1, 0.033, 0.024, knochen)
+		ZweibeinerBau._dorn(k, h1, h1 + Vector3(0.012 * s, 0.11, -0.005) * (1.3 if boss else 1.0), 0.024,
+			knochen, 0.4 if boss else 0.0)
+	k.teil(Stil3D.box(0.075, 0.07, 0.06), haut.darkened(0.08), kopf + Vector3(0, -0.025, 0.17))
+	k.teil(Stil3D.box(0.15, 0.022, 0.022), knochen, kopf + Vector3(0, -0.045, 0.2), Vector3(0, 0, 8))
+	Gliederpuppe.mund(k, kopf + Vector3(0, -0.105, 0.158), 0.13, "fies", {"farbe": _p("schwarz"), "zaehne": 4,
+		"zahn": knochen})
+	for i in 3:
+		k.teil(Stil3D.prisma(0.05, 0.11 - absf(i - 1) * 0.025, 0.04), _p("schwarz").lerp(_p("braun"), 0.35),
+			kopf + Vector3(0, 0.17 - absf(i - 1) * 0.022, 0.07 - i * 0.07), Vector3(-16.0 * (i - 0.5), 0, 0))
+	pu.uebernehmen(k, Transform3D(Basis.from_scale(Vector3.ONE * kopf_skala), kopf * (1.0 - kopf_skala)))
 	# Arme: lange Arme mit Riesenfäusten (fast bis zum Boden); rechts die
-	# Baumkeule, in Ruhe aufrecht vor der Schulter (beste Silhouette).
+	# genagelte Baumkeule, in Ruhe aufrecht vor der Schulter (beste Silhouette).
 	for s in [-1.0, 1.0]:
 		var glied_name := "arm_r" if s > 0.0 else "arm_l"
 		var ruhe := Vector3(-108, 0, 6) if s > 0.0 else Vector3(-10, 0, -12)
-		var arm := pu.glied(glied_name, Vector3(0.37 * s, 0.67, 0.04), ruhe)
-		var hand := Gliederpuppe.arm(arm, 0.44, 0.085, haut, haut.darkened(0.1), 0.115)
+		var arm := pu.glied(glied_name, Vector3(0.4 * s, 0.67, 0.04) + hoch, ruhe)
+		var hand := Gliederpuppe.arm(arm, 0.48, 0.092, haut, haut.darkened(0.14), 0.12)
+		arm.teil(Stil3D.zylinder(0.112, 0.106, 0.075, 8), eisen, Vector3(0, -0.34, 0), Vector3.ZERO, false)
 		if s > 0.0:
-			Gliederpuppe.waffe(arm, "baumkeule", Gliederpuppe.griff(hand, Vector3(118, 0, 0)))
+			var keule := Gliederpuppe.griff(hand, Vector3(118, 0, 0))
+			Gliederpuppe.waffe(arm, "baumkeule", keule)
+			for i in 6:
+				var w := TAU * i / 6.0
+				var h := 0.46 + 0.11 * float(i % 2)
+				var aus := Vector3(sin(w), 0, cos(w))
+				ZweibeinerBau._dorn(arm, keule * (aus * 0.09 + Vector3(0, h, 0)), keule * (aus * 0.215 + Vector3(0, h + 0.02, 0)),
+					0.032, eisen * 1.6)
+			arm.teil_t(Stil3D.zylinder(0.114, 0.112, 0.07, 10), _p("drachenblut").darkened(0.25),
+				keule * Transform3D(Basis(), Vector3(0, 0.6, 0)), false)
 	return pu
 
 

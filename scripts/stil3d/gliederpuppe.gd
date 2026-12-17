@@ -205,8 +205,11 @@ static func auge(b: Bausatz, pos: Vector3, r: float, o := {}) -> void:
 		var rp := r * 0.56
 		var tiefe_p := 1.1 * r - rp
 		if iris != null:
-			var ri := r * 0.66
-			b.teil(Stil3D.kugel(ri, ri * 2.0 * flach, 6), iris, pos + blick * (1.06 * r - ri), Vector3.ZERO,
+			var ri := r * float(o.get("iris_r", 0.66))
+			# Große Glutiris (iris_r): feiner und weiter vorn, sonst sticht der Augapfel durch.
+			var gross := o.has("iris_r")
+			b.teil(Stil3D.kugel(ri, ri * 2.0 * flach, 10 if gross else 6), iris,
+				pos + blick * ((1.14 if gross else 1.06) * r - ri), Vector3.ZERO,
 				false, float(o.get("iris_leuchten", 0.0)))
 			rp = r * 0.34
 			tiefe_p = 1.13 * r - rp

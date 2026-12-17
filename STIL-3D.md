@@ -1059,7 +1059,13 @@ leiten dorthin (Aufrufer unverändert). Der Troll bleibt in `FigurenBau`.
   und als Ganzes um den Nacken (y 0.66) auf `KOPF_SKALA` 0.88 verkleinert
   (Kopfsatz in `kb["kb"]` — alles, was sich auf `kz` bezieht, gehört dorthin);
   Beine `BEIN_PLUS` 0.06 länger (Roben `ROBE_PLUS` 0.04), Rumpf und Schultern
-  in der Breite × `BREIT` 1.1, Handziele rücken mit nach außen.
+  in der Breite × `BREIT` 1.1, Handziele rücken mit nach außen. Skelett,
+  Klein-Dämon, Dämonenfürst (eigene Körper) und Troll (`FigurenBau`, Kopf
+  × 1.07, damit das Gesicht lesbar bleibt) folgen derselben Richtung.
+- **Düstere Vier** (2026-12-17): Skelett, Klein-Dämon, Dämonenfürst und
+  Troll tragen Silhouetten-Merkmale (Hornhelm/Umhang, große Hörner und
+  Flughäute `_membran`, Dornen, Schädel). Glutaugen, die blinzeln sollen:
+  dunkler Augapfel mit `iris` und `iris_r`, nicht `hohl`.
 - **Kluft ohne Rüstung** je Waffe (`ZweibeinerBau.kluft`): Klinge =
   Waffenknecht (Gambeson, Eisenhut), Dolch = Dieb (Kopftuch, Mundtuch,
   Messergurt), Axt = Berserker (Fellkragen, Haarkamm, Kriegsbemalung),

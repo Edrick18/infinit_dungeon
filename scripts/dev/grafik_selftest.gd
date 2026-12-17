@@ -619,7 +619,7 @@ func _test_gliederpuppe() -> void:
 	_check((zweiter.get_child(0) as MeshInstance3D).mesh == (troll.get_child(0) as MeshInstance3D).mesh,
 		"Mesh-Cache: gleiche Gegner teilen dieselben Meshes")
 	var arm: Node3D = glieder["arm_r"]
-	_check(arm.position.y > 0.8 and arm.position.y < 1.0, "Schultergelenk auf Figurhöhe x 1.4")
+	_check(arm.position.y > 0.8 and arm.position.y < 1.1, "Schultergelenk auf Figurhöhe x 1.4")
 	# Animation: Angriff weicht ab, am Ende exakt Ruhe; Wurzel-Versatz zurück auf 0.
 	var mitte := Gliederpuppe.beleben(troll, -1.0, 0.3)
 	var aus_ruhe := not arm.rotation.is_equal_approx(arm.get_meta("ruhe"))
