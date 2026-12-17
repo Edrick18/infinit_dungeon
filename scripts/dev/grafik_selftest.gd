@@ -1494,10 +1494,16 @@ func _brust_abstand(f: Dictionary) -> float:
 	for i in 21:
 		var q := wt.origin + d * lerpf(-0.06, bis, i / 20.0)
 		var ql := bt * q
-		var rumpf_r := 0.18 + clampf((q.y - 0.325) / 0.31, 0.0, 1.0) * 0.07
 		m = minf(m, minf(minf(_box_abstand(ql, Vector3(0.16, 0.11, 0.03)),
-			_box_abstand(ql - Vector3(0, 0.003, 0.015), Vector3(0.0175, 0.1, 0.035))), Vector2(q.x, q.z).length() - rumpf_r))
+			_box_abstand(ql - Vector3(0, 0.003, 0.015), Vector3(0.0175, 0.1, 0.035))), _rumpf_abstand(q)))
 	return m
+
+
+## Abstand zum Keil-Rumpf (Tank): in der Breite gestreckt, um die längeren
+## Beine angehoben.
+func _rumpf_abstand(q: Vector3) -> float:
+	var r := 0.18 + clampf((q.y - ZweibeinerBau.BEIN_PLUS - 0.325) / 0.31, 0.0, 1.0) * 0.07
+	return Vector2(q.x / ZweibeinerBau.BREIT, q.z).length() - r
 
 
 ## Punkte im Kopf einer Großaxt (Doppelblatt, Griff 0.1 tiefer gefasst) bzw.
@@ -1526,12 +1532,13 @@ func _gesicht_frei(f: Dictionary, waffe: String) -> float:
 	var kopf := _mess_lage(f, "kopf").origin
 	var proben := _waffenkopf_punkte(waffe, _mess_lage(f, "waffe"))
 	var m := INF
+	var skala := _mess_r(f, "kopf") / 0.21  # Gesichtspunkte wachsen mit dem Kopf
 	for psi in [0.0, 24.0, 40.0, -24.0, -40.0]:
 		for hoch in [0.0, 19.0]:
 			var dreh := Basis(Vector3.RIGHT, deg_to_rad(hoch)) * Basis(Vector3.UP, deg_to_rad(psi))
 			for v in [Vector3(0, -0.085, 0.192), Vector3(0.118, -0.045, 0.165), Vector3(-0.118, -0.045, 0.165),
 					Vector3(0.075, 0.01, 0.2), Vector3(-0.075, 0.01, 0.2)]:
-				var g: Vector3 = dreh * (kopf + v)
+				var g: Vector3 = dreh * (kopf + v * skala)
 				for q in proben:
 					var qq: Vector3 = dreh * q
 					if qq.z > g.z:
@@ -1592,10 +1599,9 @@ func _test_figur_lagen() -> void:
 					for i in 21:
 						var q := wt.origin + d * lerpf(-0.06, bis, i / 20.0)
 						var ql := bt * q
-						var rumpf_r := 0.18 + clampf((q.y - 0.325) / 0.31, 0.0, 1.0) * 0.07
 						brust_min = minf(brust_min, minf(minf(_box_abstand(ql, Vector3(0.16, 0.11, 0.03)),
 							_box_abstand(ql - Vector3(0, 0.003, 0.015), Vector3(0.0175, 0.1, 0.035))),
-							Vector2(q.x, q.z).length() - rumpf_r))
+							_rumpf_abstand(q)))
 				if _strecke_abstand(wt, -0.15, 1.0, kopf) < kr + 0.03 or (hl - kopf).length() < kr + 0.06 \
 						or (hr - kopf).length() < kr + 0.06:
 					kopf_fehler.append("%s/%s/%s%.2f" % [waffe, rolle, p[0], p[1]])
@@ -1753,7 +1759,7 @@ func _test_figur_lagen() -> void:
 		for t in [0.15, 0.25, 0.3, 0.34]:
 			_pose(f["fig"], "angriff", t)
 			var hr := _mess_lage(f, "hand_r").origin
-			if hr.z < 0.2 or hr.x > 0.24 or hr.x < 0.0:
+			if hr.z < 0.2 or hr.x > 0.27 or hr.x < 0.0:  # Schultern seit 2026-12-17 breiter
 				bogen_fehler.append("%s/%.2f %s" % [rolle, t, hr.snapped(Vector3.ONE * 0.01)])
 		(f["fig"] as Node3D).free()
 	_check(bogen_fehler.is_empty(), "Bogen: Zughand vor Brust und Kinn, zur Sehne hin %s" % [bogen_fehler])

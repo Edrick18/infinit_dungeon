@@ -189,8 +189,10 @@ static func puppe(id: StringName, g: float, k: Dictionary) -> Gliederpuppe:
 			_fledermaus(pu, k)
 		&"geist":
 			_geist(pu, k)
-		&"golem", &"aschekoloss":
+		&"golem":
 			_golem(pu, k)
+		&"aschekoloss":
+			_aschekoloss(pu, k)
 		&"pilzstamm":
 			_pilzstamm(pu, k)
 		&"mimic":
@@ -581,8 +583,7 @@ static func _golem(pu: Gliederpuppe, k: Dictionary) -> void:
 	pu.meta("wippen", 0.012).meta("drehung", 0.0)
 	var boss: bool = k.get("boss", false)
 	var r := S.new(pu.rumpf)
-	var asche: bool = k.get("variante", "") == "asche"
-	var gv: Dictionary = _asche_golem() if asche else GOLEM_VARIANTEN.get(k.get("variante", ""), {})
+	var gv: Dictionary = GOLEM_VARIANTEN.get(k.get("variante", ""), {})
 	var stein: Color = gv.get("stein", _p("stein"))
 	var stein_dunkel: Color = gv.get("dunkel", _p("stein_dunkel"))
 	var stein_hell: Color = gv.get("hell", _p("stein_hell"))
@@ -650,13 +651,7 @@ static func _golem(pu: Gliederpuppe, k: Dictionary) -> void:
 	kopf.t(Stil3D.kugel(0.013, -1.0, 6), _p("weiss"), kc + Vector3(0.016, 0.03, 0.178), Vector3.ZERO, false, 0.5)
 	kopf.fasen(Vector3(0.24, 0.06, 0.08), stein_dunkel, kc + Vector3(0, -0.085, 0.09), Vector3.ZERO, true, 0.0,
 		0.02)
-	if asche:
-		# Aschekoloss: gebogene Hörner und eine glühende Brustspalte.
-		for s: float in [-1.0, 1.0]:
-			Gliederpuppe.kette(kopf.b, Transform3D(Basis.from_euler(Vector3(-10, 0, -50.0 * s) * GRAD),
-				kc + Vector3(0.12 * s, 0.1, -0.02) - kg), 3, 0.3, 0.06, 0.015, Vector3(-20, 0, 25.0 * s),
-				_p("knochen") * 0.75, _p("flamme"), 0.6)
-	if boss and not asche:
+	if boss:
 		_kristallkrone(kopf, kc + Vector3(0, 0.11, -0.01))
 		pu.meta("hat_krone", true)
 	# Arme: Oberarm, sichtbares Ellbogengelenk, Unterarm, Riesenfaust
@@ -678,16 +673,121 @@ static func _golem(pu: Gliederpuppe, k: Dictionary) -> void:
 				arm.t(Stil3D.box(0.025, 0.14, 0.01), _p("boss_siegel"), faust + Vector3((-0.05 + i * 0.1) * s, -0.02,
 					0.174), Vector3(0, 0, 25.0 - i * 50.0), false, 0.7)
 	pu.meta("anker_kopf", kc + Vector3(0, 0.12, -0.01) - kg).meta("anker_kopf_glied", "kopf")
-	pu.meta("anker_ruecken", Vector3(0, 0.98, -0.28)).meta("brust_y", 0.5).meta("hoerner", boss or asche)
+	pu.meta("anker_ruecken", Vector3(0, 0.98, -0.28)).meta("brust_y", 0.5).meta("hoerner", boss)
 	pu.meta("ring_faktor", 1.25)
 
 
-## Aschekoloss (Höllenschlund): Golem-Bau aus Basalt mit Glutfugen,
-## glühenden Graten und Ascheschultern — Farben aus der Hauspalette.
-static func _asche_golem() -> Dictionary:
-	return {"stein": _p("hoelle_wand"), "dunkel": _p("hoelle_deckel") * 0.8, "hell": _p("hoelle_boden"),
-		"moos": _p("hoelle_moos"), "halm": _p("flamme"), "fuge": _p("hoelle_fuge"), "fuge_leuchten": 1.0,
-		"grat": _p("flamme"), "grat_leuchten": 0.8}
+## Aschekoloss (Höllenschlund, bossfähig): gebeugter Vulkanriese — Kegelrumpf
+## aus Basalt mit glühendem Brustriss, Krater mit Lava und Glutfunken auf dem
+## Rücken, gezackte Schulterfelsen, kleiner gehörnter Kopf mit zwei Augen und
+## Glutmaul, Arme mit Felsfäusten bis zum Boden. Glieder und Bewegungen wie
+## der Golem (kopf, arm_l, arm_r).
+static func _aschekoloss(pu: Gliederpuppe, k: Dictionary) -> void:
+	pu.meta("wippen", 0.012).meta("drehung", 0.0)
+	var boss: bool = k.get("boss", false)
+	var r := S.new(pu.rumpf)
+	var gv := _asche_farben()
+	var stein: Color = gv["stein"]
+	var dunkel: Color = gv["dunkel"]
+	var hell: Color = gv["hell"]
+	var lava := _p("flamme")
+	var hitze := _p("glut")  # hellste Stellen: Risskern, Kratersee
+	var kern := _glut(k, _p("glut"), 0.9)
+	# Kurze gespreizte Stampfer mit glühenden Hüftgelenken
+	for s: float in [-1.0, 1.0]:
+		r.fasen(Vector3(0.24, 0.3, 0.28), dunkel, Vector3(0.21 * s, 0.2, 0), Vector3(0, 0, -9.0 * s))
+		r.fasen(Vector3(0.34, 0.13, 0.38), stein * 0.85, Vector3(0.25 * s, 0.065, 0.04), Vector3(0, 12.0 * s, 0))
+		r.t(Stil3D.kugel(0.085, -1.0, 8), lava, Vector3(0.17 * s, 0.37, 0.0), Vector3.ZERO, false, 0.45)
+	r.fasen(Vector3(0.38, 0.16, 0.3), dunkel, Vector3(0, 0.43, 0))
+	# Rumpf: umgedrehter Kegel (breite Schultern, schmale Hüfte)
+	r.t(Stil3D.zylinder(0.46, 0.23, 0.62, 7), stein, Vector3(0, 0.79, -0.02), Vector3(5, 0, 0))
+	r.t(Stil3D.kugel(0.45, 0.42, 9), dunkel, Vector3(0, 1.06, -0.05))
+	# Brustriss: breiter glühender Zickzack, dazu Adern zu den Seiten
+	for seg in [[Vector3(0.02, 0.98, 0.445), 24.0, 0.18], [Vector3(-0.03, 0.85, 0.395), -28.0, 0.19],
+			[Vector3(0.02, 0.71, 0.335), 22.0, 0.18], [Vector3(-0.01, 0.59, 0.285), -18.0, 0.13]]:
+		r.t(Stil3D.box(0.085, seg[2], 0.035), kern[0], seg[0], Vector3(22, 0, seg[1]), false, 1.0)
+		r.t(Stil3D.box(0.034, float(seg[2]) * 0.75, 0.04), hitze, (seg[0] as Vector3) + Vector3(0, 0, 0.008),
+			Vector3(22, 0, seg[1]), false, 1.0)
+	for ader in [[-52.0, 0.86, 40.0], [48.0, 0.9, -35.0], [-36.0, 0.66, -50.0], [40.0, 0.64, 45.0],
+			[-95.0, 0.82, 20.0], [100.0, 0.76, -25.0]]:
+		var w := float(ader[0]) * GRAD
+		var y := float(ader[1])
+		var rad := 0.23 + (y - 0.48) / 0.62 * 0.23
+		r.t(Stil3D.box(0.022, 0.17, 0.03), lava, Vector3(sin(w) * rad, y, cos(w) * rad - 0.02),
+			Vector3(18, ader[0], ader[2]), false, 0.45)
+	# Schulterfelsen mit Zacken
+	for s: float in [-1.0, 1.0]:
+		var sch := Vector3(0.47 * s, 1.08, -0.02)
+		r.fasen(Vector3(0.32, 0.26, 0.34), stein, sch, Vector3(8, 16.0 * s, -18.0 * s), true, 0.0, 0.06)
+		r.fasen(Vector3(0.2, 0.17, 0.22), hell, sch + Vector3(0.07 * s, 0.13, 0.03), Vector3(-14, -20.0 * s, -30.0 * s),
+			true, 0.0, 0.05)
+		r.t(Stil3D.box(0.2, 0.022, 0.02), lava, sch + Vector3(0, -0.02, 0.18), Vector3(0, 0, -22.0 * s), false, 0.45)
+		for i in 3:
+			var fuss := sch + Vector3((-0.02 + i * 0.075) * s, 0.14 - i * 0.035, -0.1 + i * 0.03)
+			var basis := Basis.from_euler(Vector3(-16, 0, -(14.0 + i * 22.0) * s) * GRAD)
+			var h := 0.22 - i * 0.04 + (0.08 if boss else 0.0)
+			r.tb(Stil3D.kegel(0.052, h, 6), dunkel, basis, fuss + basis * Vector3(0, h * 0.45, 0))
+			r.tb(Stil3D.kegel(0.026, h * 0.4, 6), lava, basis, fuss + basis * Vector3(0, h * 0.92, 0), false, 0.6)
+	# Vulkankrater auf dem Rücken: Lavasee, überlaufende Glut, Funken
+	var neig := Basis.from_euler(Vector3(-20, 0, 0) * GRAD)
+	var fuss_k := Vector3(0, 1.12, -0.2)
+	r.tb(Stil3D.zylinder(0.17, 0.3, 0.34, 8), dunkel, neig, fuss_k + neig * Vector3(0, 0.15, 0))
+	r.tb(Stil3D.zylinder(0.19, 0.17, 0.07, 8), stein, neig, fuss_k + neig * Vector3(0, 0.33, 0))
+	r.tb(Stil3D.zylinder(0.14, 0.14, 0.03, 10), hitze, neig, fuss_k + neig * Vector3(0, 0.365, 0), false, 1.0)
+	for i in 3:
+		var w := (-60.0 + i * 60.0) * GRAD
+		r.tb(Stil3D.box(0.035, 0.2, 0.02), lava, neig * Basis.from_euler(Vector3(16, w / GRAD, 0) * GRAD),
+			fuss_k + neig * Vector3(sin(w) * 0.2, 0.23, cos(w) * 0.2), false, 0.45)
+	for funke in [[Vector3(0.05, 1.6, -0.33), 0.042], [Vector3(-0.09, 1.7, -0.36), 0.03],
+			[Vector3(0.08, 1.8, -0.38), 0.022]]:
+		r.t(Stil3D.kugel(funke[1], -1.0, 6), lava, funke[0], Vector3.ZERO, false, 1.0)
+	# Kopf: tief zwischen den Schultern, Brauenwulst, zwei Augen, Glutmaul
+	var kg := Vector3(0, 1.05, 0.3)
+	var kopf := S.new(pu.glied("kopf", kg), kg)
+	var kc := kg + Vector3(0, 0.07, 0.08)
+	kopf.fasen(Vector3(0.3, 0.2, 0.24), stein, kc)
+	kopf.fasen(Vector3(0.35, 0.07, 0.11), dunkel, kc + Vector3(0, 0.115, 0.08), Vector3(10, 0, 0), true, 0.0, 0.02)
+	var auge := _glut(k, _p("glut"), 1.0)
+	for s: float in [-1.0, 1.0]:
+		kopf.t(Stil3D.box(0.08, 0.052, 0.02), auge[0], kc + Vector3(0.07 * s, 0.028, 0.126), Vector3(0, 0, 18.0 * s),
+			false, 1.0)
+		kopf.t(Stil3D.kugel(0.019, -1.0, 6), hitze, kc + Vector3(0.056 * s, 0.026, 0.142), Vector3.ZERO, false, 1.0)
+	kopf.t(Stil3D.box(0.2, 0.055, 0.02), lava, kc + Vector3(0, -0.062, 0.122), Vector3.ZERO, false, 1.0)
+	kopf.fasen(Vector3(0.27, 0.075, 0.13), dunkel, kc + Vector3(0, -0.12, 0.08), Vector3.ZERO, true, 0.0, 0.02)
+	for i in 4:
+		var x := -0.072 + i * 0.048
+		kopf.t(Stil3D.kegel(0.018, 0.05, 5), hell, kc + Vector3(x, -0.07, 0.138), Vector3.ZERO, false)
+	for s: float in [-1.0, 1.0]:
+		Gliederpuppe.kette(kopf.b, Transform3D(Basis.from_euler(Vector3(-6, 0, -58.0 * s) * GRAD),
+			kc + Vector3(0.13 * s, 0.09, -0.02) - kg), 3, 0.38 if boss else 0.32, 0.065, 0.015,
+			Vector3(-18, 0, 30.0 * s), _p("knochen") * 0.75, lava, 0.6)
+	# Arme: Felsbrocken mit glühenden Gelenken, Fäuste bis zum Boden
+	for s: float in [-1.0, 1.0]:
+		var gel := Vector3(0.55 * s, 1.03, 0.0)
+		var arm := S.new(pu.glied("arm_l" if s < 0.0 else "arm_r", gel, Vector3(-6, 0, 5.0 * s)), gel)
+		arm.fasen(Vector3(0.19, 0.3, 0.21), dunkel, gel + Vector3(0.03 * s, -0.18, 0), Vector3(0, 20.0 * s, 8.0 * s))
+		arm.t(Stil3D.kugel(0.095, -1.0, 8), lava, gel + Vector3(0.06 * s, -0.37, 0.01), Vector3.ZERO, false, 0.45)
+		arm.fasen(Vector3(0.28, 0.32, 0.3), stein, gel + Vector3(0.08 * s, -0.55, 0.03), Vector3(-8, 14.0 * s, 4.0 * s),
+			true, 0.0, 0.06)
+		arm.t(Stil3D.box(0.022, 0.22, 0.02), lava, gel + Vector3(0.08 * s, -0.55, 0.19), Vector3(-8, 14.0 * s, 24.0 * s),
+			false, 0.45)
+		var faust := gel + Vector3(0.09 * s, -0.82, 0.07)
+		arm.t(Stil3D.kugel(0.21, 0.36, 9), hell, faust)
+		for i in 3:
+			arm.t(Stil3D.box(0.018, 0.13, 0.02), lava, faust + Vector3((-0.08 + i * 0.08) * s, 0.0, 0.2),
+				Vector3(-6, (-20.0 + i * 20.0) * s, 14), false, 0.45)
+			arm.t(Stil3D.kegel(0.045, 0.1, 5), dunkel, faust + Vector3((-0.09 + i * 0.09) * s, 0.16, 0.08),
+				Vector3(38, 0, 0))
+		if boss:
+			arm.ring(0.17, 0.022, _p("boss_siegel"), gel + Vector3(0.08 * s, -0.69, 0.04), Vector3.UP, true, 0.5)
+	pu.meta("anker_kopf", kc + Vector3(0, 0.12, 0) - kg).meta("anker_kopf_glied", "kopf")
+	pu.meta("anker_ruecken", Vector3(0, 1.05, -0.42)).meta("brust_y", 0.55).meta("hoerner", true)
+	pu.meta("ring_faktor", 1.3)
+
+
+## Basalt und Glut aus der Hauspalette.
+static func _asche_farben() -> Dictionary:
+	return {"stein": _p("hoelle_wand"), "dunkel": _p("hoelle_deckel") * 0.8, "hell": _p("hoelle_boden")}
 
 
 ## Urgolem-Krone: goldener Reif mit fünf leuchtenden Kristall-Zacken und

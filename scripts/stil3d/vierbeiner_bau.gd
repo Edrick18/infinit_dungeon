@@ -698,14 +698,36 @@ static func _ratte(pu: Gliederpuppe, k: Dictionary) -> void:
 	for s: float in [-1.0, 1.0]:
 		# Scheibenohren: flache Kugeln, nach vorn gedreht
 		var ohr := c + Vector3(kr * 0.72 * s, kr * 0.95, -kr * 0.05)
-		h.t(Stil3D.kugel(kr * 0.5, kr * 0.2, 12), fell, ohr, Vector3(80, 0, -20 * s))
-		h.t(Stil3D.kugel(kr * 0.34, kr * 0.12, 10), rosa, ohr + Vector3(0, -kr * 0.02, kr * 0.08), Vector3(80, 0, -20 * s),
+		h.t(Stil3D.kugel(kr * 0.5, kr * 0.2, 10), fell, ohr, Vector3(80, 0, -20 * s))
+		h.t(Stil3D.kugel(kr * 0.34, kr * 0.12, 8), rosa, ohr + Vector3(0, -kr * 0.02, kr * 0.08), Vector3(80, 0, -20 * s),
 			false)
-		h.t(Stil3D.box(kr * 0.12, kr * 0.24, kr * 0.06), _p("weiss"), c + Vector3(kr * 0.07 * s, -kr * 0.52, kr * 1.42),
-			Vector3.ZERO, false)  # Nagezähne
+		if s > 0.0:  # Kerbe im rechten Ohr
+			h.t(Stil3D.prisma(kr * 0.3, kr * 0.34, kr * 0.26), _p("schwarz"), ohr + Vector3(kr * 0.22, kr * 0.36, 0),
+				Vector3(0, 0, 145), false)
+		h.t(Stil3D.kegel(kr * 0.09, kr * 0.42, 6), _p("gold"), c + Vector3(kr * 0.09 * s, -kr * 0.6, kr * 1.4),
+			Vector3(180, 0, 0), false)  # lange gelbe Nagezähne
 		for i in 2:
 			h.t(Stil3D.box(kr * 0.8, kr * 0.022, kr * 0.022), _p("weiss"),
 				c + Vector3(kr * 0.55 * s, -kr * (0.12 + i * 0.1), kr * 1.25), Vector3(0, 0, (6.0 - i * 12.0) * s), false)
+	# Narbe über dem linken Auge, abgenagter Knochen quer im Maul
+	h.t(Stil3D.box(kr * 0.07, kr * 0.62, kr * 0.04), _p("mund"), c + Vector3(-kr * 0.45, kr * 0.28, kr * 0.98),
+		Vector3(0, -18, 34), false)
+	var bein := c + Vector3(0, -kr * 0.56, kr * 1.12)
+	h.t(Stil3D.box(kr * 1.55, kr * 0.16, kr * 0.16), _p("knochen"), bein)
+	for s: float in [-1.0, 1.0]:
+		h.t(Stil3D.box(kr * 0.22, kr * 0.34, kr * 0.2), _p("knochen"), bein + Vector3(kr * 0.82 * s, 0, 0))
+	# Struppiger Kamm auf dem Rücken, Krallen an den Pfoten
+	var mitte: Vector3 = ch["mitte"]
+	for i in 5:
+		var z := 0.16 - i * 0.088
+		var hoch := 0.155 + 0.075 * sin(PI * i / 4.0)
+		kk.t(Stil3D.prisma(0.05, 0.12, 0.03), fell * (0.62 if i % 2 == 0 else 0.75), mitte + Vector3(0, hoch, z),
+			Vector3(-38, 90, 14.0 * (i % 3 - 1)))
+	for s: float in [-1.0, 1.0]:
+		for vorn: float in [float(ch["zf"]), float(ch["zb"])]:
+			for i in 2:
+				kk.t(Stil3D.prisma(0.02, 0.05, 0.016), _p("knochen"),
+					Vector3(float(ch["bx"]) * s + (i - 0.5) * 0.034, 0.025, vorn + 0.095), Vector3(90, 0, 0), false)
 	var sw := _schwanz(pu, ch)
 	var d := Vector3(0, -0.08, -1.0)
 	_kette(sw, Vector3.ZERO, d, [[0.05, 0.028, rosa, 2.4], [0.13, 0.025, rosa, 2.4], [0.21, 0.022, rosa, 2.4],
@@ -728,8 +750,14 @@ static func _olm(pu: Gliederpuppe, k: Dictionary) -> void:
 	var ch := _chassis(pu, p)
 	var kk: Satz = ch["k"]
 	var mitte: Vector3 = ch["mitte"]
-	for i in 4:  # Rückenflossensaum
-		kk.t(Stil3D.prisma(0.02, 0.06, 0.12), haut * 0.92, mitte + Vector3(0, 0.12, 0.14 - i * 0.11), Vector3.ZERO, false)
+	for i in 5:  # Rückenflossensaum: hoch, zur Mitte am größten
+		var hoch := 0.09 + 0.07 * sin(PI * (i + 0.5) / 5.0)
+		kk.t(Stil3D.prisma(0.022, hoch, 0.11), kieme[0] * 0.85, mitte + Vector3(0, 0.11 + hoch * 0.4, 0.17 - i * 0.095),
+			Vector3.ZERO, true, maxf(0.15, kieme[1] * 0.5))
+	for s: float in [-1.0, 1.0]:  # Leuchtflecken an den Flanken
+		for i in 4:
+			kk.t(Stil3D.kugel(0.022 - i * 0.002, -1.0, 6), _p("kristall"), mitte + Vector3(0.128 * s, 0.02 - (i % 2) * 0.03,
+				0.15 - i * 0.1), Vector3.ZERO, false, 0.8)
 	var kp := _kopf(pu, ch, p, k)
 	var h: Satz = kp["h"]
 	var c: Vector3 = kp["c"]
@@ -745,6 +773,11 @@ static func _olm(pu: Gliederpuppe, k: Dictionary) -> void:
 				maxf(0.45, kieme[1]))
 	h.t(Stil3D.box(kr * 0.9, kr * 0.04, kr * 0.04), _p("mund"), c + Vector3(0, -kr * 0.42, kr * 1.12), Vector3.ZERO,
 		false)  # breites Maul
+	for s: float in [-1.0, 1.0]:  # lange Bartfäden mit Leuchtspitze
+		var a := c + Vector3(kr * 0.3 * s, -kr * 0.36, kr * 1.15)
+		var z := a + Vector3(kr * 0.95 * s, -kr * 0.42, kr * 0.35)
+		h.tb(Stil3D.zylinder(kr * 0.025, kr * 0.06, a.distance_to(z), 6), haut * 0.88, _zu(z - a), (a + z) * 0.5)
+		h.t(Stil3D.kugel(kr * 0.09, -1.0, 6), kieme[0] * 1.15, z, Vector3.ZERO, false, 0.8)
 	var sw := _schwanz(pu, ch)
 	_kette(sw, Vector3.ZERO, Vector3(0, -0.12, -1.0), [[0.07, 0.085, haut, 2.6], [0.18, 0.07, haut, 2.6],
 		[0.28, 0.055, haut, 2.6], [0.37, 0.04, haut, 2.6]])

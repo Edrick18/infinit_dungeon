@@ -33,7 +33,8 @@ jeweils mit gleich dicker Hülle.
 - 1 Einheit = 1 Dungeon-Feld. Boden bei y = 0. Figuren blicken nach +Z.
 - Normale Gegner 0.6–1.0 hoch, große 1.2–1.5, Bosse bis 2.0
   (zusätzlich `sprite_scale` der Archetypen gilt weiter als Skalierung).
-- Proportionen leicht chibi: Köpfe groß, Beine kurz, Silhouette vor Detail.
+- Proportionen leicht chibi: Köpfe groß, Silhouette vor Detail. Helden und
+  menschliche Gegner seit 2026-12-17 etwas heldenhafter (7h).
 
 ## 3. Formensprache
 - **Rund** (Kugel, Kapsel) = weich, flink, verspielt (Schleim, Fledermaus).
@@ -184,7 +185,9 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   Hörnern), Hallen-Kulisse aus Obsidianzacken, Hörnerbögen und Glutschloten.
   Neue Gegner-Figuren: Peiniger (ZweibeinerBau, Kettenpeitsche und Haken,
   Bewegungsprofil des Schattenkriegers) und Aschekoloss (KreaturenBau,
-  Golem-Bau in Basalt mit Glutgraten und Hörnern, feste Variante „asche“).
+  Golem-Bau in Basalt mit Glutgraten und Hörnern, feste Variante „asche“;
+  seit 2026-12-17 eigener Körper `_aschekoloss`: Kegelrumpf mit Brustriss,
+  Krater auf dem Rücken, Fäuste bis zum Boden — Glieder wie der Golem).
 - Leistung Karten-Varianten + Höllenschlund (ohne VSync, Stufe 20, Karte
   „Zerklüfteter Pfad der Qual“ mit altem Grundriss `--grundriss=0`): Dungeon
   vorher 437/422/444, nachher 429/445/446 FPS (Zeichenaufrufe ~276, Streu-
@@ -1052,6 +1055,16 @@ Skelett, Toddiener, Schattenkrieger, Todesmeister, Kleindämon,
 Dämonenbeschwörer, Dämonenkönig, Pilzhexe, Hexenmeisterin) sind
 Gliederpuppen aus `ZweibeinerBau`; `FigurenBau.fuer_archetyp`/`held_mit`
 leiten dorthin (Aufrufer unverändert). Der Troll bleibt in `FigurenBau`.
+- **Heldenhafter** (2026-12-17): Kopfteile werden in den Maßen unten gebaut
+  und als Ganzes um den Nacken (y 0.66) auf `KOPF_SKALA` 0.88 verkleinert
+  (Kopfsatz in `kb["kb"]` — alles, was sich auf `kz` bezieht, gehört dorthin);
+  Beine `BEIN_PLUS` 0.06 länger (Roben `ROBE_PLUS` 0.04), Rumpf und Schultern
+  in der Breite × `BREIT` 1.1, Handziele rücken mit nach außen.
+- **Kluft ohne Rüstung** je Waffe (`ZweibeinerBau.kluft`): Klinge =
+  Waffenknecht (Gambeson, Eisenhut), Dolch = Dieb (Kopftuch, Mundtuch,
+  Messergurt), Axt = Berserker (Fellkragen, Haarkamm, Kriegsbemalung),
+  Knüppel/Hammer = Schmied (Schürze, Kappe mit Schutzbrille), Bogen = Jäger
+  (Spitzhut mit Feder). Rüstung ersetzt die Kluft durch ihre Rolle.
 - **Proportion** (Höhe 1.0 ohne Hut, Blick +Z): Kopf r 0.21 bei y 0.86,
   Rumpf 0.33–0.63, Beine kurz, Schultern (±0.22, 0.6), Arm 0.26 mit
   Hand-Kugel — Griffe gehen DURCH die Hand (`_lage`: Waffenrichtung in

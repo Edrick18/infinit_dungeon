@@ -256,7 +256,8 @@ func bausatz(anderer: Bausatz, t: Transform3D) -> Bausatz:
 	for i in anderer._h_indizes:
 		_h_indizes.append(start + i)
 	for a: Array in anderer.augen:
-		augen.append([t * (a[0] as Vector3), a[1], (basis_n * (a[2] as Vector3)).normalized(), a[3]])
+		augen.append([t * (a[0] as Vector3), float(a[1]) * t.basis.get_scale().y,
+			(basis_n * (a[2] as Vector3)).normalized(), a[3]])
 	return self
 
 
