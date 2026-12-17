@@ -474,6 +474,7 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   Armbrust, Turmschild, Stab mit Licht), Nebenhand (Schild, Köcher,
   Dolch, Buch, Fokus/Relikt, Heiligkreuz) und Rüstungsklasse bestimmen die
   Rolle (Tank, Krieger, Schurke, Magier, Heiler, Abenteurer — Abschnitt 7h).
+  Helm, Handschuhe, Stiefel und Amulett sitzen sichtbar an der Figur.
 - **Rüstungsfarbe ist frei wählbar** (ersetzt die alte Porträtwahl; der
   gespeicherte `portrait_tile` ist jetzt der Farbindex — alte Spielstände
   behalten ihre Wahl). Ohne Wahl: Farbe nach Namen.
@@ -1071,7 +1072,28 @@ leiten dorthin (Aufrufer unverändert). Der Troll bleibt in `FigurenBau`.
   Messergurt), Axt = Berserker (Fellkragen, Haarkamm, Kriegsbemalung),
   Knüppel/Hammer = Schmied (Schürze, Kappe mit Schutzbrille), Bogen = Jäger
   (Spitzhut mit Feder). Rüstung ersetzt die Kluft durch ihre Rolle.
-- **Proportion** (Höhe 1.0 ohne Hut, Blick +Z): Kopf r 0.21 bei y 0.86,
+- **Erwachsene, düstere Helden** (2026-12-17, nur Helden — Gegner bleiben):
+  Kopf `HELD_KOPF_SKALA` 0.6, Beine `HELD_BEIN_PLUS` 0.23 (Roben
+  `HELD_ROBE_PLUS` 0.2), Körper in Breite und Tiefe × `HELD_SCHLANK` (Ober-
+  und Unterbau werden getrennt gebaut und in `_fertig` gestaucht; Robendetails
+  und Stiefel gehören in `kb["unten"]`, nicht in `pu.rumpf`). Handziele bleiben
+  in der Tiefe ungestaucht (Schild, Stab, Zweihandgriff). Wer in Figurmaßen
+  prüft, rechnet bei Helden Höhe + `HELD_BEIN_PLUS − BEIN_PLUS` und
+  Breite/Tiefe × `HELD_SCHLANK`. Kantig: Kopf aus schmalem Schädel und
+  eckigem Kiefer (`HeldenTeile.kopf`), Stiefel und Schulterplatten als
+  gefaste Quader, dünnere Arme. Gesicht: kleine Augen unter schweren Brauen,
+  Nasenrücken, harter Mund; keine Wangen; Narbe je nach Haar-Wert,
+  Kriegsbemalung nur beim Berserker. Farbwahl gedeckt (`HeldenTeile.ton`).
+  Porträt: Ausschnitt ab der Brust (`brust_y`).
+- **Sichtbare Ausrüstung** (`held_info` helm/handschuhe/stiefel/amulett):
+  Helm leicht (Lederkappe) bzw. schwer (Stahlhelm, Kamm in der Heldenfarbe);
+  ohne Helm die Kopfbedeckung der Rolle bzw. Haare. Handschuhe leicht/schwer
+  an beiden Händen (Armschienen der Kluft weichen), Stiefel leicht/schwer
+  auf den Beinen (unter Roben nur die Spitzen), Amulett als leuchtender
+  Stein auf der Brust. Ringe werden nicht gezeigt.
+- **Budget:** Helden bleiben auch voll ausgerüstet unter 8000 Dreiecken —
+  Kleinteile ohne Kontur oder als Box, Kugeln mit 8–10 Segmenten.
+- **Proportion der Gegner** (Höhe 1.0 ohne Hut, Blick +Z): Kopf r 0.21 bei y 0.86,
   Rumpf 0.33–0.63, Beine kurz, Schultern (±0.22, 0.6), Arm 0.26 mit
   Hand-Kugel — Griffe gehen DURCH die Hand (`_lage`: Waffenrichtung in
   Weltmaßen der Ruhepose). Je Figur EIN Silhouetten-Merkmal über den
@@ -1085,8 +1107,7 @@ leiten dorthin (Aufrufer unverändert). Der Troll bleibt in `FigurenBau`.
   Oberkörper-Bausatz um die Hüfte (`Gliederpuppe.uebernehmen`), nie per Node.
   Kopf als Glied nur, wo er sich bewegt (Toddiener, Pilzhexe, Todesmeister,
   Dämonenfürst).
-- **Gesicht:** Helden große Augen mit Glanz, Brauen (mutig 8°, freundlich
-  −6°), kleiner Mund, Wangen in Rosenquarz; Böse schmale Augen/25°-Brauen,
+- **Gesicht:** Helden siehe oben; Böse schmale Augen/25°-Brauen,
   Untote hohle Höhlen mit Glühpupille, Dämonen Schlitzpupillen. Kapuzen
   sitzen HINTER dem Kopf (Gesicht frei) bzw. mit schwarzem Loch (Kultist).
 - **Leuchtfarbe = Element** an Augen UND Waffe/Fokus (Seele = Tod,
@@ -1095,17 +1116,18 @@ leiten dorthin (Aufrufer unverändert). Der Troll bleibt in `FigurenBau`.
   Cache-Schlüssel). Boss: Hörner ×1.3 mit glühenden Spitzen; Todesmeister
   und Dämonenkönig tragen eine eigene Großkrone (`hat_krone`).
 - **Helden nach Ausrüstung** (`ZweibeinerBau.held_info`): Platte = Tank
-  (Keil, Brustplatte mit Grat und Nieten, Schulterplatten mit Goldrand,
-  Nasalhelm mit Helmkamm, Umhang), Kette = Krieger (Kettenhaube,
-  Wappenrock), Leder = Schurke (Zipfelkapuze, Kreuzgurte, Halstuch bei
-  Dolchen, Köcher), Stab ohne Platte = Magier (Glocke, geknickter
-  Zauberhut, Kristallstab in Element-Farbe) bzw. Heiler (Stola, Haube,
-  schwebender Goldreif, Ringstab, Heiligkreuz an der Kette), ohne Rüstung
-  = Abenteurer (Weste, Halstuch, drei Frisuren). Rollenzeichen nur an
-  Helden. Sekundärfarbe = Farbe × 0.65, bei dunklen Farben aufgehellt
-  (`sekundaer`). Farbwahl-Symbol = Tank; Sonderfarben schmücken ihn
-  (Obsidian Glutkamm, Silber weißer Kamm, Bernstein Goldnieten, Smaragd/
-  Rosenquarz/Mitternacht/Drachenblut Umhang in der Farbe). Frisur und
+  (Keil, Brustplatte mit Grat und Nieten, Dornenschultern, Wappenrock,
+  Umhang mit Zipfelsaum), Kette = Krieger (Kettenhaube, zerschlissener
+  Wappenrock, eine Dornenschulter), Leder = Schurke (Kapuze, Kreuzgurte,
+  Wurfmesser, Tuch vor dem Gesicht bei Dolchen, Köcher), Stab ohne Platte =
+  Magier (dunkle Glockenrobe mit Runen, Schultermantel, Buch, geknickter
+  Zauberhut, Kristallstab in Element-Farbe) bzw. Heiler (Stola mit Runen,
+  Gebetskette, Kapuze, Strahlenkranz, Ringstab, Heiligkreuz), ohne Rüstung
+  = Abenteurer (Kluft je Waffe, s. o.). Rollenzeichen nur an Helden.
+  Sekundärfarbe = Farbe × 0.65, bei dunklen Farben aufgehellt
+  (`sekundaer`). Farbwahl-Symbol = behelmter Tank; Sonderfarben schmücken
+  ihn (Obsidian Glutkamm, Silber weißer Kamm, Bernstein Goldnieten, sonst
+  Wappenrock und Umhang in der Farbe). Frisur und
   Haarfarbe aus dem Namen (`a["haar"]`), Stab-Kristall aus dem Element des
   ersten Zaubers (`a["element"]`) — reine Optik.
 - **Animation:** Profile in `Gliederpuppe.PROFILE` je Waffe

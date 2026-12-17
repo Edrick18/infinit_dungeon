@@ -1763,7 +1763,10 @@ func _test_figur_lagen() -> void:
 				bogen_fehler.append("%s/%.2f %s" % [rolle, t, hr.snapped(Vector3.ONE * 0.01)])
 		(f["fig"] as Node3D).free()
 	_check(bogen_fehler.is_empty(), "Bogen: Zughand vor Brust und Kinn, zur Sehne hin %s" % [bogen_fehler])
-	# Tank mit Stab: Stab an Schulterplatte (0.27/0.645, r 0.125 × 0.075) und Goldrand vorbei.
+	# Tank mit Stab: Stab an Schulterplatte (0.29/0.645, r 0.125 × 0.075) und Messingrand
+	# vorbei; Helden stehen seit 2026-12-17 um dy höher (längere Beine).
+	var dy := ZweibeinerBau.HELD_BEIN_PLUS - ZweibeinerBau.BEIN_PLUS
+	var schlank := ZweibeinerBau.HELD_SCHLANK
 	var stab_fehler: Array[String] = []
 	for waffe in ["offensivstab", "heiligstab"]:
 		var f := _mess_held("mitternacht", waffe, "relikt", Enums.ArmorClass.PLATE)
@@ -1773,9 +1776,9 @@ func _test_figur_lagen() -> void:
 			var d := wt.basis.y.normalized()
 			for i in 60:
 				var q := wt.origin + d * (-0.3 + i * 0.02)
-				var quer := Vector2(q.x - 0.27, q.z).length()
-				if pow(quer / 0.151, 2) + pow((q.y - 0.645) / 0.101, 2) < 1.0 \
-						or (absf(q.y - 0.6) <= 0.0385 and quer < 0.154):
+				var quer := Vector2(q.x - 0.29 * schlank.x, q.z).length()
+				if pow(quer / (0.125 * schlank.x + 0.026), 2) + pow((q.y - 0.645 - dy) / 0.101, 2) < 1.0 \
+						or (absf(q.y - 0.605 - dy) <= 0.038 and quer < 0.13 * schlank.x + 0.026):
 					stab_fehler.append("%s/%s%.2f" % [waffe, p[0], p[1]])
 					break
 		(f["fig"] as Node3D).free()
@@ -1785,7 +1788,7 @@ func _test_figur_lagen() -> void:
 	for spec in [["bogen", Enums.ArmorClass.PLATE], ["armbrust", Enums.ArmorClass.CHAIN],
 			["bogen", Enums.ArmorClass.NONE], ["offensivstab", Enums.ArmorClass.NONE]]:
 		var f := _mess_held("ruestung", spec[0], "koecher", spec[1])
-		if not (f["mp"] as Dictionary).has("koecher") or _mess_lage(f, "koecher").origin.z > -0.24:
+		if not (f["mp"] as Dictionary).has("koecher") or _mess_lage(f, "koecher").origin.z > -0.24 * ZweibeinerBau.HELD_SCHLANK.z:
 			koecher_fehler.append("%s/%d" % spec)
 		(f["fig"] as Node3D).free()
 	_check(koecher_fehler.is_empty(), "Köcher auf dem Rücken (hinter Rumpf bzw. Umhang) für jede Rolle %s"

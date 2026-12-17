@@ -260,6 +260,11 @@ static func ausruestung_von(c: Combatant) -> Dictionary:
 		a["neben"] = String(neben.base.id)
 	if panzer != null:
 		a["ruestung"] = int(panzer.base.armor_class)
+	for teil: Array in [["helm", Enums.EquipSlot.HELMET], ["handschuhe", Enums.EquipSlot.GLOVES],
+			["stiefel", Enums.EquipSlot.BOOTS], ["amulett", Enums.EquipSlot.AMULET]]:
+		var stueck: ItemInstance = c.equipment.get(teil[1])
+		if stueck != null:
+			a[teil[0]] = String(stueck.base.id)
 	# Rein optisch: Frisur/Haarfarbe aus dem Namen, Stab-Kristall nach dem
 	# Element des ersten Zauber-Skills (Feuer flammt, Gift ist moosgrün).
 	a["haar"] = absi(hash(c.display_name)) % 15

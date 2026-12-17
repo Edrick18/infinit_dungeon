@@ -2,12 +2,13 @@ extends Node3D
 ## Dev-Werkzeug: Helden-Prüfstand (Waffen- und Kleidungs-Sitz, STIL-3D.md 7h).
 ## Je Zeile ein Held (Ausrüstung frei wählbar), je Spalte eine Drehung.
 ##   godot --path . res://scripts/dev/held_pruefstand.tscn -- --shot=<pfad.png>
-##     --held=<farbe>/<waffe>/<neben>/<ruestung>/<element>/<haar>[;…]
+##     --held=<farbe>/<waffe>/<neben>/<ruestung>/<element>/<haar>/<teile>[;…]
 ##        farbe = Stil3D-Farbname (ruestung, obsidian, silber …), waffe/neben = Item-Basis-IDs
 ##        (schwert, zweihandschwert, dolch, axt, zweihandaxt, knueppel, kriegshammer, bogen,
 ##        armbrust, turmschild, offensivstab, heiligstab | schild, dolch, koecher, zauberbuch,
 ##        kristallfokus, relikt, heiligkreuz), ruestung = keine|leder|kette|platte,
-##        element = feuer|gift|"", haar = 0..14. Leere Felder = Standard.
+##        element = feuer|gift|"", haar = 0..14, teile = Item-Basis-IDs mit "+"
+##        (helm_schwer+handschuhe_leicht+stiefel_schwer+amulett). Leere Felder = Standard.
 ##     [--drehungen=0,40,-40,90,180] (Grad je Spalte; 0 = Blick zur Kamera)
 ##     [--pose=idle:<s>|geh:<s>|angriff:<s>|treffer:<s>|ruhe] (Standard: Ruhe)
 ##     [--oben] (Dungeon-Blick: Ortho, Schrägsicht wie Zoom 16)
@@ -86,7 +87,7 @@ func _ready() -> void:
 		_foto(shot)
 
 
-## Spezifikation farbe/waffe/neben/ruestung/element/haar » Held.
+## Spezifikation farbe/waffe/neben/ruestung/element/haar/teile » Held.
 func _held(spec: String) -> Node3D:
 	var f := spec.split("/")
 	var feld := func(i: int, std: String) -> String: return f[i] if f.size() > i and f[i] != "" else std
@@ -98,6 +99,8 @@ func _held(spec: String) -> Node3D:
 	var element: String = feld.call(4, "")
 	if element != "":
 		a["element"] = element
+	for id in String(feld.call(6, "")).split("+", false):
+		a[id.get_slice("_", 0)] = id
 	return FigurenBau.held_mit(farbe, a)
 
 
