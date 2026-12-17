@@ -261,7 +261,7 @@ static func ausruestung_von(c: Combatant) -> Dictionary:
 	if panzer != null:
 		a["ruestung"] = int(panzer.base.armor_class)
 	for teil: Array in [["helm", Enums.EquipSlot.HELMET], ["handschuhe", Enums.EquipSlot.GLOVES],
-			["stiefel", Enums.EquipSlot.BOOTS], ["amulett", Enums.EquipSlot.AMULET]]:
+			["stiefel", Enums.EquipSlot.BOOTS]]:
 		var stueck: ItemInstance = c.equipment.get(teil[1])
 		if stueck != null:
 			a[teil[0]] = String(stueck.base.id)
@@ -269,8 +269,7 @@ static func ausruestung_von(c: Combatant) -> Dictionary:
 	var look := {}
 	for platz: Array in [["waffe", Enums.EquipSlot.WEAPON], ["neben", Enums.EquipSlot.OFF_HAND],
 			["ruestung", Enums.EquipSlot.ARMOR], ["helm", Enums.EquipSlot.HELMET],
-			["handschuhe", Enums.EquipSlot.GLOVES], ["stiefel", Enums.EquipSlot.BOOTS],
-			["amulett", Enums.EquipSlot.AMULET]]:
+			["handschuhe", Enums.EquipSlot.GLOVES], ["stiefel", Enums.EquipSlot.BOOTS]]:
 		var angelegt: ItemInstance = c.equipment.get(platz[1])
 		if angelegt != null:
 			look[platz[0]] = GegenstandLook.code(angelegt)

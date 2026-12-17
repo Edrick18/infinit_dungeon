@@ -274,7 +274,18 @@ func _test_inventar_szene(gs: Node) -> void:
 	root.add_child(szene)
 	await _bilder(3)
 	var kacheln: Dictionary = szene._bag_kacheln
-	_check(kacheln.size() == szene.SEITE_GROESSE, "Seite 1 zeigt %d Kacheln (von 135)" % szene.SEITE_GROESSE)
+	await _bilder(2)  # die Seitengröße richtet sich nach dem fertigen Layout
+	_check(kacheln.size() == szene._je_seite and szene._je_seite >= 13,
+		"Seite 1 zeigt %d Kacheln (von 135)" % szene._je_seite)
+	var raster_hoehe: float = szene._raster.get_combined_minimum_size().y
+	_check(raster_hoehe <= szene._raster_scroll.size.y + 0.5,
+		"Seite passt in ganzen Reihen, ohne Scrollen (%.0f ≤ %.0f)" % [raster_hoehe, szene._raster_scroll.size.y])
+	# Spielfenster 1280×720: 13 Spalten, 4 ganze Reihen über der Seitenzeile.
+	_check(szene.kacheln_je_seite(Vector2(910, 340), 46, 290) == 52
+		and szene.kacheln_je_seite(Vector2(910, 340), 46, 50) == 50
+		and szene.kacheln_je_seite(Vector2(910, 857), 46, 290) == szene.SEITE_GROESSE
+		and szene.kacheln_je_seite(Vector2(0, 0), 46, 290) == szene.SEITE_GROESSE,
+		"Seitengröße: nur ganze Reihen")
 	_check(szene._seiten_zeile.visible and szene._seite_label.text.contains("1/3"), "Seitenzeile: Seite 1/3")
 	# Filterzahlen stimmen mit der Zählung von Hand.
 	var waffen := 0

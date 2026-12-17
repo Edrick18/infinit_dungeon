@@ -168,6 +168,125 @@ static func liste_einbauen(seite: VBoxContainer, ab_index := 1, abstand := 8) ->
 	return hoehen
 
 
+## Jede Scroll-Liste bekommt das: statt Zeilen und Kacheln am Rand hart
+## abzuschneiden, blendet die Kante dort weich aus, wo noch etwas folgt, und
+## der Auswahlrahmen behält Abstand zum Rand.
+static func kanten(scroll: ScrollContainer) -> void:
+	scroll.add_child(KantenBlende.new(scroll), false, Node.INTERNAL_MODE_BACK)
+
+
+class KantenBlende:
+	extends Control
+	const HOEHE := 26.0
+	const LUFT := 6.0
+	var oben := 0.0
+	var unten := 0.0
+	var _scroll: ScrollContainer
+	var _luft_fuer = null  ## ausgewählter Eintrag, der Abstand bekommen soll
+
+	func _init(scroll: ScrollContainer) -> void:
+		_scroll = scroll
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _ready() -> void:
+		var balken := _scroll.get_v_scroll_bar()
+		balken.changed.connect(_neu)
+		balken.value_changed.connect(func(_wert: float) -> void: _neu())
+		_scroll.resized.connect(_neu)
+		# Die ScrollContainer-Sortierung verschiebt diese Fläche wie den Inhalt:
+		# gezeichnet wird deshalb in Listen-Koordinaten (-position).
+		item_rect_changed.connect(queue_redraw)
+		_neu.call_deferred()
+
+	func _enter_tree() -> void:
+		get_viewport().gui_focus_changed.connect(_fokus_gewechselt)
+
+	func _exit_tree() -> void:
+		get_viewport().gui_focus_changed.disconnect(_fokus_gewechselt)
+
+	func _fokus_gewechselt(ziel: Control) -> void:
+		if _ist_eintrag(ziel):
+			_luft_fuer = ziel
+			# Erst im nächsten Bild: dann hat die Liste selbst schon gescrollt.
+			if not get_tree().process_frame.is_connected(_luft_schaffen):
+				get_tree().process_frame.connect(_luft_schaffen, CONNECT_ONE_SHOT)
+		_neu.call_deferred()
+
+	func _ist_eintrag(ziel: Control) -> bool:
+		return ziel != null and ziel != _scroll.get_v_scroll_bar() and _scroll.is_ancestor_of(ziel)
+
+	## Oberkante des Eintrags im Sichtfeld, gerechnet aus seiner Lage im Inhalt
+	## und dem Scrollstand: direkt nach dem Scrollen steht er noch am alten Ort.
+	func _hoehe_im_feld(ziel: Control) -> float:
+		var inhalt: Node = ziel
+		while inhalt.get_parent() != _scroll:
+			inhalt = inhalt.get_parent()
+		return ziel.global_position.y - (inhalt as Control).global_position.y - _scroll.scroll_vertical
+
+	## Im Sichtfeld, höchstens `spiel` Pixel darüber hinaus?
+	func _im_feld(y: float, hoehe: float, spiel := 1.0) -> bool:
+		return y >= -spiel and y + hoehe <= _scroll.size.y + spiel
+
+	## follow_focus rückt den Knopf bündig an den Rand: ein paar Pixel weiter.
+	## Hat die Szene inzwischen woanders hingescrollt, bleibt es dabei.
+	func _luft_schaffen() -> void:
+		if not is_inside_tree() or not is_instance_valid(_luft_fuer) or not _ist_eintrag(_luft_fuer):
+			return
+		var ziel: Control = _luft_fuer
+		if _scroll.size.y < ziel.size.y + 2.0 * LUFT:
+			return
+		var y := _hoehe_im_feld(ziel)
+		# Ein paar Pixel Spiel: vor dem ersten Layout scrollt follow_focus
+		# leicht zu weit.
+		if not _im_feld(y, ziel.size.y, 2.0 * LUFT):
+			return
+		if y < LUFT:
+			_scroll.scroll_vertical -= ceili(LUFT - y)
+		elif y + ziel.size.y > _scroll.size.y - LUFT:
+			_scroll.scroll_vertical += ceili(y + ziel.size.y - _scroll.size.y + LUFT)
+		_neu()
+
+	func _neu() -> void:
+		if not is_inside_tree():
+			return
+		var balken := _scroll.get_v_scroll_bar()
+		# Fehlt nur ein Rest, ist die Blende auch nur so hoch.
+		oben = clampf(balken.value, 0.0, HOEHE)
+		unten = clampf(balken.max_value - balken.page - balken.value, 0.0, HOEHE)
+		# Über dem ausgewählten Eintrag liegt nie eine Blende.
+		var ziel := get_viewport().gui_get_focus_owner()
+		if _ist_eintrag(ziel):
+			var y := _hoehe_im_feld(ziel)
+			if _im_feld(y, ziel.size.y):
+				oben = clampf(y - 2.0, 0.0, oben)
+				unten = clampf(_scroll.size.y - y - ziel.size.y - 2.0, 0.0, unten)
+		queue_redraw()
+
+	func _draw() -> void:
+		# Diese Fläche ist 0 groß: Godot hielte sie bei gescrollter Liste für
+		# unsichtbar und ließe die Kanten weg.
+		RenderingServer.canvas_item_set_custom_rect(get_canvas_item(), false)
+		var balken := _scroll.get_v_scroll_bar()
+		var breite := _scroll.size.x - (balken.size.x if balken.visible else 0.0)
+		var weg := -position
+		if unten > 0.0:
+			var fuss := weg.y + _scroll.size.y
+			_blende(weg.x, breite, fuss - unten, fuss)
+		if oben > 0.0:
+			_blende(weg.x, breite, weg.y + oben, weg.y)
+		# Die Liste selbst im Fokus: ihr Ring bleibt über der Blende.
+		if _scroll.has_focus():
+			draw_style_box(UiHolz.fokus_box(), Rect2(weg, _scroll.size))
+
+	## Verlauf von durchsichtig (Höhe `von`) zu fast deckend (Höhe `bis`).
+	func _blende(x: float, breite: float, von: float, bis: float) -> void:
+		var klar := Color(UiTheme.KERBE, 0.0)
+		var dicht := Color(UiTheme.KERBE, 0.95)
+		draw_polygon(PackedVector2Array([Vector2(x, von), Vector2(x + breite, von),
+				Vector2(x + breite, bis), Vector2(x, bis)]),
+			PackedColorArray([klar, klar, dicht, dicht]))
+
+
 ## Scroll-Fläche, die man auch per Tastatur lesen kann (Layout-Pass 2026-11):
 ## fokussierte Elemente darin scrollen ins Bild (follow_focus). Läuft sie
 ## über, ist sie selbst per Tastatur erreichbar: W/S (ui_up/ui_down)
@@ -187,6 +306,7 @@ class TastenScroll:
 		mouse_filter = Control.MOUSE_FILTER_PASS
 		focus_entered.connect(queue_redraw)
 		focus_exited.connect(queue_redraw)
+		add_child(KantenBlende.new(self), false, Node.INTERNAL_MODE_BACK)
 		if selbst_pruefen:
 			get_v_scroll_bar().changed.connect(func() -> void:
 				var balken := get_v_scroll_bar()
@@ -383,6 +503,7 @@ static func scroll_liste(abstand := 6) -> Array:
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
+	kanten(scroll)
 	var liste := VBoxContainer.new()
 	liste.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	liste.add_theme_constant_override("separation", abstand)

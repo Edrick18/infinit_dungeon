@@ -14,8 +14,8 @@ extends Node
 ## Vorher renderte und las ein Bild alle auf einmal.
 ##
 ## Figuren (Meta "anker_kopf") stehen in 3/4-Ansicht vor einer runden
-## Hintergrundscheibe; Zweibeiner (Meta "brust_y") als Brustbild ab
-## Gürtelhöhe, alle anderen ganz. Licht für Porträts und FigurenVorschau
+## Hintergrundscheibe und werden an deren Rand beschnitten (portraet_maske);
+## Zweibeiner (Meta "brust_y") als Brustbild ab Gürtelhöhe, alle anderen ganz. Licht für Porträts und FigurenVorschau
 ## kommt aus licht_aufbauen() (Filmic, Führungs- und Kantenlicht).
 ## Gegenstände, Klötze, Tränke, Materialien und Biome (keine Figur) bekommen
 ## zusätzlich ein kühles Randlicht von hinten oben — die Silhouette löst sich
@@ -113,9 +113,10 @@ func _rendern(e: Dictionary) -> void:
 	add_child(vp)
 	licht_aufbauen(vp)
 	vp.add_child(figur)
+	var rund := figur.has_meta("anker_kopf")
 	_einrahmen(vp, figur)
 	_offen.append({"vp": vp, "tex": e["tex"], "bild": Engine.get_frames_drawn(),
-		"schluessel": e.get("schluessel", "")})
+		"schluessel": e.get("schluessel", ""), "rund": rund})
 
 
 ## Je Bild: ein paar fertig gerenderte Porträts in ihre Textur kopieren
@@ -132,6 +133,8 @@ func _process(_delta: float) -> void:
 		var bild := vp.get_texture().get_image()
 		if bild != null and not bild.is_empty():
 			bild.convert(Image.FORMAT_RGBA8)
+			if e.get("rund", false):
+				bild = beschnitten(bild)
 			if mit_mipmaps(String(e["schluessel"])):
 				bild.generate_mipmaps()  # einmal je Icon, danach aus dem Cache
 			(e["tex"] as ImageTexture).update(bild)
@@ -144,6 +147,31 @@ func _process(_delta: float) -> void:
 		_rendern(_warten.pop_front())
 	if _offen.is_empty() and _warten.is_empty():
 		set_process(false)
+
+
+## Porträt-Maske: die Büste sitzt im Rundrahmen (Scheibe, Radius 0.47 der
+## Bildhöhe). Schultern, Schilde und Stäbe enden am Ring statt hart an der
+## Bildkante; Helm, Hut und Hörner dürfen oben mittig hinausragen.
+static var _maske: Image
+
+
+static func portraet_maske() -> Image:
+	if _maske == null:
+		_maske = Image.create(GROESSE, GROESSE, false, Image.FORMAT_RGBA8)
+		var mitte := Vector2(GROESSE, GROESSE) * 0.5
+		var r := GROESSE * 0.47
+		for y in GROESSE:
+			for x in GROESSE:
+				var p := Vector2(x + 0.5, y + 0.5) - mitte
+				if p.length() <= r or (p.y < 0.0 and absf(p.x) <= r * 0.6):
+					_maske.set_pixel(x, y, Color.WHITE)
+	return _maske
+
+
+static func beschnitten(bild: Image) -> Image:
+	var ziel := Image.create(bild.get_width(), bild.get_height(), false, Image.FORMAT_RGBA8)
+	ziel.blit_rect_mask(bild, portraet_maske(), Rect2i(Vector2i.ZERO, bild.get_size()), Vector2i.ZERO)
+	return ziel
 
 
 ## Gehört der Schlüssel in den szenenübergreifenden Zwischenspeicher?

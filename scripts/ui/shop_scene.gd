@@ -111,6 +111,7 @@ func _build_layout() -> void:
 ## Inhaltsliste. Sichtbarkeit steuert _open_section.
 func _make_section(body: Control, id: StringName) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
+	Bildschirm.kanten(scroll)
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scroll.follow_focus = true  # Tastatur: der fokussierte Eintrag bleibt im Bild
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED  # nie quer

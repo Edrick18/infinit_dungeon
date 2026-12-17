@@ -218,6 +218,7 @@ func _build_layout() -> void:
 	_streifzug_box = VBoxContainer.new()
 	links.add_child(_streifzug_box)
 	var scroll := ScrollContainer.new()
+	Bildschirm.kanten(scroll)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true

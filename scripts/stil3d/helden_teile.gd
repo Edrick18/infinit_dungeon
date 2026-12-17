@@ -1,7 +1,7 @@
 class_name HeldenTeile
 extends RefCounted
 ## Bauteile nur für die Helden (STIL-3D.md 7h): ernstes Gesicht, Ausrüstung,
-## die man sieht (Helm, Handschuhe, Stiefel, Amulett), Umhang und Kleinzeug.
+## die man sieht (Helm, Handschuhe, Stiefel), Umhang und Kleinzeug.
 ## Oberkörper-Teile in kb.ob-Maßen (Rumpf y 0.33–0.63), Kopfteile um kz
 ## (Kopf r 0.21), Handteile im Arm-Glied um die Handmitte.
 
@@ -157,7 +157,7 @@ static func helm_leicht(b: Bausatz, kz: Vector3, farbe: Color) -> void:
 			false)
 
 
-# --- Handschuhe, Stiefel, Amulett -----------------------------------------------
+# --- Handschuhe, Stiefel ---------------------------------------------------------
 
 ## Handschuh am Arm-Glied (hand = Handmitte). Die Handfarbe setzt der Aufrufer
 ## (handschuh_farbe).
@@ -204,18 +204,6 @@ static func stiefel(b: Bausatz, x: float, art: String) -> void:
 			b.teil(Stil3D.zylinder(0.092, 0.074, 0.075, 10), farbe * 1.25, Vector3(x * s, 0.265, 0.004))
 			b.teil(Stil3D.zylinder(0.08, 0.08, 0.022, 10), farbe * 0.7, Vector3(x * s, 0.13, 0.006), Vector3.ZERO, false)
 			b.teil(Stil3D.box(0.028, 0.028, 0.012), beschlag(), Vector3(x * s, 0.13, 0.088), Vector3.ZERO, false)
-
-
-## Amulett vor der Brust (z = Vorderkante der Kleidung).
-static func amulett(ob: Bausatz, z: float, selten := 0) -> void:
-	var gold: Color = werkstoff.get("beschlag", _p("gold"))
-	for s: float in [-1.0, 1.0]:
-		ob.teil(Stil3D.box(0.014, 0.125, 0.01), gold, Vector3(0.042 * s, 0.578, z), Vector3(0, 0, 36.0 * s), false)
-	ob.teil(Stil3D.box(0.046, 0.046, 0.018), gold, Vector3(0, 0.522, z + 0.004), Vector3(0, 0, 45), false)
-	ob.teil(Stil3D.prisma(0.034, 0.05, 0.022), _p("kristall") if selten < 2 else GegenstandLook.selten_farbe(selten),
-		Vector3(0, 0.515, z + 0.014), Vector3(180, 0, 0), false, 0.7)
-	juwel(ob, Transform3D(Basis(), Vector3(0, 0.522, z + 0.024)), selten, 0.018)
-	funke(ob, Transform3D(), Vector3(0.09, 0.56, z + 0.03), selten, 0.028)
 
 
 # --- Umhang und Kleinzeug --------------------------------------------------------

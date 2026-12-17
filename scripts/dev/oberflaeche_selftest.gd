@@ -324,6 +324,62 @@ func _test_fenster() -> void:
 	freigeben.call()
 	szene.queue_free()
 	await _bilder(1)
+	# Gegenstands-Tafel an der Maus: ganz im Bild, egal wo der Zeiger steht.
+	var inventar = load("res://scripts/ui/inventory_scene.gd")
+	var bild := Vector2(1280, 720)
+	var karte := Vector2(340, 520)
+	var draussen: Array[Vector2] = []
+	for maus in [Vector2(10, 10), Vector2(640, 360), Vector2(1270, 700), Vector2(1600, 900),
+			Vector2(-300, -200), Vector2(1200, 650)]:
+		var ort: Vector2 = inventar.karte_an_maus(maus, karte, bild)
+		if not Rect2(Vector2.ZERO, bild).encloses(Rect2(ort, karte)):
+			draussen.append(maus)
+	_check(draussen.is_empty(), "Gegenstands-Tafel bleibt ganz im Bild %s" % [draussen])
+	# Listenkanten: weich nur dort, wo noch etwas folgt, nie über der Auswahl.
+	var teile: Array = bildschirm.scroll_liste(4)
+	var rollen: ScrollContainer = teile[0]
+	var zeilen: VBoxContainer = teile[1]
+	rollen.size = Vector2(300, 140)
+	root.add_child(rollen)
+	for i in 20:
+		var zeile := Button.new()
+		zeile.text = "Zeile %d" % i
+		zeilen.add_child(zeile)
+	await _bilder(3)
+	var blende: Control
+	for kind in rollen.get_children(true):
+		if kind.has_method(&"_blende"):
+			blende = kind
+	_check(blende != null and blende.oben == 0.0 and blende.unten > 0.0, "Listenkante: am Anfang nur unten weich")
+	rollen.scroll_vertical = 100000
+	await _bilder(3)
+	_check(blende.oben > 0.0 and blende.unten == 0.0, "Listenkante: am Ende nur oben weich")
+	rollen.scroll_vertical = 0
+	await _bilder(2)
+	var gewaehlt: Button = zeilen.get_child(8)
+	gewaehlt.grab_focus()
+	await _bilder(4)
+	var oben_rest := gewaehlt.get_global_rect().position.y - rollen.get_global_rect().position.y
+	var rest := rollen.get_global_rect().end.y - gewaehlt.get_global_rect().end.y
+	_check(oben_rest >= 0.0 and rest >= 5.0 and rest <= 8.0 and blende.unten <= rest,
+		"Listenkante: Auswahl unten sichtbar, mit Abstand, ohne Blende (%.0f px)" % rest)
+	rollen.scroll_vertical = 100000
+	await _bilder(3)
+	var weiter_oben: Button = zeilen.get_child(3)
+	weiter_oben.grab_focus()
+	await _bilder(4)
+	oben_rest = weiter_oben.get_global_rect().position.y - rollen.get_global_rect().position.y
+	_check(oben_rest >= 5.0 and oben_rest <= 8.0 and blende.oben <= oben_rest,
+		"Listenkante: Auswahl oben sichtbar, mit Abstand, ohne Blende (%.0f px)" % oben_rest)
+	# Absichtlich weggescrollt (Werkstatt-Slot, Mausrad): nichts holt zurück.
+	rollen.scroll_vertical = 100000
+	await _bilder(3)
+	var am_ende := rollen.scroll_vertical
+	await _bilder(3)
+	_check(rollen.scroll_vertical == am_ende and am_ende > 200 and blende.oben > 0.0,
+		"Listenkante: weggescrollt bleibt weggescrollt, Kante weich")
+	rollen.queue_free()
+	await _bilder(1)
 
 
 ## Abstand zweier Farben im RGB-Raum (0..~1.7).
@@ -811,11 +867,23 @@ func _test_icon_pass() -> void:
 		and studio_skript.mit_mipmaps("material|eisenerz") and studio_skript.mit_mipmaps("biom|1")
 		and not studio_skript.mit_mipmaps("klotz|x") and not studio_skript.mit_mipmaps("held|Lyra|3"),
 		"Mipmaps für Item-Icons, nicht für Klötze und Porträts")
+	# Porträts enden am Rundrahmen; Helm und Hut dürfen oben hinausragen.
+	var voll := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	voll.fill(Color.WHITE)
+	var rund: Image = studio_skript.beschnitten(voll)
+	_check(rund.get_pixel(64, 64).a > 0.5 and rund.get_pixel(64, 1).a > 0.5
+		and rund.get_pixel(1, 126).a < 0.5 and rund.get_pixel(126, 126).a < 0.5
+		and rund.get_pixel(1, 64 - 30).a < 0.5,
+		"Porträt: Ecken frei, Mitte und Scheitel bleiben")
 	var probe := ImageTexture.create_from_image(Image.create(4, 4, false, Image.FORMAT_RGBA8))
 	var icon: TextureRect = holz.icon(probe, 32)
 	_check(icon.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-		and holz.ICON_FILTER_KNOPF == CanvasItem.TEXTURE_FILTER_NEAREST_WITH_MIPMAPS,
-		"Icon-Bilder weich verkleinert (Knöpfe: Schrift bleibt „nearest“)")
+		and holz.ICON_FILTER_KNOPF == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,
+		"Icon-Bilder weich verkleinert, Knöpfe mit Icon ebenso")
+	# „nearest“ (0) ließ bei 1,38facher Vergrößerung Pixelzeilen der Schrift
+	# ausfallen (i ohne Punkt, angeschnittene Ziffern).
+	_check(int(ProjectSettings.get_setting("rendering/textures/canvas_textures/default_texture_filter")) == 1,
+		"Oberfläche glatt gefiltert: Schrift bleibt in jeder Fenstergröße ganz")
 	icon.free()
 
 

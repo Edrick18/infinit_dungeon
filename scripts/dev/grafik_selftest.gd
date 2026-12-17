@@ -1912,6 +1912,14 @@ func _test_gegenstand_look(farbe: Color) -> void:
 	held.equipment[Enums.EquipSlot.WEAPON] = klinge
 	var a := FigurenBau.ausruestung_von(held)
 	_check(int((a.get("look", {}) as Dictionary).get("waffe", 0)) == 23, "Figur kennt Stufe und Seltenheit %s" % [a])
+	var schmuck := Combatant.new()
+	for platz: Array in [[Enums.EquipSlot.AMULET, &"amulett"], [Enums.EquipSlot.RING_1, &"ring"],
+			[Enums.EquipSlot.RING_2, &"ring"]]:
+		var stueck := ItemLibrary.make_item(platz[1], 60)
+		stueck.rarity = Enums.Rarity.LEGENDARY
+		schmuck.equipment[platz[0]] = stueck
+	_check(FigurenBau.ausruestung_von(schmuck) == FigurenBau.ausruestung_von(Combatant.new()),
+		"Halskette und Ringe ändern die Figur nicht")
 	var max_dreiecke := 0
 	var fehlt: Array[String] = []
 	for waffe in ["schwert", "zweihandschwert", "dolch", "axt", "zweihandaxt", "knueppel", "kriegshammer", "bogen",
@@ -1921,11 +1929,11 @@ func _test_gegenstand_look(farbe: Color) -> void:
 				var groessen: Array[int] = []
 				for code: int in [10, 54]:
 					var look := {}
-					for platz in ["waffe", "neben", "ruestung", "helm", "handschuhe", "stiefel", "amulett"]:
+					for platz in ["waffe", "neben", "ruestung", "helm", "handschuhe", "stiefel"]:
 						look[platz] = code
 					var aus := {"bekannt": true, "waffe": waffe, "neben": neben, "ruestung": klasse, "haar": 1,
 						"helm": "helm_schwer", "handschuhe": "handschuhe_schwer", "stiefel": "stiefel_schwer",
-						"amulett": "amulett", "look": look}
+						"look": look}
 					var f := FigurenBau.held_mit(farbe, aus)
 					var d := Gliederpuppe.cache_daten("held:%s|%s" % [farbe.to_html(false), str(aus)])
 					groessen.append(int(d.get("dreiecke", 99999)))

@@ -543,13 +543,12 @@ static func _koecher(b: Bausatz, pos: Vector3, federn: Color, neigung := Vector3
 ## abenteurer), waffe, neben, licht (Stab-Kristall), haar.
 static func held_info(a: Dictionary) -> Dictionary:
 	var info := {"waffe": "schwert", "neben": "schild", "rolle": "tank", "haar": int(a.get("haar", 0)),
-		"helm": "schwer", "handschuhe": "", "stiefel": "", "amulett": false, "schmuck": "", "look": a.get("look", {})}
+		"helm": "schwer", "handschuhe": "", "stiefel": "", "schmuck": "", "look": a.get("look", {})}
 	if not a.get("bekannt", false):
 		return info  # Farbwahl-Symbol: der behelmte Tank
 	for teil in ["helm", "handschuhe", "stiefel"]:
 		var stueck := ItemLibrary.get_base(StringName(a.get(teil, "")))
 		info[teil] = "" if stueck == null else ("schwer" if String(stueck.id).ends_with("schwer") else "leicht")
-	info["amulett"] = a.get("amulett", "") != ""
 	info["neben"] = ""
 	var stab := false
 	var heilig := false
@@ -720,8 +719,7 @@ static func held_puppe(farbe: Color, a := {}) -> Gliederpuppe:
 		"heiler": 0.215}.get(info["rolle"], 0.214)
 	var panzer := _selten(info, "ruestung")
 	if panzer >= 2:  # ein Stein an der Brust; ab Episch Schultersteine, Legendär Funken
-		var mitte := 0.43 if info["amulett"] else 0.56
-		HeldenTeile.juwel(kb["ob"], Transform3D(Basis(), Vector3(0, mitte, vorn + 0.012)), panzer, 0.03)
+		HeldenTeile.juwel(kb["ob"], Transform3D(Basis(), Vector3(0, 0.56, vorn + 0.012)), panzer, 0.03)
 		for s: float in [-1.0, 1.0]:
 			if panzer >= 3:
 				HeldenTeile.juwel(kb["ob"], Transform3D(Basis(), Vector3((float(kb["sx"]) + 0.02) * s, float(kb["sy"]) + 0.1,
@@ -736,12 +734,14 @@ static func held_puppe(farbe: Color, a := {}) -> Gliederpuppe:
 			kamm = _p("weiss")
 		HeldenTeile.werkstoff = _werkstoff(info, "helm")
 		HeldenTeile.helm_schwer(kb["kb"], kz, kamm)
-		kopf_oben = maxf(kopf_oben, 0.34)
 	elif info["helm"] == "leicht":
 		HeldenTeile.werkstoff = _werkstoff(info, "helm")
 		HeldenTeile.helm_leicht(kb["kb"], kz, ton)
-		kopf_oben = maxf(kopf_oben, 0.28)
 	if info["helm"] != "":
+		# Der Helm verdrängt Hut und Kapuze: dann zählt seine Höhe (sonst bliebe
+		# der Kopf im Porträt winzig). Der Strahlenkranz der Heiler bleibt.
+		var helm_oben := 0.34 if info["helm"] == "schwer" else 0.28
+		kopf_oben = maxf(kopf_oben, helm_oben) if info["rolle"] == "heiler" else helm_oben
 		HeldenTeile.juwel(kb["kb"], Transform3D(Basis(), kz + Vector3(0, 0.11, 0.25)), _selten(info, "helm"), 0.024)
 		HeldenTeile.funke(kb["kb"], Transform3D(), kz + Vector3(0.24, 0.3, 0.05), _selten(info, "helm"))
 	HeldenTeile.werkstoff = _werkstoff(info, "stiefel")
@@ -751,9 +751,6 @@ static func held_puppe(farbe: Color, a := {}) -> Gliederpuppe:
 		for s: float in [-1.0, 1.0]:
 			var ort := Vector3(x * s, 0.21, 0.115) if x > 0.0 else Vector3(0.09 * s, 0.065, 0.362)
 			HeldenTeile.juwel(kb["unten"], Transform3D(Basis(), ort), _selten(info, "stiefel"), 0.017)
-	if info["amulett"]:
-		HeldenTeile.werkstoff = _werkstoff(info, "amulett")
-		HeldenTeile.amulett(kb["ob"], vorn, _selten(info, "amulett"))
 	HeldenTeile.werkstoff = {}
 	# Köcher am Rücken für jede Rolle mit Köcher (der Schurke trägt ihn schon):
 	# hinter dem Umhang, oben vorgeneigt wie Umhang und Glockenrobe.

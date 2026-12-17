@@ -836,6 +836,7 @@ func _build_layout() -> void:
 		_rebuild_library())
 	bib_kopf.add_child(_filter)
 	var library_scroll := ScrollContainer.new()
+	Bildschirm.kanten(library_scroll)
 	library_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	library_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	library_scroll.follow_focus = true

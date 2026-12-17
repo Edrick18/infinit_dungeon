@@ -73,6 +73,9 @@ var _gezogen: ItemInstance = null
 ## Taschen-Raster: Kacheln je Gegenstand (nur die aktuelle Seite) werden
 ## wiederverwendet; Auswahl färbt nur um.
 const SEITE_GROESSE := 60
+## Kacheln je Seite und Zahl der gefilterten Teile (letzter Aufbau).
+var _je_seite := SEITE_GROESSE
+var _teile_gefiltert := 0
 ## Markierung „keine“ (Grundstil der Kachel).
 const KEIN_RAHMEN := Color(0, 0, 0, 0)
 const FILTER := [ALLE, Enums.EquipSlot.WEAPON, Enums.EquipSlot.OFF_HAND, Enums.EquipSlot.HELMET,
@@ -213,14 +216,17 @@ func _process(_delta: float) -> void:
 		stelle.y = clampf(stelle.y, 8, maxf(8, bild.y - groesse.y - 8))
 		_popup.position = stelle
 		return
-	# Karte neben der Maus, nie aus dem Bild.
-	var maus := get_viewport().get_mouse_position()
+	_popup.position = karte_an_maus(get_viewport().get_mouse_position(), groesse, bild)
+
+
+## Lage der Karte neben der Maus: rechts unten davon, sonst links, und immer
+## ganz im Bild — auch wenn der Zeiger schon außerhalb des Fensters steht.
+static func karte_an_maus(maus: Vector2, groesse: Vector2, bild: Vector2) -> Vector2:
 	var pos := maus + Vector2(18, 18)
 	if pos.x + groesse.x > bild.x - 8:
 		pos.x = maus.x - groesse.x - 18
-	if pos.y + groesse.y > bild.y - 8:
-		pos.y = bild.y - groesse.y - 8
-	_popup.position = pos
+	return Vector2(clampf(pos.x, 8, maxf(8, bild.x - groesse.x - 8)),
+		clampf(pos.y, 8, maxf(8, bild.y - groesse.y - 8)))
 
 
 # --- Aktionen -------------------------------------------------------------------
@@ -465,6 +471,7 @@ func _baue_ausruestung_seite() -> Control:
 		_filter_leiste.add_child(knopf)
 		_filter_knoepfe[filter] = knopf
 	var scroll := ScrollContainer.new()
+	Bildschirm.kanten(scroll)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true  # Tastatur: die fokussierte Kachel bleibt im Bild
@@ -472,6 +479,7 @@ func _baue_ausruestung_seite() -> Control:
 	scroll.set_drag_forwarding(Callable(), _passt_in_taschen, _in_taschen_ablegen)
 	rechts.add_child(scroll)
 	_raster_scroll = scroll
+	scroll.resized.connect(func() -> void: _seite_pruefen.call_deferred())
 	_raster = HFlowContainer.new()
 	_raster.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_raster.add_theme_constant_override("h_separation", 6)
@@ -484,7 +492,7 @@ func _baue_ausruestung_seite() -> Control:
 	_leer_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_leer_label.custom_minimum_size = Vector2(300, 0)
 	_raster.add_child(_leer_label)
-	# Seiten (SEITE_GROESSE Kacheln je Seite), nur sichtbar, wenn es mehrere gibt.
+	# Seiten (_je_seite Kacheln je Seite), nur sichtbar, wenn es mehrere gibt.
 	_seiten_zeile = HBoxContainer.new()
 	_seiten_zeile.alignment = BoxContainer.ALIGNMENT_CENTER
 	_seiten_zeile.add_theme_constant_override("separation", 8)
@@ -516,6 +524,7 @@ func _baue_werte_seite() -> Control:
 	_stats_box.add_theme_constant_override("separation", 2)
 	box.add_child(_stats_box)
 	var scroll := ScrollContainer.new()
+	Bildschirm.kanten(scroll)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true  # Tastatur: Punkte-Knöpfe unten scrollen ins Bild
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -810,9 +819,11 @@ func _raster_aufbauen() -> void:
 		if a.item_level != b.item_level:
 			return a.item_level > b.item_level
 		return a.base.slot < b.base.slot)
-	var seiten := maxi(1, ceili(liste.size() / float(SEITE_GROESSE)))
+	_teile_gefiltert = liste.size()
+	_je_seite = _seiten_groesse(liste.size())
+	var seiten := maxi(1, ceili(liste.size() / float(_je_seite)))
 	_seite = clampi(_seite, 0, seiten - 1)
-	var seite := liste.slice(_seite * SEITE_GROESSE, (_seite + 1) * SEITE_GROESSE)
+	var seite := liste.slice(_seite * _je_seite, (_seite + 1) * _je_seite)
 	var auf_seite := {}
 	for item in seite:
 		auf_seite[item] = true
@@ -849,6 +860,39 @@ func _raster_aufbauen() -> void:
 	_seite_weiter.disabled = _seite >= seiten - 1
 	if fokus_stelle >= 0 and get_viewport().gui_get_focus_owner() == null:
 		_fokus_ins_raster(fokus_stelle)
+
+
+## Seitengröße für das Raster, so wie es gerade steht.
+func _seiten_groesse(teile: int) -> int:
+	var zeile := _seiten_zeile.get_combined_minimum_size().y \
+		+ (_seiten_zeile.get_parent() as Control).get_theme_constant("separation")
+	var flaeche := _raster_scroll.size
+	if _seiten_zeile.visible:
+		flaeche.y += zeile  # Fläche ohne Seitenzeile
+	return kacheln_je_seite(flaeche, zeile, teile)
+
+
+## So viele Kacheln, wie in ganzen Reihen passen (höchstens SEITE_GROESSE):
+## keine Reihe steht halb abgeschnitten über der Seitenzeile. `flaeche` ist
+## das Raster ohne Seitenzeile; die kostet `zeile` an Höhe, sobald nicht alle
+## `teile` auf eine Seite gehen.
+static func kacheln_je_seite(flaeche: Vector2, zeile: float, teile: int) -> int:
+	const ABSTAND := 6.0
+	var schritt := KACHEL + ABSTAND
+	var spalten := int((flaeche.x + ABSTAND) / schritt)
+	if spalten < 1 or flaeche.y < KACHEL:
+		return SEITE_GROESSE  # noch kein Layout — _seite_pruefen holt es nach
+	if teile <= mini(spalten * int((flaeche.y + ABSTAND) / schritt), SEITE_GROESSE):
+		return maxi(teile, 1)
+	var reihen := maxi(1, int((flaeche.y - zeile + ABSTAND) / schritt))
+	return mini(spalten * reihen, SEITE_GROESSE)
+
+
+## Nach einer Größenänderung: passt die Seite noch in ganzen Reihen?
+func _seite_pruefen() -> void:
+	if is_inside_tree() and _seiten_groesse(_teile_gefiltert) != _je_seite:
+		_raster_aufbauen()
+		_markierungen()
 
 
 ## Kachel eines Taschen-Gegenstands (mit Maus, Tastatur, Drag & Drop, KI).

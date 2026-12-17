@@ -59,6 +59,7 @@ func _build_layout() -> void:
 		_tab_knoepfe[id] = knopf
 	# Eine Tafel in einer Scroll-Fläche, damit bei kleinen Fenstern nichts verschwindet.
 	var scroll := ScrollContainer.new()
+	Bildschirm.kanten(scroll)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true

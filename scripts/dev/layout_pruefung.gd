@@ -4,7 +4,7 @@ extends Node
 ## Texte, Kinder, die aus ihrem Container ragen, und den Tastatur-Fokus nach
 ## einer Tastenfolge.
 ##   godot --path . res://scripts/dev/layout_pruefung.tscn -- --szene=res://… [--shot=pfad.png]
-##     [--fenster=WxH] [--englisch] [--stress] [--heldstufe=N] [--langnamen]
+##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen]
 ##     [--ebene=N] [--serie=N] [--rastlager (Dungeon: Lauf auf Ebene N mit Serie; Rastlager nach dem Boss)]
 ##     [--wiedergeburten=9,1 (Taverne: die ersten Bank-Helden auf Level 1 mit so vielen Wiedergeburten)]
 ##     [--stufe=S] [--boss] [--feinde=a,b,c] [--riesen (Riesenwuchs-Größe ×1.3)] [--beute=F] [--kartenhueter] [--sieg]
@@ -63,6 +63,14 @@ func _ready() -> void:
 		var t := fenster.split("x")
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 		DisplayServer.window_set_size(Vector2i(int(t[0]), int(t[1])))
+	# --skala=F: ganze 2D-Oberfläche vergrößert (nur für diesen Lauf).
+	if _wert("skala") != "":
+		get_tree().root.content_scale_factor = float(_wert("skala"))
+	# --filter=glatt|hart: Bildfilter der Oberfläche (Gegenprobe Schriftbild).
+	if _wert("filter") != "":
+		get_tree().root.canvas_item_default_texture_filter = \
+			Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_LINEAR if _wert("filter") == "glatt" \
+			else Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	var aufl := _wert("aufloesung")
 	if aufl != "":
 		# Wie das Optionsmenü (nur im Speicher, nie gespeichert).

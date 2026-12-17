@@ -94,6 +94,7 @@ func _column(columns: HBoxContainer, title_text: String, separation: int, anteil
 	columns.add_child(tafel)
 	panel.add_child(Bildschirm.ueberschrift(title_text))
 	var scroll := ScrollContainer.new()
+	Bildschirm.kanten(scroll)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true  # Tastatur: der fokussierte Eintrag bleibt im Bild

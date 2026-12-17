@@ -8,7 +8,7 @@ extends Node3D
 ##        armbrust, turmschild, offensivstab, heiligstab | schild, dolch, koecher, zauberbuch,
 ##        kristallfokus, relikt, heiligkreuz), ruestung = keine|leder|kette|platte,
 ##        element = feuer|gift|"", haar = 0..14, teile = Item-Basis-IDs mit "+"
-##        (helm_schwer+handschuhe_leicht+stiefel_schwer+amulett). Leere Felder = Standard.
+##        (helm_schwer+handschuhe_leicht+stiefel_schwer). Leere Felder = Standard.
 ##        Achtes Feld = Stufe und Seltenheit aller Stücke als Zahl (GegenstandLook:
 ##        stufe × 10 + seltenheit, z. B. 10 schlicht, 54 Stufe 5 legendär).
 ##     [--drehungen=0,40,-40,90,180] (Grad je Spalte; 0 = Blick zur Kamera)
@@ -106,7 +106,7 @@ func _held(spec: String) -> Node3D:
 	var code := int(feld.call(7, "0"))
 	if code > 0:
 		var look := {}
-		for platz in ["waffe", "neben", "ruestung", "helm", "handschuhe", "stiefel", "amulett"]:
+		for platz in ["waffe", "neben", "ruestung", "helm", "handschuhe", "stiefel"]:
 			look[platz] = code
 		a["look"] = look
 	return FigurenBau.held_mit(farbe, a)

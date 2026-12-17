@@ -474,7 +474,7 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   Armbrust, Turmschild, Stab mit Licht), Nebenhand (Schild, Köcher,
   Dolch, Buch, Fokus/Relikt, Heiligkreuz) und Rüstungsklasse bestimmen die
   Rolle (Tank, Krieger, Schurke, Magier, Heiler, Abenteurer — Abschnitt 7h).
-  Helm, Handschuhe, Stiefel und Amulett sitzen sichtbar an der Figur.
+  Helm, Handschuhe und Stiefel sitzen sichtbar an der Figur.
 - **Rüstungsfarbe ist frei wählbar** (ersetzt die alte Porträtwahl; der
   gespeicherte `portrait_tile` ist jetzt der Farbindex — alte Spielstände
   behalten ihre Wahl). Ohne Wahl: Farbe nach Namen.
@@ -619,9 +619,8 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
   Schleier 0.12 (Hauptmenü) bzw. 0.66 (`ruhig`) + Vignette. Aufheller von
   vorn, damit Gesichter lesbar bleiben.
 - **Gedrosselt:** die Kulisse rendert nur 30 Bilder/s (`ruhig`: 15 und in
-  halber Auflösung, `stretch_shrink` 2, dabei **linear** hochskaliert — das
-  Projekt filtert Canvas-Texturen sonst „nearest“, die Kulisse bekäme
-  Pixeltreppen), `FigurenVorschau` 30 Bilder/s —
+  halber Auflösung, `stretch_shrink` 2, dabei **linear** hochskaliert, sonst
+  bekäme die Kulisse Pixeltreppen), `FigurenVorschau` 30 Bilder/s —
   `SubViewport.UPDATE_ONCE` im Takt von `Stil3D.bild_faellig`; dazwischen
   zeigt der Container das letzte Bild.
 - **Hauptmenü:** Knopfspalte als Holztafel links (Titel, Messingfaden,
@@ -653,12 +652,15 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
   - *Schärfe:* Item-Icons (`item|`, `trank|`, `material|`, `biom|`,
     `PortraitStudio.MIPMAP_PRAEFIXE`) bekommen beim Auslesen einmalig
     Mipmaps (≈ 85 statt 64 KB je Icon, 256 Icons ≤ 22 MB); ihre
-    TextureRects filtern `UiHolz.ICON_FILTER` (Linear mit Mipmaps) statt
-    des Projekt-„nearest“ — `UiHolz.icon`, Inventar-Kachel, Zieh-Vorschau.
-    Knöpfe mit Icon (Kampf-Item-Menü Host + Gast) nehmen
-    `UiHolz.ICON_FILTER_KNOPF` (nearest **mit** Mipmaps): der Filter gilt
-    auch für die Schrift, die so unverändert bleibt. Klötze, Porträts und
-    Pixelkunst bleiben wie sie sind.
+    TextureRects filtern `UiHolz.ICON_FILTER` (Linear mit Mipmaps) —
+    `UiHolz.icon`, Inventar-Kachel, Zieh-Vorschau, ebenso die Knöpfe mit
+    Icon (`UiHolz.ICON_FILTER_KNOPF`).
+  - *Bildfilter der Oberfläche (2026-12-17):* Projektstandard ist **linear**
+    (`default_texture_filter` 1). Vorher „nearest“ aus der Pixelkunst-Zeit:
+    bei krummer Vergrößerung (Fenster 1765×993 = 1,38×) fielen Pixelzeilen
+    der Schrift weg (i ohne Punkt, angeschnittene Ziffern). Nicht zurück auf
+    „nearest“ stellen (`oberflaeche_selftest` prüft es). Gegenprobe:
+    `layout_pruefung --filter=hart|glatt`.
   - *Rahmen:* Meta `icon_rand` am Wurzelknoten (Ausrüstung
     `PortraitStudio.ICON_RAND` = 1,26, Vorräte `VorratIcons.RAND` = 1,18)
     schaltet `PortraitStudio.bild_rahmen` ein: alle Grundkörper werden auf
@@ -1086,12 +1088,12 @@ leiten dorthin (Aufrufer unverändert). Der Troll bleibt in `FigurenBau`.
   Nasenrücken, harter Mund; keine Wangen; Narbe je nach Haar-Wert,
   Kriegsbemalung nur beim Berserker. Farbwahl gedeckt (`HeldenTeile.ton`).
   Porträt: Ausschnitt ab der Brust (`brust_y`).
-- **Sichtbare Ausrüstung** (`held_info` helm/handschuhe/stiefel/amulett):
+- **Sichtbare Ausrüstung** (`held_info` helm/handschuhe/stiefel):
   Helm leicht (Lederkappe) bzw. schwer (Stahlhelm, Kamm in der Heldenfarbe);
   ohne Helm die Kopfbedeckung der Rolle bzw. Haare. Handschuhe leicht/schwer
   an beiden Händen (Armschienen der Kluft weichen), Stiefel leicht/schwer
-  auf den Beinen (unter Roben nur die Spitzen), Amulett als leuchtender
-  Stein auf der Brust. Ringe werden nicht gezeigt.
+  auf den Beinen (unter Roben nur die Spitzen). Halsketten und Ringe werden
+  an der Figur nicht gezeigt.
 - **Budget:** Helden bleiben auch voll ausgerüstet unter 8000 Dreiecken —
   Kleinteile ohne Kontur oder als Box, Kugeln mit 8–10 Segmenten.
 - **Proportion der Gegner** (Höhe 1.0 ohne Hut, Blick +Z): Kopf r 0.21 bei y 0.86,
@@ -1479,7 +1481,7 @@ Stand 2026-12-17. Nur Optik — Werte bleiben unverändert.
   `HeldenTeile.werkstoff` (Metall 30 % Richtung Eisen, damit die Figur kein
   Farbklecks wird). Die Heldenfarbe (Umhang, Wappenrock, Robe, Kapuze) bleibt.
 - **Glanz am Helden**, zurückhaltend: ab Selten je ein Stein an Waffe, Brust,
-  Helm, Amulett; ab Episch Runen an der Waffe und kleine Steine an Schultern,
+  Helm; ab Episch Runen an der Waffe und kleine Steine an Schultern,
   Handschuhen, Stiefeln; Legendär Funken. Waffen-Orte: `GLANZ_ORTE`.
 - **Prüfen:** `icon_befund.tscn -- --ordner=<pfad> --modus=stufen
   [--teil=1|2]`; `held_pruefstand` Feld 8 = `look`; `grafik_selftest` (alle
