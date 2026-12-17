@@ -530,7 +530,7 @@ func _esc() -> void:
 
 func fenster_schliessen() -> void:
 	if eigenes_fenster_offen():
-		_fenster.queue_free()
+		Bewegung.zu(_fenster)
 		if _fenster_freigeben.is_valid():
 			_fenster_freigeben.call()
 	_fenster = null

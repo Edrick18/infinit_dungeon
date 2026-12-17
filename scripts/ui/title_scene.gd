@@ -66,6 +66,7 @@ func _spalte_bauen() -> void:
 	box.add_theme_constant_override("separation", 14)
 	box.custom_minimum_size = Vector2(SPALTE_BREITE - 2 * Bildschirm.RAND, 0)
 	spalte.add_child(Bildschirm.tafel(box, Bildschirm.RAND))
+	Bewegung.auf(spalte, Bewegung.VON_TAFEL)
 
 	# Schriftzug in der Kopfzone der Tafel (Holzleiste mit Messingfaden), mit
 	# tiefem Schatten unter der Kontur: Er steht plastisch vor dem Holz.

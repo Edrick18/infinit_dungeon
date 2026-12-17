@@ -1125,6 +1125,7 @@ func _show_offer_ui(host_name: String, card_name: String) -> void:
 	root.theme = UiTheme.get_theme()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_offer_layer.add_child(root)
+	Bewegung.ebene_auf(_offer_layer)
 	var panel := PanelContainer.new()
 	root.add_child(panel)
 	var box := VBoxContainer.new()
@@ -1169,7 +1170,7 @@ func _dismiss_offer() -> void:
 		_offer_freigeben.call()
 	_offer_freigeben = Callable()
 	if _offer_layer != null and is_instance_valid(_offer_layer):
-		_offer_layer.queue_free()
+		Bewegung.zu(_offer_layer)
 	_offer_layer = null
 
 

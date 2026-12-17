@@ -378,6 +378,7 @@ static func _fokus_tafel_zeigen(ref: WeakRef, lauf: int) -> void:
 	_tafel_anker = element
 	element.focus_exited.connect(fokus_tafel_weg)
 	element.tree_exiting.connect(fokus_tafel_weg)
+	Bewegung.auf(tafel, Bewegung.VON_TAFEL)
 
 
 ## Text der Tafel für ein fokussiertes Element ("" = keine Tafel). Wiederholt
@@ -589,6 +590,7 @@ static func show_hint(parent: Node, title: String, text: String) -> void:
 	center.theme = get_theme()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(center)
+	Bewegung.ebene_auf(layer)
 	var panel := PanelContainer.new()
 	center.add_child(panel)
 	var box := VBoxContainer.new()
@@ -607,7 +609,7 @@ static func show_hint(parent: Node, title: String, text: String) -> void:
 	var freigeben := fokus_einsperren(center)
 	ok.pressed.connect(func() -> void:
 		freigeben.call()
-		layer.queue_free())
+		Bewegung.zu(layer))
 	ok.grab_focus.call_deferred()
 
 

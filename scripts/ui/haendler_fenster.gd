@@ -36,6 +36,7 @@ static func oeffnen(parent: Node, angebote: Array, genutzt: Array, fertig: Calla
 	layer.set_meta(&"fertig", fertig)
 	_fuellen(layer, "")
 	layer.set_meta(&"freigeben", UiTheme.fokus_einsperren(center))
+	Bewegung.ebene_auf(layer)
 	Sfx.play(&"menue")
 	return layer
 
@@ -55,7 +56,7 @@ static func schliessen(layer: CanvasLayer) -> void:
 	var fertig: Callable = layer.get_meta(&"fertig")
 	var angebote: Array = layer.get_meta(&"angebote")
 	var genutzt: Array = layer.get_meta(&"genutzt")
-	layer.queue_free()
+	Bewegung.zu(layer)
 	if fertig.is_valid():
 		fertig.call(genutzt.size() >= angebote.size())
 

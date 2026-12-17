@@ -654,6 +654,7 @@ func _notiz_bearbeiten(card: DungeonCard) -> void:
 	mitte.theme = UiTheme.get_theme()
 	mitte.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ebene.add_child(mitte)
+	Bewegung.ebene_auf(ebene)
 	var panel := PanelContainer.new()
 	mitte.add_child(panel)
 	var box := VBoxContainer.new()
@@ -677,7 +678,7 @@ func _notiz_bearbeiten(card: DungeonCard) -> void:
 		if (sperre["freigeben"] as Callable).is_valid():
 			(sperre["freigeben"] as Callable).call()
 		sperre["freigeben"] = Callable()
-		ebene.queue_free()
+		Bewegung.zu(ebene)
 	var schliessen := func(neu: String) -> void:
 		card.notiz = neu.strip_edges()
 		GameState.save_game()

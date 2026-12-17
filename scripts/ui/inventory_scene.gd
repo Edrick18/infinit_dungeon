@@ -118,6 +118,10 @@ var _trank_fokus: Array[String] = []
 # Hover-Karte
 var _popup_ebene: CanvasLayer
 var _popup: Control = null
+## Wann zuletzt eine Karte wegging: Beim Durchblättern (gleich die nächste)
+## ploppt sie nicht jedes Mal neu auf.
+var _popup_weg_msec := -KARTE_RUHE_MSEC
+const KARTE_RUHE_MSEC := 250
 var _hover_item: ItemInstance = null
 var _vergleich := true
 ## Karte neben dieser (per Tastatur fokussierten) Kachel statt an der Maus.
@@ -1169,6 +1173,7 @@ func _popup_maus_weg() -> void:
 func _popup_zeigen(item: ItemInstance, ausgeruestet := false, anker: Control = null) -> void:
 	if _popup != null and is_instance_valid(_popup):
 		_popup.queue_free()
+		_popup_weg_msec = Time.get_ticks_msec()
 	_popup = null
 	_popup_anker = anker if item != null else null
 	_hover_item = item if not ausgeruestet else null
@@ -1176,6 +1181,8 @@ func _popup_zeigen(item: ItemInstance, ausgeruestet := false, anker: Control = n
 		return
 	var gegenstueck: ItemInstance = null if ausgeruestet else _ausgeruestet_fuer(item)
 	_popup = ItemInfo.karte(item, gegenstueck, _vergleich and not ausgeruestet, _studio)
+	if Time.get_ticks_msec() - _popup_weg_msec >= KARTE_RUHE_MSEC:
+		Bewegung.beim_einhaengen(_popup)
 	_popup_ebene.add_child(_popup)
 	_process(0.0)
 

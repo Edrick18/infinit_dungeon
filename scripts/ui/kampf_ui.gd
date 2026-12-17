@@ -79,10 +79,29 @@ static func unterer_bereich(main: VBoxContainer, arena: Control) -> Dictionary:
 	# Gegner in der Arena darüber haben.
 	var spalte := Bildschirm.HoehenListe.new(1, 0, aktionen_hoehe.bind(main, bottom))
 	spalte.max_breite = AKTIONEN_MAX_BREITE
-	bottom.add_child(BefehlsFenster.rahmen(spalte))
+	var fenster := BefehlsFenster.rahmen(spalte)
+	bottom.add_child(fenster)
 	var action_box := spalte.liste
+	action_box.set_meta(&"fenster", fenster)
 	action_box.custom_minimum_size = Vector2(240, 0)
 	return {"log": log_label, "meldung": meldung, "party": party_row, "aktionen": action_box, "spalte": spalte}
+
+
+## Das Befehlsfenster ploppt auf, wenn ein Menü hineinkommt (beim Räumen
+## rufen, gefüllt wird danach). Es wächst aus seiner Ecke unten rechts und
+## bleibt dabei schwach sichtbar, damit der Menüwechsel nicht blinkt. Zweimal
+## vertagt: Erst muss die Spalte ihre Knöpfe einsortiert haben.
+static func befehle_aufploppen(aktionen: Control) -> void:
+	if not Bewegung.an(aktionen):
+		return
+	var zeigen := func() -> void:
+		if not is_instance_valid(aktionen) or not aktionen.is_inside_tree():
+			return
+		for kind in aktionen.get_children():
+			if not kind.is_queued_for_deletion():
+				Bewegung.auf(aktionen.get_meta(&"fenster"), Bewegung.VON_TAFEL, Vector2.ONE, 0.35)
+				return
+	(func() -> void: zeigen.call_deferred()).call_deferred()
 
 
 ## Startfokus eines Befehlsmenüs (Host + Co-op-Gast): der erste vorhandene
@@ -218,7 +237,10 @@ static func gegnerreihe_einpassen(reihe_oder_frei: Variant, abstand_soll: int) -
 ## Zeile ans Kampflog hängen; die leere Tafel bleibt bis dahin unsichtbar.
 static func log_zeile(log_label: RichTextLabel, text: String) -> void:
 	log_label.append_text(text + "\n")
+	var erste := log_label.modulate.a == 0.0
 	log_label.modulate.a = 1.0
+	if erste:
+		Bewegung.auf(log_label, Bewegung.VON_TAFEL)
 
 
 ## Held im Kampf: oben sein Platz in der Arena (`platz`, die 3D-Figur steht

@@ -1487,6 +1487,7 @@ func _set_enemy_buttons_enabled(enabled: bool) -> void:
 func _clear_actions() -> void:
 	for child in _action_box.get_children():
 		child.queue_free()
+	KampfUi.befehle_aufploppen(_action_box)
 	# Jeder Menüwechsel räumt den Zielring ab; die Zielwahl setzt ihn neu.
 	if _buehne != null:
 		_buehne.ziel_markieren(null)

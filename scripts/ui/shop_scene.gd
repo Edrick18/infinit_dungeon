@@ -291,6 +291,7 @@ func _baue_ausruestung() -> void:
 		_gear_list.add_child(titel)
 		var karte := ItemInfo.karte(_gekauft, null, false, _studio)
 		karte.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		Bewegung.beim_einhaengen(karte)
 		_gear_list.add_child(karte)
 
 

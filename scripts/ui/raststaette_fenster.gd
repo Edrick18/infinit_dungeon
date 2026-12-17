@@ -63,6 +63,7 @@ static func oeffnen(parent: Node, fertig: Callable) -> CanvasLayer:
 	layer.set_meta(&"ergebnis", "")
 	_fuellen(layer, "")
 	layer.set_meta(&"freigeben", UiTheme.fokus_einsperren(center))
+	Bewegung.ebene_auf(layer)
 	Sfx.play(&"menue")
 	return layer
 
@@ -80,7 +81,7 @@ static func schliessen(layer: CanvasLayer) -> void:
 		(freigeben as Callable).call()
 	layer.remove_meta(&"freigeben")
 	var fertig: Callable = layer.get_meta(&"fertig")
-	layer.queue_free()
+	Bewegung.zu(layer)
 	if fertig.is_valid():
 		fertig.call()
 

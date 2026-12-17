@@ -151,6 +151,14 @@ func phase() -> Phase:
 	return _phase
 
 
+## Sekunden, bis die neue Szene zu sehen ist (0 = jetzt): So lange warten
+## Fenster mit ihrer Bewegung (Bewegung.auf).
+func verdeckt_noch() -> float:
+	if _phase != Phase.AUS:
+		return 0.0
+	return maxf(_aus - _zeit, 0.0) + _ein * 0.25
+
+
 ## Fortschritt 0..1 über beide Phasen (0 = alte Szene, 1 = neue Szene frei).
 func fortschritt() -> float:
 	match _phase:

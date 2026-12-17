@@ -773,6 +773,7 @@ func _log(text: String) -> void:
 func _clear_actions() -> void:
 	for child in _action_box.get_children():
 		child.queue_free()
+	KampfUi.befehle_aufploppen(_action_box)
 
 
 # --- UI-Aufbau --------------------------------------------------------------------

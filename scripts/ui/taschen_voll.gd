@@ -58,6 +58,7 @@ static func pruefen(parent: Node, aufraeumen: Callable) -> CanvasLayer:
 	layer.set_meta(&"box", box)
 	layer.set_meta(&"aufraeumen", aufraeumen)
 	_fuellen(layer, "")
+	Bewegung.ebene_auf(layer)
 	layer.set_meta(&"freigeben", UiTheme.fokus_einsperren(center))
 	Sfx.play(&"menue")
 	return layer
@@ -181,7 +182,7 @@ static func _schliessen(layer: CanvasLayer) -> void:
 	if freigeben is Callable and (freigeben as Callable).is_valid():
 		(freigeben as Callable).call()
 	layer.remove_meta(&"freigeben")
-	layer.queue_free()
+	Bewegung.zu(layer)
 
 
 static func _zeile(text: String, farbe: Color) -> Label:

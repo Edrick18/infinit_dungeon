@@ -89,6 +89,7 @@ static func bauen(szene: Control, titel_text: String, ort: StringName,
 	var esc := EscWaechter.new()
 	esc.aktion = zurueck_aktion
 	szene.add_child(esc)
+	Bewegung.auf(rand, Bewegung.VON_BILD)
 	return b
 
 
@@ -141,6 +142,7 @@ static func fenster(eltern: Node) -> Dictionary:
 	panel.add_theme_stylebox_override("panel", UiHolz.box_mit_rand("tafel", RAND))
 	panel.custom_minimum_size = Vector2(FENSTER_BREITE, 0)
 	mitte.add_child(panel)
+	Bewegung.beim_zeigen(mitte)
 	return {"mitte": mitte, "tafel": panel}
 
 

@@ -1615,7 +1615,7 @@ func _verlassen_fragen() -> void:
 
 func _verlassen_schliessen() -> void:
 	if verlassen_offen():
-		_verlassen_fenster.queue_free()
+		Bewegung.zu(_verlassen_fenster)
 		if _verlassen_freigeben.is_valid():
 			_verlassen_freigeben.call()
 	_verlassen_fenster = null

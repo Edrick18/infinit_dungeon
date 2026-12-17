@@ -344,9 +344,10 @@ func _show_credits() -> void:
 	var freigeben := UiTheme.fokus_einsperren(root)
 	close.pressed.connect(func() -> void:
 		freigeben.call()
-		layer.queue_free())
+		Bewegung.zu(layer))
 	root.add_child(close)
 	close.grab_focus()
+	Bewegung.ebene_auf(layer)
 
 
 static func _credits_text() -> String:

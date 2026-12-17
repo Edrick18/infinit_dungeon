@@ -377,7 +377,9 @@ func _baue_ergebnis() -> void:
 		return
 	_rechts.add_child(HSeparator.new())
 	_rechts.add_child(Bildschirm.ueberschrift(_ergebnis_text))
-	_rechts.add_child(ItemInfo.karte(_ergebnis, null, false, _studio, true))
+	var karte := ItemInfo.karte(_ergebnis, null, false, _studio, true)
+	Bewegung.beim_einhaengen(karte)
+	_rechts.add_child(karte)
 
 
 # --- Helfer --------------------------------------------------------------------
