@@ -679,5 +679,8 @@ func _test_quelltext() -> void:
 	var quelle := FileAccess.get_file_as_string("res://scripts/dungeon/dungeon_scene.gd")
 	_check(quelle.contains("_show_message(message, icons)"), "normale Truhe")
 	_check(quelle.contains("_show_message(DungeonGenerator.risiko_truhe_meldung(gold, item), ["), "Risiko-Truhe")
-	_check(quelle.contains("[{\"base\": item.base}, {\"symbol\": &\"gold\"}, {\"symbol\": &\"medaille\"}]"),
+	_check(quelle.contains("[{\"base\": item.base, \"item\": item}, {\"symbol\": &\"gold\"}, {\"symbol\": &\"medaille\"}]"),
 		"Tresor")
+	var hud_quelle := FileAccess.get_file_as_string("res://scripts/ui/dungeon_hud.gd")
+	_check(hud_quelle.contains("GegenstandIcons.textur_item(_studio, eintrag[\"item\"])"),
+		"Meldung zeigt Stufe und Seltenheit des Fundstücks")

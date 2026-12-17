@@ -8,6 +8,9 @@ extends Node
 ##   blatt:    <ordner>/befund_icons_uebersicht.png (Anzeigegröße, wie im Spiel:
 ##             Filter des Projekts = NEAREST), befund_icons_gross.png (128er-Rohbild),
 ##             befund_icons_filter.png (gleiche Kacheln: Nearest / Linear / Mipmaps)
+##   stufen:   <ordner>/befund_icons_stufen.png — je Basis die Stufen 1..5
+##             (gewöhnlich) und die Seltenheiten Magisch..Legendär auf Stufe 3
+##             [--teil=1|2] (halbe Liste, dafür lesbar groß)
 ##   inventar: echtes Inventar mit je einem Item pro Basis (nur im Speicher, Slot 99)
 ##             -> <ordner>/befund_icons_inventar.png
 
@@ -32,7 +35,9 @@ func _ready() -> void:
 	_ordner = _wert("ordner", "user://")
 	_studio = PortraitStudio.new()
 	add_child(_studio)
-	if _wert("modus", "blatt") == "inventar":
+	if _wert("modus", "blatt") == "stufen":
+		await _stufenblatt()
+	elif _wert("modus", "blatt") == "inventar":
 		await _inventar()
 	else:
 		await _blaetter()
@@ -54,8 +59,8 @@ func _alle_basen() -> Array[ItemBase]:
 	return ItemLibrary.bases_for_tier(999)
 
 
-func _tex_item(base: ItemBase) -> Texture2D:
-	return GegenstandIcons.textur(_studio, base)
+func _tex_item(base: ItemBase, stufe := 1, selten := 0) -> Texture2D:
+	return GegenstandIcons.textur(_studio, base, stufe, selten)
 
 
 ## Kopie mit Mipmaps (nur Vergleich: was ein Mipmap-Filter zeigen würde).
@@ -171,6 +176,36 @@ func _tafel(kind: Control) -> PanelContainer:
 	return Bildschirm.tafel(kind, 10)
 
 
+func _stufenblatt() -> void:
+	var basen := _alle_basen()
+	var teil := int(_wert("teil", "0"))
+	if teil > 0:
+		var mitte := ceili(basen.size() / 2.0)
+		basen = basen.slice(0, mitte) if teil == 1 else basen.slice(mitte)
+	var zeilen := ceili(basen.size() / 2.0)
+	var l := _leinwand(1900, 70 + zeilen * 125)
+	var inhalt: VBoxContainer = l[1]
+	inhalt.add_child(_label("Je Art: Stufe 1–5 (gewöhnlich)  |  Magisch, Selten, Episch, Legendär auf Stufe 3", 15,
+		UiTheme.GOLD))
+	var g := _gitter(2)
+	for b in basen:
+		var zelle := _spalte()
+		zelle.add_child(_label(b.display_name, 13))
+		var z := _zeile()
+		for stufe in range(1, 6):
+			z.add_child(_kachel(_tex_item(b, stufe, 0), Enums.Rarity.COMMON, 92, UiHolz.ICON_FILTER, 0))
+		var luecke := Control.new()
+		luecke.custom_minimum_size = Vector2(14, 0)
+		z.add_child(luecke)
+		for r in [Enums.Rarity.MAGIC, Enums.Rarity.RARE, Enums.Rarity.EPIC, Enums.Rarity.LEGENDARY]:
+			z.add_child(_kachel(_tex_item(b, 3, r), r, 92, UiHolz.ICON_FILTER, 0))
+		zelle.add_child(z)
+		g.add_child(zelle)
+	inhalt.add_child(_tafel(g))
+	await _warten_bis_fertig()
+	_speichern(l[0], _wert("name", "befund_icons_stufen.png"))
+
+
 func _blaetter() -> void:
 	var basen := _alle_basen()
 	var traenke := ConsumableLibrary.all_defs()
@@ -200,7 +235,7 @@ func _blaetter() -> void:
 		zelle.add_child(_label("%s  [%s]" % [b.display_name, b.id], 12))
 		var z := _zeile()
 		for r in RARITAETEN:
-			z.add_child(_kachel(_tex_item(b), r, 64))
+			z.add_child(_kachel(_tex_item(b, 1, r), r, 64))
 		z.add_child(_kachel(_tex_item(b), Enums.Rarity.RARE, 72, -1, 0))
 		var vorschau := TextureRect.new()
 		vorschau.texture = _tex_item(b)

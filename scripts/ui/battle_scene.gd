@@ -1718,7 +1718,7 @@ func _on_battle_ended(victory: bool) -> void:
 			if item.rarity >= Enums.Rarity.EPIC:
 				_klang_spaeter(&"seltener_fund", 1.2)
 			item_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			_beute_zeile(box, item_label, &"", item.base)
+			_beute_zeile(box, item_label, &"", item)
 		if _dungeon_context["is_boss"] and rng.randf() < 0.3:
 			GameState.medaille()
 			var medal_label := Label.new()
@@ -1926,7 +1926,7 @@ var _beute_textfarbe := Color.TRANSPARENT  ## Theme-Textfarbe (einmal nachgeschl
 var _beute_textfarbe_da := false
 
 
-func _beute_zeile(box: VBoxContainer, label: Label, symbol: StringName, base: ItemBase = null,
+func _beute_zeile(box: VBoxContainer, label: Label, symbol: StringName, gegenstand: ItemInstance = null,
 		material_id: StringName = &"") -> void:
 	if _studio == null or not is_instance_valid(_studio):
 		box.add_child(label)
@@ -1945,7 +1945,7 @@ func _beute_zeile(box: VBoxContainer, label: Label, symbol: StringName, base: It
 	box.add_child(label)
 	if _beute_icons.is_empty():
 		_beute_icons_setzen.call_deferred()
-	_beute_icons.append([bild, symbol, base, material_id])
+	_beute_icons.append([bild, symbol, gegenstand, material_id])
 
 
 func _beute_icons_setzen() -> void:
@@ -1961,7 +1961,7 @@ func _beute_icons_setzen() -> void:
 		# Figuren erst beim Rendern bauen (verteilt auf die nächsten Bilder).
 		_studio.bauen_verzoegern = true
 		if e[2] != null:
-			bild.texture = GegenstandIcons.textur(_studio, e[2])
+			bild.texture = GegenstandIcons.textur_item(_studio, e[2])
 		elif e[3] != &"":
 			bild.texture = VorratIcons.material(_studio, e[3])
 		else:

@@ -14,6 +14,7 @@ var _halter: Node3D
 var _kamera: Camera3D
 var _name: Label
 var _basen: Array = []
+var _stufe := 1
 var _index := 0
 var _seit := 0.0
 var _takt := 0.0
@@ -48,11 +49,13 @@ func _init(groesse := Vector2i(280, 220)) -> void:
 	add_child(_name)
 
 
-## Welche Basen gezeigt werden; bleibt die Auswahl gleich, läuft sie weiter.
-func setze(basen: Array) -> void:
+## Welche Basen gezeigt werden (in der Optik der Stufe); bleibt die Auswahl
+## gleich, läuft sie weiter.
+func setze(basen: Array, stufe := 1) -> void:
 	var ids := func(b: ItemBase) -> StringName: return b.id
-	if basen.map(ids) == _basen.map(ids):
+	if basen.map(ids) == _basen.map(ids) and stufe == _stufe:
 		return
+	_stufe = stufe
 	_basen = basen.duplicate()
 	_index = 0
 	_zeigen()
@@ -78,7 +81,7 @@ func _zeigen() -> void:
 	var base := gezeigt()
 	_name.text = "" if base == null else base.display_name
 	if base != null:
-		var figur := GegenstandIcons.bauen(base)
+		var figur := GegenstandIcons.bauen(base, _stufe)
 		var box := FigurenBau.umriss_lokal(figur)
 		figur.position = -box.get_center()
 		_halter.add_child(figur)

@@ -9,6 +9,8 @@ extends Node3D
 ##        kristallfokus, relikt, heiligkreuz), ruestung = keine|leder|kette|platte,
 ##        element = feuer|gift|"", haar = 0..14, teile = Item-Basis-IDs mit "+"
 ##        (helm_schwer+handschuhe_leicht+stiefel_schwer+amulett). Leere Felder = Standard.
+##        Achtes Feld = Stufe und Seltenheit aller Stücke als Zahl (GegenstandLook:
+##        stufe × 10 + seltenheit, z. B. 10 schlicht, 54 Stufe 5 legendär).
 ##     [--drehungen=0,40,-40,90,180] (Grad je Spalte; 0 = Blick zur Kamera)
 ##     [--pose=idle:<s>|geh:<s>|angriff:<s>|treffer:<s>|ruhe] (Standard: Ruhe)
 ##     [--oben] (Dungeon-Blick: Ortho, Schrägsicht wie Zoom 16)
@@ -87,7 +89,7 @@ func _ready() -> void:
 		_foto(shot)
 
 
-## Spezifikation farbe/waffe/neben/ruestung/element/haar/teile » Held.
+## Spezifikation farbe/waffe/neben/ruestung/element/haar/teile/look » Held.
 func _held(spec: String) -> Node3D:
 	var f := spec.split("/")
 	var feld := func(i: int, std: String) -> String: return f[i] if f.size() > i and f[i] != "" else std
@@ -101,6 +103,12 @@ func _held(spec: String) -> Node3D:
 		a["element"] = element
 	for id in String(feld.call(6, "")).split("+", false):
 		a[id.get_slice("_", 0)] = id
+	var code := int(feld.call(7, "0"))
+	if code > 0:
+		var look := {}
+		for platz in ["waffe", "neben", "ruestung", "helm", "handschuhe", "stiefel", "amulett"]:
+			look[platz] = code
+		a["look"] = look
 	return FigurenBau.held_mit(farbe, a)
 
 

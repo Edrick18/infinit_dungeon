@@ -265,6 +265,17 @@ static func ausruestung_von(c: Combatant) -> Dictionary:
 		var stueck: ItemInstance = c.equipment.get(teil[1])
 		if stueck != null:
 			a[teil[0]] = String(stueck.base.id)
+	# Stufe und Seltenheit je Platz (GegenstandLook.code): Farben und Glanz
+	var look := {}
+	for platz: Array in [["waffe", Enums.EquipSlot.WEAPON], ["neben", Enums.EquipSlot.OFF_HAND],
+			["ruestung", Enums.EquipSlot.ARMOR], ["helm", Enums.EquipSlot.HELMET],
+			["handschuhe", Enums.EquipSlot.GLOVES], ["stiefel", Enums.EquipSlot.BOOTS],
+			["amulett", Enums.EquipSlot.AMULET]]:
+		var angelegt: ItemInstance = c.equipment.get(platz[1])
+		if angelegt != null:
+			look[platz[0]] = GegenstandLook.code(angelegt)
+	if not look.is_empty():
+		a["look"] = look
 	# Rein optisch: Frisur/Haarfarbe aus dem Namen, Stab-Kristall nach dem
 	# Element des ersten Zauber-Skills (Feuer flammt, Gift ist moosgrün).
 	a["haar"] = absi(hash(c.display_name)) % 15

@@ -673,6 +673,7 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
     Raritätsrahmen. Ein größerer `icon_rand` macht ein Item bewusst kleiner
     (Dolch × 1,16). Flache Haufen (Lederreste, Kristallstaub) schauen per
     `icon_blick` von schräg oben. Biome und Klötze rahmen wie bisher.
+  - *Stufe und Seltenheit* färben und verzieren die Formen (Abschnitt 7m).
   - *Unterscheidbar über die Silhouette, nicht die Größe* (jedes Icon wird
     auf seine Ausdehnung eingerahmt): Schwert/Zweihänder/Dolch wie
     `ZweibeinerBau._schwert`/`_dolch` (Zweihänder: langer Griff mit
@@ -1455,6 +1456,35 @@ weiter (Host und Koop-Gast: das Ereignis geht mit den übrigen Effekten
 - Bild mitten im Übergang: `res://scripts/dev/blende_shot.tscn -- --von=…
   --nach=… --art=menue|ort|kampf --halt=0.25 --shot=<pfad.png>`.
   Selbsttest: `blende_selftest`.
+
+## 7m. Gegenstände: Stufe und Seltenheit (`scripts/stil3d/gegenstand_look.gd`)
+Stand 2026-12-17. Nur Optik — Werte bleiben unverändert.
+- **Stufe 1–5** = Werkstoff-Stufe nach Item-Level (`Smith.stufe_fuer_level`:
+  bis 12 / 26 / 42 / 62 / darüber): Eisen, Stahl, Mithril (hellblau), Adamant
+  (dunkelgrün mit Schimmer), Sternen (violett mit leuchtender Schneide).
+  `GegenstandLook.STUFEN` liefert Metall, Schneide, Beschlag, Leder, Holz und
+  Glanz; Roben haben eigene Stofffarben je Stufe
+  (`GegenstandIcons.ROBE_SCHADEN/HEIL/KAMPF`).
+- **Seltenheit** (Farbe wie der Rahmen): Magisch = Stein in Fassung; Selten =
+  dazu Goldzier; Episch = dazu Zacken/Flügel/Hörner, leuchtende Runen, zwei
+  Funken; Legendär = dazu glühende Schneiden, mehr Runen, vier Funken.
+- **Bild je Basis + Stufe + Seltenheit** (`item|<basis>|<stufe>|<selten>`):
+  `GegenstandIcons.textur_item(studio, item)` für ein konkretes Stück,
+  `textur(studio, base, stufe, selten)` für Angebote (die Schmiede zeigt die
+  gewählte Stufe, auch in der drehenden Vorschau).
+- **Am Helden:** `FigurenBau.ausruestung_von` gibt je Platz `look` =
+  Stufe × 10 + Seltenheit weiter (Teil des Figuren-Cache-Schlüssels). Waffe
+  und Nebenhand färben sich über `ZweibeinerBau._stoff` (bei Gegnern leer:
+  unverändert), Rüstung, Helm, Handschuhe und Stiefel über
+  `HeldenTeile.werkstoff` (Metall 30 % Richtung Eisen, damit die Figur kein
+  Farbklecks wird). Die Heldenfarbe (Umhang, Wappenrock, Robe, Kapuze) bleibt.
+- **Glanz am Helden**, zurückhaltend: ab Selten je ein Stein an Waffe, Brust,
+  Helm, Amulett; ab Episch Runen an der Waffe und kleine Steine an Schultern,
+  Handschuhen, Stiefeln; Legendär Funken. Waffen-Orte: `GLANZ_ORTE`.
+- **Prüfen:** `icon_befund.tscn -- --ordner=<pfad> --modus=stufen
+  [--teil=1|2]`; `held_pruefstand` Feld 8 = `look`; `grafik_selftest` (alle
+  Kombinationen baubar, jede Seltenheit anders, voll legendär im
+  Helden-Budget ≤ 8000 — zuletzt 7848).
 
 ## 8. Lebendigkeit
 Keine Skelett-Animationen. Bewegung entsteht aus Transform-Tweens:

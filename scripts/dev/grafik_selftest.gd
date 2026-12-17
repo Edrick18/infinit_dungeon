@@ -880,6 +880,7 @@ func _test_helden() -> void:
 				f.free()
 	_check(kaputt.is_empty(), "%d Helden (Loadouts x Rüstung x %d Farben) gültig %s" % [anzahl, farben.size(), kaputt])
 	_check(max_dreiecke <= 8000, "Dreiecks-Budget Helden höchstens 8000 (max %d)" % max_dreiecke)
+	_test_gegenstand_look(farben[0])
 	# Farbwahl-Symbol = Tank; dunkle Sonderfarben mit aufgehellter Sekundärfarbe
 	var tank := FigurenBau.held_mit(Stil3D.farbe("obsidian"))
 	_check(String(tank.get_meta("rolle")) == "tank", "Farbwahl zeigt den Tank")
@@ -1874,3 +1875,76 @@ func _test_figur_lagen() -> void:
 				maxf(absf(q.y) - 0.015 * hm, 0.0)).length() - 0.022 * hm)
 	_check(krempe_min > 0.0, "Hexenmeisterin: Stab an der Hutkrempe vorbei (min %.3f)" % krempe_min)
 	(hexe["fig"] as Node3D).free()
+
+
+## Stufe und Seltenheit: an den Bildern und an der Heldenfigur sichtbar.
+func _test_gegenstand_look(farbe: Color) -> void:
+	_check(GegenstandLook.stufe(1) == 1 and GegenstandLook.stufe(13) == 2 and GegenstandLook.stufe(63) == 5,
+		"Optik-Stufe folgt dem Item-Level (Werkstoff-Stufen)")
+	# Bilder: jede Basis in jeder Stufe und Seltenheit baubar, Legendär reicher
+	var leer: Array[String] = []
+	var gleich: Array[String] = []
+	var basen := ItemLibrary.bases_for_tier(999)
+	for base in basen:
+		var bilder := {}  # Seltenheit » Teile und Farben auf Stufe 3
+		for stufe in range(1, 6):
+			for selten in 5:
+				var n := GegenstandIcons.bauen(base, stufe, selten)
+				var meshes := n.find_children("*", "MeshInstance3D", true, false).size()
+				if meshes == 0 or not n.has_meta("icon_rand"):
+					leer.append("%s %d/%d" % [base.id, stufe, selten])
+				if stufe == 3:
+					bilder[selten] = _bild_kennung(n)
+				n.free()
+		for selten in range(1, 5):
+			if bilder[selten] == bilder[selten - 1]:
+				gleich.append("%s %d" % [base.id, selten])
+	_check(leer.is_empty(), "%d Basen x 5 Stufen x 5 Seltenheiten: Bild baubar %s" % [basen.size(), leer])
+	_check(gleich.is_empty(), "Jede Seltenheit sieht anders aus als die darunter %s" % [gleich])
+	var schwert := ItemLibrary.get_base(&"schwert")
+	_check(GegenstandIcons.schluessel(schwert, 1, 0) != GegenstandIcons.schluessel(schwert, 2, 0)
+		and GegenstandIcons.schluessel(schwert, 1, 0) != GegenstandIcons.schluessel(schwert, 1, 4),
+		"Eigenes Bild je Stufe und Seltenheit")
+	# Figur: Ausrüstung meldet ihr Aussehen, Stufe färbt, Seltenheit glänzt
+	var held := Combatant.new()
+	var klinge := ItemLibrary.make_item(&"schwert", 20)
+	klinge.rarity = Enums.Rarity.EPIC
+	held.equipment[Enums.EquipSlot.WEAPON] = klinge
+	var a := FigurenBau.ausruestung_von(held)
+	_check(int((a.get("look", {}) as Dictionary).get("waffe", 0)) == 23, "Figur kennt Stufe und Seltenheit %s" % [a])
+	var max_dreiecke := 0
+	var fehlt: Array[String] = []
+	for waffe in ["schwert", "zweihandschwert", "dolch", "axt", "zweihandaxt", "knueppel", "kriegshammer", "bogen",
+			"armbrust", "turmschild", "offensivstab", "heiligstab"]:
+		for klasse in [Enums.ArmorClass.NONE, Enums.ArmorClass.LEATHER, Enums.ArmorClass.CHAIN, Enums.ArmorClass.PLATE]:
+			for neben in ["schild", "dolch", "koecher", "zauberbuch", "kristallfokus", "heiligkreuz"]:
+				var groessen: Array[int] = []
+				for code: int in [10, 54]:
+					var look := {}
+					for platz in ["waffe", "neben", "ruestung", "helm", "handschuhe", "stiefel", "amulett"]:
+						look[platz] = code
+					var aus := {"bekannt": true, "waffe": waffe, "neben": neben, "ruestung": klasse, "haar": 1,
+						"helm": "helm_schwer", "handschuhe": "handschuhe_schwer", "stiefel": "stiefel_schwer",
+						"amulett": "amulett", "look": look}
+					var f := FigurenBau.held_mit(farbe, aus)
+					var d := Gliederpuppe.cache_daten("held:%s|%s" % [farbe.to_html(false), str(aus)])
+					groessen.append(int(d.get("dreiecke", 99999)))
+					f.free()
+				max_dreiecke = maxi(max_dreiecke, groessen[1])
+				if groessen[1] <= groessen[0]:
+					fehlt.append("%s/%s/%d" % [waffe, neben, klasse])
+	_check(fehlt.is_empty(), "Legendäre Ausrüstung glänzt an jeder Figur %s" % [fehlt])
+	_check(max_dreiecke <= 8000, "Voll legendär bleibt im Helden-Budget 8000 (max %d)" % max_dreiecke)
+	_check(HeldenTeile.werkstoff.is_empty() and ZweibeinerBau._stoff.is_empty(),
+		"Werkstofffarben bleiben nach dem Bau nicht hängen")
+
+
+## Formen und Farben eines Icon-Modells als Zeichenkette (Vergleiche).
+func _bild_kennung(n: Node3D) -> String:
+	var teile := PackedStringArray()
+	for knoten in n.find_children("*", "MeshInstance3D", true, false):
+		var mi := knoten as MeshInstance3D
+		var mat := mi.material_override as ShaderMaterial
+		teile.append("%s %s %s %s" % [mi.mesh.get_class(), mi.position, mat.get_shader_parameter("farbe"),
+			mat.get_shader_parameter("leuchten")])
+	return ";".join(teile)

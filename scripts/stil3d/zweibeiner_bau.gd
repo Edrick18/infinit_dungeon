@@ -359,86 +359,127 @@ static func _kapuze(b: Bausatz, kz: Vector3, farbe: Color, o := {}) -> void:
 
 # --- Waffen und Zubehör (Lage t: Ursprung = Handmitte, +Y = Waffenrichtung) --------
 
+## Werkstofffarben der gerade gebauten Heldenwaffe (GegenstandLook.farben);
+## leer bei Gegnern und Farbwahl-Symbolen — dann gelten die Grundfarben.
+static var _stoff: Dictionary = {}
+
+
+static func _ws(name: String, sonst: Color, f := 1.0) -> Color:
+	return (_stoff.get(name, sonst) as Color) * f
+
+
+## Wo an der Waffe Stein, Runen (von, bis) und Funke seltener Stücke sitzen.
+const GLANZ_ORTE := {
+	"schwert": [Vector3(0, 0.075, 0.032), Vector3(0, 0.17, 0.016), Vector3(0, 0.5, 0.016), Vector3(0.09, 0.6, 0.02)],
+	"dolch": [Vector3(0, 0.055, 0.024), Vector3(0, 0.1, 0.012), Vector3(0, 0.22, 0.012), Vector3(0.07, 0.3, 0.02)],
+	"axt": [Vector3(0, 0.384, 0.038), Vector3(0.1, 0.33, 0.024), Vector3(0.1, 0.44, 0.024), Vector3(0.2, 0.55, 0.02)],
+	"grossaxt": [Vector3(0, 0.533, 0.044), Vector3(-0.13, 0.533, 0.024), Vector3(0.13, 0.533, 0.024),
+		Vector3(0.26, 0.74, 0.02)],
+	"keule": [Vector3(0, 0.27, 0.08), Vector3(0, 0.06, 0.05), Vector3(0, 0.2, 0.062), Vector3(0.11, 0.43, 0.02)],
+	"hammer": [Vector3(0, 0.62, 0.08), Vector3(-0.09, 0.62, 0.078), Vector3(0.09, 0.62, 0.078), Vector3(0.2, 0.76, 0.02)],
+	"bogen": [Vector3(0, 0, 0.04), Vector3(0, 0.12, 0.048), Vector3(0, 0.32, -0.02), Vector3(0.06, 0.5, -0.12)],
+	"armbrust": [Vector3(0, 0.3, 0.042), Vector3(0, -0.06, 0.042), Vector3(0, 0.2, 0.062), Vector3(0.22, 0.42, 0.02)],
+	"turmschild": [Vector3(0, 0.12, 0.05), Vector3(0, -0.22, 0.04), Vector3(0, -0.02, 0.04), Vector3(0.24, 0.4, 0.03)],
+	"kristallstab": [Vector3(0, 0.66, 0.034), Vector3(0, 0.22, 0.03), Vector3(0, 0.46, 0.03), Vector3(0.14, 0.98, 0.02)],
+	"ringstab": [Vector3(0, 0.69, 0.036), Vector3(0, 0.22, 0.03), Vector3(0, 0.46, 0.03), Vector3(0.18, 0.98, 0.02)],
+	"schild": [Vector3(0, 0, 0.062), Vector3(-0.11, -0.09, 0.034), Vector3(-0.11, 0.09, 0.034), Vector3(0.19, 0.19, 0.04)],
+}
+
+
+## Glanz einer seltenen Waffe: art wie GLANZ_ORTE, t = Lage der Waffe.
+static func _waffen_glanz(b: Bausatz, t: Transform3D, art: String, selten: int) -> void:
+	if selten < 2 or not GLANZ_ORTE.has(art):
+		return
+	var orte: Array = GLANZ_ORTE[art]
+	HeldenTeile.juwel(b, t * Transform3D(Basis(), orte[0]), selten)
+	HeldenTeile.runen(b, t, orte[1], orte[2], selten)
+	HeldenTeile.funke(b, t, orte[3], selten)
+
 ## Schwert ab Griffmitte; o.griff = zusätzliche Grifflänge (Zweihänder: der
 ## Abstand der Hände, Parierstange und Klinge rücken so weit vor).
 static func _schwert(b: Bausatz, t: Transform3D, l := 0.48, klinge := Color.WHITE, o := {}) -> void:
-	var parier: Color = o.get("parier", _p("gold"))
-	var kl: Color = klinge if klinge != Color.WHITE else _p("weiss")
+	var parier: Color = o.get("parier", _ws("beschlag", _p("gold")))
+	var kl: Color = klinge if klinge != Color.WHITE else _ws("kante", _p("weiss"))
+	var leder := _ws("leder", _p("leder"))
 	var griff: float = o.get("griff", 0.0)
 	if griff > 0.0:
-		b.teil_t(Stil3D.zylinder(0.022, 0.024, 0.13 + griff, 8), _p("leder"), _at(t, Vector3(0, griff * 0.5, 0)))
+		b.teil_t(Stil3D.zylinder(0.022, 0.024, 0.13 + griff, 8), leder, _at(t, Vector3(0, griff * 0.5, 0)))
 		t = _at(t, Vector3(0, griff, 0))
 	else:
-		b.teil_t(Stil3D.zylinder(0.022, 0.024, 0.13, 8), _p("leder"), t)
+		b.teil_t(Stil3D.zylinder(0.022, 0.024, 0.13, 8), leder, t)
 	b.teil_t(Stil3D.kugel(0.03, -1, 8), parier, _at(t, Vector3(0, -0.08 - griff, 0)), false)
 	b.teil_t(Stil3D.box(0.17, 0.032, 0.05), parier, _at(t, Vector3(0, 0.075, 0)))
 	for s in [-1.0, 1.0]:
 		b.teil_t(Stil3D.kugel(0.022, -1, 6), parier, _at(t, Vector3(0.09 * s, 0.075, 0)), false)
 	b.teil_t(Stil3D.box(0.056, l, 0.018), kl, _at(t, Vector3(0, 0.09 + l * 0.5, 0)))
 	b.teil_t(Stil3D.prisma(0.056, 0.08, 0.018), kl, _at(t, Vector3(0, 0.09 + l + 0.04, 0)))
-	b.teil_t(Stil3D.box(0.014, l * 0.86, 0.024), o.get("grat", _p("eisen") * 1.2),
+	b.teil_t(Stil3D.box(0.014, l * 0.86, 0.024), o.get("grat", _ws("metall", _p("eisen"), 1.2)),
 		_at(t, Vector3(0, 0.09 + l * 0.46, 0)), false, float(o.get("grat_leuchten", 0.0)))
 
 
 static func _dolch(b: Bausatz, t: Transform3D, krumm := false) -> void:
-	b.teil_t(Stil3D.zylinder(0.018, 0.02, 0.09, 8), _p("leder"), t)
-	b.teil_t(Stil3D.box(0.08, 0.024, 0.036), _p("messing"), _at(t, Vector3(0, 0.055, 0)))
-	var klinge := _p("eisen") * 1.2 if krumm else _p("weiss")
+	b.teil_t(Stil3D.zylinder(0.018, 0.02, 0.09, 8), _ws("leder", _p("leder")), t)
+	b.teil_t(Stil3D.box(0.08, 0.024, 0.036), _ws("beschlag", _p("messing")), _at(t, Vector3(0, 0.055, 0)))
+	var klinge := _ws("metall", _p("eisen"), 1.2) if krumm else _ws("kante", _p("weiss"))
 	if krumm:
 		b.teil_t(Stil3D.box(0.038, 0.11, 0.014), klinge, _at(t, Vector3(0, 0.12, 0)))
 		b.teil_t(Stil3D.prisma(0.038, 0.13, 0.014), klinge, _at(t, Vector3(0.012, 0.23, 0), Vector3(0, 0, -20)))
 	else:
 		b.teil_t(Stil3D.box(0.036, 0.15, 0.014), klinge, _at(t, Vector3(0, 0.14, 0)))
 		b.teil_t(Stil3D.prisma(0.036, 0.06, 0.014), klinge, _at(t, Vector3(0, 0.245, 0)))
-		b.teil_t(Stil3D.box(0.01, 0.15, 0.02), _p("eisen") * 1.2, _at(t, Vector3(0, 0.15, 0)), false)
+		b.teil_t(Stil3D.box(0.01, 0.15, 0.02), _ws("metall", _p("eisen"), 1.2), _at(t, Vector3(0, 0.15, 0)), false)
 
 
 static func _axt(b: Bausatz, t: Transform3D, gross := false) -> void:
 	var l := 0.86 if gross else 0.62
 	var kopf_y := l * 0.62
 	var f := 1.35 if gross else 1.0
-	b.teil_t(Stil3D.zylinder(0.024, 0.028, l, 8), _p("holz"), _at(t, Vector3(0, l * 0.5 - 0.14, 0)))
-	b.teil_t(Stil3D.box(0.06, 0.12 * f, 0.06), _p("eisen") * 0.9, _at(t, Vector3(0, kopf_y, 0)))
+	b.teil_t(Stil3D.zylinder(0.024, 0.028, l, 8), _ws("holz", _p("holz")), _at(t, Vector3(0, l * 0.5 - 0.14, 0)))
+	b.teil_t(Stil3D.box(0.06, 0.12 * f, 0.06), _ws("metall", _p("eisen"), 0.9), _at(t, Vector3(0, kopf_y, 0)))
 	var seiten := [1.0, -1.0] if gross else [1.0]
 	for s in seiten:
-		b.teil_t(Stil3D.prisma(0.2 * f, 0.15 * f, 0.034), _p("eisen"),
+		b.teil_t(Stil3D.prisma(0.2 * f, 0.15 * f, 0.034), _ws("metall", _p("eisen")),
 			_at(t, Vector3(0.1 * f * s, kopf_y, 0), Vector3(0, 0, 90 * s)))
-		b.teil_t(Stil3D.box(0.014, 0.2 * f, 0.04), _p("eisen") * 1.4, _at(t, Vector3(0.19 * f * s, kopf_y, 0)), false)
+		b.teil_t(Stil3D.box(0.014, 0.2 * f, 0.04), _ws("kante", _p("eisen") * 1.4),
+			_at(t, Vector3(0.19 * f * s, kopf_y, 0)), false)
 	if not gross:
-		b.teil_t(Stil3D.kegel(0.025, 0.08, 6), _p("eisen") * 0.9, _at(t, Vector3(-0.07, kopf_y, 0), Vector3(0, 0, 90)))
+		b.teil_t(Stil3D.kegel(0.025, 0.08, 6), _ws("metall", _p("eisen"), 0.9),
+			_at(t, Vector3(-0.07, kopf_y, 0), Vector3(0, 0, 90)))
 
 
 static func _keule(b: Bausatz, t: Transform3D, hammer := false) -> void:
 	if hammer:
-		b.teil_t(Stil3D.zylinder(0.028, 0.03, 0.82, 8), _p("holz"), _at(t, Vector3(0, 0.24, 0)))
-		b.teil_t(Stil3D.box(0.27, 0.14, 0.14), _p("eisen"), _at(t, Vector3(0, 0.62, 0)))
-		b.teil_t(Stil3D.box(0.28, 0.03, 0.15), _p("eisen") * 1.3, _at(t, Vector3(0, 0.62, 0)), false)
+		b.teil_t(Stil3D.zylinder(0.028, 0.03, 0.82, 8), _ws("holz", _p("holz")), _at(t, Vector3(0, 0.24, 0)))
+		b.teil_t(Stil3D.box(0.27, 0.14, 0.14), _ws("metall", _p("eisen")), _at(t, Vector3(0, 0.62, 0)))
+		b.teil_t(Stil3D.box(0.28, 0.03, 0.15), _ws("beschlag", _p("eisen") * 1.3), _at(t, Vector3(0, 0.62, 0)), false)
 		for s in [-1.0, 1.0]:
-			b.teil_t(Stil3D.zylinder(0.075, 0.075, 0.03, 10), _p("eisen") * 0.8,
+			b.teil_t(Stil3D.zylinder(0.075, 0.075, 0.03, 10), _ws("metall", _p("eisen"), 0.8),
 				_at(t, Vector3(0.145 * s, 0.62, 0), Vector3(0, 0, 90)), false)
 		return
-	b.teil_t(Stil3D.zylinder(0.075, 0.032, 0.44, 10), _p("holz"), _at(t, Vector3(0, 0.17, 0)))
-	b.teil_t(Stil3D.zylinder(0.072, 0.07, 0.04, 10), _p("eisen"), _at(t, Vector3(0, 0.27, 0)), false)
+	b.teil_t(Stil3D.zylinder(0.075, 0.032, 0.44, 10), _ws("holz", _p("holz")), _at(t, Vector3(0, 0.17, 0)))
+	b.teil_t(Stil3D.zylinder(0.072, 0.07, 0.04, 10), _ws("metall", _p("eisen")), _at(t, Vector3(0, 0.27, 0)), false)
 	for i in 4:
 		var w := TAU * i / 4.0 + 0.4
-		b.teil_t(Stil3D.kugel(0.022, -1, 6), _p("eisen") * 1.2,
+		b.teil_t(Stil3D.kugel(0.022, -1, 6), _ws("metall", _p("eisen"), 1.2),
 			_at(t, Vector3(sin(w) * 0.075, 0.33, cos(w) * 0.075)), false)
 
 
 static func _kristallstab(b: Bausatz, t: Transform3D, licht: Color, band: Color) -> void:
-	b.teil_t(Stil3D.zylinder(0.022, 0.026, 1.0, 8), _p("holz"), _at(t, Vector3(0, 0.22, 0)))
+	var holz := _ws("holz", _p("holz"))
+	b.teil_t(Stil3D.zylinder(0.022, 0.026, 1.0, 8), holz, _at(t, Vector3(0, 0.22, 0)))
 	for y in [0.1, 0.5]:
 		b.teil_t(Stil3D.zylinder(0.031, 0.031, 0.04, 8), band, _at(t, Vector3(0, y, 0)), false)
 	for s in [-1.0, 1.0]:
-		_strebe(b, (t * Vector3(0, 0.7, 0)), t * Vector3(0.07 * s, 0.82, 0), 0.02, _p("holz"))
-		_strebe(b, (t * Vector3(0.07 * s, 0.82, 0)), t * Vector3(0.035 * s, 0.93, 0), 0.018, _p("holz"))
+		_strebe(b, (t * Vector3(0, 0.7, 0)), t * Vector3(0.07 * s, 0.82, 0), 0.02, holz)
+		_strebe(b, (t * Vector3(0.07 * s, 0.82, 0)), t * Vector3(0.035 * s, 0.93, 0), 0.018, holz)
 	b.teil_t(Stil3D.prisma(0.09, 0.11, 0.07), licht, _at(t, Vector3(0, 0.875, 0)), true, 0.8)
 	b.teil_t(Stil3D.prisma(0.09, 0.07, 0.07), licht, _at(t, Vector3(0, 0.785, 0), Vector3(180, 0, 0)), true, 0.8)
 
 
 static func _ringstab(b: Bausatz, t: Transform3D) -> void:
-	var gold := _p("gold")
-	b.teil_t(Stil3D.zylinder(0.022, 0.026, 1.0, 8), _p("holz_hell"), _at(t, Vector3(0, 0.22, 0)))
+	var gold := _ws("beschlag", _p("gold"))
+	var holz := _p("holz_hell") if _stoff.is_empty() else (_stoff["holz"] as Color).lightened(0.25)
+	b.teil_t(Stil3D.zylinder(0.022, 0.026, 1.0, 8), holz, _at(t, Vector3(0, 0.22, 0)))
 	b.teil_t(Stil3D.zylinder(0.03, 0.03, 0.04, 8), gold, _at(t, Vector3(0, 0.7, 0)), false)
 	for i in 8:
 		var w := TAU * i / 8.0
@@ -450,20 +491,21 @@ static func _ringstab(b: Bausatz, t: Transform3D) -> void:
 static func _schild_rund(b: Bausatz, t: Transform3D, farbe: Color, wappen: Color, r := 0.2) -> void:
 	var scheibe := _at(t, Vector3.ZERO, Vector3(90, 0, 0))
 	b.teil_t(Stil3D.zylinder(r, r, 0.04, 18), farbe, scheibe)
-	b.teil_t(_ring(r - 0.012, r + 0.014, 16, 5), _p("messing"), _at(t, Vector3(0, 0, 0.012), Vector3(90, 0, 0)))
+	b.teil_t(_ring(r - 0.012, r + 0.014, 16, 5), _ws("metall", _p("messing")),
+		_at(t, Vector3(0, 0, 0.012), Vector3(90, 0, 0)))
 	b.teil_t(Stil3D.box(0.075, r * 1.9, 0.01), wappen, _at(t, Vector3(0, 0, 0.022), Vector3(0, 0, 40)), false)
-	b.teil_t(Stil3D.kugel(0.045, 0.05, 10), _p("gold"), _at(t, Vector3(0, 0, 0.026)), false)
+	b.teil_t(Stil3D.kugel(0.045, 0.05, 10), _ws("beschlag", _p("gold")), _at(t, Vector3(0, 0, 0.026)), false)
 
 
 static func _turmschild(b: Bausatz, t: Transform3D, farbe: Color) -> void:
 	b.teil_t(Stil3D.box(0.42, 0.68, 0.05), farbe, t)
-	b.teil_t(Stil3D.box(0.44, 0.7, 0.03), _p("messing"), _at(t, Vector3(0, 0, -0.012)), false)
-	b.teil_t(Stil3D.box(0.06, 0.44, 0.012), _p("gold"), _at(t, Vector3(0, 0.04, 0.03)), false)
-	b.teil_t(Stil3D.box(0.26, 0.06, 0.012), _p("gold"), _at(t, Vector3(0, 0.12, 0.03)), false)
+	b.teil_t(Stil3D.box(0.44, 0.7, 0.03), _ws("metall", _p("messing")), _at(t, Vector3(0, 0, -0.012)), false)
+	b.teil_t(Stil3D.box(0.06, 0.44, 0.012), _ws("beschlag", _p("gold")), _at(t, Vector3(0, 0.04, 0.03)), false)
+	b.teil_t(Stil3D.box(0.26, 0.06, 0.012), _ws("beschlag", _p("gold")), _at(t, Vector3(0, 0.12, 0.03)), false)
 
 
 static func _bogen(b: Bausatz, t: Transform3D, wicklung: Color) -> void:
-	var holz := _p("holz_hell")
+	var holz := _p("holz_hell") if _stoff.is_empty() else (_stoff["holz"] as Color).lightened(0.25)
 	var oben := t * Vector3(0, 0.5, -0.16)
 	var unten := t * Vector3(0, -0.5, -0.16)
 	_strebe(b, t * Vector3(0, -0.14, 0.02), t * Vector3(0, 0.14, 0.02), 0.026, holz)
@@ -472,24 +514,27 @@ static func _bogen(b: Bausatz, t: Transform3D, wicklung: Color) -> void:
 	_strebe(b, t * Vector3(0, -0.14, 0.02), t * Vector3(0, -0.34, -0.05), 0.022, holz)
 	_strebe(b, t * Vector3(0, -0.34, -0.05), unten, 0.018, holz)
 	b.teil_t(Stil3D.zylinder(0.03, 0.03, 0.09, 8), wicklung, t, false)
-	_strebe(b, oben, unten, 0.006, _p("weiss"), false, true)
+	_strebe(b, oben, unten, 0.006, _ws("kante", _p("weiss")), false, true)
 
 
 static func _armbrust(b: Bausatz, t: Transform3D) -> void:
-	b.teil_t(Stil3D.box(0.07, 0.46, 0.07), _p("holz"), _at(t, Vector3(0, 0.1, 0)))
-	b.teil_t(Stil3D.box(0.5, 0.05, 0.04), _p("eisen"), _at(t, Vector3(0, 0.3, 0.01)))
+	b.teil_t(Stil3D.box(0.07, 0.46, 0.07), _ws("holz", _p("holz")), _at(t, Vector3(0, 0.1, 0)))
+	b.teil_t(Stil3D.box(0.5, 0.05, 0.04), _ws("metall", _p("eisen")), _at(t, Vector3(0, 0.3, 0.01)))
 	_strebe(b, t * Vector3(-0.24, 0.29, 0.01), t * Vector3(0, 0.12, 0.04), 0.005, _p("weiss"), false, true)
 	_strebe(b, t * Vector3(0.24, 0.29, 0.01), t * Vector3(0, 0.12, 0.04), 0.005, _p("weiss"), false, true)
-	b.teil_t(Stil3D.box(0.02, 0.3, 0.02), _p("eisen") * 1.2, _at(t, Vector3(0, 0.26, 0.045)), false)
+	b.teil_t(Stil3D.box(0.02, 0.3, 0.02), _ws("metall", _p("eisen"), 1.2), _at(t, Vector3(0, 0.26, 0.045)), false)
 
 
 ## Köcher am Rücken; neigung (Grad) so, dass er am Rücken bzw. Umhang anliegt.
-static func _koecher(b: Bausatz, pos: Vector3, federn: Color, neigung := Vector3(-12, 0, -28)) -> void:
+static func _koecher(b: Bausatz, pos: Vector3, federn: Color, neigung := Vector3(-12, 0, -28), selten := 0) -> void:
 	var t := _t(pos, neigung)
 	b.teil_t(Stil3D.zylinder(0.07, 0.06, 0.38, 10), _p("leder"), t)
 	b.teil_t(Stil3D.zylinder(0.074, 0.074, 0.03, 10), _p("messing"), _at(t, Vector3(0, 0.15, 0)), false)
 	for i in 3:
-		b.teil_t(Stil3D.prisma(0.05, 0.1, 0.012), federn, _at(t, Vector3(-0.03 + i * 0.03, 0.25, 0), Vector3(0, i * 60, 0)))
+		b.teil_t(Stil3D.prisma(0.05, 0.1, 0.012), federn if selten < 2 else GegenstandLook.selten_farbe(selten),
+			_at(t, Vector3(-0.03 + i * 0.03, 0.25, 0), Vector3(0, i * 60, 0)), true,
+			0.0 if selten < 2 else GegenstandLook.glut(selten))
+	HeldenTeile.funke(b, t, Vector3(0.09, 0.34, 0), selten, 0.03)
 
 
 # --- Helden -----------------------------------------------------------------------
@@ -498,7 +543,7 @@ static func _koecher(b: Bausatz, pos: Vector3, federn: Color, neigung := Vector3
 ## abenteurer), waffe, neben, licht (Stab-Kristall), haar.
 static func held_info(a: Dictionary) -> Dictionary:
 	var info := {"waffe": "schwert", "neben": "schild", "rolle": "tank", "haar": int(a.get("haar", 0)),
-		"helm": "schwer", "handschuhe": "", "stiefel": "", "amulett": false, "schmuck": ""}
+		"helm": "schwer", "handschuhe": "", "stiefel": "", "amulett": false, "schmuck": "", "look": a.get("look", {})}
 	if not a.get("bekannt", false):
 		return info  # Farbwahl-Symbol: der behelmte Tank
 	for teil in ["helm", "handschuhe", "stiefel"]:
@@ -608,6 +653,17 @@ static func held(farbe: Color, a := {}) -> Node3D:
 	return Gliederpuppe.gebacken(key, func() -> Gliederpuppe: return held_puppe(farbe, a))
 
 
+## Seltenheit (0..4) des Stücks auf diesem Platz (GegenstandLook.code).
+static func _selten(info: Dictionary, platz: String) -> int:
+	return int((info["look"] as Dictionary).get(platz, 0)) % 10
+
+
+## Werkstofffarben des Stücks auf diesem Platz; leer ohne Angabe.
+static func _werkstoff(info: Dictionary, platz: String) -> Dictionary:
+	var code := int((info["look"] as Dictionary).get(platz, 0))
+	return {} if code <= 0 else GegenstandLook.farben(code / 10)
+
+
 static func held_puppe(farbe: Color, a := {}) -> Gliederpuppe:
 	var info := held_info(a)
 	messpunkte = {}
@@ -624,6 +680,8 @@ static func held_puppe(farbe: Color, a := {}) -> Gliederpuppe:
 	var arm_farbe := ton
 	var hand := HeldenTeile.haut()
 	var kopf_oben := 0.24
+	HeldenTeile.werkstoff = _werkstoff(info, "ruestung")
+	_stoff = {}
 	match String(info["rolle"]):
 		"tank":
 			kb = _tank(pu, ton, sek, info, haar)
@@ -658,28 +716,51 @@ static func held_puppe(farbe: Color, a := {}) -> Gliederpuppe:
 				arm_farbe = HeldenTeile.haut()  # nackte (Unter-)Arme
 	# Angelegte Ausrüstung, die man sieht
 	var kz: Vector3 = kb["kz"]
+	var vorn: float = {"tank": 0.262, "krieger": 0.215, "schurke": 0.188, "magier": 0.21,
+		"heiler": 0.215}.get(info["rolle"], 0.214)
+	var panzer := _selten(info, "ruestung")
+	if panzer >= 2:  # ein Stein an der Brust; ab Episch Schultersteine, Legendär Funken
+		var mitte := 0.43 if info["amulett"] else 0.56
+		HeldenTeile.juwel(kb["ob"], Transform3D(Basis(), Vector3(0, mitte, vorn + 0.012)), panzer, 0.03)
+		for s: float in [-1.0, 1.0]:
+			if panzer >= 3:
+				HeldenTeile.juwel(kb["ob"], Transform3D(Basis(), Vector3((float(kb["sx"]) + 0.02) * s, float(kb["sy"]) + 0.1,
+					0.07)), panzer, 0.018)
+			HeldenTeile.funke(kb["ob"], Transform3D(), Vector3((float(kb["sx"]) + 0.14) * s, float(kb["sy"]) + 0.19, 0.05),
+				panzer)
 	if info["helm"] == "schwer":
 		var kamm := ton
 		if info["schmuck"] == "obsidian":
 			kamm = _p("glut")
 		elif info["schmuck"] == "silber":
 			kamm = _p("weiss")
+		HeldenTeile.werkstoff = _werkstoff(info, "helm")
 		HeldenTeile.helm_schwer(kb["kb"], kz, kamm)
 		kopf_oben = maxf(kopf_oben, 0.34)
 	elif info["helm"] == "leicht":
+		HeldenTeile.werkstoff = _werkstoff(info, "helm")
 		HeldenTeile.helm_leicht(kb["kb"], kz, ton)
 		kopf_oben = maxf(kopf_oben, 0.28)
+	if info["helm"] != "":
+		HeldenTeile.juwel(kb["kb"], Transform3D(Basis(), kz + Vector3(0, 0.11, 0.25)), _selten(info, "helm"), 0.024)
+		HeldenTeile.funke(kb["kb"], Transform3D(), kz + Vector3(0.24, 0.3, 0.05), _selten(info, "helm"))
+	HeldenTeile.werkstoff = _werkstoff(info, "stiefel")
 	HeldenTeile.stiefel(kb["unten"], kb["beinabstand"], info["stiefel"])
+	if info["stiefel"] != "" and _selten(info, "stiefel") >= 3:
+		var x: float = kb["beinabstand"]
+		for s: float in [-1.0, 1.0]:
+			var ort := Vector3(x * s, 0.21, 0.115) if x > 0.0 else Vector3(0.09 * s, 0.065, 0.362)
+			HeldenTeile.juwel(kb["unten"], Transform3D(Basis(), ort), _selten(info, "stiefel"), 0.017)
 	if info["amulett"]:
-		var vorn: float = {"tank": 0.262, "krieger": 0.215, "schurke": 0.188, "magier": 0.21,
-			"heiler": 0.215}.get(info["rolle"], 0.214)
-		HeldenTeile.amulett(kb["ob"], vorn)
+		HeldenTeile.werkstoff = _werkstoff(info, "amulett")
+		HeldenTeile.amulett(kb["ob"], vorn, _selten(info, "amulett"))
+	HeldenTeile.werkstoff = {}
 	# Köcher am Rücken für jede Rolle mit Köcher (der Schurke trägt ihn schon):
 	# hinter dem Umhang, oben vorgeneigt wie Umhang und Glockenrobe.
 	if info["neben"] == "koecher" and info["rolle"] != "schurke":
 		var ruecken: float = {"tank": -0.31, "krieger": -0.28, "magier": -0.28, "heiler": -0.28}.get(
 			info["rolle"], -0.27)
-		_koecher(kb["ob"], Vector3(0.06, 0.6, ruecken), ton, Vector3(12, 0, -28))
+		_koecher(kb["ob"], Vector3(0.06, 0.6, ruecken), ton, Vector3(12, 0, -28), _selten(info, "neben"))
 		_messen("koecher", "", (kb["t"] as Transform3D) * Transform3D(Basis.from_euler(Vector3(12, 0, -28) * GRAD),
 			Vector3(0.06, 0.6, ruecken)), 0.07)
 	_messen_kopf(kb, kz, kb["kr"])
@@ -822,7 +903,7 @@ static func _schurke(pu: Gliederpuppe, farbe: Color, sek: Color, info: Dictionar
 		ob.teil(Stil3D.kugel(0.13, 0.13, 12), leder * 0.95, Vector3(0, 0.66, -0.15))
 		_held_haare(kopf, kz, info, haar, farbe)
 	if info["waffe"] in ["bogen", "armbrust"] or info["neben"] == "koecher":
-		_koecher(ob, Vector3(0.06, 0.6, -0.22), farbe)
+		_koecher(ob, Vector3(0.06, 0.6, -0.22), farbe, Vector3(-12, 0, -28), _selten(info, "neben"))
 	return kb
 
 
@@ -1144,6 +1225,8 @@ static func _held_bewaffnen(pu: Gliederpuppe, kb: Dictionary, farbe: Color, sek:
 			var arme_keil: Array = ZWEIHAND_ARME_KEIL if waffe == "grossschwert" else KOPFLASTIG_ARME_KEIL
 			o["laenge"] = arme_keil[0]
 			o["laenge_l"] = arme_keil[1]
+	HeldenTeile.werkstoff = _werkstoff(info, "handschuhe")
+	o["hand"] = HeldenTeile.handschuh_farbe(handschuhe, hand)
 	var robe: bool = info["rolle"] in ["magier", "heiler"]
 	var arme := _arme(pu, kb, ruhe_r, ruhe_l, o)
 	var ar: Dictionary = arme[0]
@@ -1151,6 +1234,9 @@ static func _held_bewaffnen(pu: Gliederpuppe, kb: Dictionary, farbe: Color, sek:
 	for arm in arme:
 		var b: Bausatz = arm["b"]
 		HeldenTeile.handschuh(b, arm["hand"], handschuhe)
+		if handschuhe != "" and _selten(info, "handschuhe") >= 3:
+			HeldenTeile.juwel(b, Transform3D(Basis(), (arm["hand"] as Vector3) + Vector3(0, 0.075, 0.085)),
+				_selten(info, "handschuhe"), 0.016)
 		# Armschienen der Kluft weichen dem Handschuh.
 		match String(info.get("kluft", "")) if handschuhe == "" else "":
 			"axt":  # Lederarmband
@@ -1178,43 +1264,60 @@ static func _held_bewaffnen(pu: Gliederpuppe, kb: Dictionary, farbe: Color, sek:
 	# Zweihandgriff: Achse von der rechten durch die linke Handmitte.
 	var griff := _hand_welt(al) - _hand_welt(ar)
 	var wt := Transform3D()
+	HeldenTeile.werkstoff = {}
+	_stoff = _werkstoff(info, "waffe")
+	var rang := _selten(info, "waffe")
 	match waffe:
 		"schwert":
 			wt = _lage(ar, vorn)
 			_schwert(rb, wt, 0.48)
+			_waffen_glanz(rb, wt, "schwert", rang)
 		"grossschwert":
 			wt = _lage(ar, griff)
 			_schwert(rb, wt, 0.6, Color.WHITE, {"griff": griff.length()})
+			_waffen_glanz(rb, _at(wt, Vector3(0, griff.length(), 0)), "schwert", rang)
 		"dolch":
 			wt = _lage(ar, Vector3(0.12, -0.45, 0.88))
 			_dolch(rb, wt)
+			_waffen_glanz(rb, wt, "dolch", rang)
 		"axt":
 			wt = _lage(ar, vorn)
 			_axt(rb, wt)
+			_waffen_glanz(rb, wt, "axt", rang)
 		"grossaxt":  # Griff 0.1 tiefer gefasst; quer = oben: Doppelblatt senkrecht (Griff fast waagrecht)
 			wt = _lage(ar, griff, Vector3.UP)
 			_axt(rb, _at(wt, Vector3(0, 0.1, 0)), true)
+			_waffen_glanz(rb, _at(wt, Vector3(0, 0.1, 0)), "grossaxt", rang)
 		"keule":
 			wt = _lage(ar, vorn)
 			_keule(rb, wt)
+			_waffen_glanz(rb, wt, "keule", rang)
 		"hammer":  # quer = oben: Hammerkopf steht senkrecht zum flachen Griff
 			wt = _lage(ar, griff, Vector3.UP)
 			_keule(rb, wt, true)
+			_waffen_glanz(rb, wt, "hammer", rang)
 		"bogen":
 			wt = _lage(al, Vector3(0, 0.9, 0.4), Vector3.RIGHT)
 			_bogen(lb, wt, farbe)  # vorgeneigt: beim Spannen senkrecht
+			_waffen_glanz(lb, wt, "bogen", rang)
 		"armbrust":  # quer = links: Bolzenschiene und Sehne oben, Schaft durch die Hand
 			wt = _lage(ar, Vector3(-0.1, 0.05, 1.0), Vector3.LEFT, Vector3(0, 0.01, -0.04))
 			_armbrust(rb, wt)
+			_waffen_glanz(rb, wt, "armbrust", rang)
 		"turmschild":  # flach vor der Brust, Hand direkt hinter dem Schild
 			wt = _lage(al, Vector3(0, 1, 0), Vector3(1, 0, -0.06), Vector3(0.03, -0.1, 0.105))
 			_turmschild(lb, wt, sek)
+			_waffen_glanz(lb, wt, "turmschild", rang)
 		"kristallstab":
 			wt = _lage(ar, STAB_KEIL if bau == "keil" else Vector3(0, 1, 0.06))
 			_kristallstab(rb, wt, info["licht"], farbe)
+			_waffen_glanz(rb, wt, "kristallstab", rang)
 		"ringstab":
 			wt = _lage(ar, STAB_KEIL if bau == "keil" else Vector3(0, 1, 0.06))
 			_ringstab(rb, wt)
+			_waffen_glanz(rb, wt, "ringstab", rang)
+	_stoff = _werkstoff(info, "neben")
+	rang = _selten(info, "neben")
 	if waffe != "":
 		_messen("waffe", "arm_l" if waffe in ["bogen", "turmschild"] else "arm_r", wt)
 	match neben:
@@ -1222,8 +1325,11 @@ static func _held_bewaffnen(pu: Gliederpuppe, kb: Dictionary, farbe: Color, sek:
 			var st := _lage(al, Vector3(0, 1, 0), Vector3(0.985, 0, -0.17), Vector3(0, 0.02, 0.09))
 			_messen("schild", "arm_l", st, 0.2)
 			_schild_rund(lb, st, farbe * 0.78, sek)
+			_waffen_glanz(lb, st, "schild", rang)
 		"dolch":
-			_dolch(lb, _lage(al, Vector3(-0.12, -0.45, 0.88)))
+			var dt := _lage(al, Vector3(-0.12, -0.45, 0.88))
+			_dolch(lb, dt)
+			_waffen_glanz(lb, dt, "dolch", rang)
 		"buch":  # quer = links: Seiten oben, Deckel als V
 			var t := _lage(al, Vector3(0, 0.3, 1), Vector3.LEFT, Vector3(0, 0.05, 0.06))
 			_messen("buch", "arm_l", t)
@@ -1231,9 +1337,15 @@ static func _held_bewaffnen(pu: Gliederpuppe, kb: Dictionary, farbe: Color, sek:
 				lb.teil_t(Stil3D.box(0.12, 0.17, 0.02), _p("daemon_dunkel"), _at(t, Vector3(0.06 * s, 0, 0), Vector3(0, -25 * s, 0)))
 				lb.teil_t(Stil3D.box(0.1, 0.15, 0.012), _p("weiss"), _at(t, Vector3(0.055 * s, 0, 0.018), Vector3(0, -25 * s, 0)), false)
 			lb.teil_t(Stil3D.box(0.02, 0.16, 0.03), _p("gold"), t, false)
+			HeldenTeile.juwel(lb, _at(t, Vector3(0, 0.1, 0.02)), rang, 0.028)
+			HeldenTeile.funke(lb, t, Vector3(0.13, 0.16, 0.03), rang, 0.03)
 		"fokus":
 			lb.teil(Stil3D.kugel(0.065, -1, 12), info["licht"], (al["hand"] as Vector3) + Basis.from_euler(ruhe_l * GRAD).inverse()
 				* Vector3(0, 0.14, 0.02), Vector3.ZERO, true, 0.8)
+			var fri := Basis.from_euler(ruhe_l * GRAD).inverse()
+			var ft := Transform3D(fri, (al["hand"] as Vector3) + fri * Vector3(0, 0.07, 0.07))
+			HeldenTeile.juwel(lb, ft, rang, 0.028)
+			HeldenTeile.funke(lb, ft, Vector3(0.11, 0.16, 0), rang, 0.03)
 		"kreuz":  # hängt lotrecht unter der Hand (Gegendrehung ri wie die Perlen)
 			var h: Vector3 = al["hand"]
 			var ri := Basis.from_euler(ruhe_l * GRAD).inverse()
@@ -1243,6 +1355,8 @@ static func _held_bewaffnen(pu: Gliederpuppe, kb: Dictionary, farbe: Color, sek:
 			_messen("kreuz", "arm_l", Transform3D(ri, kreuz))
 			lb.teil_t(Stil3D.box(0.025, 0.11, 0.02), _p("gold"), Transform3D(ri, kreuz), true, 0.3)
 			lb.teil_t(Stil3D.box(0.07, 0.025, 0.02), _p("gold"), Transform3D(ri, kreuz + ri * Vector3(0, 0.025, 0)), true, 0.3)
+			HeldenTeile.juwel(lb, Transform3D(ri, kreuz + ri * Vector3(0, 0.025, 0.016)), rang, 0.024)
+	_stoff = {}
 
 
 # --- Gegner -----------------------------------------------------------------------

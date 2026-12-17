@@ -113,7 +113,7 @@ func _refresh() -> void:
 		_baue_auftrag()
 		_baue_chancen()
 		if _vorschau.visible:
-			_vorschau.setze(Smith.moegliche_basen(_kategorie, _level))
+			_vorschau.setze(Smith.moegliche_basen(_kategorie, _level), GegenstandLook.stufe(_level))
 	_baue_ergebnis()
 
 
@@ -135,7 +135,8 @@ func _baue_auftrag() -> void:
 		var name_label := _hinweis(base.display_name)
 		name_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 		basen.add_child(name_label)
-		UiHolz.icon_im_text(name_label, BASIS_ICON).texture = GegenstandIcons.textur(_studio, base)
+		UiHolz.icon_im_text(name_label, BASIS_ICON).texture = GegenstandIcons.textur(_studio, base,
+			GegenstandLook.stufe(_level))
 
 	# Werkstoff-Stufe: ein Knopf je Stufe mit Vorrat des Rezepts.
 	_links.add_child(_zwischentitel(Loc.pick("Werkstoff", "Material")))
@@ -330,7 +331,7 @@ func _baue_neu_wuerfeln() -> void:
 	auswahl.get_popup().add_theme_constant_override("icon_max_width", REROLL_ICON)
 	_studio.bauen_verzoegern = true
 	for item in kandidaten:
-		auswahl.add_icon_item(GegenstandIcons.textur(_studio, item.base),
+		auswahl.add_icon_item(GegenstandIcons.textur_item(_studio, item),
 			"%s (Lv %d, %s)" % [item.get_display_name(), item.item_level,
 			ItemInfo.raritaet_name(item.rarity)])
 		auswahl.set_item_metadata(auswahl.item_count - 1, item)

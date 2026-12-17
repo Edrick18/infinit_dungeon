@@ -111,7 +111,7 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 			# Icon links im Text (Einzug wie vorher die Leerzeichen); Figuren
 			# erst beim Rendern bauen, das Fenster steht sofort.
 			studio.bauen_verzoegern = true
-			UiHolz.icon_im_text(zeile, ICON).texture = GegenstandIcons.textur(studio, item.base)
+			UiHolz.icon_im_text(zeile, ICON).texture = GegenstandIcons.textur_item(studio, item)
 			studio.bauen_verzoegern = false
 		box.add_child(zeile)
 	if wartend.size() > MAX_ZEILEN:

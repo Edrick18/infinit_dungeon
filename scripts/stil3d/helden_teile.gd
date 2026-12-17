@@ -7,6 +7,10 @@ extends RefCounted
 
 const HAUT_TON := 0.93  ## Heldenhaut: etwas wettergegerbt
 
+## Werkstoff des gerade gebauten Stücks (GegenstandLook.farben); leer = die
+## Grundfarben. Der Aufrufer setzt ihn und leert ihn danach wieder.
+static var werkstoff: Dictionary = {}
+
 
 static func _p(n: String) -> Color:
 	return Stil3D.farbe(n)
@@ -24,7 +28,52 @@ static func haut() -> Color:
 
 
 static func stahl() -> Color:
-	return _p("eisen") * 0.95
+	if werkstoff.is_empty():
+		return _p("eisen") * 0.95
+	return (werkstoff["metall"] as Color).lerp(_p("eisen"), 0.3).lightened(0.06)
+
+
+static func leder() -> Color:
+	return werkstoff.get("leder", _p("leder"))
+
+
+static func beschlag() -> Color:
+	return werkstoff.get("beschlag", _p("messing"))
+
+
+# --- Glanz seltener Stücke -----------------------------------------------------
+
+## Leuchtender Stein an der Lage t (ab Selten, mit der Seltenheit größer).
+static func juwel(b: Bausatz, t: Transform3D, selten: int, groesse := 0.032) -> void:
+	if selten < 2:
+		return
+	var farbe := GegenstandLook.selten_farbe(selten)
+	var g := groesse * (1.0 + 0.2 * (selten - 2))
+	for s: float in [1.0, -1.0]:
+		b.teil_t(Stil3D.prisma(g * 1.3, g * 0.8, g), farbe,
+			t * Transform3D(Basis.from_euler(Vector3(0 if s > 0.0 else PI, 0, 0)), Vector3(0, g * 0.4 * s, 0)), false,
+			GegenstandLook.glut(selten))
+
+
+## Leuchtende Runen von..bis in Maßen der Lage t (ab Episch, Legendär dichter).
+static func runen(b: Bausatz, t: Transform3D, von: Vector3, bis: Vector3, selten: int, groesse := 0.022) -> void:
+	if selten < 3:
+		return
+	var farbe := GegenstandLook.selten_farbe(selten)
+	var n := 5 if selten >= 4 else 3
+	for i in n:
+		b.teil_t(Stil3D.box(groesse, groesse, 0.008), farbe,
+			t * Transform3D(Basis.from_euler(Vector3(0, 0, PI / 4.0 if i % 2 == 0 else 0.0)), von.lerp(bis, float(i) / (n - 1))),
+			false, GegenstandLook.glut(selten))
+
+
+## Funkelstern neben legendären Stücken.
+static func funke(b: Bausatz, t: Transform3D, pos: Vector3, selten: int, groesse := 0.04) -> void:
+	if selten < 4:
+		return
+	var farbe := GegenstandLook.selten_farbe(selten).lightened(0.35)
+	for mass: Vector3 in [Vector3(groesse * 0.2, groesse * 2.0, 0.006), Vector3(groesse * 2.0, groesse * 0.2, 0.006)]:
+		b.teil_t(Stil3D.box(mass.x, mass.y, mass.z), farbe, t * Transform3D(Basis(), pos), false, 1.0)
 
 
 # --- Gesicht ------------------------------------------------------------------
@@ -93,14 +142,14 @@ static func helm_schwer(b: Bausatz, kz: Vector3, farbe: Color) -> void:
 
 ## Leichter Helm: Lederkappe mit Band, Nieten und Ohrenklappen.
 static func helm_leicht(b: Bausatz, kz: Vector3, farbe: Color) -> void:
-	var leder := _p("leder") * 0.72
+	var leder := leder() * 0.8
 	b.teil(ZweibeinerBau._halbkugel(0.232, 0.18), leder, kz + Vector3(0, 0.078, -0.016), Vector3(-6, 0, 0))
 	b.teil(ZweibeinerBau._ring(0.203, 0.242, 18, 5), leder * 1.35, kz + Vector3(0, 0.096, -0.016), Vector3(-6, 0, 0),
 		false)
 	b.teil(Stil3D.box(0.04, 0.03, 0.42), farbe, kz + Vector3(0, 0.255, -0.03), Vector3(-6, 0, 0), false)
 	for i in 3:
 		var w := deg_to_rad((i - 1) * 34.0)
-		b.teil(Stil3D.box(0.022, 0.022, 0.022), _p("messing"), kz + Vector3(sin(w) * 0.24, 0.11, cos(w) * 0.24 - 0.016),
+		b.teil(Stil3D.box(0.022, 0.022, 0.022), beschlag(), kz + Vector3(sin(w) * 0.24, 0.11, cos(w) * 0.24 - 0.016),
 			Vector3(0, rad_to_deg(w), 45), false)
 	for s: float in [-1.0, 1.0]:
 		b.teil(Stil3D.box(0.042, 0.17, 0.11), leder, kz + Vector3(0.21 * s, -0.02, 0.01))
@@ -116,12 +165,12 @@ static func handschuh(b: Bausatz, hand: Vector3, art: String) -> void:
 	if art == "schwer":
 		var eisen := stahl()
 		b.teil(Stil3D.zylinder(0.076, 0.054, 0.1, 10), eisen, hand + Vector3(0, 0.085, 0))
-		b.teil(Stil3D.zylinder(0.080, 0.080, 0.02, 10), _p("messing"), hand + Vector3(0, 0.135, 0), Vector3.ZERO, false)
+		b.teil(Stil3D.zylinder(0.080, 0.080, 0.02, 10), beschlag(), hand + Vector3(0, 0.135, 0), Vector3.ZERO, false)
 		for i in 3:
 			b.teil(Stil3D.box(0.022, 0.022, 0.022), eisen * 1.35, hand + Vector3(-0.026 + i * 0.026, -0.004, 0.052),
 				Vector3(45, 0, 0), false)
 	elif art == "leicht":
-		var leder := _p("leder") * 0.72
+		var leder := leder() * 0.8
 		b.teil(Stil3D.zylinder(0.060, 0.056, 0.085, 10), leder, hand + Vector3(0, 0.075, 0))
 		b.teil(Stil3D.zylinder(0.064, 0.064, 0.018, 10), leder * 1.4, hand + Vector3(0, 0.118, 0), Vector3.ZERO, false)
 
@@ -131,7 +180,7 @@ static func handschuh_farbe(art: String, sonst: Color) -> Color:
 		"schwer":
 			return stahl()
 		"leicht":
-			return _p("leder") * 0.8
+			return leder() * 0.88
 	return sonst
 
 
@@ -141,7 +190,7 @@ static func stiefel(b: Bausatz, x: float, art: String) -> void:
 	if art == "":
 		return
 	var schwer := art == "schwer"
-	var farbe := stahl() * 0.85 if schwer else _p("leder") * 0.62
+	var farbe := stahl() * 0.85 if schwer else leder() * 0.7
 	for s: float in [-1.0, 1.0]:
 		if x <= 0.0:
 			b.fasenbox(Vector3(0.088, 0.055, 0.12), 0.018, farbe, Transform3D(Basis(), Vector3(0.09 * s, 0.03, 0.3)))
@@ -149,22 +198,24 @@ static func stiefel(b: Bausatz, x: float, art: String) -> void:
 		if schwer:
 			b.teil(Stil3D.zylinder(0.077, 0.084, 0.24, 10), farbe, Vector3(x * s, 0.2, 0.006))
 			b.teil(Stil3D.box(0.085, 0.085, 0.06), farbe * 1.3, Vector3(x * s, 0.33, 0.058), Vector3(0, 0, 45))
-			b.teil(Stil3D.box(0.02, 0.2, 0.02), _p("messing"), Vector3(x * s, 0.195, 0.09), Vector3.ZERO, false)
+			b.teil(Stil3D.box(0.02, 0.2, 0.02), beschlag(), Vector3(x * s, 0.195, 0.09), Vector3.ZERO, false)
 			b.teil(Stil3D.box(0.13, 0.05, 0.08), farbe * 1.15, Vector3(x * s, 0.075, 0.1), Vector3.ZERO, false)
 		else:
 			b.teil(Stil3D.zylinder(0.092, 0.074, 0.075, 10), farbe * 1.25, Vector3(x * s, 0.265, 0.004))
 			b.teil(Stil3D.zylinder(0.08, 0.08, 0.022, 10), farbe * 0.7, Vector3(x * s, 0.13, 0.006), Vector3.ZERO, false)
-			b.teil(Stil3D.box(0.028, 0.028, 0.012), _p("messing"), Vector3(x * s, 0.13, 0.088), Vector3.ZERO, false)
+			b.teil(Stil3D.box(0.028, 0.028, 0.012), beschlag(), Vector3(x * s, 0.13, 0.088), Vector3.ZERO, false)
 
 
 ## Amulett vor der Brust (z = Vorderkante der Kleidung).
-static func amulett(ob: Bausatz, z: float) -> void:
-	var gold := _p("gold")
+static func amulett(ob: Bausatz, z: float, selten := 0) -> void:
+	var gold: Color = werkstoff.get("beschlag", _p("gold"))
 	for s: float in [-1.0, 1.0]:
 		ob.teil(Stil3D.box(0.014, 0.125, 0.01), gold, Vector3(0.042 * s, 0.578, z), Vector3(0, 0, 36.0 * s), false)
 	ob.teil(Stil3D.box(0.046, 0.046, 0.018), gold, Vector3(0, 0.522, z + 0.004), Vector3(0, 0, 45), false)
-	ob.teil(Stil3D.prisma(0.034, 0.05, 0.022), _p("kristall"), Vector3(0, 0.515, z + 0.014), Vector3(180, 0, 0), false,
-		0.7)
+	ob.teil(Stil3D.prisma(0.034, 0.05, 0.022), _p("kristall") if selten < 2 else GegenstandLook.selten_farbe(selten),
+		Vector3(0, 0.515, z + 0.014), Vector3(180, 0, 0), false, 0.7)
+	juwel(ob, Transform3D(Basis(), Vector3(0, 0.522, z + 0.024)), selten, 0.018)
+	funke(ob, Transform3D(), Vector3(0.09, 0.56, z + 0.03), selten, 0.028)
 
 
 # --- Umhang und Kleinzeug --------------------------------------------------------

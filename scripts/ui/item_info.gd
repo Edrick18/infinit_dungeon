@@ -353,7 +353,7 @@ static func karte(item: ItemInstance, ausgeruestet: ItemInstance = null, verglei
 	kopf.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	band.add_child(kopf)
 	if studio != null and is_instance_valid(studio):
-		var bild := UiHolz.icon(GegenstandIcons.textur(studio, item.base), KOPF_ICON_FLACH if flach else KOPF_ICON)
+		var bild := UiHolz.icon(GegenstandIcons.textur_item(studio, item), KOPF_ICON_FLACH if flach else KOPF_ICON)
 		bild.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		if flach:
 			var zeile_kopf := HBoxContainer.new()

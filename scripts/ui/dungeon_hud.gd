@@ -247,7 +247,9 @@ func _icons_setzen() -> void:
 			continue
 		# Figuren erst beim Rendern bauen (verteilt auf die nächsten Bilder).
 		_studio.bauen_verzoegern = true
-		if eintrag.get("base") is ItemBase:
+		if eintrag.get("item") is ItemInstance:
+			bild.texture = GegenstandIcons.textur_item(_studio, eintrag["item"])
+		elif eintrag.get("base") is ItemBase:
 			bild.texture = GegenstandIcons.textur(_studio, eintrag["base"])
 		elif eintrag.has("material"):
 			bild.texture = VorratIcons.material(_studio, StringName(eintrag["material"]))

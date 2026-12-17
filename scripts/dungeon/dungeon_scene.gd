@@ -784,7 +784,7 @@ func _open_chest(chest: Dictionary) -> void:
 	# dessen Rarität (nicht die Häufigkeit).
 	var item := LootGenerator.roll_item_with_rarity(_stufe(), rarity, rng)
 	message += "  %s!" % item.get_display_name()
-	var icons: Array = [{"symbol": &"gold"}, {"base": item.base}]
+	var icons: Array = [{"symbol": &"gold"}, {"base": item.base, "item": item}]
 	GameState.bilanz_item(item.rarity)
 	if not GameState.item_aufnehmen(item):
 		message += Loc.pick("  (Taschen voll, wartet)", "  (bags full, waiting)")
@@ -1005,7 +1005,7 @@ func _open_risk_chest(event: Dictionary) -> void:
 	GameState.save_game()
 	Sfx.play(&"seltener_fund" if item.rarity >= Enums.Rarity.EPIC else &"truhe")
 	_show_message(DungeonGenerator.risiko_truhe_meldung(gold, item), [{"symbol": &"gold"},
-		{"base": item.base}, {"symbol": &"medaille"}, {"material": material}])
+		{"base": item.base, "item": item}, {"symbol": &"medaille"}, {"material": material}])
 	_taschen_pruefen()
 
 
@@ -1824,7 +1824,7 @@ func _tresor_oeffnen() -> void:
 	_show_message(Loc.pick("Tresor geöffnet: %s (%s), +%d Gold, +1 Mini-Medaille!",
 		"Vault opened: %s (%s), +%d gold, +1 mini medal!")
 		% [item.get_display_name(), LootGenerator.rarity_name(item.rarity), gold],
-		[{"base": item.base}, {"symbol": &"gold"}, {"symbol": &"medaille"}])
+		[{"base": item.base, "item": item}, {"symbol": &"gold"}, {"symbol": &"medaille"}])
 	_notify_coop_state()
 	_taschen_pruefen()
 

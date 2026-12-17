@@ -1098,7 +1098,7 @@ func _kachel(item: ItemInstance, leer_text: String, groesse: int) -> PanelContai
 		schein.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		lage.add_child(schein)
 		var bild := TextureRect.new()
-		bild.texture = GegenstandIcons.textur(_studio, item.base)
+		bild.texture = GegenstandIcons.textur_item(_studio, item)
 		bild.texture_filter = UiHolz.ICON_FILTER
 		bild.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		bild.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -1208,7 +1208,7 @@ func _ziehen_starten(item: ItemInstance, von_slot: int) -> Variant:
 		return null
 	_popup_zeigen(null)
 	var bild := TextureRect.new()
-	bild.texture = GegenstandIcons.textur(_studio, item.base)
+	bild.texture = GegenstandIcons.textur_item(_studio, item)
 	bild.texture_filter = UiHolz.ICON_FILTER
 	bild.custom_minimum_size = Vector2(56, 56)
 	bild.size = Vector2(56, 56)
