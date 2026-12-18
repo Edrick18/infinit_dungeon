@@ -43,6 +43,8 @@ const EVENT_FARBEN := {
 	DungeonGenerator.EventType.HAENDLER: Stil3D.PAL["bernstein"],
 	DungeonGenerator.EventType.GEFANGENER: Stil3D.PAL["silber"],
 	DungeonGenerator.EventType.RASTSTAETTE: Stil3D.PAL["laterne"],
+	DungeonGenerator.EventType.WAECHTER_TRUHE: Stil3D.PAL["warnrot"],
+	DungeonGenerator.EventType.BRUNNEN: Stil3D.PAL["mana"],
 }
 
 var dungeon: Node2D  ## die Dungeon-Szene (liefert map/explored/…)
@@ -376,6 +378,18 @@ func _symbol_ereignis(p: Vector2, typ: int) -> void:
 			for x in [-4.0, 4.0]:
 				_marker_ebene.draw_circle(p + Vector2(x, 2), 3.2, COLOR_KONTUR)
 				_marker_ebene.draw_circle(p + Vector2(x, 2), 2.4, farbe)
+		DungeonGenerator.EventType.WAECHTER_TRUHE:
+			# Truhe mit zwei gekreuzten Klingen darüber: bewacht.
+			_symbol_truhe(p, farbe)
+			_marker_ebene.draw_line(p + Vector2(-4, -10), p + Vector2(4, -4), COLOR_KONTUR, 3.4)
+			_marker_ebene.draw_line(p + Vector2(4, -10), p + Vector2(-4, -4), COLOR_KONTUR, 3.4)
+			_marker_ebene.draw_line(p + Vector2(-4, -10), p + Vector2(4, -4), COLOR_MESSING_HELL, 1.6)
+			_marker_ebene.draw_line(p + Vector2(4, -10), p + Vector2(-4, -4), COLOR_MESSING_HELL, 1.6)
+		DungeonGenerator.EventType.BRUNNEN:
+			# Brunnen: Ring mit Wasserfläche.
+			_marker_ebene.draw_circle(p, 6.4, COLOR_KONTUR)
+			_marker_ebene.draw_circle(p, 5.2, COLOR_MESSING_HELL)
+			_marker_ebene.draw_circle(p, 3.4, farbe)
 		DungeonGenerator.EventType.GEFANGENER:
 			# Gitter: Rahmen mit drei Stäben.
 			_marker_ebene.draw_rect(Rect2(p - Vector2(6, 6), Vector2(12, 12)), COLOR_KONTUR)

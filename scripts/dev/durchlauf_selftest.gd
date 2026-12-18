@@ -57,6 +57,8 @@ func _initialize() -> void:
 		await _test_niederlage(gs)
 		await _test_flucht(gs)
 		await _test_raststaette(gs)
+		await _test_bewachte_truhe(gs)
+		await _test_wunschbrunnen(gs)
 		await _test_sim_nachbauten(gs)
 		_aufraeumen(gs)
 	failures += waechter.fehler_melden()
@@ -767,6 +769,243 @@ func _raststaette(dungeon: Node) -> Dictionary:
 		if event["type"] == DungeonGenerator.EventType.RASTSTAETTE:
 			return event
 	return {}
+
+
+## Karte der Stufe 3 (ab da gibt es die neuen Ereignisse), auf deren erster
+## Ebene `art` natürlich steht: fester Suchlauf über Seeds, kein Zufall.
+func _karte_mit_ereignis(art: int) -> DungeonCard:
+	for seed_value in 4000:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 31000 + seed_value
+		var karte := CardFactory.make_card(3, rng)
+		karte.card_rarity = Enums.Rarity.COMMON
+		karte.legendary = false
+		karte.card_affix_ids.clear()
+		karte.sonderregel = &""
+		karte.sonderregel_2 = &""
+		for event in DungeonGenerator.generate(karte, 0).events:
+			if int(event["type"]) == art:
+				return karte
+	return null
+
+
+func _ereignis_der_art(dungeon: Node, art: int) -> Dictionary:
+	for event: Dictionary in dungeon._events:
+		if event["type"] == art:
+			return event
+	return {}
+
+
+## Ein Seed, mit dem der Brunnen genau diesen Ausgang würfelt.
+func _brunnen_seed(ausgang: StringName) -> int:
+	for s in 2000:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = s
+		if DungeonEreignisse.brunnen_wurf(rng) == ausgang:
+			return s
+	return -1
+
+
+## Bewachte Truhe in der echten Szene: [E] startet den Wächterkampf, nach dem
+## Sieg öffnet sich die Truhe von selbst (Gold, Gegenstand ab Selten, Materialien),
+## das Ereignis ist verbraucht und bleibt es nach Speichern und Laden.
+func _test_bewachte_truhe(gs: Node) -> void:
+	print("Bewachte Truhe: Wächterkampf, Öffnen, Speichern und Laden:")
+	var karte := _karte_mit_ereignis(DungeonGenerator.EventType.WAECHTER_TRUHE)
+	_check(karte != null, "es gibt eine Stufe-3-Karte mit bewachter Truhe auf der ersten Ebene")
+	if karte == null:
+		return
+	var karten: Array[DungeonCard] = [karte]
+	gs.cards = karten
+	gs.party = _party(true)
+	var dungeon: Node = await _lauf_starten(gs, karte)
+	_check(dungeon != null, "ein neuer Lauf beginnt")
+	if dungeon == null:
+		return
+	var event := _ereignis_der_art(dungeon, DungeonGenerator.EventType.WAECHTER_TRUHE)
+	_check(not event.is_empty(), "die bewachte Truhe steht auf der Ebene")
+	if event.is_empty():
+		gs.clear_run()
+		return
+	dungeon._enemies.clear()
+	dungeon._gegner_max = 0
+	var id: int = dungeon._floor_id(event["id"])
+	var wachen_id: int = dungeon._waechter_id(event)
+	dungeon._zufall_seed = 4242
+	dungeon.player_pos = event["pos"] + Vector2(0, 24)
+	await _bilder(3)
+	_check(not dungeon._ereignis_nah.is_empty() and dungeon._ereignis_nah["type"] == DungeonGenerator.EventType.WAECHTER_TRUHE,
+		"in der Nähe zeigt sich die Truhe als bedienbares Ereignis")
+	var gold_vorher: int = gs.gold
+	var beute_vorher: int = gs.inventory.size() + gs.beute_warteliste.size()
+	dungeon.ereignis_benutzen()
+	var kampf: Node = await _szene(KAMPF)
+	_check(kampf != null, "[E] vor der verschlossenen Truhe startet den Wächterkampf")
+	if kampf == null:
+		gs.clear_run()
+		return
+	_check(int(kampf._dungeon_context.get("enemy_id", -2)) == wachen_id and not bool(kampf._dungeon_context.get("is_boss", true)),
+		"der Kampf läuft gegen die Wächter dieser Truhe (kein Boss)")
+	_check(id not in gs.current_run["events_used"], "vor dem Sieg ist die Truhe noch nicht verbraucht")
+	await _kampf_spielen(kampf, _angriff)
+	await _ergebnis_abwarten(kampf)
+	var sieg: bool = kampf.battle.is_over and not kampf.battle._living(kampf.battle.players).is_empty()
+	_check(sieg, "die Party besiegt die Wächter")
+	if not sieg:
+		gs.clear_run()
+		return
+	var kampf_gold: int = gs.gold - gold_vorher
+	var selten_vorher := _seltene_in_bilanz(gs)
+	_check(await _ergebnis_schliessen(kampf, Loc.pick("Weiter", "Continue")), "„Weiter“ schließt das Ergebnisfenster")
+	dungeon = await _szene(DUNGEON)
+	_check(dungeon != null, "nach dem Sieg wieder die Dungeon-Szene")
+	if dungeon == null:
+		return
+	await _bilder(3)
+	_check(wachen_id in gs.current_run["defeated"], "die Wächter sind als besiegt vermerkt")
+	_check(id in gs.current_run["events_used"] and _ereignis_der_art(dungeon, DungeonGenerator.EventType.WAECHTER_TRUHE).is_empty(),
+		"die Truhe hat sich geöffnet: Ereignis verbraucht, Figur weg")
+	var truhe_gold: int = gs.gold - gold_vorher - kampf_gold
+	_check(truhe_gold >= DungeonEreignisse.truhe_gold(3, _rng_mit(0)) / 2 and truhe_gold > 0,
+		"die Truhe hat Gold gegeben (+%d)" % truhe_gold)
+	_check(_seltene_in_bilanz(gs) - selten_vorher >= 1,
+		"die Truhe hat einen Gegenstand ab Selten gegeben (%s)" % [gs.current_run["bilanz"]["items"]])
+	_check(gs.inventory.size() + gs.beute_warteliste.size() > beute_vorher, "der Gegenstand liegt in den Taschen")
+	# Speichern und Laden: die Truhe öffnet sich nicht noch einmal.
+	var gold_nach: int = gs.gold
+	_check(gs.save_game(), "der Stand wird gespeichert")
+	gs.reset_to_new_game()
+	_check(gs.load_game(), "der Stand lädt")
+	change_scene_to_file(HUB)
+	dungeon = await _szene(DUNGEON, dungeon)
+	_check(dungeon != null, "nach dem Laden führt der Weg zurück in den Dungeon")
+	if dungeon == null:
+		return
+	await _bilder(3)
+	_check(_ereignis_der_art(dungeon, DungeonGenerator.EventType.WAECHTER_TRUHE).is_empty() and gs.gold == gold_nach,
+		"nach dem Laden bleibt die Truhe weg, das Gold ändert sich nicht")
+	gs.clear_run()
+
+
+## Anzahl der Gegenstände ab Selten in der Bilanz des Laufs.
+func _seltene_in_bilanz(gs: Node) -> int:
+	var summe := 0
+	var items: Dictionary = gs.current_run["bilanz"]["items"]
+	for seltenheit in items:
+		if int(seltenheit) >= int(Enums.Rarity.RARE):
+			summe += int(items[seltenheit])
+	return summe
+
+
+func _rng_mit(seed_value: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	return rng
+
+
+## Wunschbrunnen in der echten Szene: Rückfrage mit Preis, Esc und „Zurück“
+## ändern nichts, zu wenig Gold verbraucht die Münze nicht, und jeder der vier
+## Ausgänge (nichts, Segen, Tränke, Fund) wirkt wie beschrieben.
+func _test_wunschbrunnen(gs: Node) -> void:
+	print("Wunschbrunnen: Rückfrage, Münzwurf und alle vier Ausgänge:")
+	var karte := _karte_mit_ereignis(DungeonGenerator.EventType.BRUNNEN)
+	_check(karte != null, "es gibt eine Stufe-3-Karte mit Wunschbrunnen auf der ersten Ebene")
+	if karte == null:
+		return
+	var karten: Array[DungeonCard] = [karte]
+	gs.cards = karten
+	gs.party = _party(true)
+	var dungeon: Node = await _lauf_starten(gs, karte)
+	_check(dungeon != null, "ein neuer Lauf beginnt")
+	if dungeon == null:
+		return
+	var event := _ereignis_der_art(dungeon, DungeonGenerator.EventType.BRUNNEN)
+	_check(not event.is_empty(), "der Brunnen steht auf der Ebene")
+	if event.is_empty():
+		gs.clear_run()
+		return
+	dungeon._enemies.clear()
+	dungeon._gegner_max = 0
+	var preis := DungeonEreignisse.brunnen_preis(int(dungeon._stufe()))
+	var id: int = dungeon._floor_id(event["id"])
+	dungeon.player_pos = event["pos"] + Vector2(0, 24)
+	await _bilder(3)
+	_check(not dungeon._ereignis_nah.is_empty() and dungeon._ereignis_nah["type"] == DungeonGenerator.EventType.BRUNNEN,
+		"in der Nähe zeigt sich der Brunnen als bedienbares Ereignis")
+
+	# Zu wenig Gold: nichts verbraucht.
+	gs.gold = preis - 1
+	dungeon.ereignis_benutzen()
+	await _bilder(3)
+	_check(dungeon.brunnen_offen(), "[E] öffnet die Rückfrage")
+	var fokus := root.gui_get_focus_owner()
+	_check(fokus is Button and (fokus as Button).text.begins_with(Loc.pick("Zurück", "Back")),
+		"der Fokus liegt auf „Zurück“ (versehentliches [E] wirft nichts)")
+	var werfen := _knopf(dungeon, Loc.pick("Münze werfen", "Throw a coin"))
+	_check(werfen != null and werfen.text.contains(Loc.ganzzahl(preis)), "der Knopf nennt den Preis (%d Gold)" % preis)
+	if werfen != null:
+		werfen.pressed.emit()
+	await _bilder(3)
+	_check(not dungeon.brunnen_offen() and gs.gold == preis - 1 and id not in gs.current_run["events_used"],
+		"zu wenig Gold: die Münze bleibt, der Brunnen auch")
+
+	# Esc schließt ohne Wurf; der Held steht, solange das Fenster offen ist.
+	gs.gold = preis + 500
+	dungeon.ereignis_benutzen()
+	await _bilder(3)
+	_check(dungeon.brunnen_offen(), "die Rückfrage öffnet sich wieder")
+	dungeon._unhandled_input(_esc())
+	await _bilder(3)
+	_check(not dungeon.brunnen_offen() and not dungeon.verlassen_offen() and gs.gold == preis + 500
+		and id not in gs.current_run["events_used"], "Esc schließt die Rückfrage: nichts geworfen, kein Verlassen-Fenster")
+
+	# Die vier Ausgänge: je ein fester Zufall, jedes Mal ein frischer Brunnen.
+	var ausgaenge: Array[StringName] = [DungeonEreignisse.BRUNNEN_NICHTS, DungeonEreignisse.BRUNNEN_SEGEN,
+		DungeonEreignisse.BRUNNEN_TRAENKE_WURF, DungeonEreignisse.BRUNNEN_FUND]
+	for ausgang in ausgaenge:
+		var s := _brunnen_seed(ausgang)
+		_check(s >= 0, "Seed für den Ausgang „%s“ gefunden" % ausgang)
+		if s < 0:
+			continue
+		if _ereignis_der_art(dungeon, DungeonGenerator.EventType.BRUNNEN).is_empty():
+			dungeon._events.append(event.duplicate())
+			gs.current_run["events_used"].erase(id)
+		gs.current_run.erase("blessing")
+		gs.consumables.clear()
+		gs.gold = preis + 500
+		var gold_vorher: int = gs.gold
+		var taschen_vorher: int = gs.inventory.size() + gs.beute_warteliste.size()
+		dungeon._zufall_seed = s
+		dungeon._ereignis_nah = event
+		dungeon.ereignis_benutzen()
+		await _bilder(3)
+		_check(dungeon.brunnen_offen(), "%s: Rückfrage offen" % ausgang)
+		var wurf := _knopf(dungeon, Loc.pick("Münze werfen", "Throw a coin"))
+		if wurf == null:
+			continue
+		wurf.pressed.emit()
+		await _bilder(3)
+		_check(not dungeon.brunnen_offen() and gs.gold == gold_vorher - preis, "%s: genau der Preis (%d) ist weg" % [ausgang, preis])
+		_check(id in gs.current_run["events_used"] and _ereignis_der_art(dungeon, DungeonGenerator.EventType.BRUNNEN).is_empty(),
+			"%s: der Brunnen ist verbraucht" % ausgang)
+		var tranksumme := 0
+		for anzahl in gs.consumables.values():
+			tranksumme += int(anzahl)
+		var taschen_nachher: int = gs.inventory.size() + gs.beute_warteliste.size()
+		match ausgang:
+			DungeonEreignisse.BRUNNEN_NICHTS:
+				_check(not gs.current_run.has("blessing") and tranksumme == 0 and taschen_nachher == taschen_vorher,
+					"nichts: kein Segen, keine Tränke, kein Gegenstand")
+			DungeonEreignisse.BRUNNEN_SEGEN:
+				_check(gs.current_run.get("blessing", &"") in [&"segen_kraft", &"segen_schutz"] and tranksumme == 0
+					and taschen_nachher == taschen_vorher, "Segen: ein Schrein-Segen liegt auf der Party")
+			DungeonEreignisse.BRUNNEN_TRAENKE_WURF:
+				_check(tranksumme == DungeonEreignisse.BRUNNEN_TRAENKE and not gs.current_run.has("blessing")
+					and taschen_nachher == taschen_vorher, "Tränke: %d Tränke einer Sorte im Vorrat" % DungeonEreignisse.BRUNNEN_TRAENKE)
+			DungeonEreignisse.BRUNNEN_FUND:
+				_check(taschen_nachher == taschen_vorher + 1 and tranksumme == 0 and not gs.current_run.has("blessing"),
+					"Fund: ein Gegenstand liegt in den Taschen")
+	gs.clear_run()
 
 
 ## An der Raststätte der echten Ebene brauen (über die Knöpfe des Fensters),

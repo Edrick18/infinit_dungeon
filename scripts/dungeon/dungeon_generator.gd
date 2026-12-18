@@ -18,8 +18,10 @@ enum Layout { CAVES, ROOMS, TUNNELS }
 ## (eigener Würfel, hinten angehängt — alte Typ-Nummern bleiben gleich).
 ## RASTSTAETTE (2026-11-13): eine je normaler Ebene (Raststaette), ebenso
 ## hinten angehängt.
+## WAECHTER_TRUHE/BRUNNEN (2026-12-18): bewachte Truhe und Wunschbrunnen aus
+## DungeonEreignisse.platzieren_zusatz (eigener Würfel, ganz hinten angehängt).
 enum EventType { SHRINE_HEAL, SHRINE_MANA, SHRINE_POWER, SHRINE_WARD, SACRIFICE, RISK_CHEST,
-	HAENDLER, GEFANGENER, RASTSTAETTE }
+	HAENDLER, GEFANGENER, RASTSTAETTE, WAECHTER_TRUHE, BRUNNEN }
 
 const FLOOR_RATIO := 0.30       ## Zielanteil Boden (CAVES)
 const TUNNEL_RATIO := 0.22      ## Zielanteil Boden (TUNNELS — enger)
@@ -351,6 +353,9 @@ static func generate(card: DungeonCard, floor_index := 0,
 	DungeonEreignisse.platzieren(map, card, floor_index, dist)
 	# Raststätte: eine je normaler Ebene, zuletzt (alle anderen IDs bleiben).
 	Raststaette.platzieren(map, card, floor_index)
+	# Bewachte Truhe und Wunschbrunnen: ganz zuletzt, eigener Würfel — alle
+	# bisherigen Ereignisse einer Karte behalten Ort und ID.
+	DungeonEreignisse.platzieren_zusatz(map, card, floor_index, dist)
 	return map
 
 
@@ -660,6 +665,11 @@ static func _segen_runden() -> String:
 	return Loc.anzahl(SEGEN_RUNDEN, "Runde", "Runden", "round", "rounds")
 
 
+## „3 Runden“ — Dauer eines Segens für Meldungen außerhalb des Generators.
+static func segen_runden_text() -> String:
+	return _segen_runden()
+
+
 ## Meldung zu Kampfbeginn, wenn ein Segen wirkt.
 static func segen_notiz(blessing: StringName) -> String:
 	return Loc.pick("Der Schrein-Segen liegt auf der Party (%s, %s)!",
@@ -696,6 +706,12 @@ static func ereignis_hinweis(typ: int, taste: String) -> String:
 		EventType.RASTSTAETTE:
 			return Loc.pick("Raststätte [%s]: Tränke aus Materialien brauen, Tränke zwischen den Helden umpacken.",
 				"Rest site [%s]: brew potions from materials, move potions between heroes.") % taste
+		EventType.WAECHTER_TRUHE:
+			return Loc.pick("Bewachte Truhe [%s]: Wächter greifen an. Nach dem Sieg öffnet sich die Truhe (Gegenstand ab Selten, Gold, Materialien).",
+				"Guarded chest [%s]: guards attack. Once they are defeated the chest opens (item rare or better, gold, materials).") % taste
+		EventType.BRUNNEN:
+			return Loc.pick("Wunschbrunnen [%s]: eine Münze Gold gegen einen Wunsch. Mögliche Ergebnisse: Segen, Tränke, ein Gegenstand oder nichts.",
+				"Wishing well [%s]: a gold coin for a wish. Possible results: blessing, potions, an item or nothing.") % taste
 	return ""
 
 

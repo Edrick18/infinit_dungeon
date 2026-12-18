@@ -911,6 +911,10 @@ func _event_figur(typ: DungeonGenerator.EventType) -> Node3D:
 			return _gefangener_figur()
 		DungeonGenerator.EventType.RASTSTAETTE:
 			return _raststaette_figur()
+		DungeonGenerator.EventType.WAECHTER_TRUHE:
+			return FigurenBau.truhe(Stil3D.farbe("warnrot"))  # rotes Band: bewacht
+		DungeonGenerator.EventType.BRUNNEN:
+			return _brunnen_figur()
 	return FigurenBau.schrein(SCHREIN_FARBEN.get(typ, Color.WHITE))
 
 
@@ -958,6 +962,22 @@ static func _gefangener_figur() -> Node3D:
 ## ein Sitzstamm. Glut und Flammen leuchten selbst; echtes Licht bekommt sie
 ## nicht (der Licht-Pool ist mit Laterne und Fackeln ausgeschöpft), nur
 ## Lichtsäule und Bodenglühen wie jedes Ziel.
+## Wunschbrunnen: Steinring mit leuchtendem Wasser, zwei Pfosten und Querbalken.
+static func _brunnen_figur() -> Node3D:
+	var b := Bausatz.new()
+	b.massstab = 1.3
+	var stein := Stil3D.farbe("stein_dunkel")
+	for i in 10:
+		var w := TAU * i / 10.0
+		b.teil(Stil3D.zylinder(0.085, 0.1, 0.2, 6), stein * (0.9 + 0.2 * (i % 2)),
+			Vector3(sin(w) * 0.34, 0.1, cos(w) * 0.34))
+	b.teil(Stil3D.zylinder(0.31, 0.31, 0.04, 14), Stil3D.farbe("mana"), Vector3(0, 0.12, 0), Vector3.ZERO, false, 0.8)
+	for s: float in [-1.0, 1.0]:
+		b.teil(Stil3D.zylinder(0.025, 0.03, 0.72, 6), Stil3D.farbe("holz"), Vector3(s * 0.34, 0.46, 0))
+	b.teil(Stil3D.zylinder(0.02, 0.02, 0.74, 6), Stil3D.farbe("holz"), Vector3(0, 0.8, 0), Vector3(0, 0, 90))
+	return b.knoten("Brunnen")
+
+
 static func _raststaette_figur() -> Node3D:
 	var b := Bausatz.new()
 	b.massstab = 1.3
@@ -1005,6 +1025,10 @@ static func event_farbe(typ: DungeonGenerator.EventType) -> Color:
 			return Stil3D.farbe("silber")
 		DungeonGenerator.EventType.RASTSTAETTE:
 			return Stil3D.farbe("flamme")
+		DungeonGenerator.EventType.WAECHTER_TRUHE:
+			return Stil3D.farbe("warnrot")
+		DungeonGenerator.EventType.BRUNNEN:
+			return Stil3D.farbe("mana")
 	return SCHREIN_FARBEN.get(typ, Color.WHITE)
 
 

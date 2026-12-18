@@ -105,6 +105,12 @@ var _verlassen_freigeben: Callable
 ## Rückfrage vor der Treppe (nur wenn noch Bekanntes liegt) oder null; hält Held und Welt an.
 var _treppe_fenster: Control = null
 var _treppe_freigeben: Callable
+## Rückfrage am Wunschbrunnen (Münze werfen?) oder null; hält Held und Welt an.
+var _brunnen_fenster: Control = null
+var _brunnen_freigeben: Callable
+var _brunnen_event: Dictionary = {}
+## Nur Tests: fester Zufall für bewachte Truhe und Wunschbrunnen (-1 = echter Zufall).
+var _zufall_seed := -1
 var _held_steht := true  ## dieser Frame ohne Bewegung (KI-Denkpause)
 ## Offenes Taschen-voll-Fenster (TaschenVoll) oder null.
 var _taschen_fenster: CanvasLayer = null
@@ -240,6 +246,7 @@ func _ready() -> void:
 	_update_visibility()
 	_ebenen_hinweis()
 	_gefangene_pruefen()
+	_bewachte_truhe_pruefen()
 	var schluessel := _schluessel_text()
 	if not schluessel.is_empty():
 		Sfx.play(&"seltener_fund")
@@ -285,7 +292,7 @@ func _process(delta: float) -> void:
 	var fenster_offen := (is_instance_valid(_taschen_fenster) \
 		and not _taschen_fenster.is_queued_for_deletion()) or HaendlerFenster.ist_offen(_haendler_fenster) \
 		or RaststaetteFenster.ist_offen(_raststaette_fenster) or hinweis_offen() or verlassen_offen() \
-		or treppe_offen()
+		or treppe_offen() or brunnen_offen()
 	# Fenster im Hintergrund (allein): die Welt steht still.
 	var pausiert := _fokus_weg and not Net.is_online()
 	if fenster_offen or pausiert:
@@ -361,6 +368,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if treppe_offen():
 		if event.keycode == KEY_ESCAPE:
 			_treppe_schliessen()
+			get_viewport().set_input_as_handled()
+		return
+	if brunnen_offen():
+		if event.keycode == KEY_ESCAPE:
+			_brunnen_schliessen()
 			get_viewport().set_input_as_handled()
 		return
 	if event.keycode == KEY_ESCAPE:
@@ -770,6 +782,15 @@ func ereignis_benutzen() -> void:
 		else:
 			_waechter_kampf(event)
 		return
+	if event["type"] == DungeonGenerator.EventType.WAECHTER_TRUHE:
+		if _waechter_besiegt(event):
+			_bewachte_truhe_oeffnen(event)
+		else:
+			_waechter_kampf(event)
+		return
+	if event["type"] == DungeonGenerator.EventType.BRUNNEN:
+		_brunnen_fragen(event)
+		return
 	var grund := _schrein_nutzlos(event)
 	if not grund.is_empty():
 		Sfx.play(&"fehler")
@@ -1150,6 +1171,144 @@ func _gefangene_pruefen() -> void:
 	for event in _events.duplicate():
 		if event["type"] == DungeonGenerator.EventType.GEFANGENER and _waechter_besiegt(event):
 			_gefangenen_befreien(event)
+
+
+## Nach dem Sieg über die Wächter einer bewachten Truhe: die Truhe öffnet sich.
+func _bewachte_truhe_pruefen() -> void:
+	for event in _events.duplicate():
+		if event["type"] == DungeonGenerator.EventType.WAECHTER_TRUHE and _waechter_besiegt(event):
+			_bewachte_truhe_oeffnen(event)
+
+
+## Die bewachte Truhe öffnet sich sicher (kein Mimic): Gold, ein Gegenstand ab
+## Selten, Materialien. Die Seltenheit steht in der Meldung.
+func _bewachte_truhe_oeffnen(event: Dictionary) -> void:
+	_consume_event(event)
+	_ereignis_nah = {}
+	var rng := _ereignis_rng()
+	var stufe := _stufe()
+	var gold := _serien_gold(DungeonEreignisse.truhe_gold(stufe, rng))
+	GameState.gold += gold
+	GameState.bilanz_add("gold", gold)
+	var item := LootGenerator.roll_item_with_rarity(stufe, DungeonEreignisse.truhe_seltenheit(rng), rng)
+	GameState.bilanz_item(item.rarity)
+	var material := MaterialLibrary.roll(rng, stufe)
+	GameState.add_material(material, DungeonEreignisse.TRUHE_MATERIAL)
+	GameState.bilanz_add("materialien", DungeonEreignisse.TRUHE_MATERIAL)
+	var message := Loc.pick("Bewachte Truhe: +%d Gold, %s (%s) und %d× %s!",
+		"Guarded chest: +%d gold, %s (%s) and %d× %s!") % [gold, item.get_display_name(),
+		LootGenerator.rarity_name(item.rarity), DungeonEreignisse.TRUHE_MATERIAL, MaterialLibrary.display_name(material)]
+	var weg := GameState.beute_aufnehmen(item)
+	if weg == GameState.BeuteWeg.VERKAUFT:
+		message += Loc.pick("  (automatisch verkauft, +%d Gold)", "  (sold automatically, +%d gold)") \
+			% LootGenerator.sell_price(item)
+	elif weg == GameState.BeuteWeg.WARTET:
+		message += Loc.pick("  (Taschen voll, wartet)", "  (bags full, waiting)")
+	Sfx.play(&"seltener_fund" if item.rarity >= Enums.Rarity.EPIC else &"truhe")
+	_beute_zeigen(event["pos"], item)
+	_show_message(message, [{"symbol": &"gold"}, {"base": item.base, "item": item}, {"material": material}])
+	GameState.save_game()
+	_taschen_pruefen()
+
+
+## Zufall für die neuen Ereignisse; mit gesetztem _zufall_seed (nur Tests) fest.
+func _ereignis_rng() -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	if _zufall_seed >= 0:
+		rng.seed = _zufall_seed
+	else:
+		rng.randomize()
+	return rng
+
+
+# --- Wunschbrunnen -----------------------------------------------------------------
+
+func brunnen_offen() -> bool:
+	return is_instance_valid(_brunnen_fenster) and not _brunnen_fenster.is_queued_for_deletion()
+
+
+## [E] am Brunnen: erst die Rückfrage mit Preis und möglichen Ergebnissen
+## („Zurück“ hat den Vorfokus); solange sie offen ist, stehen Held und (allein) die Welt.
+func _brunnen_fragen(event: Dictionary) -> void:
+	if brunnen_offen():
+		return
+	var preis := DungeonEreignisse.brunnen_preis(_stufe())
+	var zeilen: Array[String] = [
+		Loc.pick("Eine Münze kostet %s Gold.", "A coin costs %s gold.") % Loc.ganzzahl(preis),
+		Loc.pick("Mögliche Ergebnisse: Segen, Tränke, ein Gegenstand oder nichts.",
+			"Possible results: blessing, potions, an item or nothing."),
+		Loc.pick("Du hast %s Gold.", "You have %s gold.") % Loc.ganzzahl(GameState.gold)]
+	_brunnen_event = event
+	var frage := _rueckfrage_bauen(Loc.pick("Wunschbrunnen", "Wishing well"), zeilen,
+		Loc.pick("Münze werfen (%s G)", "Throw a coin (%s G)") % Loc.ganzzahl(preis),
+		_brunnen_bestaetigt, _brunnen_schliessen)
+	_brunnen_fenster = frage[0]
+	_brunnen_freigeben = frage[1]
+
+
+func _brunnen_schliessen() -> void:
+	if brunnen_offen():
+		Bewegung.zu(_brunnen_fenster)
+		if _brunnen_freigeben.is_valid():
+			_brunnen_freigeben.call()
+	_brunnen_fenster = null
+	_brunnen_freigeben = Callable()
+
+
+func _brunnen_bestaetigt() -> void:
+	var event := _brunnen_event
+	_brunnen_event = {}
+	_brunnen_schliessen()
+	if event.is_empty() or not _events.has(event):
+		return
+	var stufe := _stufe()
+	var preis := DungeonEreignisse.brunnen_preis(stufe)
+	if GameState.gold < preis:
+		Sfx.play(&"fehler")
+		_show_message(Loc.pick("Nicht genug Gold: eine Münze kostet %s.", "Not enough gold: a coin costs %s.")
+			% Loc.ganzzahl(preis))
+		return
+	GameState.gold -= preis
+	_consume_event(event)
+	_ereignis_nah = {}
+	var rng := _ereignis_rng()
+	var ausgang := DungeonEreignisse.brunnen_wurf(rng)
+	match ausgang:
+		DungeonEreignisse.BRUNNEN_SEGEN:
+			var segen: StringName = [&"segen_kraft", &"segen_schutz"][rng.randi_range(0, 1)]
+			GameState.current_run["blessing"] = segen
+			Sfx.play(&"schrein")
+			_show_message(Loc.pick("Der Brunnen leuchtet: Der nächste Kampf beginnt mit %s (%s)!",
+				"The well glows: the next battle starts with %s (%s)!")
+				% [DungeonGenerator.segen_wirkung(segen), DungeonGenerator.segen_runden_text()])
+		DungeonEreignisse.BRUNNEN_TRAENKE_WURF:
+			var sorten := ConsumableLibrary.buyable_defs()
+			var def: ConsumableDef = sorten[rng.randi_range(0, sorten.size() - 1)]
+			GameState.add_consumable(def.id, DungeonEreignisse.BRUNNEN_TRAENKE)
+			Sfx.play(&"trank")
+			_show_message(Loc.pick("Aus dem Wasser steigen %d× %s.", "%d× %s rise from the water.")
+				% [DungeonEreignisse.BRUNNEN_TRAENKE, def.display_name])
+		DungeonEreignisse.BRUNNEN_FUND:
+			var item := LootGenerator.roll_item_with_rarity(stufe, DungeonEreignisse.brunnen_seltenheit(rng), rng)
+			GameState.bilanz_item(item.rarity)
+			var message := Loc.pick("Auf dem Grund liegt %s (%s)!", "At the bottom lies %s (%s)!") \
+				% [item.get_display_name(), LootGenerator.rarity_name(item.rarity)]
+			var weg := GameState.beute_aufnehmen(item)
+			if weg == GameState.BeuteWeg.VERKAUFT:
+				message += Loc.pick("  (automatisch verkauft, +%d Gold)", "  (sold automatically, +%d gold)") \
+					% LootGenerator.sell_price(item)
+			elif weg == GameState.BeuteWeg.WARTET:
+				message += Loc.pick("  (Taschen voll, wartet)", "  (bags full, waiting)")
+			Sfx.play(&"truhe")
+			var pos: Vector2 = event["pos"]
+			_beute_zeigen(pos, item)
+			_show_message(message, [{"base": item.base, "item": item}])
+			_taschen_pruefen()
+		_:
+			Sfx.play(&"menue")
+			_show_message(Loc.pick("Die Münze versinkt. Der Brunnen bleibt still.",
+				"The coin sinks. The well stays silent."))
+	GameState.save_game()
 
 
 ## Befreit den Gefangenen: er wartet auf der Taverne-Bank. Bei vollem

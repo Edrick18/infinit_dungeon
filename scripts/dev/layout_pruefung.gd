@@ -18,7 +18,7 @@ extends Node
 ##       [--hover-raritaet=0..4] (genau dieses Item auf der Item-Karte)] [--werkstatt-boni]
 ##     [--karten-regeln (Kartenlager: Kampfregeln auf den ersten Karten)]
 ##     [--auftraege-neu [--auftraege-neu-eigenheit=id] (Händler: Aufträge der neuen Arten)]
-##     [--ereignis=haendler|gefangener|raststaette (Dungeon: Ereignis neben dem Helden; bei der
+##     [--ereignis=haendler|gefangener|raststaette|truhe|brunnen (Dungeon: Ereignis neben dem Helden, --nur-figur: Brunnen ohne Fenster; bei der
 ##       Raststätte öffnet --rast=brauen|umpacken ihr Fenster auf diesem Reiter, Kräuter liegen bereit)]
 ##     [--im-lauf (Inventar wie aus dem Dungeon geöffnet: laufender Lauf, kein Vorrat)]
 ##     [--trank-wahl (Inventar: Reiter Tränke, zweiter Held verwundet und Ziel, erster Trank gewählt)]
@@ -381,13 +381,18 @@ func _karten_regeln() -> void:
 ## --rast ebenso, sonst den Hinweis zeigen.
 func _ereignis_zeigen(szene: Node) -> void:
 	var typ: int = {"haendler": DungeonGenerator.EventType.HAENDLER,
-		"raststaette": DungeonGenerator.EventType.RASTSTAETTE}.get(_wert("ereignis"), DungeonGenerator.EventType.GEFANGENER)
+		"raststaette": DungeonGenerator.EventType.RASTSTAETTE,
+		"truhe": DungeonGenerator.EventType.WAECHTER_TRUHE,
+		"brunnen": DungeonGenerator.EventType.BRUNNEN}.get(_wert("ereignis"), DungeonGenerator.EventType.GEFANGENER)
 	var event := {"id": 990, "type": typ, "pos": szene.player_pos + Vector2(40, -8)}
 	szene._events.append(event)
 	for i in 10:
 		await get_tree().process_frame
 	if typ == DungeonGenerator.EventType.HAENDLER:
 		szene._haendler_oeffnen(event)
+	elif typ == DungeonGenerator.EventType.BRUNNEN and not _hat("nur-figur"):
+		GameState.gold = maxi(GameState.gold, 99999)
+		szene._brunnen_fragen(event)
 	elif typ == DungeonGenerator.EventType.RASTSTAETTE and _wert("rast") != "":
 		for id in MaterialLibrary.ids_der_art(&"kraut"):
 			GameState.add_material(id, 9)

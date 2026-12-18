@@ -19,6 +19,7 @@ func _init() -> void:
 	_test_card_affix_generation()
 	_test_events()
 	_test_seltene_ereignisse()
+	_test_zusatzereignisse()
 	_test_raststaette()
 	_test_chest_rarities()
 	_test_map_growth()
@@ -619,7 +620,11 @@ func _test_boss_figur() -> void:
 ## Ereignisse (mit ihren IDs) müssen gleich bleiben.
 ## 2026-12-11: neu gemessen, weil je Ebene zwei Gruppen weniger stehen. Boden,
 ## Start, Treppe und Tresor sind dabei unverändert geblieben (verglichen).
+## 2026-12-18: bewachte Truhe und Wunschbrunnen sind wie die Raststätte
+## ausgeblendet (sie kommen ganz hinten dazu); die Summe blieb dabei gleich.
 const KARTEN_PRUEFSUMME := 2422401076
+const SPAETE_ARTEN: Array[int] = [DungeonGenerator.EventType.RASTSTAETTE,
+	DungeonGenerator.EventType.WAECHTER_TRUHE, DungeonGenerator.EventType.BRUNNEN]
 
 
 func _karten_pruefsumme() -> int:
@@ -631,7 +636,7 @@ func _karten_pruefsumme() -> int:
 				var map := DungeonGenerator.generate(card, ebene)
 				var events: Array = []
 				for event in map.events:
-					if int(event["type"]) != DungeonGenerator.EventType.RASTSTAETTE:
+					if int(event["type"]) not in SPAETE_ARTEN:
 						events.append(event)
 				summen.append(hash(str([map.cells, map.spawn, map.stairs_cell, map.tresor_cell,
 					map.schluessel_id, map.enemies, map.chests, events])))
@@ -671,13 +676,17 @@ func _test_raststaette() -> void:
 					for eintrag in liste:
 						if eintrag != rast[0]:
 							belegt[eintrag["cell"]] = true
-				for event in map.events:
+				# Bewachte Truhe und Brunnen kommen noch nach der Raststätte dazu.
+				var ohne_neue: Array = map.events.filter(func(event: Dictionary) -> bool:
+					return int(event["type"]) != DungeonGenerator.EventType.WAECHTER_TRUHE \
+						and int(event["type"]) != DungeonGenerator.EventType.BRUNNEN)
+				for event in ohne_neue:
 					if event != rast[0]:
 						hoechste = maxi(hoechste, int(event["id"]))
 				var zur_treppe := int(map.distances_from(map.stairs_cell).get(zelle, -1))
 				platz_ok = platz_ok and map.is_floor(zelle) and map.distances_from(map.spawn).has(zelle) \
 					and not belegt.has(zelle) and zur_treppe >= 1
-				letzte = letzte and map.events.back() == rast[0] and int(rast[0]["id"]) == hoechste + 1
+				letzte = letzte and ohne_neue.back() == rast[0] and int(rast[0]["id"]) == hoechste + 1
 				if zur_treppe >= Raststaette.TREPPE_MIN and zur_treppe <= Raststaette.TREPPE_MAX:
 					nah += 1
 	_check(genau_eine, "%d normale Ebenen (Stufe 1 bis 100, mit Affixen): je genau eine Raststätte" % ebenen)
@@ -719,6 +728,122 @@ func _test_raststaette() -> void:
 
 ## Drei normale Ebenen (Index 2 ist eine Boss-Ebene).
 const NORMALE_EBENEN := [0, 1, 3]
+
+
+## Bewachte Truhe und Wunschbrunnen (2026-12-18): Platzierung mit eigenem Würfel,
+## Werte, Hinweistexte.
+func _test_zusatzereignisse() -> void:
+	print("Bewachte Truhe und Wunschbrunnen:")
+	var truhen := 0
+	var brunnen := 0
+	var ebenen := 0
+	var platz_ok := true
+	var ids_ok := true
+	var hinten_ok := true
+	var gleich_ok := true
+	var neue_arten := [DungeonGenerator.EventType.WAECHTER_TRUHE, DungeonGenerator.EventType.BRUNNEN]
+	for i in 600:
+		var karte := _card(90000 + i, 30)
+		var ebene: int = NORMALE_EBENEN[i % 3]
+		var map := DungeonGenerator.generate(karte, ebene)
+		var nochmal := DungeonGenerator.generate(karte, ebene)
+		gleich_ok = gleich_ok and nochmal.events == map.events
+		ebenen += 1
+		var dist := map.distances_from(map.spawn)
+		var belegt := {map.boss_cell: true, map.stairs_cell: true, map.spawn: true, map.tresor_cell: true}
+		for liste in [map.enemies, map.chests]:
+			for eintrag in liste:
+				belegt[eintrag["cell"]] = true
+		var ids := {}
+		var letzte_alte_id := -1
+		var erste_neue_id := 1 << 30
+		for event in map.events:
+			ids_ok = ids_ok and not ids.has(int(event["id"]))
+			ids[int(event["id"])] = true
+			platz_ok = platz_ok and not belegt.has(event["cell"])
+			belegt[event["cell"]] = true
+			if event["type"] in neue_arten:
+				erste_neue_id = mini(erste_neue_id, int(event["id"]))
+				platz_ok = platz_ok and dist.get(event["cell"], 0) >= DungeonEreignisse.MIN_ABSTAND
+				if event["type"] == DungeonGenerator.EventType.WAECHTER_TRUHE:
+					truhen += 1
+				else:
+					brunnen += 1
+			else:
+				letzte_alte_id = maxi(letzte_alte_id, int(event["id"]))
+		hinten_ok = hinten_ok and erste_neue_id > letzte_alte_id
+	print("  %d Ebenen (Stufe 30): %d bewachte Truhen, %d Brunnen" % [ebenen, truhen, brunnen])
+	_check(truhen > ebenen * 0.07 and truhen < ebenen * 0.18, "bewachte Truhe auf etwa 12 %% der Ebenen (%d)" % truhen)
+	_check(brunnen > ebenen * 0.09 and brunnen < ebenen * 0.22, "Wunschbrunnen auf etwa 15 %% der Ebenen (%d)" % brunnen)
+	_check(platz_ok and ids_ok, "begehbar, mit Abstand, kollisionsfrei, eindeutige IDs")
+	_check(hinten_ok, "neue Ereignisse tragen die höchsten IDs: alle bisherigen behalten ihre ID")
+	_check(gleich_ok, "gleiche Karte, gleiche Ereignisse (Seed)")
+	var unter := 0
+	for i in 300:
+		for event in DungeonGenerator.generate(_card(95000 + i, 2)).events:
+			if event["type"] in neue_arten:
+				unter += 1
+	_check(unter == 0, "Stufe 1–2: keine bewachte Truhe, kein Brunnen")
+	_check(DungeonGenerator.generate(_card(4242, 30), 2).events.is_empty(), "Boss-Ebene: keine Ereignisse")
+	for art in neue_arten:
+		_check(DungeonEreignisse.ist_sonderereignis(art), "Art %d gilt als Sonderereignis (nicht im Koop)" % art)
+	_check(not DungeonEreignisse.ist_sonderereignis(DungeonGenerator.EventType.RASTSTAETTE)
+		and not DungeonEreignisse.ist_sonderereignis(DungeonGenerator.EventType.SHRINE_HEAL),
+		"Raststätte und Schreine bleiben, wie sie waren")
+
+	# Werte der bewachten Truhe.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var selten := {Enums.Rarity.RARE: 0, Enums.Rarity.EPIC: 0, Enums.Rarity.LEGENDARY: 0}
+	var andere := 0
+	for i in 2000:
+		var seltenheit := DungeonEreignisse.truhe_seltenheit(rng)
+		if selten.has(seltenheit):
+			selten[seltenheit] += 1
+		else:
+			andere += 1
+	_check(andere == 0, "bewachte Truhe: nie unter Selten")
+	_check(selten[Enums.Rarity.RARE] > 900 and selten[Enums.Rarity.RARE] < 1100
+		and selten[Enums.Rarity.EPIC] > 700 and selten[Enums.Rarity.EPIC] < 900
+		and selten[Enums.Rarity.LEGENDARY] > 120 and selten[Enums.Rarity.LEGENDARY] < 280,
+		"bewachte Truhe: 50 %% Selten, 40 %% Episch, 10 %% Legendär (%s)" % [selten])
+	var gold_ok := true
+	for stufe in [1, 10, 30, 60]:
+		for i in 50:
+			var gold := DungeonEreignisse.truhe_gold(stufe, rng)
+			var unten := roundi((30 + stufe * 15) * 2.0 * DungeonEreignisse.TRUHE_GOLD_FAKTOR * Scaling.factor(stufe))
+			var oben := roundi((50 + stufe * 15) * 2.0 * DungeonEreignisse.TRUHE_GOLD_FAKTOR * Scaling.factor(stufe))
+			gold_ok = gold_ok and gold >= unten and gold <= oben
+	_check(gold_ok, "bewachte Truhe: Gold folgt der Welt-Kurve (1,5-faches Risiko-Truhen-Gold, sicher)")
+
+	# Werte des Brunnens.
+	_check(DungeonEreignisse.brunnen_preis(1) == DungeonEreignisse.BRUNNEN_PREIS, "Brunnen: Stufe 1 kostet den Grundpreis")
+	_check(DungeonEreignisse.brunnen_preis(40) == Scaling.gold_preis(DungeonEreignisse.BRUNNEN_PREIS, 40)
+		and DungeonEreignisse.brunnen_preis(40) > DungeonEreignisse.brunnen_preis(10), "Brunnen: der Preis wächst wie ein Trank")
+	var wuerfe := {}
+	for i in 4000:
+		var wurf := DungeonEreignisse.brunnen_wurf(rng)
+		wuerfe[wurf] = int(wuerfe.get(wurf, 0)) + 1
+	_check(wuerfe.size() == 4, "Brunnen: vier Ausgänge (%s)" % [wuerfe])
+	_check(wuerfe[DungeonEreignisse.BRUNNEN_NICHTS] > 1250 and wuerfe[DungeonEreignisse.BRUNNEN_NICHTS] < 1550
+		and wuerfe[DungeonEreignisse.BRUNNEN_SEGEN] > 850 and wuerfe[DungeonEreignisse.BRUNNEN_SEGEN] < 1150
+		and wuerfe[DungeonEreignisse.BRUNNEN_TRAENKE_WURF] > 850 and wuerfe[DungeonEreignisse.BRUNNEN_TRAENKE_WURF] < 1150
+		and wuerfe[DungeonEreignisse.BRUNNEN_FUND] > 480 and wuerfe[DungeonEreignisse.BRUNNEN_FUND] < 720,
+		"Brunnen: nichts 35 %, Segen 25 %, Tränke 25 %, Fund 15 %")
+	var fund_ok := true
+	for i in 300:
+		var seltenheit := DungeonEreignisse.brunnen_seltenheit(rng)
+		fund_ok = fund_ok and (seltenheit == Enums.Rarity.MAGIC or seltenheit == Enums.Rarity.RARE)
+	_check(fund_ok, "Brunnen: der Fund ist Magisch oder Selten")
+
+	# Hinweistexte in beiden Sprachen.
+	var sprache := Loc.language
+	for code in ["de", "en"]:
+		Loc.language = code
+		for art in neue_arten:
+			var hinweis := DungeonGenerator.ereignis_hinweis(art, "E")
+			_check(hinweis.contains("[E]") and hinweis.length() > 30, "Hinweis (%s) für Art %d" % [code, art])
+	Loc.language = sprache
 
 
 func _test_seltene_ereignisse() -> void:

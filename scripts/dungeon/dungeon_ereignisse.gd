@@ -54,8 +54,100 @@ static func platzieren(map: DungeonMap, card: DungeonCard, floor_index: int, dis
 
 
 static func ist_sonderereignis(typ: int) -> bool:
-	return typ == DungeonGenerator.EventType.HAENDLER or typ == DungeonGenerator.EventType.GEFANGENER
+	return typ == DungeonGenerator.EventType.HAENDLER or typ == DungeonGenerator.EventType.GEFANGENER \
+		or typ == DungeonGenerator.EventType.WAECHTER_TRUHE or typ == DungeonGenerator.EventType.BRUNNEN
 
+
+# --- Bewachte Truhe und Wunschbrunnen (2026-12-18) -----------------------------------
+## Zwei weitere seltene Ereignisse. Eigener Würfel (Seed + "zusatzereignis"),
+## von DungeonGenerator.generate ganz zuletzt aufgerufen: Ort und ID aller
+## bisherigen Ereignisse bleiben, auch auf bestehenden Karten.
+##  • Bewachte Truhe: per [E] greift eine Wächtergruppe der Ebene an (derselbe
+##    Kampf wie beim Gefangenen). Nach dem Sieg öffnet sich die Truhe sicher:
+##    Gold, ein Gegenstand ab Selten, Materialien. Kein Mimic.
+##  • Wunschbrunnen: per [E] eine Münze Gold (wächst mit der Stufe) gegen einen
+##    Wunsch: nichts, ein Segen für den nächsten Kampf, Tränke oder ein Fund.
+const TRUHE_AB_STUFE := 3
+const TRUHE_CHANCE := 0.12        ## je normaler Ebene
+const BRUNNEN_AB_STUFE := 3
+const BRUNNEN_CHANCE := 0.15      ## je normaler Ebene
+const TRUHE_GOLD_FAKTOR := 1.5    ## gegenüber dem Gold der Risiko-Truhe
+const TRUHE_MATERIAL := 3
+const BRUNNEN_PREIS := 75         ## Grundpreis (Stufe 1), wächst wie ein Trank (Scaling.gold_preis)
+const BRUNNEN_TRAENKE := 3
+const BRUNNEN_NICHTS := &"nichts"
+const BRUNNEN_SEGEN := &"segen"
+const BRUNNEN_TRAENKE_WURF := &"traenke"
+const BRUNNEN_FUND := &"fund"
+
+
+## Bewachte Truhe und Wunschbrunnen einer normalen Ebene ergänzen.
+static func platzieren_zusatz(map: DungeonMap, card: DungeonCard, floor_index: int, dist: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([card.seed, floor_index, "zusatzereignis"])
+	var stufe := DungeonGenerator.gegner_stufe(card, floor_index)
+	# Beide Würfe immer ziehen: eine Chance verschiebt die andere nie.
+	var wurf_truhe := rng.randf()
+	var wurf_brunnen := rng.randf()
+	var arten: Array = []
+	if stufe >= TRUHE_AB_STUFE and wurf_truhe < TRUHE_CHANCE:
+		arten.append(DungeonGenerator.EventType.WAECHTER_TRUHE)
+	if stufe >= BRUNNEN_AB_STUFE and wurf_brunnen < BRUNNEN_CHANCE:
+		arten.append(DungeonGenerator.EventType.BRUNNEN)
+	if arten.is_empty():
+		return
+	var used: Array[Vector2i] = [map.boss_cell, map.stairs_cell, map.spawn, map.tresor_cell]
+	var next_id := 0
+	for liste in [map.enemies, map.chests, map.events]:
+		for eintrag in liste:
+			used.append(eintrag["cell"])
+	for event in map.events:
+		next_id = maxi(next_id, int(event["id"]) + 1)
+	var zellen := DungeonGenerator._shuffled_floor(map, rng)
+	for art in arten:
+		for cell in zellen:
+			if dist.has(cell) and dist[cell] >= MIN_ABSTAND and cell not in used:
+				used.append(cell)
+				map.events.append({"id": next_id, "cell": cell, "type": art})
+				next_id += 1
+				break
+
+
+## Gold der bewachten Truhe: wie die Risiko-Truhe, aber sicher und mehr.
+static func truhe_gold(stufe: int, rng: RandomNumberGenerator) -> int:
+	return roundi((30 + stufe * 15 + rng.randi_range(0, 20)) * 2.0 * TRUHE_GOLD_FAKTOR * Scaling.factor(stufe))
+
+
+## Seltenheit des Gegenstands der bewachten Truhe: mindestens Selten.
+static func truhe_seltenheit(rng: RandomNumberGenerator) -> Enums.Rarity:
+	var wurf := rng.randf()
+	if wurf < 0.5:
+		return Enums.Rarity.RARE
+	if wurf < 0.9:
+		return Enums.Rarity.EPIC
+	return Enums.Rarity.LEGENDARY
+
+
+## Preis einer Münze am Wunschbrunnen auf dieser Gegnerstufe.
+static func brunnen_preis(stufe: int) -> int:
+	return Scaling.gold_preis(BRUNNEN_PREIS, stufe)
+
+
+## Ausgang eines Münzwurfs: nichts 35 %, Segen 25 %, Tränke 25 %, Fund 15 %.
+static func brunnen_wurf(rng: RandomNumberGenerator) -> StringName:
+	var wurf := rng.randf()
+	if wurf < 0.35:
+		return BRUNNEN_NICHTS
+	if wurf < 0.60:
+		return BRUNNEN_SEGEN
+	if wurf < 0.85:
+		return BRUNNEN_TRAENKE_WURF
+	return BRUNNEN_FUND
+
+
+## Seltenheit des Fundes aus dem Brunnen: Magisch (70 %) oder Selten (30 %).
+static func brunnen_seltenheit(rng: RandomNumberGenerator) -> Enums.Rarity:
+	return Enums.Rarity.MAGIC if rng.randf() < 0.7 else Enums.Rarity.RARE
 
 # --- Gefangener Held ------------------------------------------------------------
 
