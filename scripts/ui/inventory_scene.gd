@@ -201,22 +201,38 @@ func _unhandled_input(event: InputEvent) -> void:
 		_popup_zeigen(_hover_item, false, _popup_anker)
 
 
+## Wenig Breite (Oberfläche größer gestellt): der Tränke-Reiter rückt zusammen.
+## Die breite Anordnung braucht gemessen etwa 1250 px.
+func _schmal() -> bool:
+	return get_viewport_rect().size.x < 1250.0
+
+
+## Kantenlänge eines Trankplatzes.
+func _platz_groesse() -> int:
+	return 34 if _schmal() else PLATZ_GROESSE
+
+
 func _process(_delta: float) -> void:
 	if _popup == null or not is_instance_valid(_popup):
 		return
 	_popup.reset_size()  # ohne Container wächst die Karte sonst nie zurück
 	var groesse := _popup.size
-	var bild := get_viewport_rect().size
+	# Höher als der Schirm (Oberfläche größer gestellt): die Karte verkleinern —
+	# über die Ebene, damit das Einblenden der Karte ungestört bleibt.
+	var f := minf(1.0, (get_viewport_rect().size.y - 16.0) / maxf(1.0, groesse.y))
+	_popup_ebene.scale = Vector2(f, f)
+	var bild := get_viewport_rect().size / f
 	# Tastatur: Karte neben der fokussierten Kachel, nie aus dem Bild.
 	if _popup_anker != null and is_instance_valid(_popup_anker) and _popup_anker.is_visible_in_tree():
 		var rahmen := _popup_anker.get_global_rect()
+		rahmen = Rect2(rahmen.position / f, rahmen.size / f)
 		var stelle := Vector2(rahmen.end.x + 10, rahmen.position.y)
 		if stelle.x + groesse.x > bild.x - 8:
 			stelle.x = rahmen.position.x - groesse.x - 10
 		stelle.y = clampf(stelle.y, 8, maxf(8, bild.y - groesse.y - 8))
 		_popup.position = stelle
 		return
-	_popup.position = karte_an_maus(get_viewport().get_mouse_position(), groesse, bild)
+	_popup.position = karte_an_maus(get_viewport().get_mouse_position() / f, groesse, bild)
 
 
 ## Lage der Karte neben der Maus: rechts unten davon, sonst links, und immer
@@ -396,7 +412,9 @@ func _build_layout() -> void:
 		(eintrag[2] as Control).add_child(knopf)
 		_tab_buttons[id] = knopf
 
-	var seiten := Control.new()
+	# Container, damit die Höhe der Seite bei der Bildschirm-Vorlage ankommt
+	# (sonst scrollt sie bei großer Oberfläche nicht).
+	var seiten := MarginContainer.new()
 	seiten.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.inhalt.add_child(seiten)
 	_seiten[&"ausruestung"] = _baue_ausruestung_seite()
@@ -405,9 +423,7 @@ func _build_layout() -> void:
 	_seiten[&"material"] = _baue_listen_seite(Loc.pick("Materialien", "Materials"))
 	_material_list = _seiten[&"material"].get_meta(&"liste")
 	for id in _seiten:
-		var seite: Control = _seiten[id]
-		seite.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		seiten.add_child(seite)
+		seiten.add_child(_seiten[id])
 
 
 ## Flache Tafel um eine Reiter-Zeile: oben/unten knapp (die Ausrüstungs-
@@ -425,16 +441,19 @@ func _baue_ausruestung_seite() -> Control:
 	var zeile := HBoxContainer.new()
 	zeile.add_theme_constant_override("separation", 16)
 
-	# Links: Figur, Waffenset, Slots.
+	# Links: Figur, Waffenset, Slots. Bei wenig Höhe (Oberfläche größer
+	# gestellt) steht die Figur neben den Plätzen statt darüber.
+	var niedrig := Bildschirm.ist_niedrig(self)
 	var links := VBoxContainer.new()
 	links.add_theme_constant_override("separation", 8)
 	var links_tafel := Bildschirm.tafel(links)
 	zeile.add_child(links_tafel)
-	var figur_zeile := HBoxContainer.new()
-	figur_zeile.alignment = BoxContainer.ALIGNMENT_CENTER
-	links.add_child(figur_zeile)
-	_vorschau = FigurenVorschau.new(Vector2i(150, 170))
-	figur_zeile.add_child(_vorschau)
+	_vorschau = FigurenVorschau.new(Vector2i(120, 150) if niedrig else Vector2i(150, 170))
+	if not niedrig:
+		var figur_zeile := HBoxContainer.new()
+		figur_zeile.alignment = BoxContainer.ALIGNMENT_CENTER
+		links.add_child(figur_zeile)
+		figur_zeile.add_child(_vorschau)
 	_set_zeile = HBoxContainer.new()
 	_set_zeile.add_theme_constant_override("separation", 8)
 	links.add_child(_set_zeile)
@@ -444,6 +463,9 @@ func _baue_ausruestung_seite() -> Control:
 	_puppe.add_theme_constant_override("v_separation", 8)
 	var puppe_zeile := HBoxContainer.new()
 	puppe_zeile.alignment = BoxContainer.ALIGNMENT_CENTER
+	puppe_zeile.add_theme_constant_override("separation", 8)
+	if niedrig:
+		puppe_zeile.add_child(_vorschau)
 	puppe_zeile.add_child(_puppe)
 	links.add_child(puppe_zeile)
 
@@ -475,6 +497,8 @@ func _baue_ausruestung_seite() -> Control:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true  # Tastatur: die fokussierte Kachel bleibt im Bild
+	if niedrig:
+		scroll.custom_minimum_size.y = 150.0  # zwei Kachelreihen
 	# Leere Taschenfläche nimmt ausgerüstete Gegenstände an (= ablegen).
 	scroll.set_drag_forwarding(Callable(), _passt_in_taschen, _in_taschen_ablegen)
 	rechts.add_child(scroll)
@@ -559,7 +583,7 @@ func _baue_traenke_seite() -> Control:
 	_vorrat_list = rechts[1]
 	spalte.add_child(rechts[0])
 	_vorrat_tafel = Bildschirm.tafel(spalte)
-	_vorrat_tafel.custom_minimum_size.x = 430
+	_vorrat_tafel.custom_minimum_size.x = 345 if _schmal() else 430
 	zeile.add_child(_vorrat_tafel)
 	return zeile
 
@@ -1443,7 +1467,7 @@ func _baue_helden_inventare() -> void:
 		var name_label := Label.new()
 		name_label.text = held.display_name if held.is_alive() \
 			else "%s (%s)" % [held.display_name, PartyZustand.gefallen_text()]
-		name_label.custom_minimum_size.x = PLATZ_NAME_BREITE
+		name_label.custom_minimum_size.x = 76 if _schmal() else PLATZ_NAME_BREITE
 		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_label.tooltip_text = name_label.text
 		name_label.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -1475,7 +1499,7 @@ func _baue_helden_inventare() -> void:
 func _trank_platz(held: Combatant, held_index: int, platz: int, gewaehlt: bool) -> Button:
 	var def := ConsumableLibrary.get_def(held.items[platz])
 	var knopf := Button.new()
-	knopf.custom_minimum_size = Vector2(PLATZ_GROESSE, PLATZ_GROESSE)
+	knopf.custom_minimum_size = Vector2(_platz_groesse(), _platz_groesse())
 	knopf.icon = VorratIcons.trank(_studio, def.id)
 	knopf.texture_filter = UiHolz.ICON_FILTER_KNOPF
 	knopf.expand_icon = true
@@ -1494,7 +1518,7 @@ func _trank_platz(held: Combatant, held_index: int, platz: int, gewaehlt: bool) 
 ## Freier Platz: leeres Fach, nicht bedienbar.
 func _leerer_platz() -> Panel:
 	var fach := Panel.new()
-	fach.custom_minimum_size = Vector2(PLATZ_GROESSE, PLATZ_GROESSE)
+	fach.custom_minimum_size = Vector2(_platz_groesse(), _platz_groesse())
 	fach.add_theme_stylebox_override("panel", UiHolz.box("fach"))
 	fach.modulate = UiTheme.INAKTIV
 	fach.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1610,7 +1634,8 @@ func _baue_vorrat() -> void:
 		anzahl.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
 		info.add_child(anzahl)
 		var legen := Button.new()
-		legen.text = Loc.pick("In Inventar legen", "Put in inventory")
+		legen.text = Loc.pick("Nehmen", "Take") if _schmal() \
+			else Loc.pick("In Inventar legen", "Put in inventory")
 		legen.tooltip_text = def.description
 		legen.set_meta(TRANK_KNOPF, "vorrat:%s" % id)
 		legen.disabled = voll

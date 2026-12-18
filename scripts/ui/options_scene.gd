@@ -154,6 +154,18 @@ func _baue_anzeige() -> void:
 		Settings.save_settings())
 	_zeile(Loc.pick("Auflösung (Fenster)", "Resolution (windowed)"), _resolution_select)
 
+	var groesse := OptionButton.new()
+	var namen := [Loc.pick("Normal", "Normal"), Loc.pick("Groß", "Large"), Loc.pick("Sehr groß", "Very large")]
+	for i in Settings.UI_GROESSEN.size():
+		groesse.add_item("%s (%d %%)" % [namen[i], roundi(Settings.UI_GROESSEN[i] * 100.0)])
+	groesse.select(maxi(0, Settings.UI_GROESSEN.find(Settings.ui_groesse)))
+	groesse.tooltip_text = Loc.pick("Schrift, Fenster und Knöpfe.", "Text, windows and buttons.")
+	groesse.item_selected.connect(func(index: int) -> void:
+		Settings.ui_groesse = Settings.UI_GROESSEN[index]
+		Settings.apply_groesse()
+		Settings.save_settings())
+	_zeile(Loc.pick("Größe der Oberfläche", "Interface size"), groesse)
+
 	_schalter(Loc.pick("VSync", "VSync"),
 		Loc.pick("Bildaufbau im Takt des Monitors.", "Frames are synced to the monitor refresh."),
 		Settings.vsync, func(an: bool) -> void:

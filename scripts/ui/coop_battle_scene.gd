@@ -848,7 +848,7 @@ func _make_panel(unit: Dictionary) -> void:
 	box.add_child(sprite_center)
 	# Platzhalter für die 3D-Figur der Arena (wie beim Host).
 	var groesse := roundi(128 * float(unit.get("scale", 1.0))
-		* (1.2 if bool(unit.get("boss", false)) else 1.0))
+		* (1.2 if bool(unit.get("boss", false)) else 1.0) * KampfUi.figur_faktor(self))
 	var platz := Control.new()
 	platz.custom_minimum_size = Vector2(groesse, groesse)
 	sprite_center.add_child(platz)

@@ -724,6 +724,23 @@ static func focus_first_button(root: Node) -> void:
 	var button := _find_first_button(root)
 	if button != null:
 		button.grab_focus.call_deferred()
+		_listen_anfang.call_deferred(button)
+
+
+## Der Startfokus fällt, bevor umbrochene Zeilen ihre Höhe kennen: Eine
+## überlaufende Liste scrollt dann zu weit. Steht das Layout, beginnt sie oben.
+static func _listen_anfang(knopf: Control) -> void:
+	var baum := Engine.get_main_loop() as SceneTree
+	for i in 2:
+		await baum.process_frame
+	if not is_instance_valid(knopf) or not knopf.is_inside_tree() or not knopf.has_focus():
+		return
+	var eltern := knopf.get_parent()
+	while eltern != null:
+		if eltern is ScrollContainer:
+			(eltern as ScrollContainer).scroll_vertical = 0
+			(eltern as ScrollContainer).ensure_control_visible(knopf)
+		eltern = eltern.get_parent()
 
 
 static func _find_first_button(node: Node) -> BaseButton:

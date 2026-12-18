@@ -56,6 +56,7 @@ func _initialize() -> void:
 	await _test_reste_paket5()
 	await _test_party_zustand()
 	await _test_fokus_tafel()
+	await _test_ui_groesse()
 	failures += waechter.fehler_melden()
 	_ende()
 
@@ -1513,3 +1514,100 @@ func _test_fokus_tafel() -> void:
 	stelle = ui_theme.tafel_stelle(anker, Vector2(300, 220), b, SIDE_BOTTOM, frei)
 	_check(is_equal_approx(stelle.x + 150.0, anker.get_center().x) and stelle.y >= reihe.end.y,
 		"Gegner in der Mitte: Tafel mittig darunter (%s)" % stelle)
+
+
+# --- Größe der Oberfläche (Optionen) ----------------------------------------
+
+## Bildhöhe und -breite bei 130 % in einem 1280×720-Fenster.
+const BILD_GROSS := Vector2i(985, 554)
+const BILD_NORMAL := Vector2i(1280, 720)
+
+
+func _flaeche(groesse: Vector2i) -> SubViewport:
+	var vp := SubViewport.new()
+	vp.size = groesse
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(vp)
+	return vp
+
+
+func _test_ui_groesse() -> void:
+	print("Größe der Oberfläche:")
+	var kampf_ui: GDScript = load("res://scripts/ui/kampf_ui.gd")
+	var bildschirm: GDScript = load("res://scripts/ui/bildschirm.gd")
+	var ui_theme: GDScript = load("res://scripts/ui/ui_theme.gd")
+	var fokus_vorher := root.gui_get_focus_owner()
+	if fokus_vorher != null:
+		fokus_vorher.release_focus()
+
+	for groesse: Vector2i in [BILD_NORMAL, BILD_GROSS]:
+		var gross := groesse == BILD_GROSS
+		var vp := _flaeche(groesse)
+		var reihe: HBoxContainer = kampf_ui.HeldenReihe.new()
+		reihe.add_theme_constant_override("separation", 10)
+		var befehle := Control.new()
+		befehle.custom_minimum_size = Vector2(270, 0)
+		reihe.befehle = befehle
+		vp.add_child(befehle)
+		vp.add_child(reihe)
+		var plaetze: Array[Control] = []
+		for name in ["Aldric", "Mira", "Talin", "Runa"]:
+			var platz := Control.new()
+			plaetze.append(platz)
+			reihe.add_child(kampf_ui.party_karte(platz, name)["spalte"])
+		await _bilder(3)
+		var soll: Vector2 = kampf_ui.HELD_PLATZ
+		if gross:
+			var breite := reihe.get_combined_minimum_size().x + 270.0 + 16.0 + 32.0
+			_check(plaetze[0].custom_minimum_size.x < soll.x and plaetze[0].custom_minimum_size.y < soll.y,
+				"großes Bild: Heldenplätze schrumpfen (%s)" % plaetze[0].custom_minimum_size)
+			_check(breite <= groesse.x, "großes Bild: Gruppe passt neben das Befehlsfenster (%d ≤ %d)" % [breite, groesse.x])
+			_check(kampf_ui.figur_faktor(reihe) < kampf_ui.hoehen_faktor(reihe) and kampf_ui.hoehen_faktor(reihe) < 0.8,
+				"großes Bild: Figurenplätze rücken zusammen")
+		else:
+			_check(plaetze[0].custom_minimum_size == soll, "100 %%: Heldenplätze unverändert (%s)" % plaetze[0].custom_minimum_size)
+			_check(kampf_ui.hoehen_faktor(reihe) == 1.0 and kampf_ui.figur_faktor(reihe) == 1.0,
+				"100 %: Kampf unverändert")
+		vp.queue_free()
+
+		# Bildschirm-Vorlage: Zu Hohes scrollt, die Kopfzeile bleibt stehen.
+		vp = _flaeche(groesse)
+		var szene := Control.new()
+		szene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		vp.add_child(szene)
+		var b: Variant = bildschirm.bauen(szene, "Probe", &"lager", func() -> void: pass)
+		var block := Control.new()
+		block.custom_minimum_size = Vector2(0, 560)
+		b.inhalt.add_child(block)
+		await _bilder(3)
+		var balken: VScrollBar = b.seite.get_v_scroll_bar()
+		if gross:
+			_check(balken.max_value - balken.page > 1.0, "großes Bild: zu hoher Inhalt scrollt")
+			_check(b.zurueck.get_global_rect().end.y < 100.0, "Kopfzeile steht über der Scroll-Fläche")
+		else:
+			_check(balken.max_value - balken.page <= 1.0 and absf(b.inhalt.size.y - b.seite.size.y) < 1.0,
+				"100 %%: nichts scrollt, der Inhalt füllt die Seite (%d/%d)" % [b.inhalt.size.y, b.seite.size.y])
+		vp.queue_free()
+
+	# Startfokus in einer überlaufenden Liste: Sie beginnt oben.
+	var vp2 := _flaeche(BILD_NORMAL)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.size = Vector2(300, 200)
+	vp2.add_child(scroll)
+	var liste := VBoxContainer.new()
+	scroll.add_child(liste)
+	var kopf := Control.new()
+	kopf.custom_minimum_size = Vector2(0, 40)
+	liste.add_child(kopf)
+	for i in 12:
+		var knopf := Button.new()
+		knopf.text = "Zeile %d" % i
+		liste.add_child(knopf)
+	await _bilder(3)
+	scroll.scroll_vertical = 150
+	ui_theme.focus_first_button(scroll)
+	await _bilder(5)
+	_check(scroll.scroll_vertical == 0, "Startfokus: die Liste beginnt oben (scroll=%d)" % scroll.scroll_vertical)
+	vp2.queue_free()
+	await _bilder(2)

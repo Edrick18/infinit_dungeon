@@ -7,6 +7,8 @@ extends Control
 ## Titelbildschirm, danach in die Stadt.
 
 const TITLE_SCENE := "res://scenes/title.tscn"
+## Schmaler als das passen Farbwahl und Knopf nicht nebeneinander.
+const SCHMAL := 1100.0
 ## Breite der Heldenerstellung, solange es noch keinen Helden gibt.
 const ERSTER_BREITE := 520.0
 
@@ -169,6 +171,9 @@ func _member_row(member: Combatant, in_party: bool) -> Control:
 		return row
 
 	var swap := Button.new()
+	# Bei wenig Breite (Oberfläche sehr groß) stehen die Knöpfe unter der
+	# Farbwahl statt daneben.
+	var knopf_platz: Control = info if get_viewport_rect().size.x < SCHMAL else row
 	# Co-op-Gast: Party-Umbau gesperrt — der eigene Held ist gerade in der
 	# Welt des Hosts unterwegs, Umbauten würden die XP-Heimnahme zerreißen.
 	if Net.is_guest():
@@ -220,7 +225,7 @@ func _member_row(member: Combatant, in_party: bool) -> Control:
 					GameState.save_game()
 					Sfx.play(&"level_up")
 					_refresh())
-			row.add_child(trainieren)
+			knopf_platz.add_child(trainieren)
 		swap.text = Loc.pick("In die Party", "Into the party")
 		swap.disabled = GameState.party.size() >= HeroLibrary.MAX_PARTY_SIZE
 		swap.pressed.connect(func() -> void:
@@ -228,7 +233,7 @@ func _member_row(member: Combatant, in_party: bool) -> Control:
 				GameState.save_game()
 				Sfx.play(&"bestaetigen")
 				_refresh())
-	row.add_child(swap)
+	knopf_platz.add_child(swap)
 	return row
 
 

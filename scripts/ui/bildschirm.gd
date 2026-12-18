@@ -13,6 +13,9 @@ extends RefCounted
 ##   b.inhalt.add_child(...)
 
 const RAND := 24
+## Unter dieser Bildhöhe (Oberfläche größer gestellt) rücken Bildschirme
+## zusammen.
+const NIEDRIG := 700.0
 const TITEL_GROESSE := UiTheme.SCHRIFT_TITEL
 ## Abschluss-/Ergebnisfenster (fenster()): Titel und Mindestbreite.
 const FENSTER_TITEL_GROESSE := UiTheme.SCHRIFT_FENSTER
@@ -24,6 +27,9 @@ var untertitel: Label            ## eine erklärende Zeile (leer = unsichtbar)
 var inhalt: VBoxContainer        ## füllt den Rest des Bildschirms
 var zurueck: Button
 var titel: Label
+## Passt der Inhalt nicht auf den Schirm (Oberfläche größer gestellt), scrollt
+## diese Seite; sonst füllt er sie wie ohne. Die Kopfzeile bleibt stehen.
+var seite: ScrollContainer
 
 
 ## Baut die Vorlage in `szene` ein. `tabs` (optional) sitzt über der
@@ -80,17 +86,29 @@ static func bauen(szene: Control, titel_text: String, ort: StringName,
 	b.untertitel.visible = false
 	b.wurzel.add_child(b.untertitel)
 
+	b.seite = ScrollContainer.new()
+	b.seite.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	b.seite.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	b.seite.follow_focus = true
+	kanten(b.seite)
+	b.wurzel.add_child(b.seite)
+
 	b.inhalt = VBoxContainer.new()
+	b.inhalt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.inhalt.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	b.inhalt.theme = UiTheme.innen_theme()  # Zeilen = eingelassene Fächer
 	b.inhalt.add_theme_constant_override("separation", 10)
-	b.wurzel.add_child(b.inhalt)
+	b.seite.add_child(b.inhalt)
 
 	var esc := EscWaechter.new()
 	esc.aktion = zurueck_aktion
 	szene.add_child(esc)
 	Bewegung.auf(rand, Bewegung.VON_BILD)
 	return b
+
+
+static func ist_niedrig(knoten: Control) -> bool:
+	return knoten.get_viewport_rect().size.y < NIEDRIG
 
 
 func setze_untertitel(text: String) -> void:

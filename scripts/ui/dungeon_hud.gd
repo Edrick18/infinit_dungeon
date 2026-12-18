@@ -21,7 +21,7 @@ var _kopf: PanelContainer      ## Tafel oben links (Titel + Chips)
 var _chips := {}       ## Schlüssel » Label
 var _chip_reihe: HFlowContainer
 var _party_leiste: HBoxContainer
-var _tasten: HBoxContainer     ## Tastenhinweise unten rechts
+var _tasten: GridContainer     ## Tastenhinweise unten rechts
 var _karten := {}      ## Combatant » Karte (Schlüssel siehe _party_karte)
 var _studio: PortraitStudio
 var _meldung: Label
@@ -72,8 +72,10 @@ func _init() -> void:
 	add_child(_party_leiste)
 
 	# Unten rechts: Tasten
-	_tasten = HBoxContainer.new()
-	_tasten.add_theme_constant_override("separation", 6)
+	_tasten = GridContainer.new()
+	_tasten.columns = 8  # vier Paare in einer Zeile (_tasten_einpassen)
+	_tasten.add_theme_constant_override("h_separation", 6)
+	_tasten.add_theme_constant_override("v_separation", 4)
 	_tasten.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tasten.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_tasten.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -82,12 +84,16 @@ func _init() -> void:
 	for paar in [[Settings.key_name(&"open_inventory"), Loc.pick("Inventar & Tränke", "Inventory & potions")],
 			[Settings.key_name(&"open_workshop"), Loc.pick("Werkstatt", "Workshop")],
 			["Esc", Loc.pick("Verlassen", "Leave")], [Loc.pick("Mausrad", "Wheel"), "Zoom"]]:
-		_tasten.add_child(_taste(paar[0]))
+		var kappe := _taste(paar[0])
+		kappe.size_flags_horizontal = Control.SIZE_SHRINK_END  # nicht auf die Spaltenbreite ziehen
+		_tasten.add_child(kappe)
 		var text := Label.new()
 		text.text = paar[1] + "   "
 		text.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		text.modulate = UiTheme.HALB
 		_tasten.add_child(text)
+	resized.connect(_tasten_einpassen)
+	_party_leiste.minimum_size_changed.connect(_tasten_einpassen)
 
 	# Oben mittig: Meldungen (nur sichtbar, wenn es etwas zu sagen gibt)
 	var mitte := CenterContainer.new()
@@ -181,6 +187,18 @@ func schaden_text(held: Combatant) -> String:
 ## zugleich), bricht in eine zweite Zeile um, statt unter die Minimap zu
 ## laufen. Eine Flow-Zeile kennt ihre Wunschbreite nicht selbst — sie wird
 ## hier gesetzt, nur wenn sich ein Chip oder die Bildgröße ändert.
+## Ist das Bild schmal (Oberfläche größer gestellt), stehen die Hinweise in
+## mehreren Zeilen — sonst lägen sie unter den Party-Karten. Gemessen: so
+## wenige Zeilen wie möglich.
+func _tasten_einpassen() -> void:
+	# 10 und 12 = Abstände links der Party-Karten und rechts der Hinweise.
+	var frei := size.x - 10.0 - _party_leiste.get_combined_minimum_size().x - 12.0 - 12.0
+	for spalten: int in [8, 4, 2]:
+		_tasten.columns = spalten
+		if _tasten.get_combined_minimum_size().x <= frei:
+			return
+
+
 func _chips_einpassen() -> void:
 	var abstand := _chip_reihe.get_theme_constant(&"h_separation")
 	var breite := 0.0

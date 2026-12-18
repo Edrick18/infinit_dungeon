@@ -33,12 +33,15 @@ enum WindowMode { WINDOWED, BORDERLESS, FULLSCREEN }
 const KAMPF_TEMPI: Array[float] = [1.0, 1.5, 2.0, 3.0]
 ## FPS-Grenzen; 0 = unbegrenzt.
 const FPS_GRENZEN: Array[int] = [30, 60, 120, 144, 0]
+## Größe der Oberfläche: Faktor auf alles Flache (Schrift, Fenster, Knöpfe);
+## die 3D-Welt bleibt unberührt.
+const UI_GROESSEN: Array[float] = [1.0, 1.15, 1.3]
 
 const STANDARD := {
 	"master_volume": 0.8, "music_volume": 0.7, "sfx_volume": 0.8,
 	"window_mode": 0, "resolution": [1280, 720], "vsync": true, "fps_limit": 0,
 	"kampf_tempo": 1.0, "bildschirm_wackeln": true, "hintergrund_stumm": false,
-	"zeiger_merken": true,
+	"zeiger_merken": true, "ui_groesse": 1.0,
 }
 
 var master_volume := 0.8          ## 0.0 – 1.0
@@ -48,6 +51,7 @@ var window_mode: WindowMode = WindowMode.WINDOWED
 var resolution := Vector2i(1280, 720)
 var vsync := true
 var fps_limit := 0                ## 0 = unbegrenzt
+var ui_groesse := 1.0             ## einer aus UI_GROESSEN
 var kampf_tempo := 1.0            ## einer aus KAMPF_TEMPI
 var bildschirm_wackeln := true    ## Kamerastoß bei kritischen Treffern
 var hintergrund_stumm := false    ## stumm, solange das Fenster keinen Fokus hat
@@ -79,6 +83,7 @@ func apply_all() -> void:
 	apply_sfx_volume()
 	apply_window()
 	apply_anzeige()
+	apply_groesse()
 	apply_keybinds()
 
 
@@ -101,6 +106,14 @@ func apply_anzeige() -> void:
 	DisplayServer.window_set_vsync_mode(
 		DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = fps_limit
+
+
+## Größe der Oberfläche anwenden (`fenster`: Standard ist das Spielfenster).
+func apply_groesse(fenster: Window = null) -> void:
+	if fenster == null and is_inside_tree():
+		fenster = get_tree().root
+	if fenster != null:
+		fenster.content_scale_factor = ui_groesse
 
 
 ## Kampftempo an/aus — die Kampfszenen rufen das beim Betreten (true) und
@@ -312,6 +325,7 @@ func to_dict() -> Dictionary:
 		"bildschirm_wackeln": bildschirm_wackeln,
 		"hintergrund_stumm": hintergrund_stumm,
 		"zeiger_merken": zeiger_merken,
+		"ui_groesse": ui_groesse,
 		"keybinds": binds,
 		"save_slot": save_slot,
 		"language": language,
@@ -364,6 +378,9 @@ func apply_dict(data: Dictionary) -> void:
 	bildschirm_wackeln = _schalter(data, "bildschirm_wackeln", true)
 	hintergrund_stumm = _schalter(data, "hintergrund_stumm", false)
 	zeiger_merken = _schalter(data, "zeiger_merken", true)
+	ui_groesse = _zahl(data, "ui_groesse", 1.0)
+	if not UI_GROESSEN.has(ui_groesse):
+		ui_groesse = 1.0
 	save_slot = clampi(int(_zahl(data, "save_slot", 1)), 1, SaveManager.SLOT_COUNT)
 	var sprache: Variant = data.get("language")
 	language = String(sprache) if sprache is String and sprache in ["de", "en"] else ""

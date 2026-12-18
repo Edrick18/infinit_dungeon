@@ -584,13 +584,18 @@ func _tasten(folge: String) -> void:
 			scrolls, "  <<< UNSICHTBAR" if anteil < 0.9 else ""])
 
 
+## Lage im Bild, auch unter einer verschobenen oder verkleinerten CanvasLayer.
+func _rechteck(c: Control) -> Rect2:
+	return c.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, c.size)
+
+
 ## Sichtbarer Teil: Schnitt mit allen beschneidenden Vorfahren und dem Bild.
 func _sichtbar(c: Control) -> Rect2:
-	var r := c.get_global_rect()
+	var r := _rechteck(c)
 	var p := c.get_parent()
 	while p != null:
 		if p is Control and ((p as Control).clip_contents or p is ScrollContainer):
-			r = r.intersection((p as Control).get_global_rect())
+			r = r.intersection(_rechteck(p as Control))
 		p = p.get_parent()
 	return r.intersection(get_viewport().get_visible_rect())
 
@@ -624,7 +629,7 @@ func _pruefen(wurzel: Node) -> void:
 			continue
 		if c.modulate.a < 0.05 or c.self_modulate.a < 0.05:
 			continue
-		var r := c.get_global_rect()
+		var r := _rechteck(c)
 		var interessant := c is Label or c is BaseButton or c is RichTextLabel or c is LineEdit \
 			or c is Range or c is TextureRect or c is PanelContainer
 		if not interessant:
@@ -637,8 +642,7 @@ func _pruefen(wurzel: Node) -> void:
 		if not bild.encloses(r):
 			# Liegt ein Scroll-Vorfahr dazwischen, der selbst im Bild ist? Dann
 			# ist das Element nur weggescrollt (kein Fehler).
-			var scroll := _scroll_vorfahr(c)
-			if scroll != null and bild.encloses(scroll.get_global_rect()):
+			if _scrollbar_erreichbar(c, bild):
 				continue
 			print("AUSSERHALB (%d%% sichtbar) %s  [%s]" % [int(anteil * 100), _beschreibung(c), _pfad(c)])
 			gemeldet += 1
@@ -647,10 +651,24 @@ func _pruefen(wurzel: Node) -> void:
 		if anteil < 0.98 and _scroll_vorfahr(c) == null:
 			print("BESCHNITTEN (%d%% sichtbar) %s  [%s]" % [int(anteil * 100), _beschreibung(c), _pfad(c)])
 			gemeldet += 1
+		# Von einer Scroll-Fläche beschnitten, die gar nicht dorthin scrollen
+		# kann (ihr Inhalt meldet seine Größe nicht): unerreichbar.
+		var was: Control = c
+		var kind: Node = c
+		var oben := c.get_parent()
+		while oben != null:
+			if oben is ScrollContainer:
+				if not _rechteck(kind as Control).grow(3.0).encloses(_rechteck(was)):
+					print("UNERREICHBAR %s  [%s]" % [_beschreibung(c), _pfad(c)])
+					gemeldet += 1
+					break
+				was = oben
+			kind = oben
+			oben = oben.get_parent()
 		# Ragt aus dem Eltern-Container?
 		var eltern := c.get_parent() as Container
 		if eltern != null and eltern.is_visible_in_tree() and not (eltern is ScrollContainer):
-			var er := eltern.get_global_rect().grow(2.0)
+			var er := _rechteck(eltern).grow(2.0)
 			if not er.encloses(r):
 				print("RAGT HERAUS %s aus %s %s  [%s]" % [_beschreibung(c), eltern.get_class(), eltern.get_global_rect(), _pfad(c)])
 				gemeldet += 1
@@ -673,6 +691,17 @@ func _pruefen(wurzel: Node) -> void:
 				print("GEKUERZT %s (Text %d px > %d px)  [%s]" % [_beschreibung(c), int(bb), int(b.size.x), _pfad(c)])
 				gemeldet += 1
 	print("PRUEFUNG fertig: %d Meldungen" % gemeldet)
+
+
+## Liegt irgendeine Scroll-Fläche darüber ganz im Bild? Dann ist das Element
+## nur weggescrollt.
+func _scrollbar_erreichbar(c: Control, bild: Rect2) -> bool:
+	var p := c.get_parent()
+	while p != null:
+		if p is ScrollContainer and bild.encloses(_rechteck(p as Control)):
+			return true
+		p = p.get_parent()
+	return false
 
 
 func _scroll_vorfahr(c: Control) -> ScrollContainer:

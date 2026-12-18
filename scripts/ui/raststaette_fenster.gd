@@ -102,6 +102,7 @@ static func _fuellen(layer: CanvasLayer, fokus: String) -> void:
 	for kind in box.get_children():
 		kind.hide()
 		kind.queue_free()
+	var titel_platz := box.get_child_count()  # davor nur noch das Ausgeblendete
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Raststätte", "Rest site"), true))
 	var aktuell: StringName = layer.get_meta(&"funktion")
 	var reiter := HBoxContainer.new()
@@ -131,6 +132,10 @@ static func _fuellen(layer: CanvasLayer, fokus: String) -> void:
 	zu.set_meta(KNOPF, "zu")
 	zu.pressed.connect(func() -> void: schliessen(layer))
 	box.add_child(zu)
+	# Bei wenig Höhe (Oberfläche größer gestellt) scrollt alles zwischen Titel
+	# und „Schließen“.
+	if box.is_inside_tree() and Bildschirm.ist_niedrig(box):
+		Bildschirm.liste_einbauen(box, titel_platz + 1, 6)
 	var ziel: Button = null
 	var erster: Button = null
 	var auswahl: Button = null

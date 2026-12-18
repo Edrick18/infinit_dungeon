@@ -54,6 +54,7 @@ func _test_settings_roundtrip() -> void:
 	settings.resolution = Vector2i(1920, 1080)
 	settings.keybinds[&"interact"] = KEY_F
 	settings.save_slot = 4
+	settings.ui_groesse = 1.15
 
 	var restored: Node = _make_settings()
 	for action in restored.ACTIONS:
@@ -65,6 +66,17 @@ func _test_settings_roundtrip() -> void:
 	_check(restored.keybinds[&"interact"] == KEY_F, "umbelegter Hotkey übersteht den Rundweg")
 	_check(restored.keybinds[&"move_up"] == KEY_W, "unveränderte Hotkeys behalten den Standard")
 	_check(restored.save_slot == 4, "aktiver Spielstand-Slot übersteht den Rundweg")
+	_check(restored.ui_groesse == 1.15, "Größe der Oberfläche übersteht den Rundweg")
+	# Unbekannte Werte aus der Datei fallen auf 100 % zurück.
+	for kaputt: Variant in [2.5, 0.0, "gross", null]:
+		restored.apply_dict({"ui_groesse": kaputt})
+		_check(restored.ui_groesse == 1.0, "Größe %s » 100 %%" % str(kaputt))
+	# Anwenden vergrößert die 2D-Ansicht (und zurück).
+	var vorher := root.content_scale_factor
+	restored.ui_groesse = 1.3
+	restored.apply_groesse(root)
+	_check(is_equal_approx(root.content_scale_factor, 1.3), "Größe wirkt auf die Ansicht")
+	root.content_scale_factor = vorher
 	settings.free()
 	restored.free()
 

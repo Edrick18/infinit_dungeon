@@ -79,8 +79,9 @@ func _build_layout() -> void:
 
 	# Untertabs: Kaufen · Alchemie · Aufträge · Medaillen — jede Sektion
 	# eine eigene, ruhige Ansicht (User-Wunsch: mehr Übersicht).
-	var section_bar := HBoxContainer.new()
-	section_bar.add_theme_constant_override("separation", 8)
+	var section_bar := HFlowContainer.new()  # bricht bei großer Oberfläche um
+	section_bar.add_theme_constant_override("h_separation", 8)
+	section_bar.add_theme_constant_override("v_separation", 8)
 	main.add_child(section_bar)
 	for entry in [[&"kaufen", Loc.pick("Tränke", "Potions")],
 			[&"materialien", Loc.pick("Kräuter & Werkstoffe", "Herbs & materials")],

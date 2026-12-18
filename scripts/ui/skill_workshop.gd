@@ -16,6 +16,7 @@ const BUCH_SPALTEN := 2
 ## Mindesthöhe des Test-Protokolls. Die Skills oben sind genau einen Skill
 ## hoch, den Rest bekommt die Bibliothek (720p: drei Reihen Klötze im Bild).
 const TEST_LOG_HOEHE := 48
+const BIBLIOTHEK_MIN_HOEHE := 150
 ## Klotz-Gruppen: Quelle, Element, Form, Effekt, Eigenschaft (Bibliothek UND Sockel).
 const KLOTZ_FARBEN: Array[Color] = [Stil3D.PAL["ui_klotz_quelle"], Stil3D.PAL["ui_klotz_element"],
 	Stil3D.PAL["ui_klotz_form"], Stil3D.PAL["ui_klotz_effekt"], Stil3D.PAL["ui_klotz_technik"]]
@@ -797,8 +798,10 @@ func _build_layout() -> void:
 	body.add_child(unten)
 	# Reiter: Alle | je Kategorie einer (kurze Listen statt einer langen) |
 	# Rezeptbuch (gespeicherte Bauten); rechts Suche über alle Klötze.
-	var bib_kopf := HBoxContainer.new()
-	bib_kopf.add_theme_constant_override("separation", 6)
+	# Bricht um, wenn die Oberfläche größer gestellt ist (Optionen).
+	var bib_kopf := HFlowContainer.new()
+	bib_kopf.add_theme_constant_override("h_separation", 6)
+	bib_kopf.add_theme_constant_override("v_separation", 6)
 	unten.add_child(bib_kopf)
 	_tab_bausteine = Button.new()
 	_tab_bausteine.text = Loc.pick("Alle", "All")
@@ -838,6 +841,7 @@ func _build_layout() -> void:
 	var library_scroll := ScrollContainer.new()
 	Bildschirm.kanten(library_scroll)
 	library_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	library_scroll.custom_minimum_size.y = BIBLIOTHEK_MIN_HOEHE  # auch in der scrollenden Seite
 	library_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	library_scroll.follow_focus = true
 	unten.add_child(library_scroll)
@@ -852,6 +856,7 @@ func _build_layout() -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.modulate = UiTheme.BLASS
 	hint.add_theme_font_size_override("font_size", 12)
+	hint.visible = not Bildschirm.ist_niedrig(self)  # Platz geht an die Klötze
 	main.add_child(hint)
 
 	_test_log = RichTextLabel.new()

@@ -45,10 +45,31 @@ const SCHILD_WUNSCH_BIS := 5
 const FIGUR_LUFT := 0.16
 
 
+## Unter 720 Bildpunkten Höhe (Oberfläche größer gestellt) rückt der Kampf
+## zusammen: Figurenplätze und Abstände schrumpfen. Am
+## Bildschirm bleiben die Figuren dabei etwa so groß wie bei 100 %.
+static func hoehen_faktor(knoten: Node) -> float:
+	return clampf(knoten.get_viewport().get_visible_rect().size.y / 720.0, 0.7, 1.0)
+
+
+## Faktor für die Figurenplätze: bei sehr niedrigem Bild noch etwas knapper,
+## damit auch ein Boss und die Heldenkarten darunter ins Bild passen.
+static func figur_faktor(knoten: Node) -> float:
+	var f := hoehen_faktor(knoten)
+	return f if f > 0.8 else f * 0.88
+
+
 ## Meldungsfenster und unterer Bereich: Das Fenster mit den Kampf-Meldungen
 ## steht über der Arena (vor `arena` eingehängt, mittig), unten links die
 ## Gruppe, rechts das Befehlsfenster.
 static func unterer_bereich(main: VBoxContainer, arena: Control) -> Dictionary:
+	var hf := hoehen_faktor(main)
+	if hf < 1.0:
+		main.add_theme_constant_override("separation", 4)
+		var rand := main.get_parent() as MarginContainer
+		if rand != null:
+			rand.add_theme_constant_override("margin_top", 6)
+			rand.add_theme_constant_override("margin_bottom", 6)
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 16)
 	main.add_child(bottom)
@@ -58,7 +79,7 @@ static func unterer_bereich(main: VBoxContainer, arena: Control) -> Dictionary:
 	links.alignment = BoxContainer.ALIGNMENT_END
 	bottom.add_child(links)
 	var log_label := RichTextLabel.new()
-	log_label.custom_minimum_size = Vector2(0, LOG_HOEHE)
+	log_label.custom_minimum_size = Vector2(0, LOG_HOEHE)  # zwei Zeilen Text
 	log_label.scroll_following = true
 	log_label.add_theme_stylebox_override("normal", UiHolz.box_mit_rand("tafel", 10))
 	log_label.add_theme_font_size_override("normal_font_size", 14)
@@ -68,7 +89,7 @@ static func unterer_bereich(main: VBoxContainer, arena: Control) -> Dictionary:
 	meldung.add_child(log_label)
 	main.add_child(meldung)
 	main.move_child(meldung, arena.get_index())
-	var party_row := HBoxContainer.new()
+	var party_row := HeldenReihe.new()
 	party_row.add_theme_constant_override("separation", 10)
 	links.add_child(party_row)
 	# Befehle in einer Scroll-Spalte mit Höchsthöhe (Layout-Pass 2026-11): viele
@@ -84,7 +105,53 @@ static func unterer_bereich(main: VBoxContainer, arena: Control) -> Dictionary:
 	var action_box := spalte.liste
 	action_box.set_meta(&"fenster", fenster)
 	action_box.custom_minimum_size = Vector2(240, 0)
+	party_row.befehle = fenster
+	fenster.minimum_size_changed.connect(party_row.einpassen_bald)
 	return {"log": log_label, "meldung": meldung, "party": party_row, "aktionen": action_box, "spalte": spalte}
+
+
+## Gruppenreihe unten im Kampf. Ist es schmal (Oberfläche größer gestellt),
+## rücken die Kugeln näher an die Figur, damit die Reihe neben das
+## Befehlsfenster passt; ist es niedrig, werden die Plätze flacher
+## (figur_faktor). Die Figur richtet sich nach der Höhe ihres Platzes, nicht
+## nach der Breite.
+class HeldenReihe:
+	extends HBoxContainer
+	const PLATZ_MIN := 36.0
+	var befehle: Control
+
+	func _init() -> void:
+		child_entered_tree.connect(func(_kind: Node) -> void: einpassen_bald())
+		child_exiting_tree.connect(func(_kind: Node) -> void: einpassen_bald())
+
+	func _enter_tree() -> void:
+		get_viewport().size_changed.connect(einpassen_bald)
+		einpassen_bald()
+
+	func _exit_tree() -> void:
+		get_viewport().size_changed.disconnect(einpassen_bald)
+
+	func einpassen_bald() -> void:
+		einpassen.call_deferred()
+
+	func einpassen() -> void:
+		if not is_inside_tree() or befehle == null:
+			return
+		var karten := get_children().filter(func(k: Node) -> bool:
+			return k.has_meta(&"platz") and not k.is_queued_for_deletion())
+		var n := karten.size()
+		if n == 0:
+			return
+		# 16 = Abstand zum Befehlsfenster (unterer_bereich).
+		var frei := get_viewport_rect().size.x - KampfUi.KAMPF_RAND_X - 16.0 \
+			- befehle.get_combined_minimum_size().x - get_theme_constant("separation") * (n - 1)
+		var breite := clampf(floorf(frei / n) - 2.0 * Kugel.DURCHMESSER - 8.0, PLATZ_MIN, KampfUi.HELD_PLATZ.x)
+		var hoehe := roundf(KampfUi.HELD_PLATZ.y * KampfUi.figur_faktor(self))
+		for karte: Node in karten:
+			var platz: Control = karte.get_meta(&"platz")
+			if is_instance_valid(platz):
+				platz.custom_minimum_size = Vector2(breite, hoehe)
+				platz.pivot_offset = platz.custom_minimum_size * 0.5
 
 
 ## Das Befehlsfenster ploppt auf, wenn ein Menü hineinkommt (beim Räumen
@@ -265,6 +332,7 @@ static func party_karte(platz: Control, name: String, name_farbe := UiTheme.TEXT
 	var mp := Kugel.new(MP_FARBE.darkened(0.2))
 	oben.add_child(mp)
 
+	spalte.set_meta(&"platz", platz)
 	var panel := PanelContainer.new()
 	spalte.add_child(panel)
 	var box := VBoxContainer.new()

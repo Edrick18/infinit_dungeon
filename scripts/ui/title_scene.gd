@@ -9,6 +9,9 @@ extends Control
 const SPALTE_BREITE := 470
 const SCHRIFTZUG_GROESSE := 52
 const KULISSE_VERSATZ := -1.75
+## Ist das Bild niedriger (Oberfläche sehr groß gestellt), rückt die Tafel
+## zusammen.
+const NIEDRIG := 600.0
 
 const HUB_SCENE := "res://scenes/main.tscn"
 const TITLE_SCENE := "res://scenes/title.tscn"
@@ -63,7 +66,7 @@ func _spalte_bauen() -> void:
 	var box := VBoxContainer.new()
 	# Mit Fortsetzen, Co-op, Sprachschalter und einer umgebrochenen Slot-Zeile
 	# muss die Tafel bei 720 Pixeln Höhe über der Versionszeile enden.
-	box.add_theme_constant_override("separation", 14)
+	box.add_theme_constant_override("separation", 8 if _niedrig() else 14)
 	box.custom_minimum_size = Vector2(SPALTE_BREITE - 2 * Bildschirm.RAND, 0)
 	spalte.add_child(Bildschirm.tafel(box, Bildschirm.RAND))
 	Bewegung.auf(spalte, Bewegung.VON_TAFEL)
@@ -71,7 +74,7 @@ func _spalte_bauen() -> void:
 	# Schriftzug in der Kopfzone der Tafel (Holzleiste mit Messingfaden), mit
 	# tiefem Schatten unter der Kontur: Er steht plastisch vor dem Holz.
 	var title := Bildschirm.fenster_titel("Mapbound Depths")
-	title.add_theme_font_size_override("font_size", SCHRIFTZUG_GROESSE)
+	title.add_theme_font_size_override("font_size", 42 if _niedrig() else SCHRIFTZUG_GROESSE)
 	title.add_theme_color_override("font_shadow_color", Color(UiTheme.KERBE, 0.85))
 	title.add_theme_constant_override("shadow_offset_x", 0)
 	title.add_theme_constant_override("shadow_offset_y", 5)
@@ -136,6 +139,10 @@ func _spalte_bauen() -> void:
 	fuss.add_child(feedback)
 
 
+func _niedrig() -> bool:
+	return get_viewport_rect().size.y < NIEDRIG
+
+
 ## Sprache umschalten: gilt sofort (die Spalte entsteht neu beschriftet) und
 ## steht danach in den Einstellungen. Der Fokus bleibt auf dem Schalter.
 func _sprache_wechseln() -> void:
@@ -197,7 +204,7 @@ func _lade_hinweis_zeigen() -> void:
 func _knopf(box: VBoxContainer, label: String) -> Button:
 	var button := Button.new()
 	button.text = label
-	button.custom_minimum_size = Vector2(340, 50)
+	button.custom_minimum_size = Vector2(340, 40 if _niedrig() else 50)
 	button.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MENUE)
 	box.add_child(button)
 	return button

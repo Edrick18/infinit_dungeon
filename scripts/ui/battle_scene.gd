@@ -2146,10 +2146,11 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 
 	var sprite_center := CenterContainer.new()
 	box.add_child(sprite_center)
-	var groesse := roundi(128 * enemy.sprite_scale * (1.2 if enemy.is_boss else 1.0))
+	var hf := KampfUi.figur_faktor(self)
+	var groesse := roundi(128 * enemy.sprite_scale * (1.2 if enemy.is_boss else 1.0) * hf)
 	var luft := KampfUi.figur_luft(groesse)
 	button.custom_minimum_size = Vector2(maxf(GEGNER_BREITE, groesse + 16) + SCHILD_ZUGABE,
-		GEGNER_HOEHE + maxf(0, groesse - 64) + luft.custom_minimum_size.y)
+		GEGNER_HOEHE - 64.0 + maxf(64.0 * hf, groesse) + luft.custom_minimum_size.y)
 	# Unsichtbarer Platzhalter: hier steht die 3D-Figur der Arena. Puls- und
 	# Wackel-Tweens laufen weiter auf ihm, die Figur übernimmt sie.
 	var sprite := Control.new()
