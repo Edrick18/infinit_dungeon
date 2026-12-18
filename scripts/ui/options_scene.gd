@@ -228,6 +228,12 @@ func _baue_spiel() -> void:
 		Settings.bildschirm_wackeln, func(an: bool) -> void:
 			Settings.bildschirm_wackeln = an)
 
+	_schalter(Loc.pick("Fensterbewegung", "Window animation"),
+		Loc.pick("Fenster und Tafeln ploppen beim Öffnen auf und schrumpfen beim Schließen. Aus: sie sind sofort da und sofort weg.",
+			"Windows and panels pop up when opened and shrink away when closed. Off: they appear and vanish at once."),
+		Settings.fensterbewegung, func(an: bool) -> void:
+			Settings.fensterbewegung = an)
+
 	_schalter(Loc.pick("Zeiger merken", "Remember cursor"),
 		Loc.pick("Im Kampf sind je Held der letzte Befehl, der letzte Skill, das letzte Item und das letzte Ziel vorgewählt.",
 			"In battle, each hero's last command, last skill, last item and last target are preselected."),

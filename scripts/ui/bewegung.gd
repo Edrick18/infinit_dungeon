@@ -5,7 +5,9 @@ extends RefCounted
 ## Container nicht zurücksetzen, und Deckkraft), nie Größe oder Ablauf: Ein
 ## Fenster ist sofort da und bedienbar, und wer es schließt, gibt es im selben
 ## Aufruf frei wie bisher — das Wegschrumpfen zeigt ein Abbild ohne Eingaben.
-## Headless und in Selftests (Blende.sofort) bewegt sich nichts.
+## Headless und in Selftests (Blende.sofort) bewegt sich nichts; wer die
+## Fensterbewegung in den Optionen ausschaltet (Settings.fensterbewegung),
+## bekommt Fenster und Tafeln sofort und ohne Schrumpfen.
 
 const AUF_DAUER := 0.18
 const ZU_DAUER := 0.12
@@ -23,7 +25,11 @@ static func an(knoten: Node) -> bool:
 	if knoten == null or not knoten.is_inside_tree():
 		return false
 	var blende := knoten.get_node_or_null(^"/root/Blende")
-	return blende != null and not blende.sofort
+	if blende == null or blende.sofort:
+		return false
+	# Zur Laufzeit über den Baum: so kompiliert die Klasse auch ohne Autoload.
+	var einstellungen := knoten.get_node_or_null(^"/root/Settings")
+	return einstellungen == null or bool(einstellungen.get(&"fensterbewegung"))
 
 
 ## Federnd auf. `dreh` ist der Drehpunkt als Anteil der eigenen Größe,

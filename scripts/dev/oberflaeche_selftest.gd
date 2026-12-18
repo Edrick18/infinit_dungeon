@@ -57,6 +57,7 @@ func _initialize() -> void:
 	await _test_party_zustand()
 	await _test_fokus_tafel()
 	await _test_ui_groesse()
+	await _test_fensterbewegung()
 	failures += waechter.fehler_melden()
 	_ende()
 
@@ -1610,4 +1611,39 @@ func _test_ui_groesse() -> void:
 	await _bilder(5)
 	_check(scroll.scroll_vertical == 0, "Startfokus: die Liste beginnt oben (scroll=%d)" % scroll.scroll_vertical)
 	vp2.queue_free()
+	await _bilder(2)
+
+
+## Fensterbewegung (Settings.fensterbewegung): an = ein Fenster ploppt auf
+## (klein und durchsichtig zu Beginn), aus = es ist sofort da, wie es ist;
+## Schließen gibt es in beiden Fällen sofort frei, aus ohne Schrumpf-Abbild.
+func _test_fensterbewegung() -> void:
+	print("Fensterbewegung:")
+	var bewegung: GDScript = load("res://scripts/ui/bewegung.gd")
+	var blende: Node = root.get_node(^"Blende")
+	var einstellungen: Node = root.get_node(^"Settings")
+	var sofort_vorher: bool = blende.sofort
+	var an_vorher: bool = einstellungen.fensterbewegung
+	blende.sofort = false  # wie im Spiel: es darf sich bewegen
+	einstellungen.fensterbewegung = true
+	var fenster := Control.new()
+	root.add_child(fenster)
+	_check(bewegung.an(fenster), "an: Bewegung ist erlaubt")
+	bewegung.auf(fenster)
+	_check(fenster.offset_transform_enabled and is_equal_approx(fenster.modulate.a, 0.0),
+		"an: das Fenster startet klein und durchsichtig")
+	fenster.queue_free()
+	einstellungen.fensterbewegung = false
+	var ruhig := Control.new()
+	root.add_child(ruhig)
+	_check(not bewegung.an(ruhig), "aus: keine Bewegung")
+	bewegung.auf(ruhig)
+	_check(not ruhig.offset_transform_enabled and is_equal_approx(ruhig.modulate.a, 1.0),
+		"aus: das Fenster ist sofort da, unverändert")
+	var kinder := root.get_child_count()
+	bewegung.zu(ruhig)
+	_check(ruhig.is_queued_for_deletion(), "aus: Schließen gibt das Fenster sofort frei")
+	_check(root.get_child_count() == kinder, "aus: kein Schrumpf-Abbild kommt dazu")
+	blende.sofort = sofort_vorher
+	einstellungen.fensterbewegung = an_vorher
 	await _bilder(2)

@@ -44,7 +44,7 @@ const STANDARD := {
 	"master_volume": 0.8, "music_volume": 0.7, "sfx_volume": 0.8,
 	"window_mode": 0, "resolution": [1280, 720], "vsync": true, "fps_limit": 0,
 	"kampf_tempo": 1.0, "bildschirm_wackeln": true, "hintergrund_stumm": false,
-	"zeiger_merken": true, "ui_groesse": 1.0, "helligkeit": 1,
+	"zeiger_merken": true, "ui_groesse": 1.0, "helligkeit": 1, "fensterbewegung": true,
 }
 
 var master_volume := 0.8          ## 0.0 – 1.0
@@ -56,6 +56,7 @@ var vsync := true
 var fps_limit := 0                ## 0 = unbegrenzt
 var ui_groesse := 1.0             ## einer aus UI_GROESSEN
 var helligkeit := 1               ## Index in HELLIGKEITEN (1 = Normal)
+var fensterbewegung := true       ## Fenster und Tafeln ploppen auf und schrumpfen weg (Bewegung)
 var kampf_tempo := 1.0            ## einer aus KAMPF_TEMPI
 var bildschirm_wackeln := true    ## Kamerastoß bei kritischen Treffern
 var hintergrund_stumm := false    ## stumm, solange das Fenster keinen Fokus hat
@@ -336,6 +337,7 @@ func to_dict() -> Dictionary:
 		"zeiger_merken": zeiger_merken,
 		"ui_groesse": ui_groesse,
 		"helligkeit": helligkeit,
+		"fensterbewegung": fensterbewegung,
 		"keybinds": binds,
 		"save_slot": save_slot,
 		"language": language,
@@ -391,6 +393,7 @@ func apply_dict(data: Dictionary) -> void:
 	ui_groesse = _zahl(data, "ui_groesse", 1.0)
 	if not UI_GROESSEN.has(ui_groesse):
 		ui_groesse = 1.0
+	fensterbewegung = _schalter(data, "fensterbewegung", true)
 	helligkeit = int(_zahl(data, "helligkeit", 1))
 	if helligkeit < 0 or helligkeit >= HELLIGKEITEN.size():
 		helligkeit = 1

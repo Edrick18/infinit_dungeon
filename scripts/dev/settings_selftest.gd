@@ -56,6 +56,7 @@ func _test_settings_roundtrip() -> void:
 	settings.save_slot = 4
 	settings.ui_groesse = 1.15
 	settings.helligkeit = 2
+	settings.fensterbewegung = false
 
 	var restored: Node = _make_settings()
 	for action in restored.ACTIONS:
@@ -68,6 +69,11 @@ func _test_settings_roundtrip() -> void:
 	_check(restored.keybinds[&"move_up"] == KEY_W, "unveränderte Hotkeys behalten den Standard")
 	_check(restored.save_slot == 4, "aktiver Spielstand-Slot übersteht den Rundweg")
 	_check(restored.ui_groesse == 1.15, "Größe der Oberfläche übersteht den Rundweg")
+	_check(not restored.fensterbewegung, "Fensterbewegung (aus) übersteht den Rundweg")
+	for kaputt: Variant in [[], "nein", null]:
+		restored.apply_dict({"fensterbewegung": kaputt})
+		_check(restored.fensterbewegung, "Fensterbewegung %s » an" % str(kaputt))
+	restored.apply_dict(settings.to_dict())
 	_check(restored.helligkeit == 2 and is_equal_approx(restored.helligkeit_faktor(), restored.HELLIGKEITEN[2]),
 		"Helligkeit übersteht den Rundweg")
 	for kaputt: Variant in [7, -1, "hell", null]:
