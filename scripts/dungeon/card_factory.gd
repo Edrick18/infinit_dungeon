@@ -99,6 +99,16 @@ const CARD_AFFIXES := {
 		"desc": "+25% Erfahrung", "desc_en": "+25% experience"},
 	&"gefaehrlich": {"name": "Gefährlich", "name_en": "Dangerous",
 		"desc": "Gegner +15% stärker, dafür +30% Beute", "desc_en": "Enemies +15% stronger, +30% loot"},
+	# Grundriss-Affixe (2026-12-18): ändern, wie sich die Ebenen spielen.
+	&"weitlaeufig": {"name": "Weitläufig", "name_en": "Sprawling",
+		"desc": "Ebenen 10 Felder größer, +2 Gegnergruppen, +1 Truhe, +1 Ereignis",
+		"desc_en": "Floors 10 tiles larger, +2 enemy groups, +1 chest, +1 event"},
+	&"verwinkelt": {"name": "Verwinkelt", "name_en": "Winding",
+		"desc": "Alle Ebenen bestehen aus Gängen, +1 Truhe pro Ebene",
+		"desc_en": "Every floor is made of tunnels, +1 chest per floor"},
+	&"verschlossen": {"name": "Verschlossen", "name_en": "Sealed",
+		"desc": "Jede Ebene hat einen Tresor, den Schlüssel trägt ein Gegner",
+		"desc_en": "Every floor has a vault, an enemy carries the key"},
 }
 
 

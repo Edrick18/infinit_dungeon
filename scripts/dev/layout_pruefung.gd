@@ -4,7 +4,7 @@ extends Node
 ## Texte, Kinder, die aus ihrem Container ragen, und den Tastatur-Fokus nach
 ## einer Tastenfolge.
 ##   godot --path . res://scripts/dev/layout_pruefung.tscn -- --szene=res://… [--shot=pfad.png]
-##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen] [--helligkeit=0..2]
+##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen] [--helligkeit=0..2] [--kartenaffixe=id1,id2]
 ##     [--ebene=N] [--serie=N] [--rastlager (Dungeon: Lauf auf Ebene N mit Serie; Rastlager nach dem Boss)]
 ##     [--wiedergeburten=9,1 (Taverne: die ersten Bank-Helden auf Level 1 mit so vielen Wiedergeburten)]
 ##     [--stufe=S] [--boss] [--feinde=a,b,c] [--riesen (Riesenwuchs-Größe ×1.3)] [--beute=F] [--kartenhueter] [--sieg]
@@ -314,6 +314,12 @@ func _stress(rng: RandomNumberGenerator) -> void:
 		var karte := CardFactory.make_card(rng.randi_range(1, 99), rng)
 		karte.notiz = "Notiz mit recht langem Text zum Prüfen des Umbruchs in der Kartenzeile"
 		GameState.cards.append(karte)
+	# --kartenaffixe=id1,id2: die erste Karte im Lager trägt genau diese Karten-Affixe.
+	if _wert("kartenaffixe") != "" and not GameState.cards.is_empty():
+		var ids: Array[StringName] = []
+		for id in _wert("kartenaffixe").split(",", false):
+			ids.append(StringName(id))
+		GameState.cards[0].card_affix_ids = ids
 	GameState.card_archive.clear()
 	while GameState.card_archive.size() < GameState.ARCHIV_PLAETZE:
 		GameState.card_archive.append(CardFactory.make_card(rng.randi_range(1, 99), rng))

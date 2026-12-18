@@ -48,6 +48,9 @@ const MIN_EVENT_DIST := 6
 ## Karten-Seed, damit die Ebenen einer Karte abwechslungsreich, aber bei
 ## jedem Besuch identisch sind.
 static func layout_for(card: DungeonCard, floor_index: int) -> Layout:
+	# Karten-Affix "Verwinkelt": jede Ebene besteht aus Gängen.
+	if &"verwinkelt" in card.card_affix_ids:
+		return Layout.TUNNELS
 	var rng := RandomNumberGenerator.new()
 	rng.seed = card.seed + floor_index * 911
 	var bevorzugt := grundriss_neigung(card)
@@ -96,6 +99,19 @@ static func size_steps(tier: int) -> int:
 	return mini(SIZE_STEP_MAX, tier / 5)
 
 
+## Karten-Affix "Weitläufig": eine Größenstufe mehr (+10 Felder in Breite und
+## Höhe, über die Stufe auch +1 Truhe und +1 Ereignis) und zwei Gruppen mehr.
+## Wirkt über den Deckel der Größenstufen hinaus.
+const WEITLAEUFIG_STUFEN := 1
+const WEITLAEUFIG_GRUPPEN := 2
+
+
+## Größen-Schritte dieser Karte samt Affix "Weitläufig".
+static func groessen_schritte(card: DungeonCard) -> int:
+	var extra := WEITLAEUFIG_STUFEN if &"weitlaeufig" in card.card_affix_ids else 0
+	return size_steps(card.tier) + extra
+
+
 ## Gegnergruppen pro Ebene (Design-Review 2026-10-17: weniger Gegner, mehr
 ## XP): 8 + 2 je Größenstufe, also 8 bis 16. Vorher 6 + Stufe + 2 je
 ## Größenstufe — auf Stufe 50 über 60 Gruppen pro Ebene.
@@ -126,7 +142,10 @@ static func ist_auftakt(card: DungeonCard, floor_index: int) -> bool:
 
 ## Gegnergruppen dieser Ebene dieser Karte.
 static func gruppen_auf(card: DungeonCard, floor_index: int) -> int:
-	return AUFTAKT_GRUPPEN if ist_auftakt(card, floor_index) else gegner_gruppen(card.tier)
+	if ist_auftakt(card, floor_index):
+		return AUFTAKT_GRUPPEN
+	var extra := WEITLAEUFIG_GRUPPEN if &"weitlaeufig" in card.card_affix_ids else 0
+	return gegner_gruppen(card.tier) + extra
 
 
 ## Zusätzlicher XP-/Beute-Faktor, damit der Auftakt gleich viel abwirft.
@@ -275,7 +294,7 @@ static func generate(card: DungeonCard, floor_index := 0,
 	var rng := RandomNumberGenerator.new()
 	rng.seed = card.seed + floor_index * 31337
 
-	var steps := size_steps(card.tier)
+	var steps := groessen_schritte(card)
 	if width <= 0:
 		width = BASE_WIDTH + steps * SIZE_STEP
 	if height <= 0:
@@ -313,6 +332,8 @@ static func generate(card: DungeonCard, floor_index := 0,
 	var chest_count := CHEST_COUNT + steps
 	if &"schatz" in card.card_affix_ids:
 		chest_count += 2
+	if &"verwinkelt" in card.card_affix_ids:
+		chest_count += 1
 	if card.sonderregel == Sonderregeln.SCHATZFIEBER:
 		chest_count *= 2
 
@@ -349,6 +370,8 @@ static func _place_tresor(map: DungeonMap, card: DungeonCard, floor_index: int, 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([card.seed, floor_index, "tresor"])
 	var chance := TRESOR_CHANCE_SONDER if card.sonderregel != &"" else TRESOR_CHANCE
+	if &"verschlossen" in card.card_affix_ids:
+		chance = 1.0  # Karten-Affix: jede Ebene hat einen Tresor
 	if rng.randf() >= chance:
 		return
 	var used: Array[Vector2i] = [map.boss_cell, map.stairs_cell, map.spawn]

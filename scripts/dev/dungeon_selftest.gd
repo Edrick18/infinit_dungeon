@@ -252,6 +252,89 @@ func _test_card_affix_generation() -> void:
 	_check(rich_map.chests.size() == plain_map.chests.size() + 2,
 		"'Schatzkammer': +2 Truhen (%d » %d)" % [plain_map.chests.size(), rich_map.chests.size()])
 
+	# Grundriss-Affixe (2026-12-18): Weitläufig, Verwinkelt, Verschlossen.
+	_check(plain_map.width == DungeonGenerator.BASE_WIDTH + DungeonGenerator.size_steps(3) * DungeonGenerator.SIZE_STEP,
+		"ohne Affix: Kartengröße wie früher")
+	var weit := _card(500, 3)
+	weit.card_affix_ids = [&"weitlaeufig"] as Array[StringName]
+	var weit_map := DungeonGenerator.generate(weit)
+	_check(weit_map.width == plain_map.width + DungeonGenerator.SIZE_STEP
+		and weit_map.height == plain_map.height + DungeonGenerator.SIZE_STEP,
+		"'Weitläufig': Ebene 10 Felder breiter und höher (%dx%d » %dx%d)" % [
+			plain_map.width, plain_map.height, weit_map.width, weit_map.height])
+	_check(weit_map.enemies.size() == plain_map.enemies.size() + DungeonGenerator.WEITLAEUFIG_GRUPPEN,
+		"'Weitläufig': +2 Gegnergruppen (%d » %d)" % [plain_map.enemies.size(), weit_map.enemies.size()])
+	_check(weit_map.chests.size() == plain_map.chests.size() + 1, "'Weitläufig': +1 Truhe")
+	var gross := _card(501, 40)
+	var gross_weit := _card(501, 40)
+	gross_weit.card_affix_ids = [&"weitlaeufig"] as Array[StringName]
+	_check(DungeonGenerator.generate(gross_weit).width == DungeonGenerator.generate(gross).width + DungeonGenerator.SIZE_STEP,
+		"'Weitläufig' wirkt auch über den Deckel der Größenstufen hinaus")
+	var weit_noch_mal := DungeonGenerator.generate(weit)
+	_check(weit_noch_mal.cells == weit_map.cells and weit_noch_mal.enemies == weit_map.enemies,
+		"'Weitläufig': gleiche Karte, gleiche Ebene (Seed)")
+
+	var winding := _card(500, 3)
+	winding.card_affix_ids = [&"verwinkelt"] as Array[StringName]
+	var alle_gaenge := true
+	for ebene in 12:
+		if DungeonGenerator.layout_for(winding, ebene) != DungeonGenerator.Layout.TUNNELS:
+			alle_gaenge = false
+	_check(alle_gaenge, "'Verwinkelt': jede Ebene ist ein Ganggeflecht")
+	var winding_map := DungeonGenerator.generate(winding)
+	_check(winding_map.chests.size() == plain_map.chests.size() + 1, "'Verwinkelt': +1 Truhe")
+	_check(winding_map.width == plain_map.width, "'Verwinkelt': Kartengröße unverändert")
+	var ohne_gaenge := false
+	for ebene in 12:
+		if DungeonGenerator.layout_for(plain, ebene) != DungeonGenerator.Layout.TUNNELS:
+			ohne_gaenge = true
+	_check(ohne_gaenge, "ohne Affix gibt es auch andere Grundrisse")
+
+	var sealed := _card(500, 3)
+	sealed.card_affix_ids = [&"verschlossen"] as Array[StringName]
+	var tresore := 0
+	var ebenen := 0
+	var schluessel_ok := true
+	var ohne_affix_tresore := 0
+	for ebene in 12:
+		if DungeonGenerator.ist_boss_ebene(sealed, ebene):
+			continue
+		ebenen += 1
+		var karte := DungeonGenerator.generate(sealed, ebene)
+		if karte.tresor_cell != Vector2i(-1, -1):
+			tresore += 1
+			var traeger := false
+			for gegner in karte.enemies:
+				if int(gegner["id"]) == karte.schluessel_id:
+					traeger = true
+			if not traeger:
+				schluessel_ok = false
+		if DungeonGenerator.generate(plain, ebene).tresor_cell != Vector2i(-1, -1):
+			ohne_affix_tresore += 1
+	_check(ebenen >= 6 and tresore == ebenen, "'Verschlossen': jede normale Ebene hat einen Tresor (%d von %d)" % [tresore, ebenen])
+	_check(schluessel_ok, "'Verschlossen': den Schlüssel trägt ein Gegner der Ebene")
+	_check(ohne_affix_tresore < ebenen, "ohne Affix hat nicht jede Ebene einen Tresor (%d von %d)" % [ohne_affix_tresore, ebenen])
+
+	# Die neuen Affixe werden gewürfelt, nie doppelt, und haben Texte in beiden Sprachen.
+	var gesehen := {}
+	var doppelt := false
+	for i in 600:
+		var wurf := RandomNumberGenerator.new()
+		wurf.seed = i
+		var ids := CardFactory.roll_card_affixes(20, wurf)
+		for id in ids:
+			gesehen[id] = true
+		for a in ids.size():
+			for b in range(a + 1, ids.size()):
+				if ids[a] == ids[b]:
+					doppelt = true
+	_check(not doppelt, "gewürfelte Affixe sind nie doppelt")
+	for id in [&"weitlaeufig", &"verwinkelt", &"verschlossen"]:
+		_check(gesehen.has(id), "'%s' wird gewürfelt" % id)
+		var eintrag: Dictionary = CardFactory.CARD_AFFIXES[id]
+		_check(String(eintrag["name"]) != "" and String(eintrag["name_en"]) != ""
+			and String(eintrag["desc"]) != "" and String(eintrag["desc_en"]) != "", "'%s' hat Namen und Beschreibung (DE und EN)" % id)
+
 	# Elitär: doppelte Elite-Chance in Encountern.
 	var elite_card := _card(700, 3)
 	elite_card.modifier_ids = [&"gepanzert"] as Array[StringName]
