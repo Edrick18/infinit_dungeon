@@ -102,6 +102,9 @@ var _abschluss: Control = null
 ## Rückfrage „Dungeon verlassen?“ (Esc) oder null; hält Held und Welt an.
 var _verlassen_fenster: Control = null
 var _verlassen_freigeben: Callable
+## Rückfrage vor der Treppe (nur wenn noch Bekanntes liegt) oder null; hält Held und Welt an.
+var _treppe_fenster: Control = null
+var _treppe_freigeben: Callable
 var _held_steht := true  ## dieser Frame ohne Bewegung (KI-Denkpause)
 ## Offenes Taschen-voll-Fenster (TaschenVoll) oder null.
 var _taschen_fenster: CanvasLayer = null
@@ -281,7 +284,8 @@ func _process(delta: float) -> void:
 	# Hinweis-Fenster (Einstieg u. a.) halten wie Taschen/Händler den Helden an.
 	var fenster_offen := (is_instance_valid(_taschen_fenster) \
 		and not _taschen_fenster.is_queued_for_deletion()) or HaendlerFenster.ist_offen(_haendler_fenster) \
-		or RaststaetteFenster.ist_offen(_raststaette_fenster) or hinweis_offen() or verlassen_offen()
+		or RaststaetteFenster.ist_offen(_raststaette_fenster) or hinweis_offen() or verlassen_offen() \
+		or treppe_offen()
 	# Fenster im Hintergrund (allein): die Welt steht still.
 	var pausiert := _fokus_weg and not Net.is_online()
 	if fenster_offen or pausiert:
@@ -352,6 +356,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if verlassen_offen():
 		if event.keycode == KEY_ESCAPE:
 			_verlassen_schliessen()
+			get_viewport().set_input_as_handled()
+		return
+	if treppe_offen():
+		if event.keycode == KEY_ESCAPE:
+			_treppe_schliessen()
 			get_viewport().set_input_as_handled()
 		return
 	if event.keycode == KEY_ESCAPE:
@@ -646,11 +655,43 @@ func _treppe_pruefen() -> void:
 	var an_treppe := map.stairs_cell.x >= 0 \
 		and player_pos.distance_to(DungeonMap.cell_center_px(map.stairs_cell)) < CONTACT_DIST
 	if an_treppe and not _treppe_nah:
-		if Net.abstimmung_starten("treppe", floor_index):
-			_show_message(Loc.pick("Abstimmung: Treppe nach unten …", "Vote: take the stairs down …"))
+		var offen := _treppe_offenes()
+		if offen.is_empty():
+			_treppe_nehmen()
 		else:
-			_ebene_runter()
+			_treppe_fragen(offen)
 	_treppe_nah = an_treppe
+
+
+## Treppe nehmen: im Koop stimmen alle ab, sonst geht es sofort hinab.
+func _treppe_nehmen() -> void:
+	if Net.abstimmung_starten("treppe", floor_index):
+		_show_message(Loc.pick("Abstimmung: Treppe nach unten …", "Vote: take the stairs down …"))
+	else:
+		_ebene_runter()
+
+
+func treppe_offen() -> bool:
+	return is_instance_valid(_treppe_fenster) and not _treppe_fenster.is_queued_for_deletion()
+
+
+## Was der Held auf dieser Ebene schon kennt und noch nicht geholt hat: Truhen,
+## die schon im Bild waren (es gibt keinen Nebel des Krieges, „gesehen“ heißt
+## „war im Bild“), und ein Tresor, dessen Schlüssel er trägt. Leer: Die Treppe
+## nimmt er ohne Rückfrage.
+func _treppe_offenes() -> Array[String]:
+	var zeilen: Array[String] = []
+	var truhen := 0
+	for chest in _chests:
+		if _explored_cells.has(_pos_to_cell(chest["pos"])):
+			truhen += 1
+	if truhen == 1:
+		zeilen.append(Loc.pick("1 Truhe", "1 chest"))
+	elif truhen > 1:
+		zeilen.append(Loc.pick("%d Truhen", "%d chests") % truhen)
+	if not _tresor.is_empty() and hat_schluessel():
+		zeilen.append(Loc.pick("Tresor (Schlüssel gefunden)", "Vault (key found)"))
+	return zeilen
 
 
 func _ebene_runter() -> void:
@@ -1584,14 +1625,25 @@ func verlassen_offen() -> bool:
 ## Ende bedeutet; der Vorfokus liegt auf „Zurück“. Solange sie offen ist,
 ## stehen Held und (allein) die Welt.
 func _verlassen_fragen() -> void:
+	var frage := _rueckfrage_bauen(Loc.pick("Dungeon verlassen?", "Leave the dungeon?"),
+		GameState.lauf_ende_zeilen(), Loc.pick("Dungeon verlassen", "Leave the dungeon"),
+		_verlassen_bestaetigt, _verlassen_schliessen)
+	_verlassen_fenster = frage[0]
+	_verlassen_freigeben = frage[1]
+
+
+## Gemeinsamer Bau der Rückfragen (Verlassen, Treppe): Titel, Textzeilen und
+## zwei Knöpfe, „Zurück“ mit dem Vorfokus. Gibt [Fenster, Fokus-Freigabe] zurück.
+func _rueckfrage_bauen(titel: String, zeilen: Array[String], weiter_text: String,
+		weiter: Callable, zurueck: Callable) -> Array:
 	Sfx.play(&"menue")
 	var fenster := Bildschirm.fenster(_hud_layer)
-	_verlassen_fenster = fenster["mitte"]
+	var mitte: Control = fenster["mitte"]
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	fenster["tafel"].add_child(box)
-	box.add_child(Bildschirm.fenster_titel(Loc.pick("Dungeon verlassen?", "Leave the dungeon?")))
-	for zeile in GameState.lauf_ende_zeilen():
+	box.add_child(Bildschirm.fenster_titel(titel))
+	for zeile in zeilen:
 		var label := Label.new()
 		label.text = zeile
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1603,14 +1655,45 @@ func _verlassen_fragen() -> void:
 	box.add_child(knoepfe)
 	var bleiben := Button.new()
 	bleiben.text = Loc.pick("Zurück (Esc)", "Back (Esc)")
-	bleiben.pressed.connect(_verlassen_schliessen)
+	bleiben.pressed.connect(zurueck)
 	knoepfe.add_child(bleiben)
 	var gehen := Button.new()
-	gehen.text = Loc.pick("Dungeon verlassen", "Leave the dungeon")
-	gehen.pressed.connect(_verlassen_bestaetigt)
+	gehen.text = weiter_text
+	gehen.pressed.connect(weiter)
 	knoepfe.add_child(gehen)
-	_verlassen_freigeben = UiTheme.fokus_einsperren(_verlassen_fenster)
+	var freigeben := UiTheme.fokus_einsperren(mitte)
 	bleiben.grab_focus.call_deferred()
+	return [mitte, freigeben]
+
+
+# --- Treppe mit Rückfrage ------------------------------------------------------------
+
+## Liegt noch Bekanntes da, fragt die Treppe nach (die Ebene fällt danach weg).
+## „Zurück“ hat den Vorfokus; solange das Fenster offen ist, stehen Held und
+## (allein) die Welt.
+func _treppe_fragen(offen: Array[String]) -> void:
+	var zeilen: Array[String] = [Loc.pick("Auf dieser Ebene bleibt liegen:", "Left behind on this floor:")]
+	zeilen.append_array(offen)
+	zeilen.append(Loc.pick("Die Ebene lässt sich danach nicht mehr betreten.",
+		"The floor cannot be entered again afterwards."))
+	var frage := _rueckfrage_bauen(Loc.pick("Treppe hinab?", "Take the stairs down?"), zeilen,
+		Loc.pick("Hinabsteigen", "Go down"), _treppe_bestaetigt, _treppe_schliessen)
+	_treppe_fenster = frage[0]
+	_treppe_freigeben = frage[1]
+
+
+func _treppe_schliessen() -> void:
+	if treppe_offen():
+		Bewegung.zu(_treppe_fenster)
+		if _treppe_freigeben.is_valid():
+			_treppe_freigeben.call()
+	_treppe_fenster = null
+	_treppe_freigeben = Callable()
+
+
+func _treppe_bestaetigt() -> void:
+	_treppe_schliessen()
+	_treppe_nehmen()
 
 
 func _verlassen_schliessen() -> void:

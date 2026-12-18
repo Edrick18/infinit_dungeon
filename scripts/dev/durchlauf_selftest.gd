@@ -41,6 +41,7 @@ const KARTEN_STUFE := 2
 
 var failures := 0
 var bekannte := 0
+var _treppe_gefragt := false  ## die Treppe hat nachgefragt und wurde mit „Hinabsteigen“ genommen
 var _karte: DungeonCard
 
 
@@ -307,7 +308,68 @@ func _stehen(sekunden: float) -> void:
 ## Treppe nehmen: nächste Ebene (neue Instanz der Dungeon-Szene).
 func _treppe(dungeon: Node) -> Node:
 	dungeon.player_pos = DungeonMap.cell_center_px(dungeon.map.stairs_cell)
+	# Liegt noch Bekanntes da, fragt die Treppe nach: mit „Hinabsteigen“ bestätigen.
+	for i in 30:
+		await process_frame
+		if not is_instance_valid(dungeon) or current_scene != dungeon:
+			break
+		if dungeon.treppe_offen():
+			var weiter := _knopf(dungeon._treppe_fenster, Loc.pick("Hinabsteigen", "Go down"))
+			if weiter != null:
+				_treppe_gefragt = true
+				weiter.pressed.emit()
+			break
 	return await _szene(DUNGEON, dungeon)
+
+
+## Treppe mit Rückfrage: nur wenn der Held Bekanntes liegen lässt (gesehene
+## Truhen, Tresor mit Schlüssel). Am Ende liegt eine gesehene Truhe auf der
+## Ebene, damit der folgende Treppen-Durchlauf über „Hinabsteigen“ läuft.
+func _test_treppe_frage(dungeon: Node) -> void:
+	print("Treppe: Rückfrage bei bekannter Beute:")
+	var stelle: Vector2 = DungeonMap.cell_center_px(dungeon.map.stairs_cell)
+	var spawn: Vector2 = dungeon.player_pos
+	var ebene: int = dungeon.floor_index
+	dungeon._chests.clear()
+	dungeon._tresor = {}
+	_check(dungeon._treppe_offenes().is_empty(), "nichts Bekanntes offen: keine Rückfrage")
+	# Eine Truhe, die der Held nie im Bild hatte, zählt nicht.
+	dungeon._chests.append({"id": 9998, "gold": 1, "rarity": Enums.Rarity.COMMON,
+		"pos": Vector2(-3200, -3200)})
+	_check(dungeon._treppe_offenes().is_empty(), "eine ungesehene Truhe zählt nicht")
+	# Eine gesehene Truhe zählt. Sie liegt abseits: Eine Truhe an der Treppe würde
+	# schon die Berührung öffnen.
+	var abseits := Vector2(-3000, -3000)
+	dungeon._chests.append({"id": 9999, "gold": 1, "rarity": Enums.Rarity.COMMON, "pos": abseits})
+	dungeon._explored_cells[dungeon._pos_to_cell(abseits)] = true
+	_check(dungeon._treppe_offenes().size() == 1, "eine gesehene Truhe ist offen")
+	# Auf der Treppe: Rückfrage statt Abstieg, die Welt steht.
+	dungeon.player_pos = stelle
+	await _bilder(3)
+	_check(dungeon.treppe_offen() and current_scene == dungeon and int(dungeon.floor_index) == ebene,
+		"die Treppe fragt nach, der Abstieg wartet")
+	if not dungeon.treppe_offen():
+		return
+	_check(dungeon._held_steht, "solange gefragt wird, steht der Held")
+	var zurueck := _knopf(dungeon._treppe_fenster, Loc.pick("Zurück", "Back"))
+	_check(zurueck != null and _knopf(dungeon._treppe_fenster, Loc.pick("Hinabsteigen", "Go down")) != null,
+		"die Rückfrage bietet „Zurück“ und „Hinabsteigen“")
+	dungeon._unhandled_input(_esc())
+	await _bilder(2)
+	_check(not dungeon.treppe_offen() and current_scene == dungeon and int(dungeon.floor_index) == ebene,
+		"Esc nimmt die Frage zurück, der Held bleibt auf der Ebene")
+	await _bilder(3)
+	_check(not dungeon.treppe_offen(), "auf der Treppe stehend fragt sie nicht noch einmal")
+	# Weggehen und wiederkommen: sie fragt neu.
+	dungeon.player_pos = spawn
+	await _bilder(3)
+	dungeon.player_pos = stelle
+	await _bilder(3)
+	_check(dungeon.treppe_offen(), "nach dem Weggehen fragt die Treppe wieder")
+	dungeon._unhandled_input(_esc())
+	await _bilder(2)
+	dungeon.player_pos = spawn
+	await _bilder(3)
 
 
 ## Bosskampf der Ebene bis ins Rastlager. null, wenn die Kette reißt.
@@ -500,7 +562,9 @@ func _test_lauf(gs: Node) -> void:
 
 	print("Treppe » nächste Ebene » Boss-Ebene:")
 	var vor_treppe := _stand(party)
+	await _test_treppe_frage(dungeon)
 	dungeon = await _treppe(dungeon)
+	_check(_treppe_gefragt, "„Hinabsteigen“ in der Rückfrage führt hinab")
 	_check(dungeon != null and int(dungeon.floor_index) == 1 and (gs.current_run["defeated"] as Array).is_empty(),
 		"die Treppe führt auf Ebene 2, die Daten der alten Ebene fallen weg")
 	if dungeon == null:

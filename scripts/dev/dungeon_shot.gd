@@ -11,6 +11,7 @@ extends Node
 ##            [--boss-gang] (Boss-Ebene: Held einige Felder vor der Arena im Gang)
 ##            [--truhe=0..4] (Truhe dieser Seltenheit öffnen: Lichtsäule + Namensschild)
 ##     Menüs: [--reiter=werte|traenke|material] (Inventar) [--hinweis] (Hinweis-Popup)
+##            [--treppe-frage] (Dungeon: Rückfrage vor der Treppe mit Testzeilen)
 ##            [--ohne-party] (Hauptmenü: Heldenerstellung, nur im Speicher)
 ##            [--abschnitt=<id>] (Händler-Reiter) [--hover] (Inventar-Karte)
 ##     Leistung: [--ohne-vsync] (FPS ohne Bildschirm-Grenze messen, nur im Speicher)
@@ -483,6 +484,13 @@ func _ready() -> void:
 		# Popup-Optik prüfen (Hinweisfenster, nur Werkzeug-Text).
 		UiTheme.show_hint(szene, "Hinweis (Testbild)", "Popup im Holz-Look: Titel, Fließtext und OK — bedienbar mit WASD + E.")
 		for i in 5:
+			await get_tree().process_frame
+	if "--treppe-frage" in OS.get_cmdline_user_args() and szene.has_method(&"_treppe_fragen"):
+		var offen: Array[String] = ["3 Truhen", "Tresor (Schlüssel gefunden)"]
+		if GameState.language == "en":
+			offen = ["3 chests", "Vault (key found)"]
+		szene._treppe_fragen(offen)
+		for i in 40:  # die Tafel ploppt erst auf (Bewegung)
 			await get_tree().process_frame
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--abschnitt=") and szene.has_method(&"_open_section"):
