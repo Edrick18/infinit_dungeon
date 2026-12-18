@@ -1705,10 +1705,18 @@ func _on_battle_ended(victory: bool) -> void:
 			karten_label.add_theme_color_override("font_color", UiTheme.GOLD)
 			karten_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			_beute_zeile(box, karten_label, &"schatzkarte")
+		var verkauft_anzahl := 0
+		var verkauft_gold := 0
 		for item in loot["items"]:
-			# Taschen voll: der Gegenstand wartet (Fenster danach im Dungeon).
-			var drin := GameState.item_aufnehmen(item)
+			# Auto-Verkauf-Filter zuerst; sonst: Taschen voll » der Gegenstand
+			# wartet (Fenster danach im Dungeon).
+			var weg := GameState.beute_aufnehmen(item)
 			GameState.bilanz_item(item.rarity)
+			if weg == GameState.BeuteWeg.VERKAUFT:
+				verkauft_anzahl += 1
+				verkauft_gold += LootGenerator.sell_price(item)
+				continue
+			var drin := weg == GameState.BeuteWeg.TASCHEN
 			var item_label := Label.new()
 			item_label.text = "%s (%s)%s" % [item.get_display_name(),
 				LootGenerator.rarity_name(item.rarity),
@@ -1719,6 +1727,14 @@ func _on_battle_ended(victory: bool) -> void:
 				_klang_spaeter(&"seltener_fund", 1.2)
 			item_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			_beute_zeile(box, item_label, &"", item)
+		if verkauft_anzahl > 0:
+			# Eine Sammelzeile statt Dutzender Einzelzeilen.
+			var verkauft_label := Label.new()
+			verkauft_label.text = Loc.pick("Automatisch verkauft: %d Teile, +%d Gold",
+				"Sold automatically: %d items, +%d gold") % [verkauft_anzahl, verkauft_gold]
+			verkauft_label.modulate = UiTheme.GOLD
+			verkauft_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			_beute_zeile(box, verkauft_label, &"gold")
 		if _dungeon_context["is_boss"] and rng.randf() < 0.3:
 			GameState.medaille()
 			var medal_label := Label.new()

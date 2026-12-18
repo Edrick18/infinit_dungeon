@@ -126,6 +126,9 @@ var _join_layer: CanvasLayer
 ## Gast: aktuell offene Karte des Hosts ({"host", "card_name"}, leer = keine).
 var _open_map: Dictionary = {}
 
+## GameState.BeuteWeg.WARTET (Net greift auf GameState nur über _game_state() zu).
+const BEUTE_WARTET := 1
+
 ## Im Selbsttest injizierbar; im Spiel das GameState-Autoload.
 var _gs: Node
 
@@ -1052,7 +1055,7 @@ func _apply_gains(gains: Dictionary) -> void:
 		var item := ItemInstance.from_dict(item_data)
 		if item != null:
 			gs.bilanz_item(item.rarity)
-		if item != null and not gs.item_aufnehmen(item):
+		if item != null and gs.beute_aufnehmen(item) == BEUTE_WARTET:
 			# Taschen voll: wartet (Fenster zeigt der eigene Dungeon, nur lokal).
 			gains["items_wartend"] = int(gains.get("items_wartend", 0)) + 1
 	if int(gains.get("medaillen", 0)) > 0:

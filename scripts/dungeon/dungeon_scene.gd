@@ -827,7 +827,11 @@ func _open_chest(chest: Dictionary) -> void:
 	message += "  %s!" % item.get_display_name()
 	var icons: Array = [{"symbol": &"gold"}, {"base": item.base, "item": item}]
 	GameState.bilanz_item(item.rarity)
-	if not GameState.item_aufnehmen(item):
+	var weg := GameState.beute_aufnehmen(item)
+	if weg == GameState.BeuteWeg.VERKAUFT:
+		message += Loc.pick("  (automatisch verkauft, +%d Gold)", "  (sold automatically, +%d gold)") \
+			% LootGenerator.sell_price(item)
+	elif weg == GameState.BeuteWeg.WARTET:
 		message += Loc.pick("  (Taschen voll, wartet)", "  (bags full, waiting)")
 	# Selten liegt eine Mini-Medaille obendrauf (Händler-Tauschware).
 	if rng.randf() < 0.12:
@@ -1035,7 +1039,7 @@ func _open_risk_chest(event: Dictionary) -> void:
 	var gold := _serien_gold(roundi((30 + stufe * 15 + rng.randi_range(0, 20)) * 2.0 * Scaling.factor(stufe)))
 	GameState.gold += gold
 	var item := LootGenerator.roll_item(stufe, rng)
-	GameState.item_aufnehmen(item)
+	GameState.beute_aufnehmen(item)
 	_beute_zeigen(event["pos"], item)
 	var material := MaterialLibrary.roll(rng, stufe)
 	GameState.add_material(material, 2)
@@ -1895,7 +1899,7 @@ func _tresor_oeffnen() -> void:
 	var rarity := Enums.Rarity.LEGENDARY if rng.randf() < TRESOR_LEGENDAER else Enums.Rarity.EPIC
 	var stufe := _stufe()
 	var item := LootGenerator.roll_item_with_rarity(stufe, rarity, rng)
-	GameState.item_aufnehmen(item)
+	GameState.beute_aufnehmen(item)
 	_beute_zeigen(tresor_pos, item)
 	GameState.bilanz_item(item.rarity)
 	var gold := _serien_gold(roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * TRESOR_GOLD * Scaling.factor(stufe)))

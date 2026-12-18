@@ -1065,6 +1065,11 @@ func _refresh_aktionen() -> void:
 				return
 			_on_sell_commons())
 		_aktion_zeile.add_child(sell_commons)
+	# Auto-Verkauf: Filter für Seltenheit, Art, Stufe und Werte (BeuteFilter).
+	var auto_verkauf := Button.new()
+	auto_verkauf.text = Loc.pick("Auto-Verkauf …", "Auto-sell …")
+	auto_verkauf.pressed.connect(func() -> void: BeuteFilterFenster.oeffnen(self, _taschen_geaendert))
+	_aktion_zeile.add_child(auto_verkauf)
 
 
 func _refresh_traenke() -> void:

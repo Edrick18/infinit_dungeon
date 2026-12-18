@@ -30,6 +30,7 @@ func _initialize() -> void:
 		SaveManager.active_slot = 98
 		await _test_taschen_fenster(gs)
 		await _test_inventar_szene(gs)
+		await _test_auto_verkauf(gs)
 		await _test_gast_helden_gesperrt(gs)
 		await _test_wunschkarte_lager_voll(gs)
 		await _test_stufe_lager_voll(gs)
@@ -457,6 +458,146 @@ func _test_werte_planung(szene: Node, gs: Node) -> void:
 
 ## Co-op: Gast-Helden (Meta guest_peer) sind Kopien beim Host — Inventar und
 ## Werkstatt bieten sie nicht an (sonst Item-Duplikat / Verlust beim Trennen).
+## Auto-Verkauf (BeuteFilter): der Einlass für Beute, Vorschau und Verkauf,
+## das Fenster im Inventar. Die Einstellungen gehen in eine Wegwerf-Datei.
+func _test_auto_verkauf(gs: Node) -> void:
+	print("Auto-Verkauf:")
+	var einst: Node = root.get_node(^"Settings")
+	# Fenster und Bildschirm hängen an Autoloads: erst jetzt per load() laden.
+	var fenster_klasse: GDScript = load("res://scripts/ui/beute_filter_fenster.gd")
+	var bildschirm: GDScript = load("res://scripts/ui/bildschirm.gd")
+	var leer: Array[ItemInstance] = []
+	var filter_vorher: Dictionary = einst.beute_filter.duplicate(true)
+	var pfad_vorher: String = einst.speicher_pfad
+	einst.speicher_pfad = "user://selftest_auto_verkauf.json"
+	gs.party = TestContent.make_party()
+	for held in gs.party:
+		held.level = 30
+	gs.beute_warteliste.clear()
+	gs.current_run = {}
+	gs.ui_return_scene = ""
+	gs.inventory = leer.duplicate()
+	gs.gold = 100
+	_check(gs.schwaechste_stufe() == 30, "schwächster Held: Stufe 30")
+	_check(root.get_node(^"Net").BEUTE_WARTET == gs.BeuteWeg.WARTET, "Koop-Zähler nutzt dieselbe Zahl wie BeuteWeg.WARTET")
+
+	# --- Einlass für Beute ---
+	var grau := _item(Enums.Rarity.COMMON, 4001)
+	var blau := _item(Enums.Rarity.MAGIC, 4002)
+	einst.beute_filter = BeuteFilter.normalisieren({"an": false, "seltenheit": [0, 1]})
+	_check(gs.beute_aufnehmen(grau) == gs.BeuteWeg.TASCHEN and gs.inventory.has(grau),
+		"Filter aus: Beute kommt in die Taschen")
+	gs.inventory.clear()
+	einst.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [0]})
+	var gold_vorher: int = gs.gold
+	_check(gs.beute_aufnehmen(grau) == gs.BeuteWeg.VERKAUFT, "Filter an, Treffer: Beute wird verkauft")
+	_check(gs.gold == gold_vorher + LootGenerator.sell_price(grau) and gs.inventory.is_empty(),
+		"Verkaufte Beute: Gold gutgeschrieben, nichts in den Taschen")
+	_check(gs.beute_aufnehmen(blau) == gs.BeuteWeg.TASCHEN and gs.inventory.has(blau),
+		"Filter an, kein Treffer: Beute kommt in die Taschen")
+	var gekauft := _item(Enums.Rarity.COMMON, 4003)
+	_check(gs.item_aufnehmen(gekauft) and gs.inventory.has(gekauft),
+		"Händler und Schmiede (item_aufnehmen): Gekauftes bleibt, auch wenn der Filter es träfe")
+	_fuellen(gs, gs.TASCHEN_LIMIT)
+	_check(gs.beute_aufnehmen(_item(Enums.Rarity.COMMON, 4005)) == gs.BeuteWeg.VERKAUFT
+		and gs.beute_warteliste.is_empty(), "volle Taschen: ein Treffer wird verkauft, statt zu warten")
+	_check(gs.beute_aufnehmen(_item(Enums.Rarity.MAGIC, 4006)) == gs.BeuteWeg.WARTET
+		and gs.beute_warteliste.size() == 1, "volle Taschen: ein Nichttreffer wartet")
+	gs.beute_warteliste.clear()
+	# Stufen-Grenze gegen den schwächsten Helden (30).
+	einst.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [0], "stufe": 5})
+	gs.inventory = leer.duplicate()
+	var tief := ItemLibrary.make_item(&"schwert", 25)
+	var hoch := ItemLibrary.make_item(&"schwert", 26)
+	_check(gs.beute_aufnehmen(tief) == gs.BeuteWeg.VERKAUFT and gs.beute_aufnehmen(hoch) == gs.BeuteWeg.TASCHEN,
+		"Stufen-Grenze 5 bei Held 30: Stufe 25 verkauft, Stufe 26 bleibt")
+
+	# --- Vorschau und Verkauf ---
+	var drei_grau: Array[ItemInstance] = []
+	var erwartet := 0
+	for i in 3:
+		var g := _item(Enums.Rarity.COMMON, 4100 + i)
+		erwartet += LootGenerator.sell_price(g)
+		drei_grau.append(g)
+	var episch := _item(Enums.Rarity.EPIC, 4110)
+	einst.beute_filter = BeuteFilter.normalisieren({"an": false, "seltenheit": [0]})
+	gs.inventory = drei_grau.duplicate()
+	gs.inventory.append(episch)
+	var wert: Dictionary = gs.beute_filter_wert()
+	_check(int(wert["anzahl"]) == 3 and int(wert["gold"]) == erwartet, "Vorschau: Anzahl und Gold (auch bei „aus“)")
+	_check(gs.inventory.size() == 4, "Vorschau verkauft nichts")
+	var gold_davor: int = gs.gold
+	var ergebnis: Dictionary = gs.beute_filter_verkaufen()
+	_check(int(ergebnis["anzahl"]) == 3 and gs.gold == gold_davor + erwartet, "Jetzt verkaufen: Gold gutgeschrieben")
+	_check(gs.inventory.size() == 1 and gs.inventory[0] == episch, "Jetzt verkaufen: nur Treffer weg")
+
+	# --- Das Fenster im Inventar ---
+	gs.inventory = drei_grau.duplicate()
+	gs.inventory.append(episch)
+	var szene = load("res://scenes/inventory/inventory_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	var knopf := _knopf_mit(szene, ["Auto-Verkauf", "Auto-sell"])
+	_check(knopf != null, "Inventar hat den Knopf „Auto-Verkauf …“")
+	if knopf == null:
+		szene.queue_free()
+		return
+	einst.beute_filter = BeuteFilter.standard()
+	knopf.pressed.emit()
+	await _bilder(3)
+	var fenster: CanvasLayer = fenster_klasse.offenes(szene)
+	_check(fenster != null, "der Knopf öffnet das Fenster")
+	if fenster == null:
+		szene.queue_free()
+		return
+	var vorschau: Label = fenster.get_meta(&"vorschau")
+	var verkaufen: Button = fenster.get_meta(&"verkaufen")
+	_check(vorschau.text.contains("0") and verkaufen.disabled, "Standard: nichts angehakt, nichts zu verkaufen")
+	var grau_knopf := _knopf_mit(fenster, [LootGenerator.rarity_name(Enums.Rarity.COMMON)])
+	_check(grau_knopf != null and grau_knopf.toggle_mode, "Seltenheiten sind Umschalter")
+	grau_knopf.button_pressed = true
+	_check((einst.beute_filter["seltenheit"] as Array).has(0), "Anhaken ändert den Filter")
+	_check(vorschau.text.contains("3") and not verkaufen.disabled, "Vorschau zählt 3 Treffer")
+	var art_knopf := _knopf_mit(fenster, [BlockLibrary.family_label(&"schwert")])
+	_check(art_knopf != null and art_knopf.button_pressed, "Arten sind alle angehakt")
+	art_knopf.button_pressed = false
+	_check(not (einst.beute_filter["arten"] as Array).has("schwert"), "Abhaken nimmt die Art heraus")
+	art_knopf.button_pressed = true
+	var an_knopf := fenster.find_children("*", "CheckButton", true, false)[0] as CheckButton
+	an_knopf.button_pressed = true
+	_check(bool(einst.beute_filter["an"]), "Schalter „Beute automatisch verkaufen“ wirkt")
+	# Zweiter Klick verkauft.
+	var gold_fenster: int = gs.gold
+	verkaufen.pressed.emit()
+	_check(verkaufen.text.contains("Wirklich") or verkaufen.text.contains("Really"), "erster Klick fragt nach")
+	_check(gs.inventory.size() == 4, "erster Klick verkauft noch nichts")
+	verkaufen.pressed.emit()
+	_check(gs.inventory.size() == 1 and gs.gold == gold_fenster + erwartet, "zweiter Klick verkauft die Treffer")
+	_check(vorschau.text.contains("3") and verkaufen.disabled, "danach: Ergebnis steht da, nichts mehr zu verkaufen")
+	# Esc schließt und speichert.
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	var waechter: Node = null
+	for kind in fenster.get_children():
+		if kind.get_script() == bildschirm.EscWaechter:
+			waechter = kind
+	_check(waechter != null, "das Fenster hat einen Esc-Wächter")
+	if waechter != null:
+		waechter._unhandled_input(esc)
+	await _bilder(3)
+	_check(fenster_klasse.offenes(szene) == null, "Esc schließt das Fenster")
+	_check(FileAccess.file_exists(einst.speicher_pfad), "Schließen speichert die Einstellungen")
+	for endung in ["", ".bak", ".tmp"]:
+		var datei: String = ProjectSettings.globalize_path(einst.speicher_pfad + endung)
+		if FileAccess.file_exists(datei):
+			DirAccess.remove_absolute(datei)
+	szene.queue_free()
+	await _bilder(2)
+	einst.beute_filter = filter_vorher
+	einst.speicher_pfad = pfad_vorher
+
+
 func _test_gast_helden_gesperrt(gs: Node) -> void:
 	print("Co-op: Gast-Helden im Inventar und in der Werkstatt gesperrt:")
 	gs.party = TestContent.make_party()

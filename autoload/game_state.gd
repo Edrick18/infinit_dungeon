@@ -495,6 +495,72 @@ func item_aufnehmen(item: ItemInstance) -> bool:
 	return false
 
 
+## Wohin Beute gekommen ist (beute_aufnehmen).
+enum BeuteWeg { TASCHEN, WARTET, VERKAUFT }
+
+
+## Einlass für BEUTE (Kampf, Truhen, Ereignisse, Tresor, Koop): Erst prüft der
+## Auto-Verkauf-Filter (Settings.beute_filter, wenn „an“) — ein Treffer wird
+## sofort zu Gold. Sonst wie item_aufnehmen. Händler-Käufe und Schmiede-
+## Ergebnisse gehen NICHT hierüber: Was man kauft oder baut, bleibt.
+func beute_aufnehmen(item: ItemInstance) -> BeuteWeg:
+	if item != null:
+		var filter := beute_filter()
+		if bool(filter["an"]) and BeuteFilter.trifft(item, filter, schwaechste_stufe()):
+			gold += LootGenerator.sell_price(item)
+			return BeuteWeg.VERKAUFT
+	return BeuteWeg.TASCHEN if item_aufnehmen(item) else BeuteWeg.WARTET
+
+
+## Der Beute-Filter aus den Einstellungen (zur Laufzeit gelesen: Settings ist
+## kein Bezeichner, wenn Tests dieses Skript früh laden).
+func beute_filter() -> Dictionary:
+	var einstellungen := get_node_or_null(^"/root/Settings")
+	if einstellungen != null and einstellungen.get(&"beute_filter") is Dictionary:
+		return einstellungen.get(&"beute_filter")
+	return BeuteFilter.standard()
+
+
+## Stufe des schwächsten aktiven Helden (1, wenn keine Party da ist).
+func schwaechste_stufe() -> int:
+	var stufe := 0
+	for held in party:
+		stufe = held.level if stufe == 0 else mini(stufe, held.level)
+	return maxi(stufe, 1)
+
+
+## Was der Filter gerade in den Taschen träfe (nicht Angelegtes): {"anzahl", "gold"}.
+## Unabhängig vom Schalter „an“ — für die Vorschau und „Jetzt verkaufen“.
+func beute_filter_wert() -> Dictionary:
+	var filter := beute_filter()
+	var stufe := schwaechste_stufe()
+	var anzahl := 0
+	var wert := 0
+	for item in inventory:
+		if BeuteFilter.trifft(item, filter, stufe):
+			anzahl += 1
+			wert += LootGenerator.sell_price(item)
+	return {"anzahl": anzahl, "gold": wert}
+
+
+## Verkauft alle Teile, die der Filter trifft: {"anzahl", "gold"}.
+func beute_filter_verkaufen() -> Dictionary:
+	var filter := beute_filter()
+	var stufe := schwaechste_stufe()
+	var behalten: Array[ItemInstance] = []
+	var ergebnis := {"anzahl": 0, "gold": 0}
+	for item in inventory:
+		if BeuteFilter.trifft(item, filter, stufe):
+			ergebnis["anzahl"] = int(ergebnis["anzahl"]) + 1
+			ergebnis["gold"] = int(ergebnis["gold"]) + LootGenerator.sell_price(item)
+		else:
+			behalten.append(item)
+	inventory.clear()
+	inventory.append_array(behalten)
+	gold += int(ergebnis["gold"])
+	return ergebnis
+
+
 ## Freie Plätze in den Taschen (0, wenn voll oder überfüllt).
 func taschen_frei() -> int:
 	return maxi(0, TASCHEN_LIMIT - inventory.size())

@@ -57,6 +57,8 @@ func _test_settings_roundtrip() -> void:
 	settings.ui_groesse = 1.15
 	settings.helligkeit = 2
 	settings.fensterbewegung = false
+	settings.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [0, 1],
+		"arten": ["schwert", "ring"], "stufe": 5, "werte": ["luck"], "besonderes": false})
 
 	var restored: Node = _make_settings()
 	for action in restored.ACTIONS:
@@ -70,6 +72,12 @@ func _test_settings_roundtrip() -> void:
 	_check(restored.save_slot == 4, "aktiver Spielstand-Slot übersteht den Rundweg")
 	_check(restored.ui_groesse == 1.15, "Größe der Oberfläche übersteht den Rundweg")
 	_check(not restored.fensterbewegung, "Fensterbewegung (aus) übersteht den Rundweg")
+	_check(restored.beute_filter == settings.beute_filter and bool(restored.beute_filter["an"])
+		and restored.beute_filter["seltenheit"] == [0, 1], "Beute-Filter übersteht den Rundweg")
+	for kaputt: Variant in [[], "nein", null, 7]:
+		restored.apply_dict({"beute_filter": kaputt})
+		_check(restored.beute_filter == BeuteFilter.standard(), "Beute-Filter %s » Standard (aus, nichts angehakt)" % str(kaputt))
+	restored.apply_dict(settings.to_dict())
 	for kaputt: Variant in [[], "nein", null]:
 		restored.apply_dict({"fensterbewegung": kaputt})
 		_check(restored.fensterbewegung, "Fensterbewegung %s » an" % str(kaputt))
@@ -447,10 +455,13 @@ func _test_neue_einstellungen() -> void:
 	# Standard wiederherstellen: Hotkeys und Slot bleiben.
 	settings.keybinds[&"interact"] = KEY_F
 	settings.save_slot = 3
+	settings.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [0], "arten": ["schwert", "ring"]})
 	settings.standard_wiederherstellen(false)
 	_check(is_equal_approx(settings.kampf_tempo, 1.0) and settings.bildschirm_wackeln
 		and is_equal_approx(settings.sfx_volume, 0.8), "Standard wiederherstellen setzt die Werte zurück")
 	_check(settings.zeiger_merken, "Standard wiederherstellen schaltet „Zeiger merken“ wieder an")
+	_check(bool(settings.beute_filter["an"]) and settings.beute_filter["arten"] == ["schwert", "ring"],
+		"Standard wiederherstellen lässt den Beute-Filter in Ruhe")
 	_check(settings.keybinds[&"interact"] == KEY_F and settings.save_slot == 3,
 		"Standard wiederherstellen lässt Hotkeys und Spielstand-Slot in Ruhe")
 	# Kampftempo wirkt nur im Kampf.

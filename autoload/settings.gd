@@ -57,6 +57,8 @@ var fps_limit := 0                ## 0 = unbegrenzt
 var ui_groesse := 1.0             ## einer aus UI_GROESSEN
 var helligkeit := 1               ## Index in HELLIGKEITEN (1 = Normal)
 var fensterbewegung := true       ## Fenster und Tafeln ploppen auf und schrumpfen weg (Bewegung)
+## Auto-Verkauf von Beute (BeuteFilter): bleibt beim „Standard wiederherstellen“ erhalten.
+var beute_filter: Dictionary = BeuteFilter.standard()
 var kampf_tempo := 1.0            ## einer aus KAMPF_TEMPI
 var bildschirm_wackeln := true    ## Kamerastoß bei kritischen Treffern
 var hintergrund_stumm := false    ## stumm, solange das Fenster keinen Fokus hat
@@ -148,13 +150,15 @@ func _im_hintergrund() -> bool:
 	return hintergrund_stumm and _fokus_weg
 
 
-## Alle Einstellungen außer Hotkeys und Spielstand-Slot zurück auf Standard.
+## Alle Einstellungen außer Hotkeys, Spielstand-Slot und Beute-Filter zurück auf Standard.
 func standard_wiederherstellen(speichern := true) -> void:
 	var slot := save_slot
 	var binds := keybinds.duplicate()
+	var filter := beute_filter.duplicate(true)
 	apply_dict(STANDARD)
 	save_slot = slot
 	keybinds = binds
+	beute_filter = filter
 	if speichern:
 		apply_all()
 		save_settings()
@@ -338,6 +342,7 @@ func to_dict() -> Dictionary:
 		"ui_groesse": ui_groesse,
 		"helligkeit": helligkeit,
 		"fensterbewegung": fensterbewegung,
+		"beute_filter": beute_filter,
 		"keybinds": binds,
 		"save_slot": save_slot,
 		"language": language,
@@ -394,6 +399,7 @@ func apply_dict(data: Dictionary) -> void:
 	if not UI_GROESSEN.has(ui_groesse):
 		ui_groesse = 1.0
 	fensterbewegung = _schalter(data, "fensterbewegung", true)
+	beute_filter = BeuteFilter.normalisieren(data.get("beute_filter"))
 	helligkeit = int(_zahl(data, "helligkeit", 1))
 	if helligkeit < 0 or helligkeit >= HELLIGKEITEN.size():
 		helligkeit = 1
