@@ -1,13 +1,13 @@
 class_name Daemmerung
 extends RefCounted
-## Bildstimmung „Dämmerung“ für Dungeon und Stadt (Lutz 2026-12-18): dunkler,
+## Bildstimmung „Dämmerung“ für Dungeon, Stadt und Menü-Kulisse (Lutz 2026-12-18): dunkler,
 ## gedämpftere Farben, Licht kommt aus Laterne, Fackeln, Feuer und Fenstern.
 ## Reine Anzeige. Der Kampfraum liest den Biom-Stil unverändert (BiomStil) —
 ## er bleibt, wie er ist; nur die Dungeon-Welt arbeitet mit einer abgedunkelten
 ## Kopie (dungeon()).
 ##
 ## Die Einstellung „Helligkeit“ (Settings.helligkeit) skaliert die Belichtung
-## beider Orte: Dunkler / Normal / Heller.
+## aller drei: Dunkler / Normal / Heller.
 
 ## Dungeon. flaeche_* wirkt auf Boden, Wand, Deckel und Moos (nicht auf Fugen,
 ## Laterne und Fackeln: die leuchten weiter), die Faktoren auf die Licht-Werte
@@ -29,6 +29,14 @@ const FARBE_BLEIBT := [Enums.Biome.INFERNAL]
 const STADT := {
 	"ambient": 0.2, "mond": 0.2, "aufheller": 0.1, "belichtung": 0.8,
 	"saettigung": 0.8, "licht": 1.35,
+}
+
+## Menü-Kulisse (Titelbild und Hintergründe der Menü-Bildschirme): wie die
+## Stadt, nur der Aufheller bleibt etwas kräftiger — die Party am Feuer
+## bleibt gut zu erkennen.
+const MENUE := {
+	"ambient": 0.12, "mond": 0.12, "aufheller": 0.09, "belichtung": 0.58,
+	"saettigung": 0.78, "licht": 1.3,
 }
 
 
@@ -64,8 +72,17 @@ static func dungeon_umgebung(env: Environment, stil: Dictionary) -> void:
 
 ## Umgebung der Stadt (nach Stil3D.umgebung): Belichtung, Farben.
 static func stadt_umgebung(env: Environment, faktor := -1.0) -> void:
-	env.tonemap_exposure *= float(STADT["belichtung"]) * _helligkeit(faktor)
-	env.adjustment_saturation *= float(STADT["saettigung"])
+	_ort_umgebung(env, STADT, faktor)
+
+
+## Umgebung der Menü-Kulisse (nach Stil3D.umgebung).
+static func menue_umgebung(env: Environment, faktor := -1.0) -> void:
+	_ort_umgebung(env, MENUE, faktor)
+
+
+static func _ort_umgebung(env: Environment, werte: Dictionary, faktor: float) -> void:
+	env.tonemap_exposure *= float(werte["belichtung"]) * _helligkeit(faktor)
+	env.adjustment_saturation *= float(werte["saettigung"])
 
 
 ## Faktor aus der Einstellung — zur Laufzeit über den Baum gelesen, damit die

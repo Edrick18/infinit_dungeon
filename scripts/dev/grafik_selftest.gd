@@ -159,6 +159,16 @@ func _test_daemmerung() -> void:
 	var expo := env.tonemap_exposure
 	Daemmerung.stadt_umgebung(env, 1.0)
 	_check(env.tonemap_exposure < expo, "Stadt: Belichtung gesenkt")
+	var env3 := Environment.new()
+	Stil3D.umgebung(env3, Color.WHITE, 0.4)
+	var expo3 := env3.tonemap_exposure
+	Daemmerung.menue_umgebung(env3, 1.0)
+	_check(env3.tonemap_exposure < expo3 and float(Daemmerung.MENUE["licht"]) > 1.0
+		and float(Daemmerung.MENUE["aufheller"]) > 0.0, "Menü-Kulisse: dunkler, Feuer kräftiger, Party bleibt aufgehellt")
+	var env4 := Environment.new()
+	Stil3D.umgebung(env4, Color.WHITE, 0.4)
+	Daemmerung.menue_umgebung(env4, (load("res://autoload/settings.gd") as GDScript).get_script_constant_map()["HELLIGKEITEN"][2])
+	_check(env4.tonemap_exposure > env3.tonemap_exposure, "Menü-Kulisse: Heller wirkt")
 	var env2 := Environment.new()
 	Stil3D.umgebung(env2, Color.WHITE, 0.4)
 	Daemmerung.dungeon_umgebung(env2, BiomStil.fuer(Enums.Biome.CAVE))

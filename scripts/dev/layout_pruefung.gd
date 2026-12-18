@@ -63,7 +63,7 @@ func _ready() -> void:
 		var t := fenster.split("x")
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 		DisplayServer.window_set_size(Vector2i(int(t[0]), int(t[1])))
-	# --helligkeit=0..2: Dunkler/Normal/Heller (Dungeon, Stadt), nur im Speicher.
+	# --helligkeit=0..2: Dunkler/Normal/Heller (Dungeon, Stadt, Menü), nur im Speicher.
 	if _wert("helligkeit") != "":
 		Settings.helligkeit = clampi(int(_wert("helligkeit")), 0, Settings.HELLIGKEITEN.size() - 1)
 	# --skala=F: ganze 2D-Oberfläche vergrößert (nur für diesen Lauf).

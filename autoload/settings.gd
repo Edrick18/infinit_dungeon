@@ -36,7 +36,7 @@ const FPS_GRENZEN: Array[int] = [30, 60, 120, 144, 0]
 ## Größe der Oberfläche: Faktor auf alles Flache (Schrift, Fenster, Knöpfe);
 ## die 3D-Welt bleibt unberührt.
 const UI_GROESSEN: Array[float] = [1.0, 1.15, 1.3]
-## Helligkeit von Dungeon und Stadt: Faktor auf die Belichtung (Dunkler,
+## Helligkeit von Dungeon, Stadt und Menü-Kulisse: Faktor auf die Belichtung (Dunkler,
 ## Normal, Heller). Der Index steht in den Einstellungen, Normal = 1.
 const HELLIGKEITEN: Array[float] = [0.8, 1.0, 1.35]
 
@@ -112,7 +112,7 @@ func apply_anzeige() -> void:
 	Engine.max_fps = fps_limit
 
 
-## Belichtungsfaktor für Dungeon und Stadt (Daemmerung).
+## Belichtungsfaktor für Dungeon, Stadt und Menü-Kulisse (Daemmerung).
 func helligkeit_faktor() -> float:
 	return HELLIGKEITEN[clampi(helligkeit, 0, HELLIGKEITEN.size() - 1)]
 

@@ -92,14 +92,15 @@ func _szene_bauen() -> void:
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Stil3D.farbe("hoehle_tief").srgb_to_linear()
 	# Dieselbe Filmic-Stimmung wie Dungeon, Kampf und Porträts.
-	Stil3D.umgebung(env, Color(0.42, 0.42, 0.68), 0.36)
+	Stil3D.umgebung(env, Color(0.42, 0.42, 0.68), float(Daemmerung.MENUE["ambient"]))
+	Daemmerung.menue_umgebung(env)
 	welt.environment = env
 	_vp.add_child(welt)
 	_nebel()
 	var mond := DirectionalLight3D.new()
 	mond.rotation_degrees = Vector3(-50, 35, 0)
 	mond.light_color = Color(0.62, 0.66, 1.0)
-	mond.light_energy = 0.3
+	mond.light_energy = float(Daemmerung.MENUE["mond"])
 	mond.shadow_enabled = true
 	mond.directional_shadow_max_distance = 20.0
 	_vp.add_child(mond)
@@ -108,7 +109,7 @@ func _szene_bauen() -> void:
 	var aufheller := DirectionalLight3D.new()
 	aufheller.rotation_degrees = Vector3(-25, 0, 0)
 	aufheller.light_color = Color(1.0, 0.86, 0.72)
-	aufheller.light_energy = 0.3
+	aufheller.light_energy = float(Daemmerung.MENUE["aufheller"])
 	_vp.add_child(aufheller)
 
 	var w := Node3D.new()
@@ -408,7 +409,8 @@ func _process(delta: float) -> void:
 	for i in _flackern.size():
 		var licht := _flackern[i]
 		var basis: float = licht.get_meta("basis", 0.55)
-		licht.light_energy = basis * Stil3D.PUNKTLICHT_AUSGLEICH \
+		# In der Dämmerung leuchten Feuer und Fackeln etwas kräftiger.
+		licht.light_energy = basis * Stil3D.PUNKTLICHT_AUSGLEICH * float(Daemmerung.MENUE["licht"]) \
 			* (0.86 + 0.14 * sin(_zeit * 11.0 + i * 2.1) * sin(_zeit * 6.7 + i))
 	# Leichtes Atmen der Helden (Idle-Wippen wie im Dungeon).
 	for held in _helden:
