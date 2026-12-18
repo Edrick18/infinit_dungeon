@@ -11,6 +11,11 @@ const MATERIAL_PREIS := {
 	&"heilkraut": 12, &"manabluete": 12, &"reinigungssalz": 15,
 	&"eisenerz": 25, &"lederreste": 25, &"kristallstaub": 35,
 }
+## Preis eines Werkstoffs oder Krauts auf dieser Stufe (Scaling.gold_preis).
+static func material_preis(id: StringName, level: int) -> int:
+	return Scaling.gold_preis(int(MATERIAL_PREIS.get(id, 0)), level)
+
+
 ## Abweichung des Item-Levels vom Party-Schnitt (±).
 const LEVEL_STREUUNG := 1
 

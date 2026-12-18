@@ -130,7 +130,8 @@ static func _ziel_wuerfeln(art: String, avg_level: int, rng: RandomNumberGenerat
 static func _roll_reward(avg_level: int, rng: RandomNumberGenerator, gold_faktor := 1.0) -> Dictionary:
 	var roll := rng.randf()
 	if roll < 0.45:
-		return {"kind": "gold", "gold": roundi((40 + avg_level * 12 + rng.randi_range(0, 20)) * gold_faktor)}
+		return {"kind": "gold", "gold": roundi((40 + avg_level * 12 + rng.randi_range(0, 20)) * gold_faktor
+			* Scaling.factor(avg_level))}
 	if roll < 0.75:
 		var mat_ids: Array = MaterialLibrary.basis_ids()
 		var first: StringName = mat_ids[rng.randi_range(0, mat_ids.size() - 1)]

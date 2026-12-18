@@ -16,3 +16,12 @@ const GROWTH_PER_LEVEL := 1.03
 
 static func factor(level: int) -> float:
 	return pow(GROWTH_PER_LEVEL, maxi(1, level) - 1)
+
+
+## Preis einer Ware im Dorf (Tränke, Werkstoffe …): `basis` gilt auf Stufe 1 und
+## wächst dann so wie das mittlere Gold aus einem Kampf: (8 + 4 × Stufe + 3) ×
+## Wachstum (die 3 ist der Mittelwert der Zufallsspanne 0..6). So kostet ein
+## Heiltrank auf jeder Stufe gleich viele Kämpfe.
+static func gold_preis(basis: int, level: int) -> int:
+	var stufe := maxi(1, level)
+	return roundi(basis * (11.0 + 4.0 * stufe) / 15.0 * factor(stufe))

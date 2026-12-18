@@ -216,7 +216,7 @@ func _baue_materialien() -> void:
 	_material_list.add_child(_abschnitt_hinweis(Loc.pick("Edlere Werkstoffe (Stahl, Mithril …) und Runen verkauft niemand — die gibt es nur als Beute.",
 		"Finer materials (steel, mithril …) and runes aren't for sale — they only come as loot.")))
 	for id in Haendler.MATERIAL_PREIS:
-		var preis: int = Haendler.MATERIAL_PREIS[id]
+		var preis: int = Haendler.material_preis(id, GameState.preisstufe())
 		var panel := PanelContainer.new()
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
@@ -229,7 +229,7 @@ func _baue_materialien() -> void:
 		row.add_child(info)
 		for menge in [1, 5]:
 			var kaufen := Button.new()
-			kaufen.text = Loc.pick("%d× kaufen (%d G)", "Buy %d× (%d G)") % [menge, preis * menge]
+			kaufen.text = Loc.pick("%d× kaufen (%s G)", "Buy %d× (%s G)") % [menge, Loc.ganzzahl(preis * menge)]
 			kaufen.disabled = GameState.gold < preis * menge
 			var anzahl: int = menge
 			kaufen.pressed.connect(func() -> void:
@@ -468,8 +468,9 @@ func _make_buy_row(def: ConsumableDef) -> Control:
 	row.add_child(wirkung)
 
 	var buy := Button.new()
-	buy.text = Loc.pick("Kaufen (%d G)", "Buy (%d G)") % def.price
-	buy.disabled = GameState.gold < def.price
+	var trank_preis := GameState.trank_preis(def)
+	buy.text = Loc.pick("Kaufen (%s G)", "Buy (%s G)") % Loc.ganzzahl(trank_preis)
+	buy.disabled = GameState.gold < trank_preis
 	buy.pressed.connect(_on_buy.bind(def))
 	row.add_child(buy)
 	return panel

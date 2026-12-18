@@ -1403,15 +1403,15 @@ func _rebuild_stat_allocation() -> void:
 	for stat in StatBlock.STAT_NAMES:
 		invested += maxi(0, _selected.stats.get(stat) - 5)
 	if invested > 0:
-		var cost := 100 + 20 * invested
+		var cost: int = GameState.umskill_kosten(invested)
 		var respec_button := Button.new()
 		var respec_fragt := _respec_id == _selected.get_instance_id()
-		respec_button.text = Loc.pick("Umskillen — %s zurück (%d Gold)",
-			"Respec — refund %s (%d gold)") % [
-			Loc.anzahl(invested, "Punkt", "Punkte", "point", "points"), cost]
+		respec_button.text = Loc.pick("Umskillen — %s zurück (%s Gold)",
+			"Respec — refund %s (%s gold)") % [
+			Loc.anzahl(invested, "Punkt", "Punkte", "point", "points"), Loc.ganzzahl(cost)]
 		if respec_fragt:
-			respec_button.text = Loc.pick("Wirklich umskillen? %d Gold, alle Punkte zurück",
-				"Really respec? %d gold, all points refunded") % cost
+			respec_button.text = Loc.pick("Wirklich umskillen? %s Gold, alle Punkte zurück",
+				"Really respec? %s gold, all points refunded") % Loc.ganzzahl(cost)
 		respec_button.disabled = GameState.gold < cost
 		respec_button.tooltip_text = Loc.pick(
 			"Setzt alle Attribute auf die Basis 5 zurück;\ndie Punkte landen im freien Pool.",
@@ -1420,8 +1420,8 @@ func _rebuild_stat_allocation() -> void:
 			if _respec_id != _selected.get_instance_id():
 				# Kein _refresh: eine laufende Planung bleibt bis zur Bestätigung erhalten.
 				_respec_id = _selected.get_instance_id()
-				respec_button.text = Loc.pick("Wirklich umskillen? %d Gold, alle Punkte zurück",
-					"Really respec? %d gold, all points refunded") % cost
+				respec_button.text = Loc.pick("Wirklich umskillen? %s Gold, alle Punkte zurück",
+					"Really respec? %s gold, all points refunded") % Loc.ganzzahl(cost)
 				return
 			_respec_id = 0
 			GameState.gold -= cost

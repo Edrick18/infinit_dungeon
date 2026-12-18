@@ -844,11 +844,29 @@ func average_party_level() -> int:
 	return maxi(1, roundi(float(total) / party.size()))
 
 
+## Stufe, nach der die Preise im Dorf wachsen: Schnitt der Gruppe.
+func preisstufe() -> int:
+	return average_party_level()
+
+
+## Preis eines Tranks beim Händler auf der aktuellen Preisstufe (0 = nicht käuflich).
+func trank_preis(def: ConsumableDef) -> int:
+	if def.price <= 0:
+		return 0
+	return Scaling.gold_preis(def.price, preisstufe())
+
+
+## Umskillen kostet mehr, je mehr Punkte verteilt sind — und wächst mit der Welt.
+func umskill_kosten(punkte: int) -> int:
+	return roundi((100 + 20 * punkte) * Scaling.factor(preisstufe()))
+
+
 ## Einfache Tränke beim Händler kaufen.
 func buy(def: ConsumableDef) -> bool:
-	if def.price <= 0 or gold < def.price:
+	var preis := trank_preis(def)
+	if preis <= 0 or gold < preis:
 		return false
-	gold -= def.price
+	gold -= preis
 	add_consumable(def.id)
 	return true
 
@@ -927,7 +945,7 @@ func unarchive_card(card: DungeonCard) -> bool:
 
 
 func storage_expansion_cost() -> int:
-	return 100 + storage_expansions * 50
+	return roundi((100 + storage_expansions * 50) * Scaling.factor(preisstufe()))
 
 
 func can_expand_storage() -> bool:
