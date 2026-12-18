@@ -4,7 +4,7 @@ extends Node
 ## Texte, Kinder, die aus ihrem Container ragen, und den Tastatur-Fokus nach
 ## einer Tastenfolge.
 ##   godot --path . res://scripts/dev/layout_pruefung.tscn -- --szene=res://… [--shot=pfad.png]
-##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen]
+##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen] [--helligkeit=0..2]
 ##     [--ebene=N] [--serie=N] [--rastlager (Dungeon: Lauf auf Ebene N mit Serie; Rastlager nach dem Boss)]
 ##     [--wiedergeburten=9,1 (Taverne: die ersten Bank-Helden auf Level 1 mit so vielen Wiedergeburten)]
 ##     [--stufe=S] [--boss] [--feinde=a,b,c] [--riesen (Riesenwuchs-Größe ×1.3)] [--beute=F] [--kartenhueter] [--sieg]
@@ -63,6 +63,9 @@ func _ready() -> void:
 		var t := fenster.split("x")
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 		DisplayServer.window_set_size(Vector2i(int(t[0]), int(t[1])))
+	# --helligkeit=0..2: Dunkler/Normal/Heller (Dungeon, Stadt), nur im Speicher.
+	if _wert("helligkeit") != "":
+		Settings.helligkeit = clampi(int(_wert("helligkeit")), 0, Settings.HELLIGKEITEN.size() - 1)
 	# --skala=F: ganze 2D-Oberfläche vergrößert (nur für diesen Lauf).
 	if _wert("skala") != "":
 		get_tree().root.content_scale_factor = float(_wert("skala"))

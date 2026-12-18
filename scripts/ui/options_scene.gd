@@ -166,6 +166,17 @@ func _baue_anzeige() -> void:
 		Settings.save_settings())
 	_zeile(Loc.pick("Größe der Oberfläche", "Interface size"), groesse)
 
+	var hell := OptionButton.new()
+	for eintrag in [Loc.pick("Dunkler", "Darker"), Loc.pick("Normal", "Normal"), Loc.pick("Heller", "Brighter")]:
+		hell.add_item(eintrag)
+	hell.select(clampi(Settings.helligkeit, 0, Settings.HELLIGKEITEN.size() - 1))
+	hell.tooltip_text = Loc.pick("Belichtung von Dungeon und Stadt. Wirkt beim nächsten Betreten.",
+		"Exposure of dungeon and town. Applies the next time you enter.")
+	hell.item_selected.connect(func(index: int) -> void:
+		Settings.helligkeit = index
+		Settings.save_settings())
+	_zeile(Loc.pick("Helligkeit (Dungeon, Stadt)", "Brightness (dungeon, town)"), hell)
+
 	_schalter(Loc.pick("VSync", "VSync"),
 		Loc.pick("Bildaufbau im Takt des Monitors.", "Frames are synced to the monitor refresh."),
 		Settings.vsync, func(an: bool) -> void:

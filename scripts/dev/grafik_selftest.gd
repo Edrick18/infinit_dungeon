@@ -29,6 +29,7 @@ func _init() -> void:
 	# Wächter bliebe der Test danach trotzdem grün.
 	var waechter := FehlerWaechter.anmelden()
 	_test_biom_stil()
+	_test_daemmerung()
 	_test_figuren_cache_grenze()
 	_test_karten_varianten()
 	_test_wand_hoehe()
@@ -112,6 +113,56 @@ func _test_biom_stil() -> void:
 	_check(int(BiomStil.fuer(99)["biom"]) == Enums.Biome.FOREST, "Unbekanntes Biom fällt auf Wald zurück")
 	var kampf := BiomStil.fuer(Enums.Biome.CAVE)
 	_check(kampf["floor_tint"] is Color and kampf["deco"] is Array, "Datensatz liefert weiter Tönung + Deko (Kampfbühne)")
+
+
+## Dämmerung (Dungeon und Stadt): die Dungeon-Welt arbeitet mit einer
+## dunkleren Kopie des Biom-Stils; der Stil selbst (Kampfraum) bleibt, die
+## Helligkeits-Einstellung skaliert die Belichtung.
+func _test_daemmerung() -> void:
+	print("Dämmerung:")
+	for biom in Enums.Biome.values():
+		var stil := BiomStil.fuer(biom)
+		var boden_vorher: Color = stil["boden"]
+		var d := Daemmerung.dungeon(stil, 1.0)
+		var boden: Color = d["boden"]
+		_check((stil["boden"] as Color) == boden_vorher and float(stil["licht_energie"]) == float(BiomStil.fuer(biom)["licht_energie"]),
+			"Biom %d: der Biom-Stil bleibt unverändert (Kampfraum)" % biom)
+		_check(boden.get_luminance() < boden_vorher.get_luminance(), "Biom %d: Boden dunkler" % biom)
+		_check((d["wand"] as Color).get_luminance() < (stil["wand"] as Color).get_luminance(), "Biom %d: Wand dunkler" % biom)
+		_check(float(d["ambient_energie"]) < float(stil["ambient_energie"]), "Biom %d: weniger Grundlicht" % biom)
+		_check(float(d["licht_energie"]) < float(stil["licht_energie"]), "Biom %d: schwächere Sonne" % biom)
+		_check(float(d["laterne_energie"]) > float(stil["laterne_energie"]), "Biom %d: Laterne kräftiger" % biom)
+		_check(float(d["vignette_plus"]) > float(stil["vignette_plus"]), "Biom %d: stärkerer Bildrand" % biom)
+		if biom == Enums.Biome.INFERNAL:
+			_check(is_equal_approx(boden.s, boden_vorher.s), "Hölle: Farbe bleibt")
+		else:
+			_check(boden.s < boden_vorher.s, "Biom %d: Farbe gedämpft" % biom)
+		_check((d["fuge"] as Color) == (stil["fuge"] as Color), "Biom %d: Fugen leuchten wie zuvor" % biom)
+	var normal := Daemmerung.dungeon(BiomStil.fuer(Enums.Biome.CAVE), 1.0)
+	# Settings ist im -s-Lauf kein Bezeichner: die Faktoren aus dem Skript lesen.
+	var faktoren: Array = (load("res://autoload/settings.gd") as GDScript).get_script_constant_map()["HELLIGKEITEN"]
+	var dunkler := Daemmerung.dungeon(BiomStil.fuer(Enums.Biome.CAVE), float(faktoren[0]))
+	var heller := Daemmerung.dungeon(BiomStil.fuer(Enums.Biome.CAVE), float(faktoren[2]))
+	_check(float(dunkler["belichtung"]) < float(normal["belichtung"]) and float(normal["belichtung"]) < float(heller["belichtung"]),
+		"Helligkeit: Dunkler < Normal < Heller")
+	# Karten mit eigener Verdunkelung („der Finsternis“) rutschen nicht ins Schwarz.
+	var finster := BiomStil.variante(Enums.Biome.CRYPT, [4, 0, 7], 1)
+	var finster_d := Daemmerung.dungeon(finster, 1.0)
+	_check(float(finster_d["belichtung"]) >= minf(float(finster["belichtung"]), Daemmerung.MIN_BELICHTUNG) - 0.0001,
+		"Finsternis: Belichtung nicht unter die Untergrenze")
+	_check(float(finster_d["ambient_energie"]) >= minf(float(finster["ambient_energie"]), Daemmerung.MIN_AMBIENT) - 0.0001,
+		"Finsternis: Grundlicht nicht unter die Untergrenze")
+	_check(float(Daemmerung.STADT["belichtung"]) < 1.0 and float(Daemmerung.STADT["licht"]) > 1.0,
+		"Stadt: dunkler, Feuer und Laternen kräftiger")
+	var env := Environment.new()
+	Stil3D.umgebung(env, Color.WHITE, 0.4)
+	var expo := env.tonemap_exposure
+	Daemmerung.stadt_umgebung(env, 1.0)
+	_check(env.tonemap_exposure < expo, "Stadt: Belichtung gesenkt")
+	var env2 := Environment.new()
+	Stil3D.umgebung(env2, Color.WHITE, 0.4)
+	Daemmerung.dungeon_umgebung(env2, BiomStil.fuer(Enums.Biome.CAVE))
+	_check(env2.fog_enabled and env2.adjustment_saturation < 1.08, "Dungeon: Dunst an, Farben gedämpft")
 
 
 ## Karten-Varianten (BiomStil.fuer_karte): gleiche Karte = gleiche

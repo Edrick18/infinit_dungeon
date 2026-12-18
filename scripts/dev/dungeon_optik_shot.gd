@@ -11,6 +11,7 @@ extends Node
 ##     [--truhe=0..4] (Truhe dieser Seltenheit hinter dem Helden öffnen, Bild im Schein)
 ##     [--marker] (ein Gegner neben dem Helden bemerkt ihn: „!“)
 ##     [--nach=s] (Sekunden zwischen Auslösen und Bild, Standard 0.12)
+##     [--helligkeit=0..2] (Dunkler/Normal/Heller, nur im Speicher)
 ## Schreibt nie einen Spielstand (Slot 99, nur im Speicher).
 
 const TEST_SLOT := 99
@@ -27,6 +28,8 @@ func _wert(name: String, standard := "") -> String:
 func _ready() -> void:
 	_args = OS.get_cmdline_user_args()
 	SaveManager.active_slot = TEST_SLOT
+	if _wert("helligkeit") != "":
+		Settings.helligkeit = clampi(int(_wert("helligkeit")), 0, Settings.HELLIGKEITEN.size() - 1)
 	for h in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne"]:
 		GameState.first_time(h)
 	GameState.party.clear()

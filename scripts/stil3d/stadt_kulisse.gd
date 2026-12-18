@@ -166,21 +166,22 @@ func _szene_bauen() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Stil3D.farbe("hoehle_tief").srgb_to_linear()
-	Stil3D.umgebung(env, Stil3D.farbe("stern").lerp(Stil3D.farbe("lila"), 0.35), 0.4)
+	Stil3D.umgebung(env, Stil3D.farbe("stern").lerp(Stil3D.farbe("lila"), 0.35), float(Daemmerung.STADT["ambient"]))
+	Daemmerung.stadt_umgebung(env)
 	welt.environment = env
 	_vp.add_child(welt)
 	_nebel()
 	var mond := DirectionalLight3D.new()
 	mond.rotation_degrees = Vector3(-50, 35, 0)
 	mond.light_color = Stil3D.farbe("stern")
-	mond.light_energy = 0.34
+	mond.light_energy = float(Daemmerung.STADT["mond"])
 	mond.shadow_enabled = true
 	mond.directional_shadow_max_distance = 30.0
 	_vp.add_child(mond)
 	var aufheller := DirectionalLight3D.new()
 	aufheller.rotation_degrees = Vector3(-25, 0, 0)
 	aufheller.light_color = Stil3D.farbe("laterne")
-	aufheller.light_energy = 0.28
+	aufheller.light_energy = float(Daemmerung.STADT["aufheller"])
 	_vp.add_child(aufheller)
 
 	var w := Node3D.new()
@@ -754,5 +755,6 @@ func _process(delta: float) -> void:
 	for i in _flackern.size():
 		var licht := _flackern[i]
 		var basis: float = licht.get_meta("basis", 0.55)
-		licht.light_energy = basis * Stil3D.PUNKTLICHT_AUSGLEICH \
+		# In der Dämmerung leuchten Feuer, Fackeln und Laternen etwas kräftiger.
+		licht.light_energy = basis * Stil3D.PUNKTLICHT_AUSGLEICH * float(Daemmerung.STADT["licht"]) \
 			* (0.86 + 0.14 * sin(_zeit * 11.0 + i * 2.1) * sin(_zeit * 6.7 + i))

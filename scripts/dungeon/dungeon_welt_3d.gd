@@ -117,10 +117,12 @@ var _zeit := 0.0
 
 # --- Aufbau ------------------------------------------------------------------
 
-## stil = BiomStil.fuer(biom) (bzw. DungeonWelt3D.biom_stil).
+## stil = BiomStil.fuer(biom) (bzw. DungeonWelt3D.biom_stil); die Welt
+## arbeitet mit der abgedunkelten Kopie (Daemmerung) — der Stil selbst und
+## der Kampfraum bleiben unverändert.
 func aufbauen(map: DungeonMap, stil: Dictionary, deko: Array[Dictionary], start_px: Vector2) -> void:
 	_map = map
-	_stil = stil
+	_stil = Daemmerung.dungeon(stil)
 	_blob_mat = WeltMaterial.material("blob", {"deckkraft": 0.55})
 	_ring_mat = WeltMaterial.material("blob", {"farbe": Stil3D.farbe("gold"), "deckkraft": 0.85, "ring": 1.0})
 	_umgebung()
@@ -183,6 +185,7 @@ func _umgebung() -> void:
 	env.background_color = (_stil["tief"] as Color).srgb_to_linear()  # BG-Farbe erwartet linear
 	Stil3D.umgebung(env, _stil["ambient"], _stil["ambient_energie"])
 	env.tonemap_exposure *= float(_stil.get("belichtung", 1.0))
+	Daemmerung.dungeon_umgebung(env, _stil)
 	welt.environment = env
 	add_child(welt)
 	var sonne := DirectionalLight3D.new()
