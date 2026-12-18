@@ -165,11 +165,24 @@ func _ready() -> void:
 		GameState.current_run["tresore"] = []
 	if map.tresor_cell.x >= 0 and floor_index not in GameState.current_run["tresore"]:
 		_tresor = {"pos": DungeonMap.cell_center_px(map.tresor_cell)}
+	# Arena: Treppe und Beute-Truhe gibt es erst nach dem Sieg über die dritte Welle.
+	EbenenArten.ausgang_anwenden(map, GameState.current_run["defeated"], GameState.current_run["opened"],
+		floor_index, FLOOR_ID_OFFSET)
+	# Steht der Held beim Laden schon auf der Treppe, die erst jetzt erscheint (letzte
+	# Welle nahe der Treppe besiegt), steigt er nicht von selbst hinab: erst absteigen
+	# und wieder betreten.
+	if map.ebenen_art == DungeonGenerator.EbenenArt.ARENA and map.stairs_cell.x >= 0:
+		_treppe_nah = player_pos.distance_to(DungeonMap.cell_center_px(map.stairs_cell)) < CONTACT_DIST
 	# Gegner-Bestand der Ebene (dynamisch: kommen und gehen, siehe GegnerNachschub).
 	_gegner_max = map.enemies.size()
 	_nachschub_rng.randomize()
 	_nachschub_timer = GegnerNachschub.nachschub_zeit(_nachschub_rng)
-	for eintrag in GegnerNachschub.bestand(GameState.current_run, map, floor_index, FLOOR_ID_OFFSET):
+	var bestand := GegnerNachschub.bestand(GameState.current_run, map, floor_index, FLOOR_ID_OFFSET)
+	# Arena: die nächste Welle rückt nach (der Host; Gäste bekommen den Bestand von ihm).
+	if not GameState.coop_guest_run and EbenenArten.nachruecken(map, bestand, GameState.current_run["defeated"],
+			floor_index, FLOOR_ID_OFFSET):
+		_notify_coop_state()
+	for eintrag in bestand:
 		_gegner_hinzufuegen(int(eintrag[0]), Vector2i(int(eintrag[1]), int(eintrag[2])))
 	for chest in map.chests:
 		if _floor_id(chest["id"]) in GameState.current_run["opened"]:
@@ -228,6 +241,7 @@ func _ready() -> void:
 
 	var style := DungeonWelt3D.karten_stil(card)
 	DungeonGenerator.tiefen_licht_anwenden(style, DungeonGenerator.tiefe(floor_index))
+	EbenenArten.licht_anwenden(style, map.ebenen_art)
 	_generate_decorations(style["deco"])
 	_welt = DungeonWelt3D.new()
 	add_child(_welt)
@@ -247,6 +261,7 @@ func _ready() -> void:
 	_ebenen_hinweis()
 	_gefangene_pruefen()
 	_bewachte_truhe_pruefen()
+	_arena_melden()
 	var schluessel := _schluessel_text()
 	if not schluessel.is_empty():
 		Sfx.play(&"seltener_fund")
@@ -316,7 +331,7 @@ func _process(delta: float) -> void:
 	_welt.aktualisieren(delta, self)
 	_hud.aktualisieren(card.display_name, {
 		"stufe": Loc.pick("Stufe %d", "Tier %d") % card.tier,
-		"ebene": DungeonGenerator.ebenen_text(floor_index, map.has_boss),
+		"ebene": _ebenen_chip(),
 		"ziel": DungeonGenerator.boss_ziel_text(floor_index, map.has_boss),
 		"serie": DungeonGenerator.serien_chip(GameState.serie()),
 		"gegner": Loc.pick("Gegner %d", "Enemies %d") % (_enemies.size() + (1 if _boss_alive else 0)),
@@ -328,6 +343,32 @@ func _process(delta: float) -> void:
 	}, GameState.party)
 	if _minimap != null:
 		_minimap.aktualisieren()
+
+
+## Ebenen-Chip: „Ebene 4 · Arena · Welle 2/3 (Gegner +1)“.
+func _ebenen_chip() -> String:
+	var text := DungeonGenerator.ebenen_text(floor_index, map.has_boss)
+	if map.ebenen_art != DungeonGenerator.EbenenArt.NORMAL:
+		text += " · " + EbenenArten.chip(map, GameState.current_run["defeated"], floor_index, FLOOR_ID_OFFSET)
+	return text
+
+
+## Arena: beim Wellenwechsel (und nach dem Sieg) eine kurze Meldung; die erste
+## Welle steht schon im Hinweis beim Betreten der Ebene.
+func _arena_melden() -> void:
+	if map.ebenen_art != DungeonGenerator.EbenenArt.ARENA:
+		return
+	var defeated: Array = GameState.current_run["defeated"]
+	var aktuelle := EbenenArten.welle(map, defeated, floor_index, FLOOR_ID_OFFSET)
+	if not GameState.current_run.has("arena_gemeldet"):
+		GameState.current_run["arena_gemeldet"] = {}
+	var gemeldet: Dictionary = GameState.current_run["arena_gemeldet"]
+	var schluessel := str(floor_index)
+	var zuletzt := int(gemeldet.get(schluessel, 0))
+	if aktuelle == zuletzt:
+		return
+	gemeldet[schluessel] = aktuelle
+	_show_message(EbenenArten.wellen_meldung(map, defeated, floor_index, FLOOR_ID_OFFSET))
 
 
 ## Chip für den Schrein-Segen, der auf den nächsten Kampf wartet (leer:
@@ -1495,8 +1536,8 @@ func _gegner_bestand() -> Array:
 ## Gegner gehen nach ihrer Lebenszeit (nie, solange sie jagen oder man sie
 ## sieht); freie Plätze füllt nach kurzer Zeit ein Neuer, weit weg vom Helden.
 func _gegner_nachschub(delta: float) -> void:
-	if _entering_battle or map.has_boss:
-		return  # Boss-Ebene: kein Nachschub, der Boss wartet allein
+	if _entering_battle or map.has_boss or map.ebenen_art == DungeonGenerator.EbenenArt.ARENA:
+		return  # Boss-Ebene: kein Nachschub, der Boss wartet allein; Arena: nur die Wellen
 	var geaendert := false
 	var bereich := _visible_cell_range()
 	for enemy in _enemies.duplicate():
@@ -1571,9 +1612,15 @@ func _update_visibility() -> void:
 		return  # gleicher Zellbereich » gleiche Zellen, nichts neu schreiben
 	_sicht_bereich = view
 	_visible_cells.clear()
+	# Labyrinth: nur die Umgebung des Helden zählt als gesehen, sonst zeigte die
+	# Minimap kleiner Karten das ganze Labyrinth schon beim Start.
+	var nah := map.ebenen_art == DungeonGenerator.EbenenArt.LABYRINTH
+	var held_zelle := _pos_to_cell(player_pos)
 	for y in range(view[1], view[3]):
 		for x in range(view[0], view[2]):
 			var cell := Vector2i(x, y)
+			if nah and maxi(absi(x - held_zelle.x), absi(y - held_zelle.y)) > DungeonGenerator.LABYRINTH_SICHT:
+				continue
 			_visible_cells[cell] = true
 			_explored_cells[cell] = true
 
@@ -2037,6 +2084,9 @@ func _ebenen_hinweis() -> void:
 	if card.tiefen_regel != &"" and int(GameState.current_run.get("tiefe_gezeigt", 0)) != tiefe:
 		GameState.current_run["tiefe_gezeigt"] = tiefe
 		zeilen.append(DungeonGenerator.tiefen_hinweis(card, floor_index))
+	var art_hinweis := EbenenArten.hinweis(map.ebenen_art)
+	if not art_hinweis.is_empty():
+		zeilen.append(art_hinweis)
 	if not _tresor.is_empty() and not hat_schluessel():
 		zeilen.append(Loc.pick("Auf dieser Ebene steht ein Tresor. Ein Gegner trägt den Schlüssel.",
 			"There is a vault on this floor. An enemy carries the key."))

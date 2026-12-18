@@ -27,6 +27,15 @@ var events: Array[Dictionary] = []   ## {"id": int, "cell": Vector2i, "type": Du
 var tresor_cell := Vector2i(-1, -1)
 var schluessel_id := -1
 
+## Besondere Ebene (DungeonGenerator.EbenenArt; 0 = normal). Siehe EbenenArten.
+var ebenen_art := 0
+## Arena: Gegner je Welle ({"id","cell"}; `enemies` hält nur die erste Welle),
+## die echte Treppe (stairs_cell ist bis zum Sieg leer: EbenenArten.ausgang_anwenden)
+## und die Beute-Truhe nach dem Sieg.
+var arena_wellen: Array = []
+var arena_treppe := Vector2i(-1, -1)
+var arena_truhe: Dictionary = {}
+
 
 func in_bounds(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < width and cell.y < height

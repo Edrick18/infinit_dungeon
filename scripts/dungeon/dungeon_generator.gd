@@ -11,6 +11,10 @@ extends RefCounted
 
 enum Layout { CAVES, ROOMS, TUNNELS }
 
+## Besondere Ebenen (2026-12-18, siehe EbenenArten): ersetzen ab und zu eine
+## normale Ebene. NORMAL = 0 (DungeonMap.ebenen_art ist ohne Art 0).
+enum EbenenArt { NORMAL, SCHATZ, ARENA, LABYRINTH, DUNKEL }
+
 ## Dungeon-Events (KEINE Fallen — Design-Entscheidung): Schreine helfen,
 ## Opfersteine tauschen HP gegen Schätze, Risiko-Truhen locken mit dicker
 ## Beute — oder einem Mimic.
@@ -157,6 +161,31 @@ static func auftakt_faktor(card: DungeonCard, floor_index: int) -> float:
 	return float(gegner_gruppen(card.tier)) / AUFTAKT_GRUPPEN
 
 
+## Besondere Ebenen: ab diesem Ebenen-Index (Index 3 = Ebene 4, der erste
+## Abschnitt bleibt gewöhnlich) und mit dieser Chance je normaler Ebene
+## (Lutz 2026-12-18: etwa jede 6.). Eigener Würfel aus dem Karten-Seed: Art und
+## Ort der Ebene stehen fest, sonst ändert sich nichts an bestehenden Ebenen.
+const EBENEN_ART_AB := 3
+const EBENEN_ART_CHANCE := 1.0 / 6.0
+const SCHATZ_TRUHEN_FAKTOR := 3
+const SCHATZ_GRUPPEN_TEILER := 3
+const LABYRINTH_GRUPPEN_TEILER := 2
+
+
+## Art der Ebene: NORMAL auf Boss-Ebenen und vor Ebene 4, sonst mit der
+## Chance eine der vier besonderen Arten. Beide Würfe werden immer gezogen.
+static func ebenen_art(card: DungeonCard, floor_index: int) -> int:
+	if card == null or floor_index < EBENEN_ART_AB or ist_boss_ebene(card, floor_index):
+		return EbenenArt.NORMAL
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([card.seed, floor_index, "ebenenart"])
+	var wurf := rng.randf()
+	var art := rng.randi_range(0, 3)
+	if wurf >= EBENEN_ART_CHANCE:
+		return EbenenArt.NORMAL
+	return [EbenenArt.SCHATZ, EbenenArt.ARENA, EbenenArt.LABYRINTH, EbenenArt.DUNKEL][art]
+
+
 ## Endlose Ebenen (Lutz 2026-11-09): Jede Karte hat unendlich viele Ebenen.
 ## Jede dritte Ebene (Ebene 3, 6, 9 … = Index 2, 5, 8 …) ist eine Boss-Ebene;
 ## danach geht es per Treppe weiter. Die Gegner steigen alle drei Ebenen um
@@ -198,7 +227,9 @@ static func tiefen_bonus(floor_index: int) -> int:
 ## Gegnerstufe einer Ebene: Kartenstufe + Tiefen-Bonus + Raritäts-Bonus.
 ## Gilt auch für Truhen, Tresor und Kampfbeute dieser Ebene.
 static func gegner_stufe(card: DungeonCard, floor_index: int) -> int:
-	return card.tier + tiefen_bonus(floor_index) + card.rarity_level_bonus()
+	# Dunkle Ebene: Gegner (und damit Truhen und Beute) eine Stufe höher.
+	var dunkel := 1 if ebenen_art(card, floor_index) == EbenenArt.DUNKEL else 0
+	return card.tier + tiefen_bonus(floor_index) + card.rarity_level_bonus() + dunkel
 
 
 ## Tiefe (0 = Ebene 1–10, 1 = Ebene 11–20 …): dunkleres Licht und ab Tiefe 1
@@ -293,6 +324,9 @@ static func generate(card: DungeonCard, floor_index := 0,
 		width := -1, height := -1) -> DungeonMap:
 	if ist_boss_ebene(card, floor_index):
 		return _boss_ebene()
+	var art := ebenen_art(card, floor_index)
+	if art == EbenenArt.ARENA:
+		return _arena_ebene(card, floor_index)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = card.seed + floor_index * 31337
 
@@ -307,15 +341,20 @@ static func generate(card: DungeonCard, floor_index := 0,
 	map.height = height
 	map.cells.resize(width * height)
 
-	match layout_for(card, floor_index):
-		Layout.CAVES:
-			_carve_caves(map, rng)
-		Layout.ROOMS:
-			_carve_rooms(map, rng)
-		Layout.TUNNELS:
-			_carve_tunnels(map, rng)
+	map.ebenen_art = art
+	var start := Vector2i(width / 2, height / 2)
+	if art == EbenenArt.LABYRINTH:
+		start = _carve_labyrinth(map, rng)
+	else:
+		match layout_for(card, floor_index):
+			Layout.CAVES:
+				_carve_caves(map, rng)
+			Layout.ROOMS:
+				_carve_rooms(map, rng)
+			Layout.TUNNELS:
+				_carve_tunnels(map, rng)
 
-	map.spawn = Vector2i(width / 2, height / 2)
+	map.spawn = start
 	map.set_floor(map.spawn)
 	# Vom Spawn aus unerreichbare Bodenzellen wieder zumauern — dort dürfen
 	# nie Gegner, Truhen oder der Boss landen.
@@ -343,8 +382,18 @@ static func generate(card: DungeonCard, floor_index := 0,
 	if card.tier >= 5:
 		event_count += 1
 
+	# Besondere Ebenen verschieben die Verteilung: Schatzebene viele Truhen und
+	# wenige Gegner, Labyrinth wenige Gegner (und seine große Truhe unten).
+	if art == EbenenArt.SCHATZ:
+		enemy_count = maxi(2, enemy_count / SCHATZ_GRUPPEN_TEILER)
+		chest_count *= SCHATZ_TRUHEN_FAKTOR
+	elif art == EbenenArt.LABYRINTH:
+		enemy_count = maxi(3, enemy_count / LABYRINTH_GRUPPEN_TEILER)
+
 	_place_enemies(map, rng, dist, enemy_count)
 	_place_chests(map, rng, dist, gegner_stufe(card, floor_index), chest_count, floor_index, card)
+	if art == EbenenArt.LABYRINTH:
+		_labyrinth_truhe(map, card, floor_index)
 	_place_events(map, rng, dist, event_count)
 	# Mimics stehen NICHT in der Karte fest: jede Truhe würfelt beim Öffnen
 	# (Lutz 2026-10-24 — man soll sie vorher nicht erkennen oder sich merken).
@@ -499,6 +548,193 @@ static func _carve_tunnels(map: DungeonMap, rng: RandomNumberGenerator) -> void:
 			walkers[i] = pos
 
 
+## Labyrinth: Gänge von 2 Feldern Breite zwischen 1 Feld dicken Wänden. Die
+## Knoten (2×2 Felder, Abstand 3) verbindet ein Tiefensuche-Labyrinth, dazu
+## ein paar zusätzliche Durchbrüche, damit es auch Schleifen gibt. Gibt den
+## Startpunkt zurück (Knoten in der Mitte).
+const LABYRINTH_DURCHBRUCH := 0.06   ## Anteil zusätzlicher Verbindungen je Knoten
+
+
+static func _carve_labyrinth(map: DungeonMap, rng: RandomNumberGenerator) -> Vector2i:
+	var nx := (map.width - 1) / 3
+	var ny := (map.height - 1) / 3
+	var besucht := {}
+	var start := Vector2i(nx / 2, ny / 2)
+	var stapel: Array[Vector2i] = [start]
+	besucht[start] = true
+	_knoten_frei(map, start)
+	var richtungen := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
+	while not stapel.is_empty():
+		var jetzt := stapel[stapel.size() - 1]
+		var frei: Array[Vector2i] = []
+		for r: Vector2i in richtungen:
+			var nachbar := jetzt + r
+			if nachbar.x >= 0 and nachbar.y >= 0 and nachbar.x < nx and nachbar.y < ny and not besucht.has(nachbar):
+				frei.append(nachbar)
+		if frei.is_empty():
+			stapel.pop_back()
+			continue
+		var weiter := frei[rng.randi_range(0, frei.size() - 1)]
+		besucht[weiter] = true
+		_knoten_frei(map, weiter)
+		_knoten_verbinden(map, jetzt, weiter)
+		stapel.append(weiter)
+	# Zusätzliche Durchbrüche: Schleifen, damit nicht jeder Weg eine Sackgasse ist.
+	for i in roundi(nx * ny * LABYRINTH_DURCHBRUCH):
+		var knoten := Vector2i(rng.randi_range(0, nx - 2), rng.randi_range(0, ny - 2))
+		var r: Vector2i = Vector2i.RIGHT if rng.randf() < 0.5 else Vector2i.DOWN
+		_knoten_verbinden(map, knoten, knoten + r)
+	return Vector2i(1 + 3 * start.x, 1 + 3 * start.y)
+
+
+static func _knoten_frei(map: DungeonMap, knoten: Vector2i) -> void:
+	for dx in 2:
+		for dy in 2:
+			map.set_floor(Vector2i(1 + 3 * knoten.x + dx, 1 + 3 * knoten.y + dy))
+
+
+## Öffnet die Wand (2 Felder) zwischen zwei benachbarten Knoten.
+static func _knoten_verbinden(map: DungeonMap, a: Vector2i, b: Vector2i) -> void:
+	var kleiner := Vector2i(mini(a.x, b.x), mini(a.y, b.y))
+	for i in 2:
+		if a.y == b.y:
+			map.set_floor(Vector2i(1 + 3 * kleiner.x + 2, 1 + 3 * kleiner.y + i))
+		else:
+			map.set_floor(Vector2i(1 + 3 * kleiner.x + i, 1 + 3 * kleiner.y + 2))
+	_knoten_frei(map, a)
+	_knoten_frei(map, b)
+
+
+## Große Truhe des Labyrinths: am Ende eines Seitenwegs, so weit vom Start wie
+## möglich, aber nicht neben der Treppe (mindestens 12 Wegfelder davon).
+## Mindestens Selten, mehr Gold. Eigener Würfel.
+const LABYRINTH_TRUHE_ABSTAND := 12
+## Im Labyrinth gilt nur diese Umgebung (Felder um den Helden, Quadrat) als
+## gesehen: die Minimap deckt das Labyrinth beim Gehen auf, nicht schon am Start.
+const LABYRINTH_SICHT := 9
+const LABYRINTH_TRUHE_GOLD := 2.0
+
+
+static func _labyrinth_truhe(map: DungeonMap, card: DungeonCard, floor_index: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([card.seed, floor_index, "labyrinth"])
+	var wurf := rng.randf()
+	var ab_start := map.distances_from(map.spawn)
+	var ab_treppe := map.distances_from(map.stairs_cell)
+	var belegt := {map.spawn: true, map.stairs_cell: true}
+	for liste in [map.enemies, map.chests]:
+		for eintrag in liste:
+			belegt[eintrag["cell"]] = true
+	var ziel := Vector2i(-1, -1)
+	var weit := -1
+	for cell: Vector2i in ab_start:
+		if belegt.has(cell) or int(ab_treppe.get(cell, 0)) < LABYRINTH_TRUHE_ABSTAND:
+			continue
+		if int(ab_start[cell]) > weit:
+			weit = int(ab_start[cell])
+			ziel = cell
+	if ziel.x < 0:
+		return
+	var stufe := gegner_stufe(card, floor_index)
+	var seltenheit := Enums.Rarity.RARE
+	if wurf >= 0.95:
+		seltenheit = Enums.Rarity.LEGENDARY
+	elif wurf >= 0.6:
+		seltenheit = Enums.Rarity.EPIC
+	var id := map.chests.size()
+	for truhe in map.chests:
+		id = maxi(id, int(truhe["id"]) + 1)
+	map.chests.append({
+		"id": id, "cell": ziel,
+		"gold": roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * LABYRINTH_TRUHE_GOLD * Scaling.factor(stufe)),
+		"rarity": seltenheit,
+	})
+
+
+# --- Arena -----------------------------------------------------------------------
+## Eine Halle mit ein paar Säulen, Start links, (verborgene) Treppe rechts.
+## Drei Wellen Gegner (EbenenArten.WELLEN_GRUPPEN), die Beute-Truhe vor der
+## Treppe erscheint erst nach dem Sieg. Keine Ereignisse, kein Tresor.
+const ARENA_BREITE := 33
+const ARENA_HOEHE := 23
+const ARENA_SAEULEN := 7
+const ARENA_ABSTAND := 4          ## Mindestabstand der Gruppen untereinander
+const ARENA_MIN_START := 9        ## Wegfelder: so weit weg vom Start stehen Gegner
+const ARENA_TRUHE_GOLD := 3.0
+
+
+static func _arena_ebene(card: DungeonCard, floor_index: int) -> DungeonMap:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([card.seed, floor_index, "arena"])
+	var map := DungeonMap.new()
+	map.ebenen_art = EbenenArt.ARENA
+	map.width = ARENA_BREITE
+	map.height = ARENA_HOEHE
+	map.cells.resize(map.width * map.height)
+	for y in range(2, map.height - 2):
+		for x in range(2, map.width - 2):
+			map.set_floor(Vector2i(x, y))
+	var mitte := map.height / 2
+	map.spawn = Vector2i(4, mitte)
+	map.arena_treppe = Vector2i(map.width - 5, mitte)
+	map.stairs_cell = map.arena_treppe
+	# Säulen (2×2 Wand): nie am Rand, nie nahe beieinander, Start und Treppe frei.
+	var saeulen: Array[Vector2i] = []
+	for versuch in 200:
+		if saeulen.size() >= ARENA_SAEULEN:
+			break
+		var pos := Vector2i(rng.randi_range(6, map.width - 9), rng.randi_range(5, map.height - 7))
+		if absi(pos.x - map.spawn.x) < 5 and absi(pos.y - map.spawn.y) < 5:
+			continue
+		if absi(pos.x - map.arena_treppe.x) < 5 and absi(pos.y - map.arena_treppe.y) < 5:
+			continue
+		var zu_nah := false
+		for andere in saeulen:
+			if maxi(absi(pos.x - andere.x), absi(pos.y - andere.y)) < 5:
+				zu_nah = true
+				break
+		if zu_nah:
+			continue
+		saeulen.append(pos)
+		for dx in 2:
+			for dy in 2:
+				map.cells[(pos.y + dy) * map.width + pos.x + dx] = 0
+	var dist := map.distances_from(map.spawn)
+	# Gegner: wellenweise, weit vom Start und von der Treppe, mit Abstand.
+	var kandidaten := _shuffled_floor(map, rng)
+	var platziert: Array[Vector2i] = []
+	for w in EbenenArten.WELLEN:
+		var welle: Array[Dictionary] = []
+		var anzahl := EbenenArten.WELLEN_GRUPPEN[w]
+		for cell in kandidaten:
+			if welle.size() >= anzahl:
+				break
+			if not dist.has(cell) or dist[cell] < ARENA_MIN_START or cell in platziert:
+				continue
+			if absi(cell.x - map.arena_treppe.x) + absi(cell.y - map.arena_treppe.y) < 5:
+				continue
+			var zu_nah := false
+			for andere in platziert:
+				if (cell - andere).length() < ARENA_ABSTAND:
+					zu_nah = true
+					break
+			if zu_nah:
+				continue
+			platziert.append(cell)
+			welle.append({"id": w * EbenenArten.WELLEN_ID_SCHRITT + welle.size(), "cell": cell})
+		map.arena_wellen.append(welle)
+	map.enemies.assign(map.arena_wellen[0])
+	# Beute-Truhe nach dem Sieg: mindestens Episch, viel Gold.
+	var stufe := gegner_stufe(card, floor_index)
+	var wurf := rng.randf()
+	map.arena_truhe = {
+		"id": 0, "cell": Vector2i(map.width - 8, mitte),
+		"gold": roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * ARENA_TRUHE_GOLD * Scaling.factor(stufe)),
+		"rarity": Enums.Rarity.LEGENDARY if wurf >= 0.75 else Enums.Rarity.EPIC,
+	}
+	return map
+
+
 ## Alles, was vom Spawn aus nicht erreichbar ist, wird wieder Wand.
 static func _prune_unreachable(map: DungeonMap) -> void:
 	var dist := map.distances_from(map.spawn)
@@ -576,6 +812,8 @@ static func _place_chests(map: DungeonMap, rng: RandomNumberGenerator,
 		for stufe in karten_bonus:
 			if karten_rng.randf() < TRUHEN_BONUS_JE_KARTENSTUFE:
 				rarity = mini(rarity + 1, Enums.Rarity.LEGENDARY) as Enums.Rarity
+		if map.ebenen_art == EbenenArt.DUNKEL:
+			rarity = mini(rarity + 1, Enums.Rarity.LEGENDARY) as Enums.Rarity
 		map.chests.append({
 			"id": next_id, "cell": cell,
 			# Gold wächst mit der Welt-Kurve wie Kampfgold (Spieltest 2026-10-23).

@@ -20,6 +20,7 @@ func _init() -> void:
 	_test_events()
 	_test_seltene_ereignisse()
 	_test_zusatzereignisse()
+	_test_ebenen_arten()
 	_test_raststaette()
 	_test_chest_rarities()
 	_test_map_growth()
@@ -86,7 +87,14 @@ func _test_placements() -> void:
 		"Kopfzeile nennt die nächste Boss-Ebene")
 	var start := CardFactory.make_starter_card()
 	var auftakt := DungeonGenerator.generate(start, 0)
-	var danach := DungeonGenerator.generate(start, 3)
+	# Die Startkarte hat einen zufälligen Seed: eine gewöhnliche Ebene nach dem
+	# Auftakt nehmen (besondere Ebenen verteilen die Gegner anders).
+	var danach_ebene := 3
+	for ebene in [3, 4, 6, 7, 9]:
+		if DungeonGenerator.ebenen_art(start, ebene) == DungeonGenerator.EbenenArt.NORMAL:
+			danach_ebene = ebene
+			break
+	var danach := DungeonGenerator.generate(start, danach_ebene)
 	_check(auftakt.enemies.size() == DungeonGenerator.AUFTAKT_GRUPPEN
 		and danach.enemies.size() == DungeonGenerator.gegner_gruppen(start.tier),
 		"Startkarte: %d Gruppen bis zum ersten Boss, danach %d" % [auftakt.enemies.size(), danach.enemies.size()])
@@ -622,7 +630,11 @@ func _test_boss_figur() -> void:
 ## Start, Treppe und Tresor sind dabei unverändert geblieben (verglichen).
 ## 2026-12-18: bewachte Truhe und Wunschbrunnen sind wie die Raststätte
 ## ausgeblendet (sie kommen ganz hinten dazu); die Summe blieb dabei gleich.
-const KARTEN_PRUEFSUMME := 2422401076
+## 2026-12-18: besondere Ebenen (EbenenArten) sind ausgespart; die Summe der
+## übrigen Ebenen ist neu gemessen. Vorher gegen den Stand davor geprüft: alle
+## 1.302 normalen Ebenen einer Stichprobe (60 Karten × 24 Ebenen, mit Boss-
+## Ebenen) hatten denselben Hash, nur die 138 besonderen Ebenen wichen ab.
+const KARTEN_PRUEFSUMME := 2472090848
 const SPAETE_ARTEN: Array[int] = [DungeonGenerator.EventType.RASTSTAETTE,
 	DungeonGenerator.EventType.WAECHTER_TRUHE, DungeonGenerator.EventType.BRUNNEN]
 
@@ -633,6 +645,8 @@ func _karten_pruefsumme() -> int:
 		for i in 12:
 			var card := _card(910000 + i * 7919 + stufe, stufe)
 			for ebene in [0, 1, 3, 4]:
+				if DungeonGenerator.ebenen_art(card, ebene) != DungeonGenerator.EbenenArt.NORMAL:
+					continue
 				var map := DungeonGenerator.generate(card, ebene)
 				var events: Array = []
 				for event in map.events:
@@ -664,6 +678,8 @@ func _test_raststaette() -> void:
 				karte.card_affix_ids = [&"bevoelkert", &"schatz"] as Array[StringName]
 			for ebene in [0, 1, 3, 4, 7]:
 				var map := DungeonGenerator.generate(karte, ebene)
+				if map.ebenen_art == DungeonGenerator.EbenenArt.ARENA:
+					continue  # die Arena hat keine Raststätte (siehe _test_ebenen_arten)
 				ebenen += 1
 				var rast := _raststaetten(map)
 				if rast.size() != 1:
@@ -844,6 +860,179 @@ func _test_zusatzereignisse() -> void:
 			var hinweis := DungeonGenerator.ereignis_hinweis(art, "E")
 			_check(hinweis.contains("[E]") and hinweis.length() > 30, "Hinweis (%s) für Art %d" % [code, art])
 	Loc.language = sprache
+
+
+# --- Besondere Ebenen (EbenenArten) --------------------------------------------------
+
+## Höchstens so viele Beispiel-Ebenen je Art werden im Einzelnen geprüft.
+const EBENEN_BEISPIELE := 40
+
+
+func _test_ebenen_arten() -> void:
+	print("Besondere Ebenen (Schatzebene, Arena, Labyrinth, Dunkle Ebene):")
+	var Art := DungeonGenerator.EbenenArt
+	var zaehl := {Art.NORMAL: 0, Art.SCHATZ: 0, Art.ARENA: 0, Art.LABYRINTH: 0, Art.DUNKEL: 0}
+	var beispiele := {Art.SCHATZ: [], Art.ARENA: [], Art.LABYRINTH: [], Art.DUNKEL: []}
+	var frueh_normal := true
+	var gleich := true
+	for i in 500:
+		var karte := _card(70000 + i * 17, 1 + i % 40)
+		for ebene in 36:
+			var art := DungeonGenerator.ebenen_art(karte, ebene)
+			gleich = gleich and art == DungeonGenerator.ebenen_art(karte, ebene)
+			if ebene < DungeonGenerator.EBENEN_ART_AB or DungeonGenerator.ist_boss_ebene(karte, ebene):
+				frueh_normal = frueh_normal and art == Art.NORMAL
+				continue
+			zaehl[art] += 1
+			if art != Art.NORMAL and beispiele[art].size() < EBENEN_BEISPIELE:
+				beispiele[art].append([karte, ebene])
+	var geeignet: int = zaehl.values().reduce(func(a: int, b: int) -> int: return a + b, 0)
+	var besonders: int = geeignet - int(zaehl[Art.NORMAL])
+	print("  %d geeignete Ebenen: %s" % [geeignet, zaehl])
+	_check(frueh_normal, "Ebenen 1 bis 3 und alle Boss-Ebenen bleiben gewöhnlich")
+	_check(gleich, "gleiche Karte, gleiche Art (Seed)")
+	_check(besonders > geeignet * 0.13 and besonders < geeignet * 0.20,
+		"etwa jede 6. normale Ebene ist besonders (%d von %d)" % [besonders, geeignet])
+	for art in [Art.SCHATZ, Art.ARENA, Art.LABYRINTH, Art.DUNKEL]:
+		_check(int(zaehl[art]) > geeignet * 0.025 and int(zaehl[art]) < geeignet * 0.07,
+			"Art %d kommt in etwa gleich oft vor (%d)" % [art, int(zaehl[art])])
+
+	# Schatzebene: viele Truhen, wenige Gegner.
+	var schatz_ok := true
+	for paar in beispiele[Art.SCHATZ]:
+		var karte: DungeonCard = paar[0]
+		var map := DungeonGenerator.generate(karte, int(paar[1]))
+		var dist := map.distances_from(map.spawn)
+		var basis := DungeonGenerator.CHEST_COUNT + DungeonGenerator.size_steps(karte.tier)
+		schatz_ok = schatz_ok and map.ebenen_art == Art.SCHATZ and map.chests.size() >= basis * 2 \
+			and map.enemies.size() <= maxi(2, DungeonGenerator.gruppen_auf(karte, int(paar[1])) / 3) \
+			and dist.has(map.stairs_cell)
+	_check(schatz_ok, "Schatzebene: mindestens doppelt so viele Truhen wie sonst, höchstens ein Drittel der Gegner")
+
+	# Labyrinth: nur 2 Felder breite Gänge, wenige Gegner, große Truhe weit von der Treppe.
+	var labyrinth_ok := true
+	var gaenge_ok := true
+	var truhe_ok := true
+	for paar in beispiele[Art.LABYRINTH]:
+		var karte: DungeonCard = paar[0]
+		var map := DungeonGenerator.generate(karte, int(paar[1]))
+		var dist := map.distances_from(map.spawn)
+		labyrinth_ok = labyrinth_ok and map.ebenen_art == Art.LABYRINTH and dist.has(map.stairs_cell) \
+			and map.enemies.size() <= maxi(3, DungeonGenerator.gruppen_auf(karte, int(paar[1])) / 2)
+		for cell in map.floor_cells():
+			var block := true
+			for dx in 3:
+				for dy in 3:
+					block = block and map.is_floor(cell + Vector2i(dx, dy))
+			if block:
+				gaenge_ok = false
+		var ab_treppe := map.distances_from(map.stairs_cell)
+		var grosse := map.chests.filter(func(truhe: Dictionary) -> bool:
+			return int(truhe["rarity"]) >= int(Enums.Rarity.RARE) \
+				and int(ab_treppe.get(truhe["cell"], 0)) >= DungeonGenerator.LABYRINTH_TRUHE_ABSTAND)
+		truhe_ok = truhe_ok and not grosse.is_empty()
+	_check(labyrinth_ok, "Labyrinth: Treppe erreichbar, wenige Gegner")
+	_check(gaenge_ok, "Labyrinth: nirgends ein 3×3-Block Boden, nur Gänge")
+	_check(truhe_ok, "Labyrinth: große Truhe (mindestens Selten) weit von der Treppe")
+
+	# Arena: Halle, drei Wellen, verborgene Treppe, Beute-Truhe, nichts sonst.
+	var arena_ok := true
+	var wellen_ok := true
+	var leer_ok := true
+	for paar in beispiele[Art.ARENA]:
+		var karte: DungeonCard = paar[0]
+		var map := DungeonGenerator.generate(karte, int(paar[1]))
+		var dist := map.distances_from(map.spawn)
+		arena_ok = arena_ok and map.ebenen_art == Art.ARENA and map.width == DungeonGenerator.ARENA_BREITE \
+			and dist.has(map.arena_treppe) and map.stairs_cell == map.arena_treppe and not map.has_boss \
+			and dist.has(map.arena_truhe["cell"]) and int(map.arena_truhe["rarity"]) >= int(Enums.Rarity.EPIC)
+		wellen_ok = wellen_ok and map.arena_wellen.size() == EbenenArten.WELLEN and map.enemies == map.arena_wellen[0]
+		var ids := {}
+		for w in map.arena_wellen.size():
+			wellen_ok = wellen_ok and map.arena_wellen[w].size() == EbenenArten.WELLEN_GRUPPEN[w]
+			for gegner: Dictionary in map.arena_wellen[w]:
+				wellen_ok = wellen_ok and not ids.has(int(gegner["id"])) and dist.get(gegner["cell"], 0) >= DungeonGenerator.ARENA_MIN_START
+				ids[int(gegner["id"])] = true
+		leer_ok = leer_ok and map.events.is_empty() and map.chests.is_empty() and map.tresor_cell.x < 0
+	_check(arena_ok, "Arena: Halle, Treppe und Beute-Truhe (mindestens Episch) erreichbar")
+	_check(wellen_ok, "Arena: drei Wellen mit 2, 3 und 4 Gruppen, die erste steht in `enemies`")
+	_check(leer_ok, "Arena: keine Ereignisse, keine Truhen vor dem Sieg, kein Tresor")
+
+	# Dunkle Ebene: eine Stufe höher.
+	var dunkel_ok := true
+	for paar in beispiele[Art.DUNKEL]:
+		var karte: DungeonCard = paar[0]
+		var ebene := int(paar[1])
+		dunkel_ok = dunkel_ok and DungeonGenerator.gegner_stufe(karte, ebene) \
+			== karte.tier + DungeonGenerator.tiefen_bonus(ebene) + karte.rarity_level_bonus() + 1 \
+			and DungeonGenerator.generate(karte, ebene).ebenen_art == Art.DUNKEL
+	_check(dunkel_ok, "Dunkle Ebene: Gegnerstufe +1")
+	var normal := _card(5, 5)
+	_check(DungeonGenerator.generate(normal, 0).ebenen_art == Art.NORMAL, "gewöhnliche Ebene: Art 0")
+
+	# Wellen-Logik der Arena (EbenenArten).
+	if beispiele[Art.ARENA].is_empty():
+		_check(false, "es gibt eine Arena zum Prüfen")
+		return
+	var arena_karte: DungeonCard = beispiele[Art.ARENA][0][0]
+	var arena_ebene := int(beispiele[Art.ARENA][0][1])
+	var map := DungeonGenerator.generate(arena_karte, arena_ebene)
+	var offset := 1000
+	var besiegt: Array = []
+	_check(EbenenArten.welle(map, besiegt, arena_ebene, offset) == 0 and not EbenenArten.geschafft(map, besiegt, arena_ebene, offset),
+		"Welle 1 läuft, solange nichts besiegt ist")
+	var bestand: Array = []
+	for gegner: Dictionary in map.enemies:
+		bestand.append([int(gegner["id"]), gegner["cell"].x, gegner["cell"].y])
+	_check(not EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset) and bestand.size() == 2,
+		"Welle 1: nichts rückt nach, 2 Gruppen stehen")
+	EbenenArten.ausgang_anwenden(map, besiegt, [], arena_ebene, offset)
+	_check(map.stairs_cell.x < 0 and map.chests.is_empty(), "vor dem Sieg: keine Treppe, keine Truhe")
+	for w in EbenenArten.WELLEN:
+		for gegner: Dictionary in map.arena_wellen[w]:
+			besiegt.append(arena_ebene * offset + int(gegner["id"]))
+		if w == 0:
+			_check(EbenenArten.welle(map, besiegt, arena_ebene, offset) == 1, "Welle 1 besiegt: Welle 2 läuft")
+			_check(EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset) and bestand.size() == 2 + 3
+				and not EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset),
+				"Welle 2 rückt nach (3 Gruppen, zweimal gerufen: nur einmal)")
+		elif w == 1:
+			_check(EbenenArten.welle(map, besiegt, arena_ebene, offset) == 2, "Welle 2 besiegt: Welle 3 läuft")
+	_check(EbenenArten.geschafft(map, besiegt, arena_ebene, offset)
+		and EbenenArten.welle(map, besiegt, arena_ebene, offset) == EbenenArten.WELLEN, "alle Wellen besiegt: geschafft")
+	EbenenArten.ausgang_anwenden(map, besiegt, [], arena_ebene, offset)
+	EbenenArten.ausgang_anwenden(map, besiegt, [], arena_ebene, offset)
+	_check(map.stairs_cell == map.arena_treppe and map.chests.size() == 1, "nach dem Sieg: Treppe da, genau eine Beute-Truhe (auch bei zweimal Anwenden)")
+	var offen_map := DungeonGenerator.generate(arena_karte, arena_ebene)
+	EbenenArten.ausgang_anwenden(offen_map, besiegt, [arena_ebene * offset + int(offen_map.arena_truhe["id"])], arena_ebene, offset)
+	_check(offen_map.chests.is_empty() and offen_map.stairs_cell == offen_map.arena_treppe, "geöffnete Beute-Truhe kommt nicht wieder")
+	var andere_ebene := DungeonGenerator.generate(arena_karte, arena_ebene)
+	_check(not EbenenArten.geschafft(andere_ebene, besiegt, arena_ebene + 1, offset),
+		"Besiegte einer anderen Ebene zählen nicht (Ebenen-IDs)")
+
+	# Texte, Chip, Licht.
+	var sprache := Loc.language
+	for code in ["de", "en"]:
+		Loc.language = code
+		var alle_da := true
+		for art in [Art.SCHATZ, Art.ARENA, Art.LABYRINTH, Art.DUNKEL]:
+			alle_da = alle_da and not EbenenArten.name_von(art).is_empty() and EbenenArten.hinweis(art).length() > 20
+		_check(alle_da and EbenenArten.hinweis(Art.NORMAL).is_empty(), "Namen und Hinweise (%s)" % code)
+		_check(EbenenArten.chip(map, [], arena_ebene, offset).contains("1/3")
+			and EbenenArten.chip(map, besiegt, arena_ebene, offset) != EbenenArten.chip(map, [], arena_ebene, offset),
+			"Chip der Arena nennt die Welle (%s)" % code)
+		_check(EbenenArten.wellen_meldung(map, [], arena_ebene, offset).contains("1")
+			and not EbenenArten.wellen_meldung(map, besiegt, arena_ebene, offset).is_empty()
+			and EbenenArten.wellen_meldung(offen_map, [], arena_ebene, offset).length() > 5
+			and EbenenArten.wellen_meldung(DungeonGenerator.generate(normal, 0), [], 0, offset).is_empty(),
+			"Wellenmeldungen (%s)" % code)
+	Loc.language = sprache
+	var stil := {"ambient_energie": 1.0, "licht_energie": 2.0}
+	EbenenArten.licht_anwenden(stil, Art.SCHATZ)
+	_check(is_equal_approx(float(stil["ambient_energie"]), 1.0), "Licht bleibt auf gewöhnlichen besonderen Ebenen")
+	EbenenArten.licht_anwenden(stil, Art.DUNKEL)
+	_check(is_equal_approx(float(stil["ambient_energie"]), EbenenArten.DUNKEL_LICHT)
+		and is_equal_approx(float(stil["licht_energie"]), 2.0 * EbenenArten.DUNKEL_LICHT), "Dunkle Ebene: weniger Licht")
 
 
 func _test_seltene_ereignisse() -> void:

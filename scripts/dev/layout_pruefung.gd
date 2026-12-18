@@ -5,6 +5,8 @@ extends Node
 ## einer Tastenfolge.
 ##   godot --path . res://scripts/dev/layout_pruefung.tscn -- --szene=res://… [--shot=pfad.png]
 ##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen] [--helligkeit=0..2] [--kartenaffixe=id1,id2]
+##     [--ebenenart=arena|labyrinth|schatz|dunkel [--arena-welle=N] (Dungeon: Ebene 4 der Karte ist so eine
+##       besondere Ebene — der Karten-Seed wird passend gesucht; --arena-welle=N: N Wellen schon besiegt)]
 ##     [--ebene=N] [--serie=N] [--rastlager (Dungeon: Lauf auf Ebene N mit Serie; Rastlager nach dem Boss)]
 ##     [--wiedergeburten=9,1 (Taverne: die ersten Bank-Helden auf Level 1 mit so vielen Wiedergeburten)]
 ##     [--stufe=S] [--boss] [--feinde=a,b,c] [--riesen (Riesenwuchs-Größe ×1.3)] [--beute=F] [--kartenhueter] [--sieg]
@@ -119,6 +121,8 @@ func _ready() -> void:
 		# Lauf-Stand vor dem Bau der Szene: Ebene, Serie, Rastlager nach dem Boss.
 		if _wert("ebene") != "":
 			GameState.current_run["floor"] = maxi(0, int(_wert("ebene")) - 1)
+		if _wert("ebenenart") != "":
+			_ebenenart_einstellen()
 		GameState.current_run["serie"] = int(_wert("serie", "0"))
 		if _hat("rastlager"):
 			GameState.current_run["boss_defeated"] = true
@@ -405,6 +409,27 @@ func _ereignis_zeigen(szene: Node) -> void:
 		szene._show_message(szene.ereignis_text(event))
 	for i in 10:
 		await get_tree().process_frame
+
+
+## --ebenenart: Seed der Karte so wählen, dass die Ebene (Standard: Ebene 4) die
+## gewünschte besondere Ebene ist; --arena-welle=N markiert N Wellen als besiegt.
+func _ebenenart_einstellen() -> void:
+	var art: int = {"schatz": DungeonGenerator.EbenenArt.SCHATZ, "arena": DungeonGenerator.EbenenArt.ARENA,
+		"labyrinth": DungeonGenerator.EbenenArt.LABYRINTH, "dunkel": DungeonGenerator.EbenenArt.DUNKEL}.get(
+		_wert("ebenenart"), DungeonGenerator.EbenenArt.NORMAL)
+	var karte: DungeonCard = GameState.current_run["card"]
+	var ebene := maxi(DungeonGenerator.EBENEN_ART_AB, int(GameState.current_run["floor"]))
+	if DungeonGenerator.ist_boss_ebene(karte, ebene):
+		ebene += 1
+	for versuch in 20000:
+		karte.seed = 7000 + versuch
+		if DungeonGenerator.ebenen_art(karte, ebene) == art:
+			break
+	GameState.current_run["floor"] = ebene
+	var map := DungeonGenerator.generate(karte, ebene)
+	for welle in clampi(int(_wert("arena-welle", "0")), 0, map.arena_wellen.size()):
+		for gegner: Dictionary in map.arena_wellen[welle]:
+			GameState.current_run["defeated"].append(ebene * 1000 + int(gegner["id"]))
 
 
 ## Händler: drei Aufträge der neuen Arten (Grundtyp, Elite-Merkmal, Boss),

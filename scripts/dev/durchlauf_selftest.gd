@@ -59,6 +59,7 @@ func _initialize() -> void:
 		await _test_raststaette(gs)
 		await _test_bewachte_truhe(gs)
 		await _test_wunschbrunnen(gs)
+		await _test_besondere_ebenen(gs)
 		await _test_sim_nachbauten(gs)
 		_aufraeumen(gs)
 	failures += waechter.fehler_melden()
@@ -804,6 +805,156 @@ func _brunnen_seed(ausgang: StringName) -> int:
 		if DungeonEreignisse.brunnen_wurf(rng) == ausgang:
 			return s
 	return -1
+
+
+## Karte der Stufe 3, deren Ebene 4, 5, 7 oder 8 eine besondere Ebene dieser Art
+## ist: [Karte, Ebenen-Index]. Fester Suchlauf über Seeds.
+func _karte_mit_art(art: int) -> Array:
+	for seed_value in 4000:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 52000 + seed_value
+		var karte := CardFactory.make_card(3, rng)
+		karte.card_rarity = Enums.Rarity.COMMON
+		karte.legendary = false
+		karte.card_affix_ids.clear()
+		karte.sonderregel = &""
+		karte.sonderregel_2 = &""
+		for ebene in [3, 4, 6, 7]:
+			if DungeonGenerator.ebenen_art(karte, ebene) == art:
+				return [karte, ebene]
+	return []
+
+
+## Lauf direkt auf einer Ebene beginnen (Szene laden).
+func _lauf_ab_ebene(gs: Node, karte: DungeonCard, ebene: int) -> Node:
+	gs.start_run(karte, ebene)
+	change_scene_to_file(DUNGEON)
+	return await _szene(DUNGEON)
+
+
+## Szene neu laden, wie nach jedem Kampf.
+func _neu_laden(dungeon: Node) -> Node:
+	var alte := dungeon
+	change_scene_to_file(DUNGEON)
+	return await _szene(DUNGEON, alte)
+
+
+func _wellen_besiegen(gs: Node, dungeon: Node, welle: int) -> void:
+	for gegner: Dictionary in dungeon.map.arena_wellen[welle]:
+		gs.current_run["defeated"].append(dungeon._floor_id(int(gegner["id"])))
+
+
+## Besondere Ebenen in der echten Szene: Arena (drei Wellen, Treppe und
+## Beute-Truhe erst nach dem Sieg), Labyrinth (große Truhe), Schatzebene,
+## Dunkle Ebene (Stufe +1).
+func _test_besondere_ebenen(gs: Node) -> void:
+	print("Besondere Ebenen: Arena mit drei Wellen, Labyrinth, Schatzebene, Dunkle Ebene:")
+	var Art := DungeonGenerator.EbenenArt
+	var fund := _karte_mit_art(Art.ARENA)
+	_check(not fund.is_empty(), "es gibt eine Stufe-3-Karte mit Arena")
+	if fund.is_empty():
+		return
+	var karte: DungeonCard = fund[0]
+	var ebene: int = fund[1]
+	var karten: Array[DungeonCard] = [karte]
+	gs.cards = karten
+	gs.party = _party(true)
+	var dungeon: Node = await _lauf_ab_ebene(gs, karte, ebene)
+	_check(dungeon != null, "der Lauf beginnt auf der Arena-Ebene (Ebene %d)" % (ebene + 1))
+	if dungeon == null:
+		return
+	_check(dungeon.map.ebenen_art == Art.ARENA and dungeon._enemies.size() == EbenenArten.WELLEN_GRUPPEN[0],
+		"Welle 1: %d Gruppen stehen in der Halle" % EbenenArten.WELLEN_GRUPPEN[0])
+	_check(dungeon.map.stairs_cell.x < 0 and dungeon._chests.is_empty(), "vor dem Sieg: keine Treppe, keine Truhe")
+	_check(dungeon._ebenen_chip().contains("Arena") and dungeon._ebenen_chip().contains("1/3"), "der Chip nennt die Welle (%s)" % dungeon._ebenen_chip())
+	# Auf dem (verborgenen) Treppenfeld passiert nichts.
+	dungeon.player_pos = DungeonMap.cell_center_px(dungeon.map.arena_treppe)
+	await _bilder(5)
+	_check(int(gs.current_run["floor"]) == ebene, "auf dem verborgenen Treppenfeld geht es nicht hinab")
+	for welle in 2:
+		_wellen_besiegen(gs, dungeon, welle)
+		dungeon = await _neu_laden(dungeon)
+		_check(dungeon != null, "nach Welle %d lädt die Szene neu" % (welle + 1))
+		if dungeon == null:
+			gs.clear_run()
+			return
+		_check(dungeon._enemies.size() == EbenenArten.WELLEN_GRUPPEN[welle + 1]
+			and dungeon.map.stairs_cell.x < 0 and dungeon._chests.is_empty(),
+			"Welle %d: %d Gruppen, Treppe und Truhe fehlen noch" % [welle + 2, EbenenArten.WELLEN_GRUPPEN[welle + 1]])
+		_check(dungeon._ebenen_chip().contains("%d/3" % (welle + 2)), "der Chip nennt Welle %d" % (welle + 2))
+	_wellen_besiegen(gs, dungeon, 2)
+	dungeon = await _neu_laden(dungeon)
+	_check(dungeon != null, "nach Welle 3 lädt die Szene neu")
+	if dungeon == null:
+		gs.clear_run()
+		return
+	_check(dungeon._enemies.is_empty() and dungeon.map.stairs_cell == dungeon.map.arena_treppe and dungeon._chests.size() == 1,
+		"alle Wellen besiegt: keine Gegner, die Treppe ist da, die Beute-Truhe steht bereit")
+	_check(dungeon._ebenen_chip().contains(Loc.pick("geschafft", "cleared")), "der Chip meldet: geschafft")
+	_check(int(gs.current_run["floor"]) == ebene and dungeon._treppe_nah,
+		"der Held steht beim Laden auf der neuen Treppe und steigt nicht von selbst hinab")
+	dungeon._enemies.clear()
+	dungeon._gegner_max = 5
+	dungeon._nachschub_timer = 0.0
+	await _bilder(30)
+	_check(dungeon._enemies.is_empty(), "in der Arena rückt kein Nachschub nach")
+	# Beute-Truhe öffnen: mindestens episch, Gold, dann ist sie weg und bleibt weg.
+	var truhe: Dictionary = dungeon._chests[0]
+	var gold_vorher: int = gs.gold
+	var items_vorher: int = gs.inventory.size() + gs.beute_warteliste.size()
+	dungeon.player_pos = truhe["pos"]
+	await _bilder(3)
+	_check(dungeon._chests.is_empty() and gs.gold > gold_vorher and gs.inventory.size() + gs.beute_warteliste.size() > items_vorher,
+		"die Beute-Truhe gibt Gold und einen Gegenstand")
+	dungeon = await _neu_laden(dungeon)
+	_check(dungeon != null, "nach dem Öffnen lädt die Szene neu")
+	if dungeon != null:
+		_check(dungeon._chests.is_empty(), "nach dem Neuladen: die Truhe bleibt weg (offen: %s, Truhen: %s)"
+			% [gs.current_run["opened"], dungeon._chests.map(func(c: Dictionary) -> int: return int(c["id"]))])
+		_check(dungeon.map.stairs_cell == dungeon.map.arena_treppe, "nach dem Neuladen: die Treppe bleibt")
+	if dungeon == null:
+		gs.clear_run()
+		return
+	# Treppe: weiter zur nächsten Ebene.
+	dungeon.player_pos = DungeonMap.cell_center_px(dungeon.map.arena_treppe)
+	dungeon = await _szene(DUNGEON, dungeon)
+	_check(dungeon != null and int(gs.current_run["floor"]) == ebene + 1, "die Treppe führt hinab (Ebene %d)" % (ebene + 2))
+	gs.clear_run()
+
+	# Labyrinth: die große Truhe steht auf der Ebene.
+	fund = _karte_mit_art(Art.LABYRINTH)
+	_check(not fund.is_empty(), "es gibt eine Karte mit Labyrinth")
+	if not fund.is_empty():
+		dungeon = await _lauf_ab_ebene(gs, fund[0], fund[1])
+		_check(dungeon != null and dungeon.map.ebenen_art == Art.LABYRINTH and dungeon._ebenen_chip().contains("Labyrinth"),
+			"Labyrinth lädt, der Chip nennt es")
+		if dungeon != null:
+			var grosse := 0
+			for t: Dictionary in dungeon._chests:
+				if int(t["rarity"]) >= int(Enums.Rarity.RARE):
+					grosse += 1
+			_check(grosse >= 1, "im Labyrinth wartet eine große Truhe (mindestens Selten)")
+		gs.clear_run()
+
+	# Schatzebene: viele Truhen.
+	fund = _karte_mit_art(Art.SCHATZ)
+	_check(not fund.is_empty(), "es gibt eine Karte mit Schatzebene")
+	if not fund.is_empty():
+		dungeon = await _lauf_ab_ebene(gs, fund[0], fund[1])
+		_check(dungeon != null and dungeon.map.ebenen_art == Art.SCHATZ and dungeon._chests.size() >= 6
+			and dungeon._ebenen_chip().contains(Loc.pick("Schatzebene", "Treasure floor")),
+			"Schatzebene lädt: viele Truhen (%d), der Chip nennt sie" % (dungeon._chests.size() if dungeon != null else 0))
+		gs.clear_run()
+
+	# Dunkle Ebene: Gegner eine Stufe höher als die Ebene davor.
+	fund = _karte_mit_art(Art.DUNKEL)
+	_check(not fund.is_empty(), "es gibt eine Karte mit Dunkler Ebene")
+	if not fund.is_empty():
+		dungeon = await _lauf_ab_ebene(gs, fund[0], fund[1])
+		_check(dungeon != null and dungeon.map.ebenen_art == Art.DUNKEL
+			and dungeon._stufe() == fund[0].tier + DungeonGenerator.tiefen_bonus(fund[1]) + 1,
+			"Dunkle Ebene lädt, Gegnerstufe %d (+1)" % (dungeon._stufe() if dungeon != null else 0))
+		gs.clear_run()
 
 
 ## Bewachte Truhe in der echten Szene: [E] startet den Wächterkampf, nach dem
