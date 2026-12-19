@@ -28,9 +28,25 @@ const BOSS_DMG_RAMPE_START := 10
 const BOSS_DMG_RAMPE_ENDE := 60
 
 
+## Späte Bosse (Lutz 2026-12-19: nach einem Abschnitt sollen auf Stufe 100 rund
+## 50 % der Bosskämpfe gewonnen werden): ab Stufe 60 zusätzliche Boss-HP und
+## Boss-Schaden, voll ab Stufe 100, darüber gleich. Gemessen (240 Läufe,
+## balance_sim-Verschleiß): Boss-Sieg 53 % statt 69 %.
+const BOSS_SPAET_START := 60
+const BOSS_SPAET_ENDE := 100
+const BOSS_SPAET_HP := 1.3
+const BOSS_SPAET_SCHADEN := 1.25
+
+
+static func boss_spaet(tier: int, voll: float) -> float:
+	var anteil := clampf(float(tier - BOSS_SPAET_START) / (BOSS_SPAET_ENDE - BOSS_SPAET_START), 0.0, 1.0)
+	return lerpf(1.0, voll, anteil)
+
+
 static func boss_schaden_faktor(tier: int) -> float:
 	var stufen := clampi(tier - BOSS_DMG_RAMPE_START, 0, BOSS_DMG_RAMPE_ENDE - BOSS_DMG_RAMPE_START)
-	return (BOSS_DMG_MULT + BOSS_DMG_RAMPE * stufen) * boss_frueh_schaden(tier)
+	return (BOSS_DMG_MULT + BOSS_DMG_RAMPE * stufen) * boss_frueh_schaden(tier) \
+		* boss_spaet(tier, BOSS_SPAET_SCHADEN)
 
 
 ## Frühe Bosse als Hürde (Lutz 2026-12-09), seit 2026-12-11 kürzer statt zäher:
@@ -346,7 +362,8 @@ const BRUTAL_RAMPE1_ENDE := 50
 ## HP-Faktor eines Bosses auf einer Kartenstufe.
 static func boss_hp_faktor(tier: int) -> float:
 	var rampe := clampi(tier - BOSS_HP_RAMPE_START, 0, BOSS_HP_RAMPE_ENDE - BOSS_HP_RAMPE_START)
-	return BOSS_HP_MULT * (1.0 + BOSS_HP_RAMPE * rampe) * boss_frueh_hp(tier)
+	return BOSS_HP_MULT * (1.0 + BOSS_HP_RAMPE * rampe) * boss_frueh_hp(tier) \
+		* boss_spaet(tier, BOSS_SPAET_HP)
 
 
 ## Endgame-Schere als Faktor für eine Kartenstufe (1.0 bis Stufe 25).

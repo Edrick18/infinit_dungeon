@@ -23,15 +23,17 @@ const GRAD := PI / 180.0
 
 ## Archetypen dieses Baukastens (FigurenBau.fuer_archetyp leitet sie hierher).
 const ARTEN := [&"spinne", &"pilzkrabbel", &"fledermaus", &"geist", &"golem", &"pilzstamm", &"mimic",
-	&"kristallkaefer", &"kristallkoenigin", &"aschekoloss"]
+	&"kristallkaefer", &"kristallkoenigin", &"aschekoloss", &"tunnelwurm", &"waechterruestung", &"seelensauger"]
 
 ## Eigengröße je Archetyp (ins Mesh gebacken, die Kontur bleibt gleich dick).
-const GROESSE := {&"pilzkrabbel": 0.8, &"kristallkaefer": 0.9, &"kristallkoenigin": 1.35, &"aschekoloss": 1.15}
+const GROESSE := {&"pilzkrabbel": 0.8, &"kristallkaefer": 0.9, &"kristallkoenigin": 1.35, &"aschekoloss": 1.15,
+	&"tunnelwurm": 1.05, &"waechterruestung": 1.05, &"seelensauger": 1.05}
 
 ## Animationsprofil je Archetyp (Gliederpuppe.PROFILE).
 const ANIM := {&"spinne": "spinne", &"pilzkrabbel": "krabbe", &"fledermaus": "fledermaus", &"geist": "geist",
 	&"golem": "golem", &"pilzstamm": "pilzstamm", &"mimic": "mimic", &"kristallkaefer": "spinne",
-	&"kristallkoenigin": "spinne", &"aschekoloss": "golem"}
+	&"kristallkoenigin": "spinne", &"aschekoloss": "golem", &"tunnelwurm": "dachs", &"waechterruestung": "golem",
+	&"seelensauger": "geist"}
 
 
 static func _p(n: String) -> Color:
@@ -199,6 +201,12 @@ static func puppe(id: StringName, g: float, k: Dictionary) -> Gliederpuppe:
 			_mimic(pu, k)
 		&"kristallkaefer", &"kristallkoenigin":
 			_kaefer(pu, k, id == &"kristallkoenigin")
+		&"tunnelwurm":
+			_wurm(pu, k)
+		&"waechterruestung":
+			_ruestung(pu, k)
+		&"seelensauger":
+			_sauger(pu, k)
 	return pu
 
 
@@ -980,3 +988,204 @@ static func _mimic(pu: Gliederpuppe, k: Dictionary) -> void:
 	pu.meta("anker_kopf", Vector3(0, 0.14, 0.46)).meta("anker_kopf_glied", "deckel")
 	pu.meta("anker_kopf_drehung", Vector3(55, 0, 0))
 	pu.meta("anker_ruecken", Vector3(0, mitte.y + 0.06, -0.23))
+
+
+# --- Tunnelwurm --------------------------------------------------------------------
+
+## Tunnelwurm (Höhle, eingegraben): steigt aus einem Erdloch — Ringsegmente in
+## S-Kurve mit hellen Bauchplatten, runder Schlund mit Zahnkranz und zwei
+## Zangen, hinten schaut eine Schlaufe aus dem Boden.
+static func _wurm(pu: Gliederpuppe, k: Dictionary) -> void:
+	pu.meta("wippen", 0.01).meta("drehung", 28.0)
+	var haut := _p("rosenquarz").lerp(_p("braun_hell"), 0.6)
+	var falte := haut.darkened(0.3)
+	var bauch := haut.lightened(0.25)
+	var erde := _p("braun") * 0.7
+	var akz := _glut(k, _p("flamme"), 0.7)
+	var horn := _horn(k)
+	var r := S.new(pu.rumpf)
+	for i in 9:  # aufgeworfene Schollen um das Loch
+		var w := TAU * i / 9.0
+		r.fasen(Vector3(0.17, 0.08 + 0.05 * float(i % 2), 0.13), erde * (1.0 + 0.12 * float(i % 3)),
+			Vector3(sin(w) * 0.3, 0.04, cos(w) * 0.27), Vector3(0, rad_to_deg(w), 9.0 - 6.0 * float(i % 3)))
+	r.t(Stil3D.kugel(0.25, 0.09, 10), _p("schwarz"), Vector3(0, 0.025, 0), Vector3.ZERO, false)
+	for i in 4:  # hintere Schlaufe, die wieder im Boden verschwindet
+		var w := PI * float(i) / 3.0
+		r.t(Stil3D.kugel(0.09 - i * 0.007, -1.0, 8), haut.darkened(0.08 * float(i % 2)),
+			Vector3(0.09, 0.02 + sin(w) * 0.16, -0.31 - cos(w) * 0.1))
+	var kg := Vector3(0, 0.05, -0.04)
+	var kk := S.new(pu.glied("koerper", kg), kg)
+	var punkte := [Vector3(0, 0.07, -0.07), Vector3(0, 0.21, -0.12), Vector3(0, 0.36, -0.11), Vector3(0, 0.49, -0.04),
+		Vector3(0, 0.57, 0.07)]
+	var radien := [0.2, 0.185, 0.17, 0.16, 0.15]
+	for i in punkte.size():
+		var pos: Vector3 = punkte[i]
+		var rad: float = radien[i]
+		var vor: Vector3 = punkte[mini(i + 1, punkte.size() - 1)]
+		var zurueck: Vector3 = punkte[maxi(i - 1, 0)]
+		var tangente := (vor - zurueck).normalized()
+		kk.t(Stil3D.kugel(rad, rad * 1.75, 10), haut.darkened(0.06 * float(i % 2)), pos)
+		kk.ring(rad * 0.97, 0.017, falte, pos + tangente * 0.06, tangente)
+		var quer := tangente.cross(Vector3.RIGHT).normalized()  # zeigt zur Bauchseite
+		if quer.z < 0.0:
+			quer = -quer
+		kk.t(Stil3D.kugel(rad * 0.55, rad * 0.9, 8), bauch, pos + quer * rad * 0.62, Vector3.ZERO, false)
+		kk.tb(Stil3D.kegel(0.028, 0.1 * horn, 6), _p("knochen").darkened(0.2), _zu(-quer), pos - quer * (rad + 0.03))
+	var hals := Vector3(0, 0.6, 0.12)
+	var kp := S.new(pu.glied("kopf", hals, Vector3.ZERO, "koerper"), hals)
+	var c := hals + Vector3(0, 0.03, 0.08)
+	kp.t(Stil3D.kugel(0.175, 0.32, 14), haut, c)
+	var maul := c + Vector3(0, -0.01, 0.16)
+	kp.ring(0.112, 0.036, falte, maul, Vector3.BACK, true)
+	kp.t(Stil3D.kugel(0.098, 0.18, 12), _p("schwarz"), maul + Vector3(0, 0, -0.035), Vector3.ZERO, false)
+	kp.t(Stil3D.kugel(0.038, -1.0, 8), akz[0], maul + Vector3(0, 0, 0.045), Vector3.ZERO, false, maxf(0.7, akz[1]))
+	for i in 6:
+		var w := TAU * (i + 0.5) / 6.0
+		var d := Vector3(sin(w), cos(w), 0)
+		kp.tb(Stil3D.kegel(0.022, 0.085, 6), _p("knochen"), _zu(-d + Vector3(0, 0, 0.7)), maul + d * 0.085 + Vector3(0, 0, 0.045))
+	for s: float in [-1.0, 1.0]:  # vier Glutpunkte statt Augen
+		kp.t(Stil3D.kugel(0.03, -1.0, 8), akz[0], c + Vector3(0.065 * s, 0.125, 0.105), Vector3.ZERO, false,
+			maxf(0.8, akz[1]))
+		kp.t(Stil3D.kugel(0.019, -1.0, 6), akz[0], c + Vector3(0.125 * s, 0.075, 0.085), Vector3.ZERO, false,
+			maxf(0.8, akz[1]))
+	var kf := c + Vector3(0, -0.12, 0.09)
+	var ki := S.new(pu.glied("kiefer", kf, Vector3.ZERO, "kopf"), kf)
+	for s: float in [-1.0, 1.0]:
+		ki.strebe(kf + Vector3(0.07 * s, 0.01, 0), kf + Vector3(0.14 * s, -0.02, 0.13), 0.03, 0.022, falte)
+		ki.tb(Stil3D.kegel(0.025, 0.11 * horn, 6), _p("knochen"), _zu(Vector3(-0.85 * s, 0.25, 0.55)),
+			kf + Vector3(0.125 * s, -0.012, 0.18))
+	pu.meta("anker_kopf", c + Vector3(0, 0.17, -0.02) - hals).meta("anker_kopf_glied", "kopf")
+	pu.meta("anker_ruecken", Vector3(0, 0.45, -0.3)).meta("brust_y", 0.3)
+
+
+# --- Wächterrüstung ----------------------------------------------------------------
+
+## Wächterrüstung (Ruinen, Plattenpanzer): eine leere Rüstung — zwischen den
+## Teilen klaffen Lücken, im Helm glimmen zwei Lichter; Breitschwert rechts,
+## Wappenschild links.
+static func _ruestung(pu: Gliederpuppe, k: Dictionary) -> void:
+	pu.meta("wippen", 0.012).meta("drehung", 0.0)
+	var stahl := _p("eisen").lerp(_p("silber"), 0.45)
+	var dunkel := _p("eisen")
+	var gold := _p("gold") * 0.82
+	var leer := _p("schwarz")
+	var akz := _glut(k, _p("kristall"), 0.9)
+	var horn := _horn(k)
+	var r := S.new(pu.rumpf)
+	for s: float in [-1.0, 1.0]:  # Stiefel, Schienen, Kniebuckel, Schenkel
+		r.fasen(Vector3(0.18, 0.09, 0.28), dunkel, Vector3(0.14 * s, 0.045, 0.045))
+		r.strebe(Vector3(0.14 * s, 0.12, 0), Vector3(0.14 * s, 0.32, 0), 0.072, 0.095, stahl)
+		r.t(Stil3D.kugel(0.068, 0.1, 10), gold, Vector3(0.14 * s, 0.35, 0.06))
+		r.strebe(Vector3(0.13 * s, 0.4, 0), Vector3(0.11 * s, 0.52, 0), 0.088, 0.082, dunkel)
+	r.t(Stil3D.zylinder(0.2, 0.25, 0.12, 12), stahl * 0.9, Vector3(0, 0.55, 0))  # Schurz
+	for i in 5:
+		var w := deg_to_rad(-60.0 + i * 30.0)
+		r.t(Stil3D.prisma(0.11, 0.13, 0.025), dunkel, Vector3(sin(w) * 0.245, 0.45, cos(w) * 0.245),
+			Vector3(180, rad_to_deg(w), 0))
+	r.t(Stil3D.zylinder(0.215, 0.215, 0.045, 14), gold, Vector3(0, 0.62, 0))
+	r.t(Stil3D.kugel(0.27, 0.44, 14), stahl, Vector3(0, 0.83, 0))  # Brustpanzer
+	r.t(Stil3D.kugel(0.095, 0.17, 10), leer, Vector3(0, 0.83, 0.222), Vector3.ZERO, false)  # Loch ins Leere
+	r.ring(0.1, 0.017, gold, Vector3(0, 0.83, 0.25), Vector3.BACK, false)
+	r.t(Stil3D.box(0.028, 0.11, 0.012), akz[0], Vector3(0, 0.83, 0.318), Vector3.ZERO, false, akz[1])
+	r.t(Stil3D.box(0.075, 0.024, 0.012), akz[0], Vector3(0, 0.845, 0.318), Vector3.ZERO, false, akz[1])
+	r.ring(0.13, 0.032, dunkel, Vector3(0, 1.04, 0), Vector3.UP, true)  # Halsberge
+	r.t(Stil3D.kugel(0.105, 0.07, 10), leer, Vector3(0, 1.04, 0), Vector3.ZERO, false)
+	for s: float in [-1.0, 1.0]:  # zerschlissener Umhang
+		r.dreieck(Vector3(0.21 * s, 1.0, -0.17), Vector3(0.29 * s, 0.34, -0.32), Vector3(0.0, 0.46, -0.3), 0.012,
+			_p("drachenblut") * 0.75)
+	var kg := Vector3(0, 1.13, 0)  # der Helm schwebt über dem Kragen
+	var kopf := S.new(pu.glied("kopf", kg), kg)
+	var kc := kg + Vector3(0, 0.1, 0.01)
+	kopf.t(Stil3D.zylinder(0.132, 0.15, 0.19, 14), stahl, kc)
+	kopf.t(Stil3D.kugel(0.134, 0.17, 12), stahl, kc + Vector3(0, 0.095, 0))
+	kopf.t(Stil3D.box(0.2, 0.045, 0.03), leer, kc + Vector3(0, 0.025, 0.14), Vector3.ZERO, false)
+	kopf.t(Stil3D.box(0.035, 0.11, 0.03), leer, kc + Vector3(0, -0.045, 0.14), Vector3.ZERO, false)
+	for s: float in [-1.0, 1.0]:
+		kopf.t(Stil3D.kugel(0.023, -1.0, 8), akz[0], kc + Vector3(0.048 * s, 0.025, 0.158), Vector3.ZERO, false, 1.0)
+	kopf.fasen(Vector3(0.032, 0.07, 0.22), gold, kc + Vector3(0, 0.18, -0.01), Vector3.ZERO, true, 0.0, 0.012)
+	for i in 3:  # roter Federbusch
+		kopf.t(Stil3D.kugel(0.06 - i * 0.01, -1.0, 6), _p("maehne"), kc + Vector3(0, 0.23 - i * 0.04, -0.075 - i * 0.08))
+	for s: float in [-1.0, 1.0]:  # Schultern und Arme schweben mit Abstand
+		var gel := Vector3(0.37 * s, 0.98, 0.0)
+		var arm := S.new(pu.glied("arm_l" if s < 0.0 else "arm_r", gel, Vector3(-6, 0, 6.0 * s)), gel)
+		arm.t(Stil3D.kugel(0.14, 0.2, 12), stahl, gel + Vector3(0.02 * s, 0.03, 0))
+		arm.ring(0.132, 0.02, gold, gel + Vector3(0.02 * s, -0.035, 0), Vector3.UP, false)
+		arm.tb(Stil3D.kegel(0.035, 0.13 * horn, 6), dunkel, _zu(Vector3(0.6 * s, 1.0, 0)), gel + Vector3(0.09 * s, 0.15, 0))
+		arm.strebe(gel + Vector3(0.03 * s, -0.14, 0), gel + Vector3(0.06 * s, -0.27, 0.02), 0.052, 0.058, dunkel)
+		arm.strebe(gel + Vector3(0.065 * s, -0.33, 0.03), gel + Vector3(0.07 * s, -0.43, 0.13), 0.062, 0.078, stahl)
+		var hand := gel + Vector3(0.07 * s, -0.47, 0.17)
+		arm.fasen(Vector3(0.12, 0.11, 0.13), dunkel, hand)
+		if s > 0.0:  # Breitschwert, Klinge nach oben
+			arm.strebe(hand + Vector3(0, -0.11, 0), hand + Vector3(0, 0.08, 0), 0.022, 0.022, _p("leder"))
+			arm.t(Stil3D.kugel(0.035, -1.0, 8), gold, hand + Vector3(0, -0.125, 0))
+			arm.fasen(Vector3(0.21, 0.035, 0.055), gold, hand + Vector3(0, 0.09, 0), Vector3.ZERO, true, 0.0, 0.01)
+			arm.fasen(Vector3(0.08, 0.56, 0.024), _p("silber"), hand + Vector3(0, 0.39, 0), Vector3.ZERO, true, 0.0, 0.01)
+			arm.t(Stil3D.prisma(0.08, 0.12, 0.024), _p("silber"), hand + Vector3(0, 0.73, 0))
+			arm.t(Stil3D.box(0.016, 0.48, 0.006), akz[0], hand + Vector3(0, 0.37, 0.015), Vector3.ZERO, false, akz[1])
+		else:  # Wappenschild
+			var m := hand + Vector3(-0.03, 0.05, 0.085)
+			arm.fasen(Vector3(0.3, 0.3, 0.045), stahl, m + Vector3(0, 0.03, 0), Vector3.ZERO, true, 0.0, 0.015)
+			arm.tb(Stil3D.prisma(0.3, 0.17, 0.045), stahl, Basis(Vector3.BACK, PI), m + Vector3(0, -0.205, 0))
+			arm.fasen(Vector3(0.05, 0.36, 0.012), gold, m + Vector3(0, -0.01, 0.028), Vector3.ZERO, false, 0.0, 0.004)
+			arm.fasen(Vector3(0.24, 0.045, 0.012), gold, m + Vector3(0, 0.07, 0.029), Vector3.ZERO, false, 0.0, 0.004)
+			arm.t(Stil3D.kugel(0.048, -1.0, 10), akz[0], m + Vector3(0, 0.07, 0.04), Vector3.ZERO, false, akz[1])
+	pu.meta("anker_kopf", kc + Vector3(0, 0.2, -0.01) - kg).meta("anker_kopf_glied", "kopf")
+	pu.meta("anker_ruecken", Vector3(0, 0.9, -0.28)).meta("brust_y", 0.6).meta("ring_faktor", 1.15)
+
+
+# --- Seelensauger ------------------------------------------------------------------
+
+## Seelensauger (Gruft, Lebensraub): schwebende Kapuzengestalt mit leerem
+## Gesicht und rundem Saugmaul; lange dürre Arme halten eine Seelenkugel,
+## unten hängen Fetzen.
+static func _sauger(pu: Gliederpuppe, k: Dictionary) -> void:
+	pu.meta("wippen", 0.06).meta("schwebt", 0.28).meta("drehung", 0.0)
+	var kutte := _p("lila_dunkel") * 0.72
+	var saum := _p("lila") * 0.85
+	var haut := _p("knochen").darkened(0.3)
+	var seele := _glut(k, _p("seele"), 1.0)
+	var horn := _horn(k)
+	var r := S.new(pu.rumpf)
+	r.t(Stil3D.zylinder(0.14, 0.27, 0.34, 14), kutte, Vector3(0, 0.7, 0))
+	r.t(Stil3D.kugel(0.18, 0.22, 14), kutte, Vector3(0, 0.86, 0))
+	r.ring(0.255, 0.022, saum, Vector3(0, 0.55, 0))
+	for s: float in [-1.0, 1.0]:  # hochstehender Kragen
+		r.dreieck(Vector3(0.09 * s, 0.9, -0.05), Vector3(0.34 * s, 1.08, -0.1), Vector3(0.24 * s, 0.8, -0.08), 0.018, saum)
+	var kc := Vector3(0, 1.04, 0.02)
+	r.t(Stil3D.kugel(0.21, 0.41, 18), kutte, kc)
+	r.tb(Stil3D.kegel(0.11, 0.26 * horn, 8), kutte, _zu(Vector3(0, 0.55, -0.85)), kc + Vector3(0, 0.15, -0.15))
+	r.ring(0.14, 0.028, saum, kc + Vector3(0, -0.01, 0.17), Vector3.BACK, true)
+	r.t(Stil3D.kugel(0.135, 0.27, 14), _p("schwarz"), kc + Vector3(0, -0.01, 0.1), Vector3.ZERO, false)
+	for s: float in [-1.0, 1.0]:
+		r.t(Stil3D.kugel(0.033, 0.045, 8), seele[0], kc + Vector3(0.058 * s, 0.04, 0.235), Vector3(0, 0, 24.0 * s), false, 1.0)
+	var mund := kc + Vector3(0, -0.065, 0.235)
+	r.ring(0.036, 0.013, haut, mund, Vector3.BACK, false)
+	r.t(Stil3D.kugel(0.024, -1.0, 8), seele[0], mund, Vector3.ZERO, false, 0.7)
+	var sg := Vector3(0, 0.56, 0)  # Fetzen
+	var sw := S.new(pu.glied("schweif", sg), sg)
+	for i in 6:
+		var w := TAU * i / 6.0 + 0.3
+		var a := Vector3(sin(w) * 0.17, 0.56, cos(w) * 0.17)
+		var m := Vector3(sin(w) * 0.2, 0.37, cos(w) * 0.19 - 0.05)
+		var e := Vector3(sin(w) * 0.13, 0.19 - 0.07 * float(i % 2), cos(w) * 0.12 - 0.16)
+		var farbe := kutte if i % 2 == 0 else saum.darkened(0.35)
+		sw.strebe(a, m, 0.07, 0.042, farbe)
+		sw.strebe(m, e, 0.042, 0.005, farbe)
+	for s: float in [-1.0, 1.0]:  # lange Arme, Klauen um die Seelenkugel
+		var gel := Vector3(0.22 * s, 0.84, 0.02)
+		var arm := S.new(pu.glied("arm_l" if s < 0.0 else "arm_r", gel), gel)
+		var ellbogen := gel + Vector3(0.22 * s, -0.15, 0.07)
+		var hand := gel + Vector3(0.0, -0.17, 0.36)
+		arm.strebe(gel, ellbogen, 0.058, 0.036, kutte, true, true)
+		arm.strebe(ellbogen, hand, 0.028, 0.022, haut, true, true)
+		for i in 3:
+			var kd := Vector3(-0.75 * s, (float(i) - 1.0) * 0.6, 0.5).normalized()
+			arm.tb(Stil3D.kegel(0.02, 0.12 * horn, 6), haut, _zu(kd), hand + kd * 0.06, true)
+	var kugel := Vector3(0, 0.67, 0.42)
+	r.t(Stil3D.kugel(0.07, -1.0, 12), seele[0], kugel, Vector3.ZERO, true, 1.0)
+	r.t(Stil3D.kugel(0.028, -1.0, 8), _p("weiss"), kugel + Vector3(0.018, 0.024, 0.055), Vector3.ZERO, false, 1.0)
+	for i in 3:  # Seelenfaden von der Kugel zum Maul
+		var t := float(i + 1) / 4.0
+		r.t(Stil3D.kugel(0.022 - i * 0.004, -1.0, 6), seele[0], kugel.lerp(mund, t) + Vector3(sin(t * PI * 2.0) * 0.03, 0, 0.02),
+			Vector3.ZERO, false, 1.0)
+	pu.meta("anker_kopf", kc + Vector3(0, 0.22, -0.02)).meta("anker_ruecken", Vector3(0, 0.85, -0.24)).meta("brust_y", 0.5)

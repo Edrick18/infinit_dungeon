@@ -210,8 +210,14 @@ func _test_build() -> void:
 		and is_equal_approx(EnemyFactory.brutal_faktor(150), 2.925)
 		and is_equal_approx(EnemyFactory.brutal_faktor(200), 3.575), "Endgame: ×2,3 / ×2,9 / ×3,6")
 	_check(EnemyFactory.boss_hp_faktor(60) > EnemyFactory.boss_hp_faktor(10)
-		and is_equal_approx(EnemyFactory.boss_hp_faktor(60), EnemyFactory.boss_hp_faktor(200)),
-		"Boss-HP-Rampe wächst bis Stufe 60, danach übernimmt die Schere")
+		and is_equal_approx(EnemyFactory.boss_hp_faktor(100), EnemyFactory.boss_hp_faktor(200)),
+		"Boss-HP-Rampe wächst bis Stufe 100, danach übernimmt die Schere")
+	_check(EnemyFactory.boss_spaet(EnemyFactory.BOSS_SPAET_START, 1.3) == 1.0
+		and is_equal_approx(EnemyFactory.boss_hp_faktor(100),
+			EnemyFactory.boss_hp_faktor(60) * EnemyFactory.BOSS_SPAET_HP)
+		and is_equal_approx(EnemyFactory.boss_schaden_faktor(100),
+			EnemyFactory.boss_schaden_faktor(60) * EnemyFactory.BOSS_SPAET_SCHADEN),
+		"Späte Bosse: Aufschlag erst ab Stufe 60, voll ab Stufe 100")
 
 
 func _test_modifiers() -> void:

@@ -114,12 +114,16 @@ func _im_korridor(wert: float, von: float, bis: float, label: String) -> void:
 ## (VERSCHLEISS_IST).
 ## 2026-12-11 (frühe Bosse kürzer statt zäher, ~10 statt ~16 Runden): Stufe 10
 ## Mittel 37,8 → 36,1, Stufe 30 56,4 → 64,5; Grenzen wieder drei Streuungen darunter.
+## 2026-12-19 (späte Bosse stärker, EnemyFactory.BOSS_SPAET_*): die Zeilen der
+## Kartenstufen 100 und 150 neu vermessen, Mittel 56,9 → 40,5, 44,8 → 32,7,
+## 31,0 → 19,1, 12,1 → 6,0, 94,9 → 88,9. Die Untergrenze bei Level 90 steht bei 1
+## statt drei Streuungen darunter (unter 0): Der Kampf bleibt gewinnbar.
 ## [Party-Level, Kartenstufe, Sieg von, Sieg bis, Mittel, Streuung]
 const BOSS_KORRIDORE := [
 	[10, 10, 19, 100, 36.1, 5.7], [30, 30, 47, 100, 64.5, 5.7], [50, 50, 49, 100, 61.5, 4.1],
-	[100, 100, 43, 100, 56.9, 4.5], [150, 150, 31, 100, 44.8, 4.3],
-	[45, 50, 10, 41, 25.5, 4.9], [95, 100, 20, 42, 31.0, 3.6], [90, 100, 3, 21, 12.1, 2.8],
-	[110, 100, 88, 100, 94.9, 2.1],
+	[100, 100, 33, 100, 40.5, 2.2], [150, 150, 22, 100, 32.7, 3.5],
+	[45, 50, 10, 41, 25.5, 4.9], [95, 100, 5, 33, 19.1, 4.4], [90, 100, 1, 14, 6.0, 2.6],
+	[110, 100, 81, 100, 88.9, 2.4],
 ]
 
 
@@ -385,16 +389,13 @@ func _test_grind() -> void:
 ## (VERSCHLEISS_ZIELE). Die große Tabelle (60 Läufe) soll die Ziele auf ±7
 ## Punkte treffen; hier kommen zwei Standardfehler der WAECHTER_LAEUFE Läufe
 ## dazu.
-## Stufe 100 trifft die Ziele nicht auf ±7 (VERSCHLEISS_OFFEN): Der
-## Gruppen-Deckel (EnemyFactory.GRUPPEN_DECKEL_HP) hob „Boss erreicht“ dort von
-## rund 27 auf rund 58 %, der Party ging das Mana aus. Mit der Raststätte
-## (Raststaette, 2026-11-13: je normaler Ebene brauen aus den Kräutern des
-## Laufs) steht die große Tabelle bei 77 / 59 % (vorher 58 / 40): „Boss
-## erreicht“ liegt am oberen Rand des Ziels, der Boss-Sieg 9 Punkte darüber.
-## Auch Stufe 50 liegt jetzt über dem Ziel (95 / 89 statt 85 / 70), noch in
-## den Korridoren hier. Bis Lutz entschieden hat, sind die beiden Zahlen der
-## Stufe 100 Ist-Werte, und der Test nennt einen Abstand zum Ziel von mehr als
-## 7 Punkten in einer Zeile „OFFEN: …“.
+## Stufe 100 (Lutz 2026-12-19): Ab Stufe 60 haben Bosse zusätzlich Leben und
+## Schaden (EnemyFactory.BOSS_SPAET_*). Gemessen mit 240 Läufen: Boss erreicht
+## 85 %, Boss-Sieg 53 % (vorher 83 / 69 %). „Boss erreicht“ bleibt damit über dem
+## Ziel von 70. Die beiden Zahlen der Stufe 100 sind unten Ist-Werte; weicht eine
+## mehr als 7 Punkte vom Ziel ab, nennt der Test das in einer Zeile „OFFEN: …“.
+## Auch Stufe 50 liegt über dem Ziel (93 / 89 statt 85 / 70), noch in den
+## Korridoren hier.
 ##
 ## Alle anderen Kennzahlen sind IST-WERTE vom 2026-11-13 (nach dem
 ## Gruppen-Deckel und mit der Raststätte; „Tränke verbraucht“ zählt gebraute
@@ -412,7 +413,8 @@ const VERSCHLEISS_IST := [
 	[10, "standard", 100.0, 97.1, 84.0, 100.0, 6.8, 2.9, 0.1],
 	[30, "standard", 100.0, 96.3, 90.2, 93.3, 10.9, 2.7, 0.4],
 	[50, "standard", 93.3, 98.0, 82.1, 89.3, 20.0, 1.6, 0.9],
-	[100, "standard", 73.3, 97.1, 77.9, 63.6, 27.2, 0.1, 2.5],
+	# Stufe 100: Ist-Werte vom 2026-12-19 (späte Bosse stärker).
+	[100, "standard", 76.7, 98.0, 73.4, 43.5, 26.2, 0.1, 2.9],
 ]
 const VERSCHLEISS_KENNZAHLEN := ["boss_erreicht", "hp", "mp", "boss_sieg", "traenke", "aufstiege", "gefallene"]
 const VERSCHLEISS_NAMEN := ["Boss erreicht %", "HP beim Boss %", "MP beim Boss %", "Boss-Sieg %",

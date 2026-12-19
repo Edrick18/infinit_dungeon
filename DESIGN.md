@@ -466,6 +466,10 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   dauert rund 10 bis 12 statt 14 bis 19 Runden. Ziel bleibt rund 90 % Boss-Sieg über einen Abschnitt
   mit Tränken (gemessen 85 bis 100 %). Ohne Tränke im Einzelkampf: Stufe 10 rund 36 %, Stufe 30 rund
   65 %. Sofort-Tode von Nicht-Tanks aus voller HP: 1 bis 9 % der Treffer. Stufe 1 und 2 bleiben leicht.
+- **Späte Bosse (Lutz 2026-12-19):** ab Stufe 60 wachsen Boss-HP (bis ×1,3) und Boss-Schaden (bis
+  ×1,25), voll ab Stufe 100 (`EnemyFactory.BOSS_SPAET_*`). Stufe 100 über einen Abschnitt mit
+  Tränken: rund 50 % Boss-Sieg (vorher rund 70 %). Einzelkampf ohne Tränke: gleiches Level rund
+  40 %, 5 Level Rückstand rund 19 %, 10 Level Rückstand rund 6 %.
 - 12 Grundtypen können Boss sein, 3 nur als Boss (Schleimgott, Todesmeister, Dämonen-König).
 - **Signaturen** ab Stufe 3: Wut (Bär), Steinpanzer (Golem), Regeneration (Troll), Beschwören
   (Kultist, Nekromant), Gefolge (Hexenmeisterin, Verfluchter Bock, Kristallkönigin: Phase 2 ein,

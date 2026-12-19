@@ -24,17 +24,19 @@ const GRAD := PI / 180.0
 ## "igel" = künftiger gewöhnlicher Igel (gleiches Modell, ohne Fluch-Leuchten).
 const ARTEN := [&"wolf", &"baer", &"schattenbestie", &"leichenfresser", &"demonenjager", &"verfluchtkatz",
 	&"verfluchtdachs", &"verfluchtbock", &"verfluchtigel", &"igel", &"schleim", &"schleimstapel",
-	&"koenigschleim", &"schleimgott", &"grubenratte", &"blindolm"]
+	&"koenigschleim", &"schleimgott", &"grubenratte", &"blindolm", &"keiler", &"aschenwolf"]
 
 ## Eigengröße je Archetyp (ins Mesh gebacken, die Kontur bleibt gleich dick).
 const GROESSE := {&"baer": 1.3, &"schattenbestie": 1.15, &"verfluchtkatz": 0.8, &"verfluchtdachs": 0.85,
-	&"verfluchtbock": 1.25, &"koenigschleim": 1.3, &"schleimgott": 1.6, &"grubenratte": 0.75, &"blindolm": 0.95}
+	&"verfluchtbock": 1.25, &"koenigschleim": 1.3, &"schleimgott": 1.6, &"grubenratte": 0.75, &"blindolm": 0.95,
+	&"keiler": 1.05, &"aschenwolf": 1.1}
 
 ## Animationsprofil je Archetyp (Gliederpuppe.PROFILE).
 const ANIM := {&"wolf": "hund", &"baer": "baer", &"schattenbestie": "panther", &"leichenfresser": "ghul",
 	&"demonenjager": "hoellenhund", &"verfluchtkatz": "katze", &"verfluchtdachs": "dachs", &"verfluchtbock": "bock",
 	&"verfluchtigel": "igel", &"igel": "igel", &"schleim": "schleim", &"schleimstapel": "stapel",
-	&"koenigschleim": "koenig", &"schleimgott": "gott", &"grubenratte": "hund", &"blindolm": "dachs"}
+	&"koenigschleim": "koenig", &"schleimgott": "gott", &"grubenratte": "hund", &"blindolm": "dachs",
+	&"keiler": "bock", &"aschenwolf": "hund"}
 
 
 ## Schleim-Varianten (EnemyFactory, Gruppe "schleim"): Körperfarbe,
@@ -137,6 +139,10 @@ static func puppe(id: StringName, g: float, k: Dictionary) -> Gliederpuppe:
 	match id:
 		&"wolf":
 			_wolf(pu, k)
+		&"keiler":
+			_keiler(pu, k)
+		&"aschenwolf":
+			_aschenwolf(pu, k)
 		&"baer":
 			_baer(pu, k)
 		&"schattenbestie":
@@ -373,6 +379,88 @@ static func _wolf(pu: Gliederpuppe, k: Dictionary) -> void:
 	var sw := _schwanz(pu, ch)
 	var d := Vector3(0, sin(25.0 * GRAD), -cos(25.0 * GRAD))
 	_kette(sw, Vector3.ZERO, d, [[0.07, 0.07, fell, 2.3], [0.17, 0.09, fell, 2.3], [0.28, 0.08, hell, 2.2]])
+
+
+## Keiler (Wald, reizbar): gedrungener Rumpf mit Schulterbuckel und hohem
+## Borstenkamm, Rüsselscheibe, lange aufgebogene Hauer, Ringelschwanz.
+static func _keiler(pu: Gliederpuppe, k: Dictionary) -> void:
+	var fell := _p("braun") * 0.72
+	var borste := _p("schwarz") * 1.6
+	var horn := _horn(k)
+	var p := {"fell": fell, "pfote": _p("schwarz") * 1.4, "hufe": true, "kopf_fell": fell * 1.12,
+		"schnauze": _p("braun_hell") * 0.85, "schnauze_art": "kurz", "ohren": "spitz",
+		"ohr_innen": _p("braun_hell") * 0.7, "iris": _p("glut"), "iris_leuchten": 0.5, "auge_r": 0.18, "auge_y": 0.3,
+		"kopf_r": 0.19, "rumpf_r": 0.24, "bein_r": 0.055, "bein_v": 0.18, "bein_h": 0.16, "breite": 1.2,
+		"laenge": 1.05, "brauen": 30.0, "kopf_versatz": Vector3(0, -0.1, 0.05)}
+	var ch := _chassis(pu, p)
+	var kk: Satz = ch["k"]
+	var yv: float = ch["yv"]
+	var yh: float = ch["yh"]
+	var zf: float = ch["zf"]
+	var zb: float = ch["zb"]
+	var rr: float = ch["rr"]
+	kk.t(Stil3D.kugel(0.21, 0.28, 10), fell * 0.9, Vector3(0, yv + 0.09, zf - 0.03))  # Schulterbuckel
+	for i in 9:  # Borstenkamm vom Nacken bis zum Steiß
+		var t := float(i) / 8.0
+		var hoch := 0.19 - t * 0.11
+		var y := lerpf(yv + 0.08, yh, t) + rr * 0.92
+		kk.t(Stil3D.prisma(0.05, hoch, 0.08), borste, Vector3(0, y + hoch * 0.3, lerpf(zf + 0.08, zb - 0.06, t)),
+			Vector3(-30, 0, 0), i % 2 == 0)
+	var kp := _kopf(pu, ch, p, k)
+	var h: Satz = kp["h"]
+	var c: Vector3 = kp["c"]
+	var kr: float = kp["kr"]
+	var scheibe := c + Vector3(0, -kr * 0.22, kr * 1.46)  # deckt die Knopfnase der kurzen Schnauze ab
+	h.t(Stil3D.zylinder(kr * 0.33, kr * 0.33, kr * 0.16, 14), _p("rosenquarz") * 0.75, scheibe, Vector3(90, 0, 0))
+	for s: float in [-1.0, 1.0]:
+		h.t(Stil3D.kugel(kr * 0.07, kr * 0.16, 8), _p("schwarz"), scheibe + Vector3(kr * 0.12 * s, 0, kr * 0.08),
+			Vector3.ZERO, false)
+		Gliederpuppe.kette(h.b, Transform3D(Basis.from_euler(Vector3(68, 0, -32 * s) * GRAD),
+			c + Vector3(kr * 0.42 * s, -kr * 0.55, kr * 0.95)), 2, 0.21 * horn, 0.033, 0.007,
+			Vector3(-30, 0, 0), _p("knochen"), _p("boss_siegel") if horn > 1.0 else null, 0.6 if horn > 1.0 else 0.0)
+	var sw := _schwanz(pu, ch)
+	for i in 5:  # Ringelschwanz
+		var w := i * 1.35
+		sw.t(Stil3D.kugel(0.026, -1.0, 6), fell, Vector3(sin(w) * 0.04, 0.02 + i * 0.017, -0.03 - i * 0.027 + cos(w) * 0.022))
+	sw.t(Stil3D.prisma(0.075, 0.09, 0.04), borste, Vector3(0, 0.13, -0.17), Vector3(-55, 0, 0))
+
+
+## Aschenwolf (Höllenschlund, Glutfell): verkohlter Leib mit glühenden Rissen,
+## Mähne aus Flammenzungen über Nacken und Rücken, brennender Schwanz.
+static func _aschenwolf(pu: Gliederpuppe, k: Dictionary) -> void:
+	var fell := _p("stein_dunkel") * 0.55
+	var asche := _p("stein") * 0.75
+	var akz := _glut(k, Color("ff6416"), 0.55)  # sattes Orange, sonst überstrahlt es gelb
+	var kern := _glut(k, _p("flamme"), 0.8)
+	var p := {"fell": fell, "bauch": asche, "pfote": fell * 0.6, "schnauze": asche * 0.8, "kopf_r": 0.17,
+		"iris": _p("flamme"), "iris_leuchten": 0.95, "hohl": true, "pupille": "schlitz", "rumpf_r": 0.18,
+		"maul": _p("flamme"), "maul_leuchten": 0.8, "ohr_innen": _p("flamme"), "brauen": 30.0,
+		"braue_farbe": _p("schwarz")}
+	var ch := _chassis(pu, p)
+	var kk: Satz = ch["k"]
+	var mitte: Vector3 = ch["mitte"]
+	var yv: float = ch["yv"]
+	var yh: float = ch["yh"]
+	var zf: float = ch["zf"]
+	var zb: float = ch["zb"]
+	var rr: float = ch["rr"]
+	for s: float in [-1.0, 1.0]:  # Glutrisse an den Flanken, gezackt
+		for riss in [[0.02, 0.11, 35.0], [-0.04, 0.02, -40.0], [-0.03, -0.09, 30.0], [0.03, -0.17, -35.0]]:
+			kk.t(Stil3D.box(0.012, 0.022, 0.11), akz[0], mitte + Vector3(rr * 0.99 * s, float(riss[0]), float(riss[1])),
+				Vector3(float(riss[2]), 0, 0), false, akz[1])
+	for i in 7:  # Flammenmähne: außen Flamme, innen Glut, nach hinten geweht
+		var t := float(i) / 6.0
+		var hoch := 0.2 - absf(t - 0.25) * 0.14
+		var y := lerpf(yv + 0.1, yh, t) + rr * 0.85
+		var pos := Vector3((0.035 if i % 2 == 0 else -0.035), y + hoch * 0.3, lerpf(zf + 0.06, zb + 0.02, t))
+		kk.t(Stil3D.kegel(0.055, hoch, 7), akz[0], pos, Vector3(-38, 0, 0), true, akz[1])
+		kk.t(Stil3D.kegel(0.028, hoch * 0.6, 6), kern[0], pos + Vector3(0, hoch * 0.02, 0.028), Vector3(-38, 0, 0), false, 1.0)
+	_kopf(pu, ch, p, k)
+	var sw := _schwanz(pu, ch)
+	var d := Vector3(0, sin(30.0 * GRAD), -cos(30.0 * GRAD))
+	_kette(sw, Vector3.ZERO, d, [[0.07, 0.065, fell, 2.3], [0.17, 0.075, fell, 2.3], [0.26, 0.055, asche, 2.2]])
+	sw.tb(Stil3D.kegel(0.075, 0.2, 8), akz[0], _zu(d), d * 0.38, true, akz[1])
+	sw.tb(Stil3D.kegel(0.038, 0.14, 6), kern[0], _zu(d), d * 0.36 + Vector3(0, 0.035, 0), false, 1.0)
 
 
 ## Braunbär (Tank): Schulterbuckel, tief hängender Kopf, Rundohren, kleine

@@ -67,14 +67,6 @@ static func fuer_archetyp(id: StringName, opt := {}) -> Node3D:
 	var akzent: Variant = opt.get("akzent", null)
 	if akzent == null:
 		akzent = kennung_farbe(variante)
-	if NEUE_ARTEN.has(id):
-		# Neuer Grundtyp (2026-12-18): Körper eines bekannten Typs, eigene Größe
-		# und Leuchtfarbe — eine Elite- oder Variantenfarbe geht vor.
-		var neu: Array = NEUE_ARTEN[id]
-		massstab *= float(neu[1])
-		if akzent == null:
-			akzent = neu[2]
-		id = neu[0]
 	var figur: Node3D
 	if id == &"troll":
 		figur = troll(massstab, boss, akzent)
@@ -91,17 +83,6 @@ static func fuer_archetyp(id: StringName, opt := {}) -> Node3D:
 	if boss:
 		boss_krone(figur)
 	return figur
-
-
-## Neue Grundtypen auf bekannten Körpern: Kennung » [Körper, Größenfaktor,
-## Leuchtfarbe]. Reine Anzeige, die Regeln stehen in EnemyLibrary/Eigenheiten.
-const NEUE_ARTEN := {
-	&"keiler": [&"verfluchtdachs", 1.15, Color("c98a4b")],
-	&"tunnelwurm": [&"blindolm", 1.35, Color("b9a27a")],
-	&"waechterruestung": [&"schattenkrieger", 1.1, Color("9fb4c9")],
-	&"seelensauger": [&"geist", 1.2, Color("8a5fd1")],
-	&"aschenwolf": [&"wolf", 1.1, Color("ff7a3a")],
-}
 
 
 ## Figuren vorab backen (Mesh-Cache der Gliederpuppe, STIL-3D.md 7g): die

@@ -902,8 +902,14 @@ func _test_besondere_ebenen(gs: Node) -> void:
 	var truhe: Dictionary = dungeon._chests[0]
 	var gold_vorher: int = gs.gold
 	var items_vorher: int = gs.inventory.size() + gs.beute_warteliste.size()
+	# Ab Stufe 3 ist jede 20. Truhe ein Mimic (Zufall ohne Seed): dann begänne
+	# hier ein Kampf. Für diesen Kontakt zählt die Karte als Stufe 2.
+	var echte_karte: DungeonCard = dungeon.card
+	dungeon.card = echte_karte.duplicate()
+	dungeon.card.tier = Sonderregeln.MIMIC_AB_STUFE - 1
 	dungeon.player_pos = truhe["pos"]
 	await _bilder(3)
+	dungeon.card = echte_karte
 	_check(dungeon._chests.is_empty() and gs.gold > gold_vorher and gs.inventory.size() + gs.beute_warteliste.size() > items_vorher,
 		"die Beute-Truhe gibt Gold und einen Gegenstand")
 	dungeon = await _neu_laden(dungeon)
