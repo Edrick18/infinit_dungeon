@@ -450,6 +450,7 @@ static func build(archetype: EnemyArchetype, tier: int, rng: RandomNumberGenerat
 	for modifier in modifiers:
 		enemy.loot_mult *= modifier.loot_multiplier
 		enemy.xp_mult *= modifier.xp_multiplier
+		enemy.merkmale.append(modifier.id)
 		if modifier.aura_status >= 0:
 			var auren: Array = enemy.get_meta(&"auren", [])
 			auren.append([modifier.aura_status, modifier.aura_potency, modifier.display_name])
@@ -578,7 +579,8 @@ static func grosser_boss_merkmale(card: DungeonCard, ebene: int, tier: int,
 		vorhanden: Array[EnemyModifier]) -> Array[EnemyModifier]:
 	var pool: Array[EnemyModifier] = []
 	for modifier in EnemyLibrary.all_modifiers():
-		if modifier.aura_status < 0 and modifier.min_tier <= tier and modifier not in vorhanden:
+		if modifier.aura_status < 0 and not modifier.kampfregel \
+				and modifier.min_tier <= tier and modifier not in vorhanden:
 			pool.append(modifier)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([card.seed, ebene, "grosser_boss"])
@@ -636,7 +638,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		# −50 % Magie) und wurde unbesiegbar (Balance-Spur Schleimgott Stufe 60).
 		var boss_modifiers: Array[EnemyModifier] = []
 		for modifier in card_modifiers:
-			if modifier.aura_status < 0:
+			if modifier.aura_status < 0 and not modifier.kampfregel:
 				boss_modifiers.append(modifier)
 		var gross := DungeonGenerator.ist_grosser_boss(ebene)
 		if gross:
@@ -661,6 +663,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		if tier >= BOSS_MECHANICS_MIN_TIER:
 			boss.is_boss = true
 			boss.boss_signature = BOSS_SIGNATURES.get(archetype.id, &"")
+			boss.boss_besonderheit = BossBesonderheiten.waehlen(card.seed, ebene, archetype.id, tier)
 			boss.charge_cooldown = 4  # erster Spezialangriff nach ein paar Zügen
 			boss.boss_add_id = escort_pool[rng.randi_range(0, escort_pool.size() - 1)].id
 			# Passender Ruf statt Zufall (eigener Würfel, der Haupt-Würfel oben
@@ -765,6 +768,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 			_kartenhueter(enemy)
 	_normale_gruppe_daempfen(group)
 	gruppen_deckel(group, gewichte)
+	GruppenRollen.vergeben(group, tier, rng.state)
 	if card.sonderregel == Sonderregeln.RIESENWUCHS:
 		for enemy in group:
 			enemy.max_hp = roundi(enemy.max_hp * Sonderregeln.RIESEN_HP)

@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_phases_and_adds()
 	_test_boss_ruf()
 	_test_aufstieg()
+	_test_besonderheiten()
 	_test_signatures()
 	_test_slime_stack()
 	_test_slime_god()
@@ -175,6 +176,120 @@ func _test_phases_and_adds() -> void:
 		and ruf_zeilen[0].contains(battle2.enemies[1].display_name)
 		and ruf_zeilen[1].contains(battle2.enemies[2].display_name),
 		"eine Logzeile je Begleiter: %s" % [ruf_zeilen])
+
+
+func _boss_mit(besonderheit: StringName, archetyp := &"baer") -> Combatant:
+	var boss := _make_boss(archetyp)
+	boss.boss_besonderheit = besonderheit
+	boss.max_hp = 1000
+	boss.hp = 1000
+	return boss
+
+
+func _test_besonderheiten() -> void:
+	print("Boss-Besonderheiten:")
+	# Wahl: deterministisch, erst ab Stufe, nicht für die ausgenommenen Bosse.
+	var gesehen := {}
+	var kaputt := 0
+	for seed_wert in 400:
+		var a := BossBesonderheiten.waehlen(seed_wert, 2, &"baer", 8)
+		var b := BossBesonderheiten.waehlen(seed_wert, 2, &"baer", 8)
+		gesehen[a] = true
+		kaputt += 0 if (a == b and a in BossBesonderheiten.ALLE) else 1
+	_check(kaputt == 0 and gesehen.size() == BossBesonderheiten.ALLE.size(),
+		"alle %d Besonderheiten kommen vor, dieselbe Karte hat immer dieselbe (%d Fehler)"
+		% [BossBesonderheiten.ALLE.size(), kaputt])
+	_check(BossBesonderheiten.waehlen(5, 2, &"baer", BossBesonderheiten.AB_STUFE - 1) == &"",
+		"unter Kartenstufe %d keine Besonderheit" % BossBesonderheiten.AB_STUFE)
+	var ausgenommen := 0
+	for id in BossBesonderheiten.OHNE:
+		for seed_wert in 50:
+			ausgenommen += 0 if BossBesonderheiten.waehlen(seed_wert, 2, id, 20) == &"" else 1
+	_check(ausgenommen == 0, "Todesmeister und Dämonen-König bleiben ohne")
+	var echt := 0
+	for seed_wert in 40:
+		var boss := EnemyFactory.make_encounter(_card(seed_wert, 8, Enums.Biome.FOREST),
+			_rng(seed_wert), true, 2)[0]
+		echt += 1 if boss.boss_besonderheit in BossBesonderheiten.ALLE else 0
+	_check(echt == 40, "gebaute Bosse (Stufe 8) tragen eine Besonderheit (%d von 40)" % echt)
+	var klein := EnemyFactory.make_encounter(_card(5, 4, Enums.Biome.FOREST), _rng(2), true, 2)[0]
+	_check(klein.boss_besonderheit == &"", "Stufe-4-Boss trägt noch keine")
+
+	# Schildphase: Schild beim Eintritt in Phase 2 und 3, sonst keiner.
+	var boss := _boss_mit(BossBesonderheiten.SCHILDPHASE)
+	var kampf := _battle([_hero()], [boss])
+	boss.hp = roundi(boss.max_hp * 0.6)
+	kampf._check_battle_end()
+	var schild := int(boss.get_status(Enums.Status.SHIELD).get("potency", 0))
+	_check(boss.boss_phase == 2 and schild == roundi(boss.max_hp * BossBesonderheiten.SCHILD_PHASE2),
+		"Schildphase: Phase 2 beginnt mit %d %% Schild (%d)" % [roundi(BossBesonderheiten.SCHILD_PHASE2 * 100), schild])
+	boss.statuses.clear()
+	boss.hp = roundi(boss.max_hp * 0.2)
+	kampf.round_number += 1
+	kampf._check_battle_end()
+	schild = int(boss.get_status(Enums.Status.SHIELD).get("potency", 0))
+	_check(boss.boss_phase == 3 and schild == roundi(boss.max_hp * BossBesonderheiten.SCHILD_PHASE3),
+		"Schildphase: Phase 3 beginnt mit %d %% Schild (%d)" % [roundi(BossBesonderheiten.SCHILD_PHASE3 * 100), schild])
+	var held_a := _hero()
+	var ohne := _boss_mit(&"")
+	var kampf_ohne := _battle([held_a], [ohne])
+	ohne.hp = roundi(ohne.max_hp * 0.6)
+	kampf_ohne._check_battle_end()
+	_check(not ohne.has_status(Enums.Status.SHIELD), "ohne Besonderheit entsteht kein Schild")
+
+	# Zielmarke: der Held mit den meisten HP, nur für diese Phase, nur der Boss trifft ×1,25.
+	var markenboss := _boss_mit(BossBesonderheiten.ZIELMARKE)
+	var stark := _hero(60)
+	var schwach := _hero(10)
+	var kampf_marke := _battle([stark, schwach], [markenboss, _boss_mit(&"")])
+	kampf_marke._boss_zielmarke(markenboss)
+	_check(markenboss.get_meta(&"zielmarke", null) == stark,
+		"Zielmarke: der Held mit den meisten HP ist markiert")
+	_check(is_equal_approx(kampf_marke._boss_besonderheit_vorher(markenboss, stark), BossBesonderheiten.MARKE_FAKTOR)
+		and is_equal_approx(kampf_marke._boss_besonderheit_vorher(markenboss, schwach), 1.0),
+		"Zielmarke: ×%s Schaden vom Boss auf den Gemarkten, sonst ×1" % BossBesonderheiten.MARKE_FAKTOR)
+	_check(is_equal_approx(kampf_marke._boss_besonderheit_vorher(kampf_marke.enemies[1], stark), 1.0),
+		"Zielmarke: andere Gegner treffen den Gemarkten nicht härter")
+	stark.hp = 1
+	kampf_marke._boss_zielmarke(markenboss)
+	_check(markenboss.get_meta(&"zielmarke", null) == stark, "Zielmarke: innerhalb einer Phase bleibt die Marke")
+	markenboss.boss_phase = 2
+	kampf_marke._boss_zielmarke(markenboss)
+	_check(markenboss.get_meta(&"zielmarke", null) == schwach, "Zielmarke: mit der neuen Phase wird neu markiert")
+
+	# Wundfenster: nur nach der Entfesselung, bis zum nächsten Zug des Bosses.
+	var fensterboss := _boss_mit(BossBesonderheiten.WUNDFENSTER)
+	var tank := _hero(400)
+	var kampf_fenster := _battle([tank], [fensterboss])
+	_check(is_equal_approx(kampf_fenster._boss_besonderheit_vorher(tank, fensterboss), 1.0),
+		"Wundfenster: vor der Aufladung kein Bonus")
+	fensterboss.charge_active = true
+	kampf_fenster.ai_take_turn(fensterboss)
+	_check(is_equal_approx(kampf_fenster._boss_besonderheit_vorher(tank, fensterboss), BossBesonderheiten.FENSTER_FAKTOR),
+		"Wundfenster: nach der Entfesselung ×%s Schaden auf den Boss" % BossBesonderheiten.FENSTER_FAKTOR)
+	kampf_fenster.ai_take_turn(fensterboss)
+	_check(is_equal_approx(kampf_fenster._boss_besonderheit_vorher(tank, fensterboss), 1.0),
+		"Wundfenster: schließt sich mit dem nächsten Zug des Bosses")
+
+	# Letzte Kraft: einmal aufstehen.
+	var kraftboss := _boss_mit(BossBesonderheiten.LETZTE_KRAFT)
+	var angreifer := _hero(400)
+	var kampf_kraft := _battle([angreifer], [kraftboss])
+	kampf_kraft._deal_damage(angreifer, kraftboss, 999999.0, Enums.DamageAxis.MAGICAL)
+	kampf_kraft._check_battle_end()
+	_check(kraftboss.is_alive() and kraftboss.hp == roundi(kraftboss.max_hp * BossBesonderheiten.KRAFT_HP)
+		and not kampf_kraft.is_over,
+		"Letzte Kraft: der Boss steht mit %d %% HP wieder auf (HP %d)"
+		% [roundi(BossBesonderheiten.KRAFT_HP * 100), kraftboss.hp])
+	_check(kraftboss.has_status(Enums.Status.ATK_UP), "Letzte Kraft: danach stärker")
+	kampf_kraft._deal_damage(angreifer, kraftboss, 999999.0, Enums.DamageAxis.MAGICAL)
+	kampf_kraft._check_battle_end()
+	_check(not kraftboss.is_alive(), "Letzte Kraft: nur einmal")
+	var normal := _boss_mit(&"")
+	var kampf_normal := _battle([_hero(400)], [normal])
+	kampf_normal._deal_damage(kampf_normal.players[0], normal, 999999.0, Enums.DamageAxis.MAGICAL)
+	kampf_normal._check_battle_end()
+	_check(not normal.is_alive() and kampf_normal.is_over, "ohne Besonderheit fällt derselbe Boss")
 
 
 func _test_signatures() -> void:

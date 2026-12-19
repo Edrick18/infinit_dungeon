@@ -38,6 +38,12 @@ const KRISTALL_FAKTOR := 0.5       ## Zauberschaden gegen Kristallpanzer
 const HAEUTUNG_SCHWELLE := 0.5
 const HAEUTUNG_HEIL := 0.2
 const MAX_GEGNER := 8              ## Teilung/Zerfall nur bis zu dieser Gruppengröße
+# Neue Grundtypen (2026-12-18)
+const REIZ_STAERKE := 10           ## Stärken-Prozent je erlittenem Nahkampf-Treffer (Reizbar)
+const EINGRABEN_FAKTOR := 0.5      ## Fernkampf-Waffentreffer gegen Eingegrabene
+const PLATTE_SCHWELLE := 0.05      ## Treffer unter diesem Anteil der Max-HP richten nur 1 Schaden an
+const LEBENSRAUB_ANTEIL := 0.3     ## Anteil des angerichteten Schadens, den er heilt
+const GLUT_PROZENT := 0.02         ## Brand-Stacks = 2 % Max-HP des Angreifers
 
 ## Grundtyp » Eigenheit.
 const ZUORDNUNG := {
@@ -57,6 +63,9 @@ const ZUORDNUNG := {
 	# Höllenschlund (2026-11-02): Peiniger jagt Geschwächte, der Aschekoloss
 	# trägt einen glühenden Stachelpanzer.
 	&"peiniger": &"nachtjaeger", &"aschekoloss": &"stachelpanzer",
+	# Neue Grundtypen (2026-12-18, „Gegner und Boss-Mechaniken“).
+	&"keiler": &"reizbar", &"tunnelwurm": &"eingegraben", &"waechterruestung": &"plattenpanzer",
+	&"seelensauger": &"lebensraub", &"aschenwolf": &"glutfell",
 }
 
 ## Eigenheit » [Name DE, Name EN, Text DE, Text EN] — sachlich, was sie tut.
@@ -140,6 +149,20 @@ const TEXTE := {
 	&"kristallpanzer": ["Kristallpanzer", "Crystal shell",
 		"Direkter Zauberschaden gegen ihn ist halbiert. Waffentreffer, Brand und Gift nicht.",
 		"Direct spell damage against it is halved. Weapon hits, burn and poison are not."],
+	&"reizbar": ["Reizbar", "Irritable",
+		"Jeder erlittene Nahkampf-Treffer stärkt ihn (Stärken 10 %, bis zu drei Stufen).",
+		"Every melee hit it takes strengthens it (attack up 10%, up to three stages)."],
+	&"eingegraben": ["Eingegraben", "Burrowed",
+		"Fernkampf-Waffentreffer (Bogen, Armbrust) machen nur halben Schaden.",
+		"Ranged weapon hits (bow, crossbow) deal only half damage."],
+	&"plattenpanzer": ["Plattenpanzer", "Plate armor",
+		"Treffer unter 5 % seiner Max-HP richten nur 1 Schaden an.",
+		"Hits below 5% of its max HP deal only 1 damage."],
+	&"lebensraub": ["Lebensraub", "Life drain",
+		"Heilt 30 % des Schadens, den er anrichtet.", "Heals 30% of the damage it deals."],
+	&"glutfell": ["Glutfell", "Ember fur",
+		"Wer ihn im Nahkampf trifft, fängt Feuer (Brand-Stacks: 2 % der Max-HP des Angreifers).",
+		"Whoever hits it in melee catches fire (burn stacks: 2% of the attacker's max HP)."],
 	&"haeutung": ["Häutung", "Molting",
 		"Fällt er unter 50 % HP, streift er einmal alle Leiden ab und heilt 20 % der Max-HP.",
 		"Below 50% HP it sheds all ailments once and heals 20% of its max HP."],
@@ -209,12 +232,21 @@ const KONTER := {
 	&"kristallpanzer": [&"stumpf", "Ein stumpfer Treffer (Hammer, Knüppel, Turmschild) zerschlägt den Kristallpanzer und hebt die Eigenheit auf.",
 		"A blunt hit (hammer, club, tower shield) shatters the crystal shell and cancels the trait."],
 	&"haeutung": [&"blitz", "Ein Blitztreffer hebt die Häutung auf.", "A lightning hit cancels the molting."],
+	&"reizbar": [&"", "Fernkampf (Bogen, Armbrust) und Zauber reizen ihn nicht.",
+		"Ranged attacks (bow, crossbow) and spells do not provoke it."],
+	&"eingegraben": [&"", "Nahkampf und Zauber treffen voll.", "Melee and spells hit in full."],
+	&"plattenpanzer": [&"stumpf", "Ein stumpfer Treffer (Hammer, Knüppel, Turmschild) sprengt den Plattenpanzer und hebt die Eigenheit auf.",
+		"A blunt hit (hammer, club, tower shield) bursts the plate armor and cancels the trait."],
+	&"lebensraub": [&"heilig", "Ein heiliger Treffer hebt den Lebensraub auf.", "A holy hit cancels the life drain."],
+	&"glutfell": [&"eis", "Ein Eis- oder Wassertreffer löscht das Glutfell und hebt die Eigenheit auf.",
+		"An ice or water hit douses the ember fur and cancels the trait."],
 }
 
 ## Zweite Treffer-Art, die dieselbe Eigenheit aufhebt (der Satz in KONTER
 ## nennt beide): Wasser löscht, was Eis erstickt.
 const KONTER_AUCH := {
 	&"feuerseele": &"wasser",
+	&"glutfell": &"wasser",
 }
 
 ## Logzeilen-Anfang je Treffer-Art (Battle._eigenheit_konter).

@@ -10,6 +10,9 @@ func _init() -> void:
 	_test_zuordnung()
 	_test_schaden_regeln()
 	_test_tod_regeln()
+	_test_merkmale()
+	_test_rollen()
+	_test_neue_typen()
 	_test_zugbeginn_regeln()
 	_test_dieb()
 	_test_gestein_sofort()
@@ -196,6 +199,327 @@ func _test_tod_regeln() -> void:
 	diener.hp = 0
 	b._check_battle_end()
 	_check(not b._eigenheit_zug(nekro), "Totenruf: nur einmal")
+
+
+## Gegner mit einem Elite-Merkmal (EnemyLibrary), gebaut wie im Spiel.
+func _gegner_mit(archetyp: StringName, merkmal: StringName, stufe := 8) -> Combatant:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var liste: Array[EnemyModifier] = []
+	liste.append(EnemyLibrary.get_modifier(merkmal))
+	var gegner := EnemyFactory.build(EnemyLibrary.get_archetype(archetyp), stufe, rng, liste, -1,
+		Enums.Element.NONE, false)
+	gegner.eigenheit = &""  # nur das Merkmal prüfen
+	gegner.max_hp = 100000
+	gegner.hp = gegner.max_hp
+	return gegner
+
+
+func _test_merkmale() -> void:
+	print("Elite-Merkmale:")
+	for id in [Merkmale.ZAEH, Merkmale.BLUTRUENSTIG, Merkmale.RACHSUECHTIG, Merkmale.REFLEKTIEREND]:
+		var modifier := EnemyLibrary.get_modifier(id)
+		_check(modifier != null and not modifier.display_name.is_empty(), "Merkmal %s ist im Katalog" % id)
+		_check(modifier != null and modifier.aura_status < 0, "Merkmal %s ist keine Anführer-Aura (Bosse tragen es)" % id)
+	var traeger := _gegner_mit(&"wolf", Merkmale.ZAEH)
+	_check(Merkmale.hat(traeger, Merkmale.ZAEH) and not Merkmale.hat(_gegner(&"wolf"), Merkmale.ZAEH),
+		"gebauter Gegner trägt sein Merkmal, ein normaler nicht")
+
+	# Zäh: einmal mit 1 HP.
+	var zaeh := _gegner_mit(&"wolf", Merkmale.ZAEH)
+	zaeh.max_hp = 500
+	zaeh.hp = 500
+	var b := _kampf([_held()] as Array[Combatant], [zaeh, _gegner(&"wolf")] as Array[Combatant])
+	b._deal_damage(b.players[0], zaeh, 999999.0, Enums.DamageAxis.MAGICAL)
+	_check(zaeh.hp == 1, "Zäh: tödlicher Treffer lässt 1 HP")
+	b._deal_damage(b.players[0], zaeh, 999999.0, Enums.DamageAxis.MAGICAL)
+	_check(not zaeh.is_alive(), "Zäh: nur einmal")
+	var ohne_zaeh := _gegner(&"wolf")
+	b = _kampf([_held()] as Array[Combatant], [ohne_zaeh, _gegner(&"wolf")] as Array[Combatant])
+	b._deal_damage(b.players[0], ohne_zaeh, 999999.0, Enums.DamageAxis.MAGICAL)
+	_check(not ohne_zaeh.is_alive(), "Zäh: ohne Merkmal fällt derselbe Treffer")
+
+	# Reflektierend: nur Zauberschaden kommt zurück.
+	var spiegel := _gegner_mit(&"wolf", Merkmale.REFLEKTIEREND)
+	var magier := _held("Magier")
+	b = _kampf([magier] as Array[Combatant], [spiegel] as Array[Combatant])
+	var vorher := magier.hp
+	var dealt := b._deal_damage(magier, spiegel, 200.0, Enums.DamageAxis.MAGICAL)
+	var zurueck := vorher - magier.hp
+	_check(dealt > 0 and absi(zurueck - roundi(dealt * Merkmale.REFLEXION_ANTEIL)) <= 1,
+		"Reflektierend: %d%% des Zauberschadens kommen zurück (%d von %d)"
+		% [roundi(Merkmale.REFLEXION_ANTEIL * 100), zurueck, dealt])
+	vorher = magier.hp
+	b._deal_damage(magier, spiegel, 200.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+	_check(magier.hp == vorher, "Reflektierend: Waffentreffer kommen nicht zurück")
+
+	# Blutrünstig: jeder Treffer ein Blutungs-Stapel, summiert sich.
+	var blut := _gegner_mit(&"wolf", Merkmale.BLUTRUENSTIG)
+	var opfer := _held("Opfer")
+	b = _kampf([opfer] as Array[Combatant], [blut] as Array[Combatant])
+	b._deal_damage(blut, opfer, 50.0, Enums.DamageAxis.MAGICAL)
+	var erster := int(opfer.get_status(Enums.Status.BLEED).get("potency", 0))
+	b._deal_damage(blut, opfer, 50.0, Enums.DamageAxis.MAGICAL)
+	var zweiter := int(opfer.get_status(Enums.Status.BLEED).get("potency", 0))
+	_check(erster == roundi(opfer.max_hp * Merkmale.BLUT_PROZENT) and zweiter == erster * 2,
+		"Blutrünstig: jeder Treffer legt einen Blutungs-Stapel (%d, dann %d)" % [erster, zweiter])
+	var normal := _gegner(&"wolf")
+	normal.eigenheit = &""
+	var opfer2 := _held("Opfer2")
+	b = _kampf([opfer2] as Array[Combatant], [normal] as Array[Combatant])
+	b._deal_damage(normal, opfer2, 50.0, Enums.DamageAxis.MAGICAL)
+	_check(not opfer2.has_status(Enums.Status.BLEED), "Blutrünstig: ohne Merkmal keine Blutung")
+
+	# Rachsüchtig: der Fall stärkt die lebenden Verbündeten.
+	var rache := _gegner_mit(&"wolf", Merkmale.RACHSUECHTIG)
+	var freund := _gegner(&"bandit")
+	freund.eigenheit = &""
+	var freund2 := _gegner(&"bandit")
+	freund2.eigenheit = &""
+	b = _kampf([_held()] as Array[Combatant], [rache, freund, freund2] as Array[Combatant])
+	rache.hp = 0
+	b._check_battle_end()
+	_check(freund.has_status(Enums.Status.ATK_UP) and freund2.has_status(Enums.Status.ATK_UP),
+		"Rachsüchtig: beim Fall werden alle lebenden Verbündeten gestärkt")
+	var allein := _gegner_mit(&"wolf", Merkmale.RACHSUECHTIG)
+	b = _kampf([_held()] as Array[Combatant], [allein] as Array[Combatant])
+	allein.hp = 0
+	b._check_battle_end()
+	_check(not allein.has_status(Enums.Status.ATK_UP), "Rachsüchtig: ohne Verbündete passiert nichts")
+
+
+func _test_neue_typen() -> void:
+	print("Neue Grundtypen (je Biom einer):")
+	var erwartet := {&"keiler": [Enums.Biome.FOREST, &"reizbar"], &"tunnelwurm": [Enums.Biome.CAVE, &"eingegraben"],
+		&"waechterruestung": [Enums.Biome.RUINS, &"plattenpanzer"], &"seelensauger": [Enums.Biome.CRYPT, &"lebensraub"],
+		&"aschenwolf": [Enums.Biome.INFERNAL, &"glutfell"]}
+	for id in erwartet:
+		var arch := EnemyLibrary.get_archetype(id)
+		_check(arch != null and erwartet[id][0] in arch.biomes and not arch.boss_only
+			and Eigenheiten.fuer(id) == erwartet[id][1] and not Eigenheiten.konter_text(erwartet[id][1]).is_empty(),
+			"%s: Biom, Eigenheit „%s“ und Gegenweg" % [id, erwartet[id][1]])
+		var gebaut := _gegner(id, 12)
+		_check(gebaut.eigenheit == erwartet[id][1] and gebaut.max_hp > 0 and not gebaut.skills.is_empty(),
+			"%s baut sich mit Eigenheit und Skill" % id)
+
+	# Reizbar: Nahkampf stärkt, Fernkampf und Zauber nicht.
+	var keiler := _gegner(&"keiler")
+	keiler.max_hp = 100000
+	keiler.hp = keiler.max_hp
+	var kaempfer := _held("Kämpfer")
+	var b := _kampf([kaempfer] as Array[Combatant], [keiler] as Array[Combatant])
+	b._deal_damage(kaempfer, keiler, 50.0, Enums.DamageAxis.MAGICAL)
+	_check(not keiler.has_status(Enums.Status.ATK_UP), "Reizbar: Zauber reizen nicht")
+	b._deal_damage(kaempfer, keiler, 50.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+	var eins := int(keiler.get_status(Enums.Status.ATK_UP).get("potency", 0))
+	b._deal_damage(kaempfer, keiler, 50.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+	var zwei := int(keiler.get_status(Enums.Status.ATK_UP).get("potency", 0))
+	_check(eins == Eigenheiten.REIZ_STAERKE and zwei > eins, "Reizbar: jeder Nahkampf-Treffer stärkt (%d, dann %d)" % [eins, zwei])
+	var schuetze := _held("Schütze")
+	schuetze.equip(ItemLibrary.make_item(&"bogen"))
+	var keiler2 := _gegner(&"keiler")
+	keiler2.max_hp = 100000
+	keiler2.hp = keiler2.max_hp
+	b = _kampf([schuetze] as Array[Combatant], [keiler2] as Array[Combatant])
+	b._deal_damage(schuetze, keiler2, 50.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.PIERCE])
+	_check(not keiler2.has_status(Enums.Status.ATK_UP), "Reizbar: Fernkampf reizt nicht")
+
+	# Eingegraben: Fernkampf-Waffentreffer halbiert, Nahkampf und Zauber voll.
+	var wurm := _gegner(&"tunnelwurm")
+	var normal := _gegner(&"tunnelwurm")
+	normal.eigenheit = &""
+	wurm.max_hp = 100000
+	wurm.hp = wurm.max_hp
+	normal.max_hp = 100000
+	normal.hp = normal.max_hp
+	b = _kampf([schuetze] as Array[Combatant], [wurm, normal] as Array[Combatant])
+	var fern_mit := b._deal_damage(schuetze, wurm, 200.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.PIERCE])
+	var fern_ohne := b._deal_damage(schuetze, normal, 200.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.PIERCE])
+	_check(fern_mit > 0 and absi(fern_mit * 2 - fern_ohne) <= 2, "Eingegraben: Fernkampf halbiert (%d vs %d)" % [fern_mit, fern_ohne])
+	var nah_mit := b._deal_damage(kaempfer, wurm, 200.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+	var nah_ohne := b._deal_damage(kaempfer, normal, 200.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+	_check(nah_mit == nah_ohne, "Eingegraben: Nahkampf voll (%d = %d)" % [nah_mit, nah_ohne])
+
+	# Plattenpanzer: kleine Treffer 1 Schaden, große voll.
+	var ruestung := _gegner(&"waechterruestung")
+	ruestung.max_hp = 10000
+	ruestung.hp = ruestung.max_hp
+	b = _kampf([_held()] as Array[Combatant], [ruestung] as Array[Combatant])
+	var klein := b._deal_damage(b.players[0], ruestung, 5.0, Enums.DamageAxis.MAGICAL)
+	var gross := b._deal_damage(b.players[0], ruestung, 5000.0, Enums.DamageAxis.MAGICAL)
+	_check(klein == 1 and gross > 100, "Plattenpanzer: kleiner Treffer %d Schaden, großer %d" % [klein, gross])
+	var stumpf_held := _held("Hammer")
+	b._deal_damage(stumpf_held, ruestung, 5.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.BLUNT])
+	var nach_stumpf := b._deal_damage(stumpf_held, ruestung, 5.0, Enums.DamageAxis.MAGICAL)
+	_check(ruestung.eigenheit == &"" and nach_stumpf > 1, "Plattenpanzer: ein stumpfer Treffer hebt ihn auf (%d)" % nach_stumpf)
+
+	# Lebensraub: heilt 30 % des angerichteten Schadens.
+	var sauger := _gegner(&"seelensauger")
+	sauger.max_hp = 100000
+	sauger.hp = 1
+	var opfer := _held("Opfer")
+	b = _kampf([opfer] as Array[Combatant], [sauger] as Array[Combatant])
+	b._deal_damage(sauger, opfer, 400.0, Enums.DamageAxis.MAGICAL)
+	var angerichtet := opfer.max_hp - opfer.hp  # tatsächlich verlorene HP des Helden
+	_check(angerichtet > 0 and sauger.hp == 1 + maxi(1, roundi(angerichtet * Eigenheiten.LEBENSRAUB_ANTEIL)),
+		"Lebensraub: heilt %d %% des Schadens (%d von %d)" % [roundi(Eigenheiten.LEBENSRAUB_ANTEIL * 100), sauger.hp - 1, angerichtet])
+
+	# Glutfell: Nahkämpfer brennen, Fernkämpfer und Zauberer nicht.
+	var wolf := _gegner(&"aschenwolf")
+	wolf.max_hp = 100000
+	wolf.hp = wolf.max_hp
+	var nahkaempfer := _held("Nahkämpfer")
+	var fernkaempfer := _held("Fernkämpfer")
+	fernkaempfer.equip(ItemLibrary.make_item(&"bogen"))
+	b = _kampf([nahkaempfer, fernkaempfer] as Array[Combatant], [wolf] as Array[Combatant])
+	b._deal_damage(fernkaempfer, wolf, 50.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.PIERCE])
+	b._deal_damage(nahkaempfer, wolf, 50.0, Enums.DamageAxis.MAGICAL)
+	_check(not fernkaempfer.has_status(Enums.Status.BURN) and not nahkaempfer.has_status(Enums.Status.BURN),
+		"Glutfell: Fernkampf und Zauber setzen nicht in Brand")
+	b._deal_damage(nahkaempfer, wolf, 50.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+	_check(int(nahkaempfer.get_status(Enums.Status.BURN).get("potency", 0)) == roundi(nahkaempfer.max_hp * Eigenheiten.GLUT_PROZENT),
+		"Glutfell: Nahkampf-Treffer setzt den Angreifer in Brand")
+
+
+func _wolfsrudel(anzahl: int) -> Array[Combatant]:
+	var gruppe: Array[Combatant] = []
+	for i in anzahl:
+		var wolf := _gegner(&"wolf")
+		wolf.eigenheit = &""
+		gruppe.append(wolf)
+	return gruppe
+
+
+func _test_rollen() -> void:
+	print("Gruppen-Rollen:")
+	var mit := 0
+	var kaputt := 0
+	var leib := 0
+	var feld := 0
+	for zustand in 600:
+		var gruppe := _wolfsrudel(3)
+		GruppenRollen.vergeben(gruppe, 8, zustand)
+		var traeger := 0
+		for gegner in gruppe:
+			if gegner.rolle != &"":
+				traeger += 1
+				if gegner.rolle not in GruppenRollen.ALLE or not gegner.display_name.begins_with(
+						GruppenRollen.name_von(gegner.rolle) + ": ") or gegner.loot_mult <= 1.0:
+					kaputt += 1
+				if gegner.rolle == GruppenRollen.LEIBWACHE:
+					leib += 1
+				else:
+					feld += 1
+		mit += 1 if traeger > 0 else 0
+		if traeger > 1:
+			kaputt += 1
+	_check(kaputt == 0, "höchstens eine Rolle je Gruppe, mit Namen, Beute-Bonus und gültiger Rolle (%d Fehler)" % kaputt)
+	_check(mit > 600 * 0.2 and mit < 600 * 0.4,
+		"etwa %d%% der Dreiergruppen haben eine Rolle (%d von 600)" % [roundi(GruppenRollen.CHANCE * 100), mit])
+	_check(leib > 0 and feld > 0, "beide Rollen kommen vor (%d Leibwachen, %d Feldscher)" % [leib, feld])
+	var zu_klein := 0
+	var zu_niedrig := 0
+	for zustand in 300:
+		var klein := _wolfsrudel(2)
+		GruppenRollen.vergeben(klein, 8, zustand)
+		var niedrig := _wolfsrudel(3)
+		GruppenRollen.vergeben(niedrig, GruppenRollen.AB_STUFE - 1, zustand)
+		for gegner in klein:
+			zu_klein += 1 if gegner.rolle != &"" else 0
+		for gegner in niedrig:
+			zu_niedrig += 1 if gegner.rolle != &"" else 0
+	_check(zu_klein == 0, "Zweiergruppen bekommen nie eine Rolle")
+	_check(zu_niedrig == 0, "unter Kartenstufe %d keine Rollen" % GruppenRollen.AB_STUFE)
+	var erst := _wolfsrudel(4)
+	var zweit := _wolfsrudel(4)
+	GruppenRollen.vergeben(erst, 8, 12345)
+	GruppenRollen.vergeben(zweit, 8, 12345)
+	var gleich := true
+	for i in erst.size():
+		gleich = gleich and erst[i].rolle == zweit[i].rolle
+	_check(gleich, "dieselbe Gruppe bekommt dieselbe Rolle (deterministisch)")
+
+	# Leibwache: fängt Einzeltreffer auf Angeschlagene ab, Fläche nicht.
+	var wache := _gegner(&"wolf")
+	wache.eigenheit = &""
+	wache.rolle = GruppenRollen.LEIBWACHE
+	wache.max_hp = 100000
+	wache.hp = wache.max_hp
+	var opfer := _gegner(&"wolf")
+	opfer.eigenheit = &""
+	opfer.max_hp = 100000
+	opfer.hp = 20000
+	var held := _held()
+	var b := _kampf([held] as Array[Combatant], [wache, opfer] as Array[Combatant])
+	var abgefangen := 0
+	for i in 100:
+		var vorher := wache.hp
+		b._deal_damage(held, opfer, 100.0, Enums.DamageAxis.MAGICAL)
+		abgefangen += 1 if wache.hp < vorher else 0
+	_check(abgefangen > 30 and abgefangen < 70,
+		"Leibwache fängt etwa die Hälfte der Einzeltreffer auf Angeschlagene ab (%d von 100)" % abgefangen)
+	b._kontext = {"flaeche": true}
+	var flaeche := 0
+	for i in 40:
+		var vorher := wache.hp
+		b._deal_damage(held, opfer, 100.0, Enums.DamageAxis.MAGICAL)
+		flaeche += 1 if wache.hp < vorher else 0
+	_check(flaeche == 0, "Leibwache: Flächentreffer werden nicht umgelenkt")
+	b._kontext = {}
+	opfer.hp = opfer.max_hp
+	var gesund := 0
+	for i in 40:
+		var vorher := wache.hp
+		b._deal_damage(held, opfer, 100.0, Enums.DamageAxis.MAGICAL)
+		gesund += 1 if wache.hp < vorher else 0
+	_check(gesund == 0, "Leibwache schützt nur Verbündete unter %d %% HP" % roundi(GruppenRollen.LEIBWACHE_SCHWELLE * 100))
+
+	# Feldscher: heilt den am schwersten Verletzten unter der Schwelle.
+	var medic := _gegner(&"wolf")
+	medic.eigenheit = &""
+	medic.rolle = GruppenRollen.FELDSCHER
+	var leicht := _gegner(&"wolf")
+	leicht.eigenheit = &""
+	var schwer := _gegner(&"wolf")
+	schwer.eigenheit = &""
+	b = _kampf([_held()] as Array[Combatant], [medic, leicht, schwer] as Array[Combatant])
+	leicht.hp = roundi(leicht.max_hp * 0.6)
+	schwer.hp = roundi(schwer.max_hp * 0.2)
+	var leicht_vor := leicht.hp
+	var schwer_vor := schwer.hp
+	b._rolle_zugbeginn(medic)
+	_check(schwer.hp == schwer_vor + roundi(schwer.max_hp * GruppenRollen.FELDSCHER_HEIL) and leicht.hp == leicht_vor,
+		"Feldscher heilt den am schwersten Verletzten (+%d%% seiner Max-HP)" % roundi(GruppenRollen.FELDSCHER_HEIL * 100))
+	schwer.hp = schwer.max_hp
+	leicht.hp = roundi(leicht.max_hp * 0.8)
+	leicht_vor = leicht.hp
+	b._rolle_zugbeginn(medic)
+	_check(leicht.hp == leicht_vor, "Feldscher heilt nicht über der Schwelle (%d %%)" % roundi(GruppenRollen.FELDSCHER_SCHWELLE * 100))
+	var normal_zug := _gegner(&"wolf")
+	normal_zug.eigenheit = &""
+	schwer.hp = roundi(schwer.max_hp * 0.2)
+	schwer_vor = schwer.hp
+	b._rolle_zugbeginn(normal_zug)
+	_check(schwer.hp == schwer_vor, "ohne Rolle heilt niemand")
+
+	# Echte Begegnungen: Rollen kommen vor, aber nie bei Bossen oder unter Stufe 4.
+	var karte := DungeonCard.new()
+	karte.seed = 4242
+	karte.tier = 12
+	karte.biome = Enums.Biome.FOREST
+	var mit_rolle := 0
+	var begleiter_mit := 0
+	for id in 200:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = EnemyFactory.encounter_seed(karte, 3, id)
+		for gegner in EnemyFactory.make_encounter(karte, rng, false, 3):
+			mit_rolle += 1 if gegner.rolle != &"" else 0
+		var boss_rng := RandomNumberGenerator.new()
+		boss_rng.seed = EnemyFactory.encounter_seed(karte, 2, -1)
+		for gegner in EnemyFactory.make_encounter(karte, boss_rng, true, 2):
+			begleiter_mit += 1 if gegner.rolle != &"" else 0
+	_check(mit_rolle > 0, "in echten Begegnungen kommen Rollen vor (%d in 200 Gruppen)" % mit_rolle)
+	_check(begleiter_mit == 0, "Bosse tragen keine Rolle")
 
 
 func _test_zugbeginn_regeln() -> void:

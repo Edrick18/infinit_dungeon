@@ -159,6 +159,13 @@ func _test_bosse() -> void:
 ## verschobene Würfelfolge reißt sie nicht, ein echter Einbruch schon. Seltene
 ## Typen (13 bis 21 Kämpfe) streuen stärker und haben darum mehr Abstand.
 ## Dämonenkönig: Lutz will ihn so hart, wie er ist (rund 38 %), Grenze 28.
+## 2026-12-18: Neue Grundtypen im Pool verschoben die Würfelfolge: 22 % bei 37
+## Kämpfen (Standardabweichung dort rund 8 Punkte). Die Gegenprobe mit 436
+## Dämonenkönig-Kämpfen (4320 Kämpfe, nur dieser Typ gerechnet) ergab 35 % bei
+## unveränderten Boss-Regeln (er ist von den Boss-Besonderheiten ausgenommen).
+## Darum jetzt 1080 statt 360 Kämpfe: dreimal so viele je Typ, die Streuung
+## sinkt um rund 40 %, und eine verschobene Würfelfolge reißt die Grenzen
+## nicht mehr so leicht.
 ## Typ » [Sieg-% mindestens, Mittel aus 2160 Kämpfen am 2026-11-12]. Die
 ## Schlüssel sind bewusst Strings, keine StringNames (&"…"): Mit StringNames
 ## der Gegner-IDs in dieser Tabelle fielen die Kämpfe der ganzen Sim anders
@@ -168,11 +175,11 @@ const BOSS_TYP_GRENZEN := {
 	"kultist": [65, 81], "aschekoloss": [55, 71], "verfluchtbock": [50, 71],
 	"kristallkoenigin": [45, 70], "nekromant": [40, 66], "schattenbestie": [40, 55],
 	"troll": [30, 56], "todesmeister": [20, 55], "hexenmeisterin": [20, 44],
-	"demonenkonig": [28, 38],
+	"demonenkonig": [28, 35],
 }
 ## Typen ohne eigenen Eintrag (ein neuer Boss): die niedrigste Grenze.
 const BOSS_TYP_GRENZE_SONST := 20.0
-const BOSS_TYP_KAEMPFE := 360
+const BOSS_TYP_KAEMPFE := 1080
 
 
 func _test_boss_typen() -> void:

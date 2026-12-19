@@ -28,5 +28,9 @@ extends Resource
 @export var aura_status: int = -1
 @export var aura_potency := 0
 
+## Merkmal mit Kampfregel (Merkmale.gd): wirkt in Battle und wird nur von
+## normalen Gegnern getragen — Bosse haben Signaturen und Phasen (Balance-Sim).
+@export var kampfregel := false
+
 ## Ab welcher Kartenstufe dieser Modifikator gewürfelt werden kann.
 @export var min_tier: int = 1

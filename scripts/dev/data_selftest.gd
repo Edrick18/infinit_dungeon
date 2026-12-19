@@ -618,6 +618,26 @@ func _test_lexikon_abgleich() -> void:
 			"%s: „Boss-Mechaniken“ nennt jeden Boss, alle mit Signatur in der Signatur-Zeile %s"
 			% [sprache, boss_fehlt])
 
+		# Boss-Besonderheiten: jede mit ihren Werten, dazu die ausgenommenen Bosse.
+		var besonder := _zeile_mit(mechanik, Loc.pick("[b]Besonderheiten[/b]", "[b]Quirks[/b]"))
+		var besonder_text := mechanik.substr(mechanik.find(besonder)) if not besonder.is_empty() else ""
+		var bes_fehlt: Array[String] = []
+		for teil: String in [_prozent(roundi(BossBesonderheiten.SCHILD_PHASE2 * 100)),
+				_prozent(roundi(BossBesonderheiten.SCHILD_PHASE3 * 100)),
+				"×" + _kurz(BossBesonderheiten.MARKE_FAKTOR), "×" + _kurz(BossBesonderheiten.FENSTER_FAKTOR),
+				_prozent(roundi(BossBesonderheiten.KRAFT_HP * 100)),
+				_prozent(BossBesonderheiten.KRAFT_ANGRIFF),
+				Loc.pick("ab Kartenstufe %d", "from map tier %d") % BossBesonderheiten.AB_STUFE]:
+			if not besonder_text.contains(teil):
+				bes_fehlt.append(teil)
+		for id in BossBesonderheiten.OHNE:
+			var ohne_name := EnemyLibrary.get_archetype(id).display_name
+			if not besonder.contains(ohne_name):
+				bes_fehlt.append(ohne_name)
+		_check(not besonder.is_empty() and bes_fehlt.is_empty(),
+			"%s: „Boss-Mechaniken“ führt die Boss-Besonderheiten mit allen Werten und den Ausnahmen %s"
+			% [sprache, bes_fehlt])
+
 		# Boss-Beute: je Boss eine Zeile mit den Grundwerten seiner Boss-Affixe.
 		var beute := _lexikon_text("Boss-Beute")
 		var beute_fehlt: Array[String] = []

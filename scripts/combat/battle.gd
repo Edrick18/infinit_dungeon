@@ -1015,6 +1015,8 @@ static func _signatur2(boss: Combatant) -> bool:
 ## Boss-Zugbeginn: Entfesselung > neue Aufladung > Signature-Pflege.
 ## true = der Zug ist verbraucht.
 func _boss_pre_turn(actor: Combatant) -> bool:
+	actor.set_meta(&"wundfenster", false)  # das Fenster hält bis zum nächsten Zug des Bosses
+	_boss_zielmarke(actor)
 	if actor.charge_active:
 		actor.charge_active = false
 		_unleash_charge(actor)
@@ -1148,6 +1150,10 @@ func _unleash_charge(actor: Combatant) -> void:
 		log_line.emit(Loc.pick("» %d Schaden an %s.", "» %d damage to %s.") % [dealt, victim.display_name])
 		if not victim.is_alive():
 			log_line.emit(Loc.pick("%s wurde besiegt!", "%s was defeated!") % victim.display_name)
+	if actor.boss_besonderheit == BossBesonderheiten.WUNDFENSTER and actor.is_alive():
+		actor.set_meta(&"wundfenster", true)
+		log_line.emit(Loc.pick("%s ist nach dem Ansturm angeschlagen!", "%s is shaken after the onslaught!")
+			% actor.display_name)
 	_check_battle_end()
 
 
@@ -1193,6 +1199,14 @@ func _enter_boss_phase(boss: Combatant, phase: int) -> void:
 	# Auftritt auf der Bühne (Beben, Banner, Klang) — auch für Co-op-Gäste.
 	_fx(&"phase", boss, boss, {"phase": phase})
 	boss.add_status(Enums.Status.ATK_UP, 99, [0, 0, 10, 20, 30][mini(phase, 4)])
+	if boss.boss_besonderheit == BossBesonderheiten.SCHILDPHASE and (phase == 2 or phase == 3):
+		var schild := maxi(1, roundi(boss.max_hp
+			* (BossBesonderheiten.SCHILD_PHASE2 if phase == 2 else BossBesonderheiten.SCHILD_PHASE3)))
+		boss.add_status(Enums.Status.SHIELD, 99, schild)
+		_fx(&"status", boss, boss, {"status": Enums.Status.SHIELD,
+			"schild": int(boss.get_status(Enums.Status.SHIELD).get("potency", schild))})
+		log_line.emit(Loc.pick("%s hüllt sich in einen Schild!", "%s wraps itself in a shield!")
+			% boss.display_name)
 	# Zweite Signatur-Stufe: der Steinpanzer wächst mit jeder Phase nach.
 	if boss.boss_signature == &"steinpanzer" and _signatur2(boss) and not boss.signature_active:
 		boss.signature_active = true
@@ -2550,6 +2564,7 @@ func _element_stacks(target: Combatant, status: Enums.Status, stacks: int) -> vo
 func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		axis: Enums.DamageAxis,
 		subtypes: Array[Enums.PhysicalSubtype] = [], pierce := 0.0) -> int:
+	target = _rolle_umlenken(attacker, target)
 	_direkt_getroffen = true
 	# Schwert-Besonderheit Parade (+ Meisterschaft „Klingenmeister“): Nahkampf-
 	# treffer abwehren und zurückschlagen.
@@ -2696,12 +2711,22 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		and (attacker.weapon_family() == &"stumpf" or attacker.meister(&"stumpf"))
 	if stumpf:
 		target.armor_shred = mini(Combatant.ZERTRUEMMERN_MAX, target.armor_shred + STUMPF_ZERTRUEMMERN)
+	if target.eigenheit == &"plattenpanzer" and amount > 1 \
+			and amount < target.max_hp * Eigenheiten.PLATTE_SCHWELLE:
+		amount = 1
+		_eigenheit_melden(target, Loc.pick("Der Treffer prallt am Plattenpanzer von %s ab.",
+			"The hit glances off %s's plate armor.") % target.display_name, true)
 	if target.eigenheit == &"neun_leben" and not target.eigenheit_verbraucht \
 			and amount >= target.hp and target.hp > 1:
 		target.eigenheit_verbraucht = true
 		amount = target.hp - 1
 		_eigenheit_melden(target, Loc.pick("%s übersteht den Treffer mit 1 HP!",
 			"%s survives the hit with 1 HP!") % target.display_name)
+	if Merkmale.frei(target, Merkmale.ZAEH) and amount >= target.hp and target.hp > 1:
+		target.merkmal_verbraucht[Merkmale.ZAEH] = true
+		amount = target.hp - 1
+		log_line.emit(Loc.pick("%s ist zäh und übersteht den Treffer mit 1 HP!",
+			"%s is tough and survives the hit with 1 HP!") % target.display_name)
 	_ueberschuss = maxi(0, amount - target.hp)
 	var dealt_final := target.take_damage(amount)
 	if not target.is_alive():
@@ -3091,6 +3116,11 @@ func _eigenheit_vorher(attacker: Combatant, target: Combatant, axis: Enums.Damag
 				_fx(&"block", attacker, target)
 				_eigenheit_melden(target, Loc.pick("%s fängt den Hieb mit dem Schild ab!",
 					"%s catches the blow with the shield!") % target.display_name)
+		&"eingegraben":
+			if physisch and attacker.fernkampf():
+				faktor *= Eigenheiten.EINGRABEN_FAKTOR
+				_eigenheit_melden(target, Loc.pick("%s sitzt tief im Boden — der Fernkampf trifft kaum.",
+					"%s sits deep in the ground — ranged hits barely land.") % target.display_name, true)
 		&"hoellenpakt":
 			for verbuendeter in _living(allies_of(target)):
 				if verbuendeter.is_summon:
@@ -3130,7 +3160,7 @@ func _eigenheit_vorher(attacker: Combatant, target: Combatant, axis: Enums.Damag
 				faktor *= 2.0
 				_eigenheit_melden(attacker, Loc.pick("%s stürmt mit voller Wucht heran!",
 					"%s charges in at full force!") % attacker.display_name)
-	return faktor
+	return faktor * _boss_besonderheit_vorher(attacker, target)
 
 
 ## Reaktionen nach einem Treffer (Angreifer- und Ziel-Eigenheiten).
@@ -3161,17 +3191,35 @@ func _eigenheit_nachher(attacker: Combatant, target: Combatant, dealt: int, axis
 						_eigenheit_melden(attacker, Loc.pick("%s reißt %s eine Stärkung herunter.",
 							"%s tears a buff off %s.") % [attacker.display_name, target.display_name])
 						break
+		&"lebensraub":
+			if attacker.is_alive() and attacker.hp < attacker.max_hp:
+				var geraubt := maxi(1, roundi(dealt * Eigenheiten.LEBENSRAUB_ANTEIL))
+				attacker.heal(geraubt)
+				_fx(&"heilung", null, attacker)
+				_eigenheit_melden(attacker, Loc.pick("%s saugt Leben ab (+%d HP).", "%s drains life (+%d HP).")
+					% [attacker.display_name, geraubt])
 		&"taschendieb":
 			if target.is_player and not _diebe.has(attacker):
 				_diebe[attacker] = attacker.level
 				_eigenheit_melden(attacker, Loc.pick("%s greift in die Goldbörse!", "%s grabs at the gold pouch!")
 					% attacker.display_name)
+	_merkmal_nachher(attacker, target, dealt, axis)
 	match target.eigenheit:
 		&"stachelpanzer":
 			if axis == Enums.DamageAxis.PHYSICAL and not attacker.fernkampf() and attacker.is_alive():
 				var zurueck := attacker.take_damage(maxi(1, roundi(dealt * Eigenheiten.STACHEL_ANTEIL)))
 				_eigenheit_melden(target, Loc.pick("Stacheln! %s erleidet %d Schaden.", "Spikes! %s takes %d damage.")
 					% [attacker.display_name, zurueck])
+		&"reizbar":
+			if axis == Enums.DamageAxis.PHYSICAL and not attacker.fernkampf() and target.is_alive():
+				target.stufen_status_setzen(Enums.Status.ATK_UP, 3, Eigenheiten.REIZ_STAERKE)
+				_eigenheit_melden(target, Loc.pick("%s wird wütender.", "%s grows angrier.") % target.display_name, true)
+		&"glutfell":
+			if axis == Enums.DamageAxis.PHYSICAL and not attacker.fernkampf() and attacker.is_alive():
+				attacker.add_status(Enums.Status.BURN, -1, maxi(1, roundi(attacker.max_hp * Eigenheiten.GLUT_PROZENT)))
+				_fx(&"dot", target, attacker, {"element": Enums.Element.FIRE})
+				_eigenheit_melden(target, Loc.pick("Das Glutfell setzt %s in Brand.", "The ember fur sets %s ablaze.")
+					% attacker.display_name)
 		&"fluchspiegel":
 			if axis == Enums.DamageAxis.MAGICAL and attacker.is_alive():
 				var zurueck := attacker.take_damage(maxi(1, roundi(dealt * Eigenheiten.SPIEGEL_ANTEIL)))
@@ -3186,6 +3234,87 @@ func _eigenheit_nachher(attacker: Combatant, target: Combatant, dealt: int, axis
 						% [target.display_name, neu.display_name])
 
 
+## Zielmarke: zu Beginn jeder Phase markiert der Boss den Helden mit den
+## meisten HP; der erleidet bis zum Phasenende mehr Schaden vom Boss.
+func _boss_zielmarke(boss: Combatant) -> void:
+	if boss.boss_besonderheit != BossBesonderheiten.ZIELMARKE \
+			or int(boss.get_meta(&"marke_phase", 0)) == boss.boss_phase:
+		return
+	boss.set_meta(&"marke_phase", boss.boss_phase)
+	var ziel: Combatant = null
+	for held in _living(opponents_of(boss)):
+		if ziel == null or held.hp > ziel.hp:
+			ziel = held
+	boss.set_meta(&"zielmarke", ziel)
+	if ziel != null:
+		_fx(&"status", boss, ziel, {"status": Enums.Status.MARKED})
+		log_line.emit(Loc.pick("%s hat %s ins Visier genommen!", "%s has set its sights on %s!")
+			% [boss.display_name, ziel.display_name])
+
+
+## Faktor der Boss-Besonderheiten auf einen Treffer: Zielmarke (Boss trifft den
+## Gemarkten härter) und Wundfenster (der Boss nimmt mehr Schaden).
+func _boss_besonderheit_vorher(attacker: Combatant, target: Combatant) -> float:
+	var faktor := 1.0
+	if attacker.is_boss and attacker.boss_besonderheit == BossBesonderheiten.ZIELMARKE \
+			and attacker.get_meta(&"zielmarke", null) == target:
+		faktor *= BossBesonderheiten.MARKE_FAKTOR
+	if target.is_boss and bool(target.get_meta(&"wundfenster", false)):
+		faktor *= BossBesonderheiten.FENSTER_FAKTOR
+	return faktor
+
+
+## Leibwache: ein Einzeltreffer eines Helden auf einen angeschlagenen
+## Verbündeten trifft mit etwas Chance stattdessen die Leibwache.
+func _rolle_umlenken(attacker: Combatant, target: Combatant) -> Combatant:
+	if not attacker.is_player or target.is_player or target.rolle == GruppenRollen.LEIBWACHE \
+			or _kontext.get("flaeche", false) \
+			or target.hp >= target.max_hp * GruppenRollen.LEIBWACHE_SCHWELLE:
+		return target
+	for wache in _living(enemies):
+		if wache != target and wache.rolle == GruppenRollen.LEIBWACHE \
+				and rng.randi_range(1, 100) <= GruppenRollen.LEIBWACHE_CHANCE:
+			log_line.emit(Loc.pick("%s fängt den Treffer für %s ab!", "%s takes the hit for %s!")
+				% [wache.display_name, target.display_name])
+			return wache
+	return target
+
+
+## Feldscher: heilt zu Zugbeginn den am schwersten verletzten Verbündeten.
+func _rolle_zugbeginn(actor: Combatant) -> void:
+	if actor.rolle != GruppenRollen.FELDSCHER:
+		return
+	var ziel: Combatant = null
+	var anteil := GruppenRollen.FELDSCHER_SCHWELLE
+	for kandidat in _living(enemies):
+		var a := float(kandidat.hp) / maxf(1.0, float(kandidat.max_hp))
+		if a < anteil:
+			anteil = a
+			ziel = kandidat
+	if ziel == null:
+		return
+	var plus := maxi(1, roundi(ziel.max_hp * GruppenRollen.FELDSCHER_HEIL))
+	ziel.heal(plus)
+	_fx(&"heilung", actor, ziel)
+	log_line.emit(Loc.pick("%s verarztet %s (+%d HP).", "%s patches up %s (+%d HP).")
+		% [actor.display_name, ziel.display_name, plus])
+
+
+## Elite-Merkmale nach einem Treffer: Blutrünstig legt dem getroffenen Helden
+## einen Blutungs-Stapel auf, Reflektierend wirft Zauberschaden zurück.
+func _merkmal_nachher(attacker: Combatant, target: Combatant, dealt: int, axis: Enums.DamageAxis) -> void:
+	if Merkmale.hat(attacker, Merkmale.BLUTRUENSTIG) and target.is_player and target.is_alive():
+		target.add_status(Enums.Status.BLEED, -1, maxi(1, roundi(target.max_hp * Merkmale.BLUT_PROZENT)))
+		_fx(&"dot", attacker, target, {"element": -1})
+		log_line.emit(Loc.pick("%s reißt %s auf — die Blutung wird stärker.",
+			"%s tears %s open — the bleeding worsens.") % [attacker.display_name, target.display_name])
+	if Merkmale.hat(target, Merkmale.REFLEKTIEREND) and axis == Enums.DamageAxis.MAGICAL \
+			and attacker.is_player and attacker.is_alive():
+		var zurueck := attacker.take_damage(maxi(1, roundi(dealt * Merkmale.REFLEXION_ANTEIL)))
+		log_line.emit(Loc.pick("%s wirft %d Zauberschaden auf %s zurück.",
+			"%s reflects %d spell damage back at %s.") % [target.display_name, zurueck, attacker.display_name])
+
+
 ## Leiden, die die Häutung zusätzlich zu den Schwächungen abstreift.
 const HAEUTUNG_LEIDEN: Array[Enums.Status] = [Enums.Status.BURN, Enums.Status.POISON_DOT,
 	Enums.Status.BLEED, Enums.Status.FROZEN]
@@ -3193,6 +3322,7 @@ const HAEUTUNG_LEIDEN: Array[Enums.Status] = [Enums.Status.BURN, Enums.Status.PO
 
 ## Zugbeginn eines Gegners: Regeneration, Wurzelwerk, Häutung, Dickfellig.
 func _eigenheit_zugbeginn(actor: Combatant, had_dot: bool, had_burn: bool) -> void:
+	_rolle_zugbeginn(actor)
 	match actor.eigenheit:
 		&"regeneration":
 			if not had_dot and actor.hp < actor.max_hp:
@@ -3287,6 +3417,26 @@ func _eigenheit_tode() -> void:
 				_fx(&"heilung", null, fresser)
 				_eigenheit_melden(fresser, Loc.pick("%s labt sich am Gefallenen (+%d HP).",
 					"%s feasts on the fallen (+%d HP).") % [fresser.display_name, plus])
+		if c.is_boss and c.boss_besonderheit == BossBesonderheiten.LETZTE_KRAFT \
+				and not c.merkmal_verbraucht.has(BossBesonderheiten.LETZTE_KRAFT):
+			c.merkmal_verbraucht[BossBesonderheiten.LETZTE_KRAFT] = true
+			c.hp = maxi(1, roundi(c.max_hp * BossBesonderheiten.KRAFT_HP))
+			c.statuses.clear()
+			c.charge_active = false
+			c.add_status(Enums.Status.ATK_UP, 99, BossBesonderheiten.KRAFT_ANGRIFF)
+			_tot_gemeldet.erase(c)
+			_fx(&"beschwoerung", null, c)
+			log_line.emit(Loc.pick("%s steht mit letzter Kraft wieder auf!", "%s rises again with its last strength!")
+				% c.display_name)
+			continue
+		if Merkmale.hat(c, Merkmale.RACHSUECHTIG) and not c.is_player:
+			var racheziele := _living(allies_of(c))
+			for ziel in racheziele:
+				ziel.stufen_status_setzen(Enums.Status.ATK_UP, 3, Merkmale.RACHE_STAERKE)
+				_fx(&"status", c, ziel, {"status": Enums.Status.ATK_UP})
+			if not racheziele.is_empty():
+				log_line.emit(Loc.pick("%s fällt — die Gruppe giert nach Rache und wird stärker!",
+					"%s falls — the group thirsts for revenge and grows stronger!") % c.display_name)
 		match c.eigenheit:
 			&"opfer":
 				var andere := _living(allies_of(c))

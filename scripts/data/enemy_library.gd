@@ -466,6 +466,51 @@ static func _build_archetypes() -> void:
 	kristallkoenigin.sprite_scale = 1.4
 	list.append(kristallkoenigin)
 
+	# --- Neue Grundtypen (2026-12-18, „Gegner und Boss-Mechaniken“) --------
+	# Je Biom einer, jeder mit eigener Eigenheit (Eigenheiten.gd). Figuren:
+	# FigurenBau.NEUE_ARTEN (bekannter Körper, eigene Größe und Leuchtfarbe).
+
+	# Keiler (Wald): wird von Nahkampf-Treffern immer wütender.
+	var keiler := _archetype(&"keiler", Loc.pick("Keiler", "Boar"),
+		[Enums.Biome.FOREST],
+		_stats(9, 0, 9, 0, 6, 2), _stats(1, 0, 2, 0, 1, 0), 2, 1,
+		[_skill("Hauerstoß", [&"src_weapon", &"tech_erstschlag"])], 1, false,
+		Enums.Temperament.AGGRESSIVE, 3)
+	list.append(keiler)
+
+	# Tunnelwurm (Höhle): sitzt tief im Gestein, Fernkampf trifft kaum.
+	var tunnelwurm := _archetype(&"tunnelwurm", Loc.pick("Tunnelwurm", "Tunnel Worm"),
+		[Enums.Biome.CAVE],
+		_stats(8, 0, 12, 0, 3, 2), _stats(1, 0, 2, 0, 0, 0), 3, 1,
+		[_skill("Würgebiss", [&"src_weapon", &"eff_slow"])], 1, false,
+		Enums.Temperament.TERRITORIAL, 4)
+	list.append(tunnelwurm)
+
+	# Wächterrüstung (Ruinen): leere Rüstung, kleine Treffer prallen ab.
+	var waechterruestung := _archetype(&"waechterruestung", Loc.pick("Wächterrüstung", "Guardian Armor"),
+		[Enums.Biome.RUINS],
+		_stats(10, 0, 11, 0, 4, 1), _stats(2, 0, 2, 0, 1, 0), 7, 2,
+		[_skill("Klingenhieb", [&"src_weapon", &"tech_konter"])], 1, false,
+		Enums.Temperament.TERRITORIAL, 5)
+	list.append(waechterruestung)
+
+	# Seelensauger (Gruft): heilt sich an dem Schaden, den er anrichtet.
+	var seelensauger := _archetype(&"seelensauger", Loc.pick("Seelensauger", "Soul Leech"),
+		[Enums.Biome.CRYPT],
+		_stats(2, 9, 6, 7, 6, 2), _stats(0, 2, 1, 1, 1, 0), 0, 6,
+		[_skill("Seelenzug", [&"src_spell", &"elem_dark"])], 1, false,
+		Enums.Temperament.AGGRESSIVE, 6)
+	seelensauger.undead = true
+	list.append(seelensauger)
+
+	# Aschenwolf (Höllenschlund): Nahkämpfer fangen an seinem Fell Feuer.
+	var aschenwolf := _archetype(&"aschenwolf", Loc.pick("Aschenwolf", "Ash Wolf"),
+		[Enums.Biome.INFERNAL],
+		_stats(9, 0, 7, 1, 10, 2), _stats(2, 0, 1, 0, 1, 0), 2, 3,
+		[_skill("Glutbiss", [&"src_weapon", &"elem_fire"])], 1, false,
+		Enums.Temperament.AGGRESSIVE, 5)
+	list.append(aschenwolf)
+
 	for archetype in list:
 		assert(not _archetypes.has(archetype.id), "Doppelte Archetyp-ID: %s" % archetype.id)
 		_archetypes[archetype.id] = archetype
@@ -500,6 +545,8 @@ const RUESTUNGSKLASSEN := {
 	&"nekromant": [Enums.ArmorClass.LEATHER, 1], &"hexenmeisterin": [Enums.ArmorClass.LEATHER, 3],
 	&"pilzhexe": [Enums.ArmorClass.LEATHER, 1], &"demonenbeschwoerer": [Enums.ArmorClass.LEATHER, 2],
 	&"peiniger": [Enums.ArmorClass.LEATHER, 2], &"aschekoloss": [Enums.ArmorClass.PLATE, 5],
+	&"keiler": [Enums.ArmorClass.FELL, 2], &"tunnelwurm": [Enums.ArmorClass.LEATHER, 2],
+	&"waechterruestung": [Enums.ArmorClass.PLATE, 6], &"aschenwolf": [Enums.ArmorClass.FELL, 1],
 }
 
 
@@ -563,6 +610,11 @@ const SCHWAECHEN := {
 	&"kristallkoenigin": {_E: 1.5, _F: 0.5},
 	&"peiniger": {_E: 1.5, _F: 0.5, _W: 0.5, _S: 1.5},
 	&"aschekoloss": {_E: 1.5, _F: 0.5, _G: 0.5, _W: 1.5, _S: 0.5},
+	&"keiler": {_F: 1.5, _G: 0.5},
+	&"tunnelwurm": {_E: 1.5, _B: 0.5},
+	&"waechterruestung": {_B: 1.5, _W: 1.5},
+	&"seelensauger": {_D: 0.5, _F: 1.5},
+	&"aschenwolf": {_F: 0.5, _E: 1.5},
 }
 
 
@@ -709,6 +761,12 @@ static func _build_modifiers() -> void:
 	list.append(_aura(&"schutzherr", Loc.pick("Schutzherr", "Warden"), Enums.Status.DEF_UP, 30, 8))
 	list.append(_aura(&"bannwirker", Loc.pick("Bannwirker", "Spellwarden"), Enums.Status.MAGIE_SCHUTZ, 25, 12))
 	list.append(_aura(&"lebensquell", Loc.pick("Lebensquell", "Wellspring"), Enums.Status.REGEN, 4, 15))
+	# Merkmale mit Kampfregel (Merkmale.gd, Wirkung in Battle): hinten angehängt,
+	# damit die Reihenfolge der älteren Merkmale gleich bleibt.
+	list.append(_regel_merkmal(Merkmale.ZAEH, Loc.pick("Zäh", "Tough"), 1.3, 2))
+	list.append(_regel_merkmal(Merkmale.BLUTRUENSTIG, Loc.pick("Blutrünstig", "Bloodthirsty"), 1.4, 3))
+	list.append(_regel_merkmal(Merkmale.RACHSUECHTIG, Loc.pick("Rachsüchtig", "Vengeful"), 1.3, 3))
+	list.append(_regel_merkmal(Merkmale.REFLEKTIEREND, Loc.pick("Reflektierend", "Reflective"), 1.4, 4))
 
 	for modifier in list:
 		assert(not _modifiers.has(modifier.id), "Doppelte Modifikator-ID: %s" % modifier.id)
@@ -751,6 +809,12 @@ static func _modifier(id: StringName, name: String, hp_mult: float, dmg_mult: fl
 	modifier.loot_multiplier = loot_mult
 	modifier.min_tier = min_tier
 	modifier.granted_skill = granted_skill
+	return modifier
+
+
+static func _regel_merkmal(id: StringName, name: String, loot_mult: float, min_tier: int) -> EnemyModifier:
+	var modifier := _modifier(id, name, 1.0, 1.0, 1.0, 0, loot_mult, min_tier, null)
+	modifier.kampfregel = true
 	return modifier
 
 
@@ -799,6 +863,8 @@ const SKILL_NAMEN_EN := {
 	"Prismenstrahl": "Prism Beam",
 	"Kettenpeitsche": "Chain Whip", "Höllenhieb": "Hellish Slash", "Glutfaust": "Ember Fist",
 	"Aschebeben": "Ash Quake",
+	"Hauerstoß": "Tusk Thrust", "Würgebiss": "Choking Bite", "Klingenhieb": "Blade Cut",
+	"Seelenzug": "Soul Pull", "Glutbiss": "Ember Bite",
 }
 
 

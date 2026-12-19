@@ -1,0 +1,55 @@
+class_name GruppenRollen
+extends RefCounted
+## Gruppen-Rollen (Lutz 2026-12-18, „Gegner und Boss-Mechaniken“): in manchen
+## normalen Gruppen übernimmt EIN Mitglied eine Rolle, die der Gruppe hilft.
+## Angezeigt wird vorher nichts außer dem Namen („Leibwache: Wolf“) — die
+## Wirkung zeigt sich im Kampf (Log) und steht im Lexikon. Die Rolle lohnt
+## sich, zuerst auszuschalten. Bosse und ihre Begleiter haben keine Rollen.
+## Die Wirkung steckt in Battle (_rolle_*).
+
+const LEIBWACHE := &"leibwache"  ## fängt Einzeltreffer auf angeschlagene Verbündete ab
+const FELDSCHER := &"feldscher"  ## heilt zu Zugbeginn den am schwersten Verletzten
+const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER]
+
+const AB_STUFE := 4              ## Kartenstufe, ab der Rollen vergeben werden
+const MIN_GRUPPE := 3            ## so viele Gegner braucht eine Gruppe dafür
+const CHANCE := 0.3              ## Anteil der passenden Gruppen mit Rolle
+const BEUTE := 1.2               ## Beute-Faktor des Rollenträgers
+
+const LEIBWACHE_SCHWELLE := 0.5  ## Verbündete unter diesem HP-Anteil werden geschützt
+const LEIBWACHE_CHANCE := 50     ## % je Einzeltreffer
+const FELDSCHER_SCHWELLE := 0.7  ## Verbündete unter diesem HP-Anteil werden geheilt
+const FELDSCHER_HEIL := 0.2      ## Anteil der Max-HP des Geheilten
+
+
+static func name_von(rolle: StringName) -> String:
+	match rolle:
+		LEIBWACHE:
+			return Loc.pick("Leibwache", "Bodyguard")
+		FELDSCHER:
+			return Loc.pick("Feldscher", "Field medic")
+	return ""
+
+
+## Vergibt (mit Chance) eine Rolle an ein Mitglied der Gruppe. Eigener Würfel
+## aus dem Zustand des Haupt-Würfels — zieht dort nichts ab, die Gruppen
+## bestehender Karten bleiben also dieselben.
+static func vergeben(gruppe: Array[Combatant], tier: int, zustand: int) -> void:
+	if tier < AB_STUFE or gruppe.size() < MIN_GRUPPE:
+		return
+	var w := RandomNumberGenerator.new()
+	w.seed = hash([zustand, "gruppen_rolle"])
+	var wurf := w.randf()
+	var rolle: StringName = ALLE[w.randi_range(0, ALLE.size() - 1)]
+	var kandidaten: Array[Combatant] = []
+	for gegner in gruppe:
+		# Sondergegner (Güldene, Strahlende, Kartenhüter) behalten ihre eigene Rolle.
+		if not gegner.has_meta(&"gulden") and not gegner.has_meta(&"sonder"):
+			kandidaten.append(gegner)
+	var pick := w.randi_range(0, maxi(0, kandidaten.size() - 1))
+	if wurf >= CHANCE or kandidaten.is_empty():
+		return
+	var traeger := kandidaten[pick]
+	traeger.rolle = rolle
+	traeger.display_name = name_von(rolle) + ": " + traeger.display_name
+	traeger.loot_mult *= BEUTE

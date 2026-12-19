@@ -157,6 +157,14 @@ var eigenheit_zaehler := 0
 ## Vom Gegenweg aufgehobene Eigenheit (Eigenheiten.KONTER): eigenheit ist dann
 ## leer, hier steht, welche es war (Tooltip „aufgehoben“).
 var eigenheit_aufgehoben: StringName = &""
+## Elite-Merkmale mit Kampfregel (Merkmale.gd): ids der Modifikatoren, die der
+## Gegner trägt; Einmal-Merkmale tragen sich in merkmal_verbraucht ein.
+var merkmale: Array[StringName] = []
+## Gruppen-Rolle (GruppenRollen.gd): Leibwache oder Feldscher, sonst leer.
+var rolle: StringName = &""
+var merkmal_verbraucht := {}
+## Boss-Besonderheit (BossBesonderheiten.gd), leer ohne.
+var boss_besonderheit: StringName = &""
 ## Boss-Aufstieg (EnemyFactory.AUFSTIEGE): zusätzliche Stärken ab Kartenstufe 50.
 var boss_aufstiege: Array[StringName] = []
 ## Faktor auf alle MP-Kosten (Sonderregel Manaflut) — setzt die Kampfszene.
