@@ -1199,6 +1199,59 @@ func _test_raststaette(gs: Node) -> void:
 			await _bilder(2)
 			_check(dungeon._ereignis_nah == lage[1],
 				"zwei Ereignisse in Reichweite (%s zuerst): %s ist näher und gilt" % ["Raststätte" if reihe[0] == rast else "Schrein", lage[2]])
+	# Eine Meldung wird nicht vom Hinweis eines Ereignisses daneben verdrängt; der
+	# Hinweis folgt, sobald sie abgelaufen ist. Ein Hinweis ersetzt den anderen sofort.
+	dungeon._events.assign([rast])
+	dungeon.player_pos = rast["pos"] + Vector2(96, 0)
+	await _bilder(2)
+	dungeon._show_message("Probe-Meldung")
+	dungeon.player_pos = rast["pos"] + Vector2(20, 0)
+	await _bilder(2)
+	_check(dungeon._hud.meldung() == "Probe-Meldung", "eine Meldung bleibt neben einem Ereignis stehen")
+	await create_timer(2.8).timeout
+	await _bilder(2)
+	_check(dungeon._hud.meldung() == dungeon.ereignis_text(rast), "danach erscheint der Hinweis")
+	dungeon._events.assign([rast, schrein])
+	dungeon.player_pos = rast["pos"] + Vector2(40, 0)
+	await _bilder(2)
+	_check(dungeon._hud.meldung() == dungeon.ereignis_text(schrein), "ein Hinweis ersetzt den anderen sofort")
+	# Der Ablauf einer älteren, gleichlautenden Meldung löscht die neue nicht.
+	dungeon._show_message("Zweimal")
+	await create_timer(1.5).timeout
+	dungeon._show_message("Zweimal")
+	await create_timer(1.3).timeout
+	_check(dungeon._hud.meldung() == "Zweimal", "die wiederholte Meldung steht ihre volle Zeit")
+	# Steht der Hinweis noch aus, zeigt [E] ihn erst; der nächste Druck handelt.
+	var druck := InputMap.action_get_events(&"interact")[0].duplicate() as InputEventKey
+	druck.pressed = true
+	var rast_fenster = load("res://scripts/ui/raststaette_fenster.gd")
+	dungeon._events.assign([rast])
+	dungeon.player_pos = rast["pos"] + Vector2(96, 0)
+	await _bilder(2)
+	dungeon._show_message("Probe-Meldung")
+	dungeon.player_pos = rast["pos"] + Vector2(20, 0)
+	await _bilder(2)
+	dungeon._unhandled_input(druck)
+	await _bilder(2)
+	_check(dungeon._hud.meldung() == dungeon.ereignis_text(rast) and not rast_fenster.ist_offen(dungeon._raststaette_fenster),
+		"[E] vor dem Hinweis zeigt ihn erst")
+	dungeon._unhandled_input(druck)
+	await _bilder(3)
+	_check(rast_fenster.ist_offen(dungeon._raststaette_fenster), "das nächste [E] benutzt das Ereignis")
+	rast_fenster.schliessen(dungeon._raststaette_fenster)
+	await _bilder(2)
+	# Ein ausstehender Hinweis läuft nicht hinter einem offenen Fenster ab.
+	dungeon.player_pos = rast["pos"] + Vector2(96, 0)
+	await _bilder(2)
+	dungeon._show_message("Probe-Meldung")
+	dungeon.player_pos = rast["pos"] + Vector2(20, 0)
+	await _bilder(2)
+	dungeon._verlassen_fragen()
+	await create_timer(2.8).timeout
+	_check(dungeon._hud.meldung() == "", "hinter dem Fenster wird kein Hinweis verbraucht")
+	dungeon._unhandled_input(_esc())
+	await _bilder(3)
+	_check(dungeon._hud.meldung() == dungeon.ereignis_text(rast), "der Hinweis folgt nach dem Schließen des Fensters")
 	dungeon._events.assign(alle_ereignisse)
 	gs.materials.clear()
 	gs.add_material(&"manabluete", 5)

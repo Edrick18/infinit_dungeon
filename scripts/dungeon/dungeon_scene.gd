@@ -87,6 +87,9 @@ var _events: Array[Dictionary] = []
 ## Opferstein in Reichweite (leer = keiner) — [E] löst ihn aus.
 ## Ereignis direkt vor dem Helden, das [E] auslöst (Opferstein, Schreine).
 var _ereignis_nah: Dictionary = {}
+var _hinweis_faellig := false  ## Hinweis zu _ereignis_nah steht noch aus
+var _hinweis_text := ""  ## zuletzt gezeigter Ereignis-Hinweis
+var _meldung_nr := 0  ## nur der Timer der neuesten Meldung räumt sie ab
 var _boss_alive := true
 ## Ebenen-Ziel Tresor: {} = keiner (oder schon geöffnet), sonst {"pos": Vector2}.
 var _tresor: Dictionary = {}
@@ -304,10 +307,7 @@ func _process(delta: float) -> void:
 	# großem delta durch 1 Feld dicke Wände (Prüfung 2026-11-09).
 	delta = minf(delta, MAX_SCHRITT_DELTA)
 	# Hinweis-Fenster (Einstieg u. a.) halten wie Taschen/Händler den Helden an.
-	var fenster_offen := (is_instance_valid(_taschen_fenster) \
-		and not _taschen_fenster.is_queued_for_deletion()) or HaendlerFenster.ist_offen(_haendler_fenster) \
-		or RaststaetteFenster.ist_offen(_raststaette_fenster) or hinweis_offen() or verlassen_offen() \
-		or treppe_offen() or brunnen_offen()
+	var fenster_offen := _fenster_vor_der_welt()
 	# Fenster im Hintergrund (allein): die Welt steht still.
 	var pausiert := _fokus_weg and not Net.is_online()
 	if fenster_offen or pausiert:
@@ -443,7 +443,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		GameState.ui_return_scene = DUNGEON_SCENE_PATH
 		Blende.zu(WORKSHOP_SCENE, Blende.Art.MENUE)
 	elif event.is_action_pressed(&"interact"):
-		ereignis_benutzen()
+		# Steht der Hinweis noch aus, zeigt [E] ihn erst: ein zweiter schneller
+		# Druck löst so nichts Ungesehenes aus (Opferstein neben Schrein).
+		if _hinweis_faellig and not _ereignis_nah.is_empty():
+			_hinweis_zeigen()
+		else:
+			ereignis_benutzen()
+
+
+func _fenster_vor_der_welt() -> bool:
+	return (is_instance_valid(_taschen_fenster) and not _taschen_fenster.is_queued_for_deletion()) \
+		or HaendlerFenster.ist_offen(_haendler_fenster) or RaststaetteFenster.ist_offen(_raststaette_fenster) \
+		or hinweis_offen() or verlassen_offen() or treppe_offen() or brunnen_offen()
 
 
 # --- Bewegung -----------------------------------------------------------------
@@ -793,10 +804,22 @@ func _lokale_kontakte() -> bool:
 		elif abstand < nah_abstand:
 			nah = event
 			nah_abstand = abstand
-	if not nah.is_empty() and nah != _ereignis_nah:
-		_show_message(ereignis_text(nah))
+	if nah != _ereignis_nah:
+		_hinweis_faellig = true
 	_ereignis_nah = nah
+	# Der Hinweis wartet, bis eine andere Meldung abgelaufen ist (sonst war ein
+	# Ergebnis wie „Die Taverne ist voll“ sofort weg). Einen Hinweis ersetzt er sofort.
+	if nah.is_empty():
+		_hinweis_faellig = false
+	elif _hinweis_faellig and _hud.meldung() in ["", _hinweis_text] and not _fenster_vor_der_welt():
+		_hinweis_zeigen()
 	return false
+
+
+func _hinweis_zeigen() -> void:
+	_hinweis_faellig = false
+	_hinweis_text = ereignis_text(_ereignis_nah)
+	_show_message(_hinweis_text)
 
 
 ## Hinweis vor einem [E]-Ereignis: was es tut.
@@ -2039,9 +2062,11 @@ func _ki_melden(text: String) -> void:
 func _show_message(text: String, icons: Array = []) -> void:
 	_hud.meldung_zeigen(text, icons)
 	_ki_melden(text)
+	_meldung_nr += 1
+	var nr := _meldung_nr
 	var timer := get_tree().create_timer(2.5)
 	timer.timeout.connect(func() -> void:
-		if is_instance_valid(_hud) and _hud.meldung() == text:
+		if nr == _meldung_nr and is_instance_valid(_hud) and _hud.meldung() == text:
 			_hud.meldung_zeigen(""))
 
 
