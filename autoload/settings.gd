@@ -19,7 +19,12 @@ const ACTIONS := {
 		"key": KEY_E},
 	&"open_inventory": {"de": "Inventar öffnen", "en": "Open inventory", "key": KEY_I},
 	&"open_workshop": {"de": "Skill-Werkstatt öffnen", "en": "Open skill workshop", "key": KEY_K},
+	&"open_feld": {"de": "Tränke & Zauber im Dungeon", "en": "Potions & spells in the dungeon",
+		"key": KEY_Q},
 }
+
+## Ausweichtasten für Aktionen, die es beim Speichern noch nicht gab.
+const AUSWEICH_TASTEN: Array[int] = [KEY_Q, KEY_R, KEY_F, KEY_T, KEY_G, KEY_H]
 
 const RESOLUTIONS: Array[Vector2i] = [
 	Vector2i(1280, 720), Vector2i(1600, 900),
@@ -289,6 +294,30 @@ func rebind(action: StringName, keycode: Key) -> void:
 	save_settings()
 
 
+## Eine Aktion, die in der gespeicherten Belegung noch fehlt (neu im Spiel),
+## nimmt keiner selbst gewählten Belegung die Taste weg: Ist ihre Standard-Taste
+## schon vergeben, bekommt sie die erste freie Ausweichtaste.
+static func neue_tasten_ausweichen(binds: Dictionary, gespeichert: Dictionary) -> void:
+	var bekannt := {}
+	for name in gespeichert:
+		bekannt[StringName(str(name))] = true
+	for action in binds:
+		if bekannt.has(action) or not _taste_vergeben(binds, action, int(binds[action])):
+			continue
+		for taste in AUSWEICH_TASTEN:
+			if not _taste_vergeben(binds, action, taste):
+				binds[action] = taste
+				break
+
+
+## Hat eine andere Aktion als `ausser` diese Taste?
+static func _taste_vergeben(binds: Dictionary, ausser: StringName, taste: int) -> bool:
+	for andere in binds:
+		if andere != ausser and int(binds[andere]) == taste:
+			return true
+	return false
+
+
 ## Reine Belegungslogik: `action` bekommt `keycode`; eine andere Aktion mit
 ## derselben Taste bekommt die bisherige Taste von `action`.
 static func belegung_tauschen(binds: Dictionary, action: StringName, keycode: int) -> void:
@@ -414,6 +443,7 @@ func apply_dict(data: Dictionary) -> void:
 			# Erst zur ganzen Zahl: 0.5 ist größer 0, als Tastencode aber 0 (keine Taste).
 			if ACTIONS.has(action) and (taste is float or taste is int) and int(taste) > 0:
 				keybinds[action] = int(taste)
+		neue_tasten_ausweichen(keybinds, belegung)
 
 
 ## Sicher schreiben (wie SaveManager.save): erst .tmp, prüfen, dann tauschen;

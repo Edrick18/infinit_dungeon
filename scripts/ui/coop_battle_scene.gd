@@ -175,12 +175,18 @@ func _apply_state(data: Dictionary) -> void:
 		var unit: Dictionary = unit_variant
 		var id := int(unit.get("id", -1))
 		seen[id] = true
-		# Sicherheitsnetz: gleiche ID, anderer Name » Panel neu bauen
-		# (Schleim-Stapeln etc. ersetzen Kämpfer mitten im Kampf).
-		if _panels.has(id) and String(_units.get(id, {}).get("name", "")) \
-				!= String(unit.get("name", "")):
-			_panels[id].get("spalte", _panels[id]["root"]).queue_free()
-			_panels.erase(id)
+		# Sicherheitsnetz: gleiche ID, anderer Kämpfer » Panel neu bauen
+		# (Schleim-Stapeln etc. ersetzen Kämpfer mitten im Kampf). Ein Gegner
+		# derselben Art, der nur anders heißt (aufgehobene Gruppen-Rolle),
+		# behält sein Panel: nur der Name wechselt.
+		var vorher: Dictionary = _units.get(id, {})
+		if _panels.has(id) and String(vorher.get("name", "")) != String(unit.get("name", "")):
+			if _panels[id].has("schild") and String(vorher.get("arch", "")) == String(unit.get("arch", "")) \
+					and not String(unit.get("arch", "")).is_empty():
+				(_panels[id]["schild"]["name"] as Label).text = String(unit.get("name", "?"))
+			else:
+				_panels[id].get("spalte", _panels[id]["root"]).queue_free()
+				_panels.erase(id)
 		var war_lebendig := bool(_units.get(id, {}).get("alive", true))
 		_units[id] = unit
 		# Chronik: der eigene Held ist gefallen.
@@ -299,6 +305,7 @@ func _on_battle_ended(data: Dictionary) -> void:
 	panel.add_child(box)
 
 	var levels := 0  # Aufstiege des eigenen Helden (seine Karte leuchtet auf)
+	var fund_zeilen: Array[BeuteZeile] = []  ## anwählbare Funde
 	var titel := Loc.pick("Niederlage …", "Defeat …")
 	if fled:
 		titel = Loc.pick("Geflohen!", "Fled!")
@@ -324,8 +331,16 @@ func _on_battle_ended(data: Dictionary) -> void:
 			int(_last_gains.get("gold", 0))]
 		xp_gold.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		box.add_child(xp_gold)
-		for item_data in _last_gains.get("items", []):
-			var item := ItemInstance.from_dict(item_data)
+		if int(_last_gains.get("blitz", 0)) > 0:
+			box.add_child(KampfUi.blitzsieg_zeile(int(_last_gains["blitz"]),
+				int(_last_gains.get("blitz_runde", 1))))
+		if int(_last_gains.get("ueberschuss", 0)) > 0:
+			box.add_child(KampfUi.ueberschuss_zeile(int(_last_gains["ueberschuss"]),
+				int(_last_gains.get("ueberschuss_gold", 0))))
+		var marken: Array = _last_gains.get("marken", [])
+		var funde: Array = _last_gains.get("items", [])
+		for i in funde.size():
+			var item := ItemInstance.from_dict(funde[i])
 			if item == null:
 				continue
 			var item_label := Label.new()
@@ -333,7 +348,15 @@ func _on_battle_ended(data: Dictionary) -> void:
 				LootGenerator.rarity_name(item.rarity)]
 			item_label.modulate = LootGenerator.RARITY_COLORS[item.rarity]
 			item_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			box.add_child(item_label)
+			var zeile := BeuteZeile.bauen(item, _studio, panel)
+			box.add_child(zeile)
+			zeile.inhalt.add_child(item_label)
+			if i < marken.size():
+				zeile.marken_zeigen(marken[i])
+			fund_zeilen.append(zeile)
+		if int(_last_gains.get("verkauft_anzahl", 0)) > 0:
+			box.add_child(KampfUi.verkauft_zeile(int(_last_gains["verkauft_anzahl"]),
+				int(_last_gains.get("verkauft_gold", 0))))
 		var wartend := int(_last_gains.get("items_wartend", 0))
 		if wartend > 0:
 			var wartend_label := Label.new()
@@ -378,6 +401,7 @@ func _on_battle_ended(data: Dictionary) -> void:
 	back.pressed.connect(func() -> void:
 		Blende.zu(DUNGEON_SCENE, Blende.Art.ORT))
 	box.add_child(back)
+	BeuteZeile.verketten(fund_zeilen, box)
 	var fokus := get_viewport().gui_get_focus_owner()
 	if fokus != null and not center.is_ancestor_of(fokus):
 		fokus.release_focus()

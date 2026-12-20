@@ -187,6 +187,7 @@ func _ready() -> void:
 	battle.combatant_removed.connect(_on_combatant_removed)
 	battle.element_reaktion.connect(_on_element_reaktion)
 	battle.eigenheit_ausgeloest.connect(_on_eigenheit)
+	battle.eigenheit_gekontert.connect(_eigenheit_entdecken)
 	battle.effekt.connect(func(daten: Dictionary) -> void: _fx_puffer.append(daten))
 	battle.start(party, foes)
 	battle.ueberraschung = int(_dungeon_context.get("ueberraschung", Battle.KEINE_UEBERRASCHUNG))
@@ -403,6 +404,17 @@ func _resolve_round() -> void:
 	head.text = Loc.pick("Die Runde läuft …", "The round plays out …")
 	head.modulate = UiTheme.HALB
 	_action_box.add_child(head)
+	# Die gehaltene Bestätigen-Taste überspringt die Lesepausen (_pause) — nicht
+	# mit mitkämpfenden Gästen. Zählt erst nach einem frischen Druck: Ein seit der
+	# Befehlsbestätigung gehaltenes E nicht (_resolve_round, _input).
+	if _pause_abkuerzbar():
+		var halten := Label.new()
+		halten.text = Loc.pick("%s drücken und halten: Ablauf beschleunigen", "Press and hold %s: speed up") \
+			% Settings.key_name(&"interact")
+		halten.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+		halten.modulate = UiTheme.BLASS
+		halten.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_action_box.add_child(halten)
 	var erster_zug := true
 	while not battle.is_over:
 		# Zugbeginn verarbeitet DoT-Ticks/Regeneration — die Zahlen sollen
@@ -1318,6 +1330,8 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 		# Skill-Affixe der Ausrüstung (+% Schaden), wie im Kampf.
 		if not Battle._is_friendly_form(skill.get_form()):
 			power_mult *= 1.0 + actor.skill_bonus(skill, &"schaden") / 100.0
+		if battle.flaechen_schirm(actor, skill) != null:
+			power_mult *= GruppenRollen.SCHIRM_FAKTOR
 		# Treffer auf DIESES Ziel: bei Zufalls-/Wechselziel nur einer sicher.
 		var hits := skill.schaden_je_treffer()
 		if not (skill.hat(Enums.SkillModifier.ZIEL_ZUFALL) or skill.hat(Enums.SkillModifier.ZIEL_WECHSEL)):
@@ -1558,6 +1572,7 @@ func _on_battle_ended(victory: bool) -> void:
 		box.add_child(dieb_label)
 	# Helden, die mit diesem Sieg aufgestiegen sind (ihre Karten leuchten auf).
 	var aufgestiegen: Array[Combatant] = []
+	var fund_zeilen: Array[BeuteZeile] = []  ## anwählbare Funde der Beute-Seite
 
 	# Beute und XP gibt es nur für Dungeon-Kämpfe (der Menü-Testkampf wäre
 	# sonst eine kostenlose Farm).
@@ -1688,15 +1703,26 @@ func _on_battle_ended(victory: bool) -> void:
 		var loot := LootGenerator.roll_battle_loot(
 			real_foes, tier, _dungeon_context["is_boss"], rng,
 			luck_sum / maxi(1, _fighting_party.size()), GameState.current_run["card"].legendary,
-			serien_faktor)
+			serien_faktor, _dungeon_context["is_boss"] and DungeonGenerator.ist_grosser_boss(
+				int(GameState.current_run.get("floor", 0))))
 		if &"reich" in run_affixes:
 			loot["gold"] = roundi(loot["gold"] * 1.6)
-		GameState.gold += loot["gold"]
-		GameState.bilanz_add("gold", loot["gold"])
+		# Blitzsieg (Battle): schneller Sieg ohne Boss bringt mehr Gold.
+		var blitz := battle.blitzsieg_gold(loot["gold"])
+		loot["gold"] += blitz
+		# Höchstens loot["deckel"] Teile bleiben Gegenstände, der Rest ist Gold.
+		var gedeckelt := GameState.beute_deckeln(loot["items"], loot["deckel"])
+		var gold_gesamt: int = loot["gold"] + gedeckelt["gold"]
+		GameState.gold += gold_gesamt
+		GameState.bilanz_add("gold", gold_gesamt)
 		var gold_label := Label.new()
-		gold_label.text = "+%d Gold" % loot["gold"]
+		gold_label.text = "+%d Gold" % gold_gesamt
 		gold_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_beute_zeile(box, gold_label, &"gold")
+		if blitz > 0:
+			box.add_child(KampfUi.blitzsieg_zeile(blitz, battle.round_number))
+		if int(gedeckelt["anzahl"]) > 0:
+			box.add_child(KampfUi.ueberschuss_zeile(int(gedeckelt["anzahl"]), int(gedeckelt["gold"])))
 		# Kartenhüter: seltene Schatzkarte (episch/legendär).
 		for foe in real_foes:
 			if not foe.get_meta(&"schatzkarte", false) or foe.is_alive():
@@ -1713,7 +1739,7 @@ func _on_battle_ended(victory: bool) -> void:
 			_beute_zeile(box, karten_label, &"schatzkarte")
 		var verkauft_anzahl := 0
 		var verkauft_gold := 0
-		for item in loot["items"]:
+		for item in gedeckelt["items"]:
 			# Auto-Verkauf-Filter zuerst; sonst: Taschen voll » der Gegenstand
 			# wartet (Fenster danach im Dungeon).
 			var weg := GameState.beute_aufnehmen(item)
@@ -1732,15 +1758,15 @@ func _on_battle_ended(victory: bool) -> void:
 			if item.rarity >= Enums.Rarity.EPIC:
 				_klang_spaeter(&"seltener_fund", 1.2)
 			item_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			_beute_zeile(box, item_label, &"", item)
+			var zeile := BeuteZeile.bauen(item,
+				_studio if _studio != null and is_instance_valid(_studio) else null, panel)
+			box.add_child(zeile)
+			_beute_zeile(zeile.inhalt, item_label, &"", item)
+			zeile.marken_zeigen(BeuteMarken.marken(item, GameState.eigene_helden()))
+			fund_zeilen.append(zeile)
 		if verkauft_anzahl > 0:
 			# Eine Sammelzeile statt Dutzender Einzelzeilen.
-			var verkauft_label := Label.new()
-			verkauft_label.text = Loc.pick("Automatisch verkauft: %d Teile, +%d Gold",
-				"Sold automatically: %d items, +%d gold") % [verkauft_anzahl, verkauft_gold]
-			verkauft_label.modulate = UiTheme.GOLD
-			verkauft_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			_beute_zeile(box, verkauft_label, &"gold")
+			_beute_zeile(box, KampfUi.verkauft_zeile(verkauft_anzahl, verkauft_gold), &"gold")
 		if _dungeon_context["is_boss"] and rng.randf() < 0.3:
 			GameState.medaille()
 			var medal_label := Label.new()
@@ -1787,7 +1813,9 @@ func _on_battle_ended(victory: bool) -> void:
 				var medaillen := 1 if _dungeon_context["is_boss"] and rng.randf() < 0.3 else 0
 				Net.award_guest(peer_id, {"xp": gast_xp, "gold": loot["gold"],
 					"materials": mats_out, "items": items_out, "karten": karten,
-					"medaillen": medaillen, "kampf": true, "boss": _dungeon_context["is_boss"]})
+					"medaillen": medaillen, "kampf": true, "boss": _dungeon_context["is_boss"],
+					"deckel": loot["deckel"],
+					"blitz": blitz, "blitz_runde": battle.round_number})
 
 	# Level-Up? Statuspunkte DIREKT hier verteilen — draußen könnte schon
 	# der nächste Gegner warten (Gast-Helden verteilt der Gast bei sich).
@@ -1893,6 +1921,7 @@ func _on_battle_ended(victory: bool) -> void:
 			UiTheme.focus_first_button(next_page))
 		current.add_child(next_button)
 	pages[pages.size() - 1].add_child(back)
+	BeuteZeile.verketten(fund_zeilen, box)
 	# Tastatur: nur das Ergebnis-Fenster ist erreichbar (die Gegner-Ziele
 	# dahinter nicht mehr), ab der ersten Seite bedienbar.
 	var fokus := get_viewport().gui_get_focus_owner()
@@ -2547,6 +2576,12 @@ func _on_eigenheit(gegner: Combatant, eigenheit: StringName) -> void:
 	if not _dungeon_context.is_empty() and not _eigenheit_gezaehlt.has(gegner):
 		_eigenheit_gezaehlt[gegner] = true
 		GameState.note_eigenheit(eigenheit)
+	_eigenheit_entdecken(gegner, eigenheit)
+
+
+## Bestiarium-Eintrag, auch beim Aufheben einer Eigenheit (das zählt nicht für
+## Aufträge).
+func _eigenheit_entdecken(gegner: Combatant, eigenheit: StringName) -> void:
 	if not GameState.entdecke_eigenheit(String(gegner.archetype_id)):
 		return
 	KampfUi.banner(self, Loc.pick("Eigenheit entdeckt: %s", "Trait discovered: %s")

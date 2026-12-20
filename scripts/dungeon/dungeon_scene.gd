@@ -10,6 +10,7 @@ const MAIN_SCENE := "res://scenes/main.tscn"
 const INVENTORY_SCENE := "res://scenes/inventory/inventory_scene.tscn"
 const WORKSHOP_SCENE := "res://scenes/workshop/skill_workshop.tscn"
 const DUNGEON_SCENE_PATH := "res://scenes/dungeon/dungeon_scene.tscn"
+const FeldFenster := preload("res://scripts/ui/feld_fenster.gd")
 
 const SPEED := 170.0
 const PLAYER_HALF := 11.0
@@ -121,6 +122,8 @@ var _taschen_fenster: CanvasLayer = null
 var _haendler_fenster: CanvasLayer = null
 ## Offenes Fenster der Raststätte (RaststaetteFenster) oder null.
 var _raststaette_fenster: CanvasLayer = null
+## Offenes Feldfenster (Tränke & Feldzauber, FeldFenster) oder null.
+var _feld_fenster: CanvasLayer = null
 
 var _welt: DungeonWelt3D  ## 3D-Darstellung (reine Anzeige, siehe STIL-3D.md)
 var _hud: DungeonHud
@@ -239,8 +242,8 @@ func _ready() -> void:
 	# Onboarding: Steuerung + Ziel beim allerersten Dungeon-Besuch.
 	if not GameState.coop_guest_run and GameState.first_time("dungeon"):
 		UiTheme.show_hint(self, Loc.pick("Dein erster Dungeon", "Your first dungeon"),
-			Loc.pick("Laufen mit WASD oder den Pfeiltasten, Mausrad zoomt. Gegner berühren startet den Kampf, Truhen sammelst du im Vorbeigehen ein.\n\nGegner sehen nur nach vorn: Erwischst du einen von HINTEN, bekommt deine Party eine freie Runde (Erstschlag). Erwischt dich ein Verfolger von hinten, schlägt er zuerst zu (Hinterhalt).\n\nDie Treppe führt eine Ebene tiefer — jede dritte Ebene ist eine Boss-Ebene, danach geht es endlos weiter. Fallen gibt es nicht, und die Karte bleibt dir auch bei einer Niederlage erhalten.",
-			"Move with WASD or the arrow keys, mouse wheel zooms. Touching an enemy starts a battle; chests are collected as you walk by.\n\nEnemies only look ahead: catch one from BEHIND and your party gets a free round (preemptive strike). If a pursuer catches you from behind, it strikes first (ambush).\n\nThe stairs lead one floor down — every third floor is a boss floor, and after it the dungeon goes on endlessly. There are no traps, and you keep the map even if you're defeated."))
+			Loc.pick("Laufen mit WASD oder den Pfeiltasten, Mausrad zoomt. Gegner berühren startet den Kampf, Truhen sammelst du im Vorbeigehen ein.\n\nGegner sehen nur nach vorn: Erwischst du einen von HINTEN, bekommt deine Party eine freie Runde (Erstschlag). Erwischt dich ein Verfolger von hinten, schlägt er zuerst zu (Hinterhalt).\n\nDie Treppe führt eine Ebene tiefer — jede dritte Ebene ist eine Boss-Ebene, danach geht es endlos weiter. Fallen gibt es nicht, und die Karte bleibt dir auch bei einer Niederlage erhalten.\n\n[%s] öffnet Tränke und Feldzauber." % Settings.key_name(&"open_feld"),
+			"Move with WASD or the arrow keys, mouse wheel zooms. Touching an enemy starts a battle; chests are collected as you walk by.\n\nEnemies only look ahead: catch one from BEHIND and your party gets a free round (preemptive strike). If a pursuer catches you from behind, it strikes first (ambush).\n\nThe stairs lead one floor down — every third floor is a boss floor, and after it the dungeon goes on endlessly. There are no traps, and you keep the map even if you're defeated.\n\n[%s] opens potions and field spells." % Settings.key_name(&"open_feld")))
 
 	var style := DungeonWelt3D.karten_stil(card)
 	DungeonGenerator.tiefen_licht_anwenden(style, DungeonGenerator.tiefe(floor_index))
@@ -400,6 +403,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			RaststaetteFenster.schliessen(_raststaette_fenster)
 			get_viewport().set_input_as_handled()
 		return
+	# Feldfenster: Esc oder seine eigene Taste schließt es.
+	if FeldFenster.ist_offen(_feld_fenster):
+		if event.keycode == KEY_ESCAPE or event.is_action_pressed(&"open_feld"):
+			FeldFenster.schliessen(_feld_fenster)
+			get_viewport().set_input_as_handled()
+		return
 	# Rückfrage offen: Esc nimmt sie zurück, sonst bedient die Tastatur das Fenster.
 	if verlassen_offen():
 		if event.keycode == KEY_ESCAPE:
@@ -433,7 +442,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			_verlassen_fragen()
 	elif event.is_action_pressed(&"open_inventory"):
 		# Inventar mitten im Dungeon öffnen — zurück geht es an dieselbe Stelle.
-		# Tränke und Feldzauber (Heilung/Kuren) werden DORT benutzt.
 		GameState.current_run["player_pos"] = player_pos
 		GameState.ui_return_scene = DUNGEON_SCENE_PATH
 		Blende.zu(INVENTORY_SCENE, Blende.Art.MENUE)
@@ -442,6 +450,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		GameState.current_run["player_pos"] = player_pos
 		GameState.ui_return_scene = DUNGEON_SCENE_PATH
 		Blende.zu(WORKSHOP_SCENE, Blende.Art.MENUE)
+	elif event.is_action_pressed(&"open_feld"):
+		get_viewport().set_input_as_handled()
+		_feld_oeffnen()
 	elif event.is_action_pressed(&"interact"):
 		# Steht der Hinweis noch aus, zeigt [E] ihn erst: ein zweiter schneller
 		# Druck löst so nichts Ungesehenes aus (Opferstein neben Schrein).
@@ -454,6 +465,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _fenster_vor_der_welt() -> bool:
 	return (is_instance_valid(_taschen_fenster) and not _taschen_fenster.is_queued_for_deletion()) \
 		or HaendlerFenster.ist_offen(_haendler_fenster) or RaststaetteFenster.ist_offen(_raststaette_fenster) \
+		or FeldFenster.ist_offen(_feld_fenster) \
 		or hinweis_offen() or verlassen_offen() or treppe_offen() or brunnen_offen()
 
 
@@ -941,7 +953,8 @@ func _open_chest(chest: Dictionary) -> void:
 
 ## Beute-Inszenierung am Fundort: eine Lichtsäule in der Seltenheitsfarbe
 ## (höher und länger je seltener; gewöhnliche Funde ohne Säule) und ein
-## Namensschild, das darüber aufsteigt.
+## Namensschild, das darüber aufsteigt. Behaltene Funde bekommen Marken aufs
+## Schild und die Item-Karte mit dem Vergleich (nach beute_aufnehmen rufen).
 const BEUTE_SAEULE := {
 	Enums.Rarity.MAGIC: [0.9, 2.2], Enums.Rarity.RARE: [1.3, 3.0], Enums.Rarity.EPIC: [1.7, 3.6],
 	Enums.Rarity.LEGENDARY: [2.2, 4.2],
@@ -956,8 +969,14 @@ func _beute_zeigen(pos: Vector2, item: ItemInstance) -> void:
 	if _hud != null:
 		# Stehen noch Schilder früherer Funde, rückt das neue darüber.
 		var davor := _hud.find_children("*", "BeuteSchild", false, false).size()
+		var behalten := item in GameState.inventory or item in GameState.beute_warteliste
+		var helden := GameState.eigene_helden()
 		BeuteSchild.zeigen(_hud, item.get_display_name(), farbe,
-			func() -> Vector2: return _welt.bildschirm_punkt_karte(pos, 1.3), davor)
+			func() -> Vector2: return _welt.bildschirm_punkt_karte(pos, 1.3), davor,
+			BeuteMarken.zeile(BeuteMarken.marken(item, helden)) if behalten else "",
+			_hud.beute_ausweichen)
+		if behalten:
+			_hud.fund_karte_zeigen(item, BeuteMarken.vergleich(item, helden))
 
 
 ## Gast-Kontaktprüfung: Truhen öffnet der Gast selbst (eigene Beute),
@@ -1151,6 +1170,7 @@ func _start_mimic_battle(event: Dictionary) -> void:
 		Net.send_to_host("guest_mimic", {"id": event["id"], "floor": floor_index})
 		return
 	_entering_battle = true
+	FeldFenster.schliessen(_feld_fenster)  # Co-op: die Welt läuft weiter
 	GameState.current_run["player_pos"] = player_pos
 	Sfx.play(&"mimic")
 	_show_message(DungeonGenerator.mimic_meldung())
@@ -1205,6 +1225,20 @@ func _raststaette_oeffnen() -> void:
 		GameState.save_game())
 
 
+## Tränke und Feldzauber über der Karte, ohne ins Inventar zu wechseln. Nicht
+## für Co-op-Gäste: Was ihr Held außerhalb des Kampfs benutzt, kommt beim Host
+## nicht an.
+func _feld_oeffnen() -> void:
+	if GameState.coop_guest_run or _entering_battle or GameState.eigene_helden().is_empty() \
+			or is_instance_valid(_abschluss) or is_instance_valid(_taschen_fenster):
+		return
+	if not Net.abstimmung.is_empty():
+		Sfx.play(&"fehler")
+		_show_message(Loc.pick("Eine Abstimmung läuft.", "A vote is in progress."))
+		return
+	_feld_fenster = FeldFenster.oeffnen(self, func() -> void: _feld_fenster = null)
+
+
 ## Gefangener: Junk-ID seiner Wächter (in run["defeated"] nach dem Sieg).
 func _waechter_id(event: Dictionary) -> int:
 	return DungeonEreignisse.WAECHTER_ID + _floor_id(event["id"])
@@ -1219,6 +1253,7 @@ func _waechter_kampf(event: Dictionary) -> void:
 	if _entering_battle:
 		return
 	_entering_battle = true
+	FeldFenster.schliessen(_feld_fenster)
 	_ereignis_nah = {}
 	GameState.current_run["player_pos"] = player_pos
 	var rng := RandomNumberGenerator.new()
@@ -1431,6 +1466,7 @@ func _start_battle(enemy_id: int, is_boss: bool,
 	if _entering_battle:
 		return
 	_entering_battle = true
+	FeldFenster.schliessen(_feld_fenster)  # Co-op: die Welt läuft weiter
 	GameState.current_run["player_pos"] = player_pos
 	# Encounter deterministisch aus Karten-Seed + Ebene + Gegner-ID: dieselbe
 	# Karte liefert beim Farmen immer dieselben Gruppen. Tiefere Ebenen
@@ -2183,6 +2219,7 @@ func _abstimmung_anzeigen(daten: Dictionary) -> void:
 	var ich := Net.my_hero_name()
 	if daten.is_empty() or ich not in daten.get("teilnehmer", []):
 		return
+	FeldFenster.schliessen(_feld_fenster)  # die Abstimmung braucht die Tastatur
 	var titel: Array = ABSTIMMUNGS_TITEL.get(String(daten.get("art", "")), ["?", "?"])
 	var tafel := PanelContainer.new()
 	tafel.theme = UiTheme.get_theme()

@@ -44,8 +44,11 @@ func _initialize() -> void:
 	await _test_gast_menue(gs)
 	await _test_schild_und_zugleiste(gs)
 	await _test_gast_boss_tod()
+	await _test_gast_rolle_und_blitz()
+	await _test_gast_funde()
 	await _test_boss_sieg(gs)
 	await _test_sieg_mit_serie(gs)
+	await _test_blitzsieg_fenster(gs)
 	await _test_statuszeichen(gs)
 	failures += waechter.fehler_melden()
 	_ende()
@@ -674,6 +677,22 @@ func _test_statuszeichen(gs: Node) -> void:
 	sfx._zuletzt.erase(&"seltener_fund")
 	szene._on_eigenheit(gegner[0], &"flatterhaft")
 	_check(sfx._zuletzt.has(&"seltener_fund"), "Eigenheit entdeckt: Banner mit Entdeckungs-Ton")
+	# Aufheben ist eine Entdeckung, zählt aber nicht für den Auftrag „Eigenheit
+	# auslösen“ (das Auslösen am zweiten Wolf zählt).
+	var auftraege_vorher: Array = gs.merchant_orders.duplicate()
+	var auftrag := {"type": "eigenheit", "eigenheit": &"rudel", "count": 3, "progress": 0,
+		"reward": {"kind": "gold", "gold": 1}}
+	gs.merchant_orders.assign([auftrag])
+	gs.eigenheit_wissen.erase(String(gegner[0].archetype_id))
+	szene.battle._eigenheit_konter(party[0], gegner[0], [&"feuer"] as Array[StringName])
+	_check(gs.kennt_eigenheit(String(gegner[0].archetype_id)) and gegner[0].eigenheit == &""
+		and int(auftrag["progress"]) == 0, "Aufheben: entdeckt, aber nicht für den Auftrag gezählt")
+	szene.battle._eigenheit_melden(gegner[1], "Probe")
+	_check(int(auftrag["progress"]) == 1, "Auslösen zählt für den Auftrag")
+	gegner[0].eigenheit = &"rudel"
+	gegner[0].eigenheit_aufgehoben = &""
+	gegner[0].statuses.clear()
+	gs.merchant_orders.assign(auftraege_vorher)
 	gs.eigenheit_wissen.assign(wissen_vorher)
 
 	# Verteidigen: genau ein Ereignis, das nicht wie eine Schwächung klingt; an
@@ -849,6 +868,7 @@ func _test_kampfszene(gs: Node) -> void:
 		zauber.display_name = "Test " + String(element_test[0])
 		zauber.blocks = [BlockLibrary.get_block(&"src_spell"), BlockLibrary.get_block(element_test[0])]
 		var leiden: Enums.Status = element_test[1]
+		battle._zug_serial += 1  # eine neue Aktion, wie nach next_turn()
 		var teile_ohne := String(szene._estimate_action(held, zauber, stack_ziel)["text"]).trim_suffix(" !").split("  ")
 		battle.concentrate(held)
 		var vorschau_mit := String(szene._estimate_action(held, zauber, stack_ziel)["text"]).trim_suffix(" !")
@@ -1187,6 +1207,86 @@ func _test_gast_boss_tod() -> void:
 	await _bilder(2)
 
 
+## Co-op-Gast: Eine aufgehobene Gruppen-Rolle ändert nur den Namen am selben
+## Schild; das Ergebnisfenster nennt den Blitzsieg aus dem Beute-Paket.
+func _test_gast_rolle_und_blitz() -> void:
+	print("Co-op-Kampfansicht: aufgehobene Rolle und Blitzsieg beim Gast:")
+	var szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._my_name = "Gastheld"
+	var zustand := func(gegner: String) -> Dictionary:
+		return {"round": 1, "order": [], "active": -1, "units": [
+			{"id": 0, "side": "p", "name": "Gastheld", "hp": 50, "maxhp": 50, "mp": 9, "maxmp": 9, "alive": true},
+			{"id": 1, "side": "e", "name": gegner, "hp": 20, "maxhp": 20, "alive": true, "arch": "wolf"}]}
+	szene._apply_state(zustand.call("Leibwache: Wolf"))
+	await _bilder(2)
+	var panel: Control = szene._panels[1]["root"]
+	szene._apply_state(zustand.call("Wolf"))
+	await _bilder(2)
+	_check(szene._panels[1]["root"] == panel and (szene._panels[1]["schild"]["name"] as Label).text == "Wolf",
+		"Gast: derselbe Gegner behält sein Schild, der Name wechselt")
+	szene._last_gains = {"xp": 10, "gold": 26, "blitz": 6.0, "blitz_runde": 2.0}  # aus JSON: Kommazahlen
+	szene._on_battle_ended({"victory": true})
+	var texte: Array = szene._result_overlay.find_children("*", "Label", true, false) \
+		.map(func(l: Node) -> String: return (l as Label).text)
+	_check(texte.any(func(t: String) -> bool:
+		return t.begins_with(Loc.pick("Blitzsieg", "Swift victory")) and t.ends_with("(+6)")),
+		"Gast: Ergebnisfenster nennt den Blitzsieg %s" % [texte])
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Co-op-Gast: Funde aus dem Beute-Paket sind mit W/S anwählbar, tragen ihre
+## Marken und zeigen die Item-Karte.
+func _test_gast_funde() -> void:
+	print("Co-op-Kampfansicht: Funde beim Gast:")
+	# Eigener Held mit offenen Statuspunkten: das Fenster bekommt „Punkte verteilen“.
+	var gs: Node = root.get_node(^"GameState")
+	var netz: Node = root.get_node(^"Net")
+	var party_vorher: Array[Combatant] = gs.party
+	var name_vorher: String = netz._my_hero_name
+	var held := Combatant.create("Gastheld", StatBlock.new(), true)
+	held.stat_points = 3
+	gs.party = [held] as Array[Combatant]
+	netz._my_hero_name = "Gastheld"
+	var szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	var teil := ItemLibrary.make_item(&"schwert", 7).to_dict()
+	szene._last_gains = {"xp": 10, "gold": 40, "items": [teil, teil], "ueberschuss": 3, "ueberschuss_gold": 30,
+		"marken": [{"neu": true, "besser": ["Gastheld"]}, {}], "verkauft_anzahl": 4, "verkauft_gold": 17}
+	szene._on_battle_ended({"victory": true})
+	await _bilder(3)
+	var funde: Array = szene._result_overlay.find_children("*", "BeuteZeile", true, false)
+	var texte: Array = szene._result_overlay.find_children("*", "Label", true, false) \
+		.map(func(l: Node) -> String: return (l as Label).text)
+	_check(funde.size() == 2 and BeuteMarken.neu_text() in texte
+		and BeuteMarken.besser_text(["Gastheld"]) in texte, "Gast: zwei Funde, der erste mit Marken %s" % [texte])
+	_check(texte.any(func(t: String) -> bool: return t.contains("+30 Gold")), "Gast: Zeile der weiteren Funde")
+	_check(texte.any(func(t: String) -> bool:
+		return t.begins_with(Loc.pick("Automatisch verkauft: 4", "Sold automatically: 4")) and t.contains("+17")),
+		"Gast: Sammelzeile des Auto-Verkaufs")
+	var punkte: Array = szene._result_overlay.find_children("*", "Button", true, false) \
+		.filter(func(b: Node) -> bool: return b.is_in_group(&"punkte_knopf"))
+	_check(punkte.size() == 1, "Gast: „Punkte verteilen“ steht im Fenster")
+	var start := root.gui_get_focus_owner()
+	_check(start is Button, "Gast: Startfokus auf dem Knopf")
+	if funde.size() == 2 and start is Button and punkte.size() == 1:
+		_check(start.find_valid_focus_neighbor(SIDE_TOP) == punkte[0]
+			and punkte[0].find_valid_focus_neighbor(SIDE_BOTTOM) == start,
+			"Gast: W/S erreicht „Punkte verteilen“")
+		_check(punkte[0].find_valid_focus_neighbor(SIDE_TOP) == funde[1]
+			and funde[1].find_valid_focus_neighbor(SIDE_BOTTOM) == punkte[0], "Gast: darüber liegen die Funde")
+		funde[1].grab_focus()
+		await _bilder(3)
+		_check(funde[1].karte_offen(), "Gast: die Item-Karte steht neben dem Fund")
+	szene.queue_free()
+	await _bilder(2)
+	gs.party = party_vorher
+	netz._my_hero_name = name_vorher
+
+
 ## Boss-Sieg in der Kampfszene: Der Abschluss steht sofort (Beute, Lauf-Stand,
 ## Fenster-X), das Ergebnisfenster kommt erst nach dem Zerfall des Bosses und
 ## sperrt dann die Bestätigen-Taste kurz. Level-Up: der Klang einmal, die
@@ -1274,6 +1374,51 @@ func _test_boss_sieg(gs: Node) -> void:
 	gs.pending_battle = {}
 	gs.clear_run()
 	await _bilder(2)
+
+
+## Blitzsieg im Sieg-Fenster: nach Runde 1 eine Zeile mit dem Gold-Bonus, der im
+## Gold-Betrag steckt und dem Konto gutgeschrieben ist; ab Runde 3 keine Zeile.
+func _test_blitzsieg_fenster(gs: Node) -> void:
+	print("Kampfszene: Blitzsieg im Ergebnisfenster:")
+	for runde in [1, 3]:
+		var party: Array[Combatant] = TestContent.make_party()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 29
+		gs.party = party
+		var karte := CardFactory.make_card(5, rng)
+		gs.start_run(karte, 0)
+		var gegner: Array[Combatant] = [EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 5, rng)]
+		gs.pending_battle = {"enemy_id": 3, "is_boss": false, "enemies": gegner, "ueberraschung": 0}
+		var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(8)
+		var battle: Battle = szene.battle
+		battle.round_number = runde
+		for f in battle.enemies:
+			f.hp = 0
+		battle.is_over = true
+		var gold_vorher: int = gs.gold
+		battle.battle_ended.emit(true)
+		var gewonnen: int = gs.gold - gold_vorher
+		var texte: Array[String] = []
+		for kind in szene.get_children():
+			if kind is CenterContainer:
+				for label in kind.find_children("*", "Label", true, false):
+					texte.append((label as Label).text)
+		var zeilen := texte.filter(func(t: String) -> bool:
+			return t.begins_with(Loc.pick("Blitzsieg", "Swift victory")))
+		if runde == 1:
+			var bonus := roundi((gewonnen / (1.0 + Battle.BLITZSIEG_GOLD)) * Battle.BLITZSIEG_GOLD)
+			_check(zeilen.size() == 1 and ("+%d Gold" % gewonnen) in texte and gewonnen > 0
+				and String(zeilen[0]).ends_with("(+%d)" % bonus),
+				"Runde 1: %d Gold, Zeile %s" % [gewonnen, zeilen])
+		else:
+			_check(zeilen.is_empty() and ("+%d Gold" % gewonnen) in texte,
+				"Runde %d: keine Blitzsieg-Zeile (%s)" % [runde, zeilen])
+		szene.queue_free()
+		gs.pending_battle = {}
+		gs.clear_run()
+		await _bilder(2)
 
 
 ## Serie im Sieg-Fenster: Bonus auf die XP, Zeile auf der Beute-Seite und bei
@@ -1366,6 +1511,15 @@ func _fokus_text() -> String:
 
 
 ## Überschrift des offenen Befehlsmenüs.
+## Steht unter der laufenden Runde „E halten: …“ (battle_scene._resolve_round)?
+func _halten_hinweis(szene: Node) -> bool:
+	for kind in szene._action_box.get_children():
+		if kind is Label and not kind.is_queued_for_deletion() \
+				and (kind as Label).text in ["E drücken und halten: Ablauf beschleunigen", "Press and hold E: speed up"]:
+			return true
+	return false
+
+
 func _kopf_text(szene: Node) -> String:
 	for kind in szene._action_box.get_children():
 		if kind is Label and not kind.is_queued_for_deletion():
@@ -1658,7 +1812,9 @@ func _test_kampfmenue(gs: Node) -> void:
 	# Ohne Taste: jede Pause läuft ganz.
 	var vor: Dictionary = szene._pausen.duplicate()
 	_alle_verteidigen(szene)
+	_check(_halten_hinweis(szene), "die laufende Runde nennt „E halten“")
 	_check(await _runde_abwarten(szene), "Runde ohne Taste abgewickelt")
+	_check(not _halten_hinweis(szene), "in der Befehlsphase ist der Hinweis weg")
 	var alle: int = szene._pausen["alle"] - vor["alle"]
 	var gekuerzt: int = szene._pausen["gekuerzt"] - vor["gekuerzt"]
 	_check(alle >= 2 and gekuerzt == 0, "ohne Taste: %d Pausen, keine abgekürzt (%d)" % [alle, gekuerzt])
@@ -1708,6 +1864,7 @@ func _test_kampfmenue(gs: Node) -> void:
 	Engine.time_scale = 20.0
 	vor = szene._pausen.duplicate()
 	_alle_verteidigen(szene)
+	_check(not _halten_hinweis(szene), "mit Mitspielern fehlt der Hinweis „E halten“")
 	ende = Time.get_ticks_msec() + 60000
 	while szene._resolving and Time.get_ticks_msec() < ende:
 		_tippen(&"ui_accept")

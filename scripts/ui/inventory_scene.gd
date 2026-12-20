@@ -7,7 +7,8 @@ extends Control
 ## Tränke: Jeder Held trägt bis zu 10 im eigenen Inventar (Combatant.items) —
 ## der Reiter zeigt die Plätze aller Helden, in der Stadt daneben den Vorrat.
 ## Der in der Heldenleiste gewählte Held ist das Ziel für Benutzen, Geben und
-## Einstecken.
+## Einstecken. In der Stadt füllt ein Knopf die Inventare auf den selbst
+## gepackten Stand auf; fehlende Stücke stehen blass in ihren Plätzen.
 ## Ausrüstung: links die Figur mit den Ausrüstungs-Slots, rechts die Taschen
 ## als Raster aus Icons (wächst mit der Anzahl). Ein Klick auf einen Slot
 ## zeigt nur, was dort hineinpasst. Fährt die Maus über einen Gegenstand,
@@ -1483,9 +1484,15 @@ func _baue_helden_inventare() -> void:
 		zaehler.custom_minimum_size.x = 52
 		zaehler.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
 		zeile.add_child(zaehler)
+		# Nur in der Stadt: was zum gepackten Stand fehlt, der Reihe nach in den
+		# freien Plätzen.
+		var fehlt: Array[StringName] = []
+		if GameState.vorrat_erreichbar():
+			fehlt = held.gepackt_fehlt()
 		for platz in Combatant.ITEM_PLAETZE:
 			if platz >= held.items.size():
-				zeile.add_child(_leerer_platz())
+				var stelle := platz - held.items.size()
+				zeile.add_child(_leerer_platz(fehlt[stelle] if stelle < fehlt.size() else &""))
 				continue
 			var gewaehlt := held == wahl_held and platz == int(_trank_wahl["platz"])
 			zeile.add_child(_trank_platz(held, h, platz, gewaehlt))
@@ -1520,13 +1527,23 @@ func _trank_platz(held: Combatant, held_index: int, platz: int, gewaehlt: bool) 
 	return knopf
 
 
-## Freier Platz: leeres Fach, nicht bedienbar.
-func _leerer_platz() -> Panel:
+## Freier Platz: leeres Fach, nicht bedienbar. `fehlt` = dort fehlt dieser Trank
+## zum gepackten Stand (blasses Icon, Name im Tooltip).
+func _leerer_platz(fehlt := &"") -> Panel:
 	var fach := Panel.new()
 	fach.custom_minimum_size = Vector2(_platz_groesse(), _platz_groesse())
 	fach.add_theme_stylebox_override("panel", UiHolz.box("fach"))
 	fach.modulate = UiTheme.INAKTIV
 	fach.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var def: ConsumableDef = ConsumableLibrary.get_def(fehlt) if fehlt != &"" else null
+	if def == null:
+		return fach
+	var bild := UiHolz.icon(VorratIcons.trank(_studio, fehlt), 0)
+	bild.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)  # vor add_child
+	fach.add_child(bild)
+	fach.set_meta(&"fehlt", fehlt)
+	fach.mouse_filter = Control.MOUSE_FILTER_PASS
+	fach.tooltip_text = Loc.pick("Fehlt: %s", "Missing: %s") % def.display_name
 	return fach
 
 
@@ -1559,7 +1576,7 @@ func _trank_aktionen(getragen: int) -> Control:
 	benutzen.set_meta(TRANK_KNOPF, "aktion:benutzen")
 	benutzen.disabled = not trank_wirkt(def, _selected)  # ohne Bedarf nichts verbrauchen
 	if benutzen.disabled:
-		gruende.append(_ohne_wirkung(_selected.display_name))
+		gruende.append(FeldZauber.ohne_wirkung(_selected.display_name))
 	benutzen.pressed.connect(_use_consumable.bind(held, held_index, platz))
 	knoepfe.add_child(benutzen)
 	if held != _selected:
@@ -1611,6 +1628,7 @@ func _baue_vorrat() -> void:
 	ziel.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 	ziel.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
 	_vorrat_kopf.add_child(ziel)
+	_baue_auffuellen()
 	var voll := _selected.items_frei() <= 0
 	var zeilen := 0
 	for id in GameState.consumables:
@@ -1667,6 +1685,76 @@ func _baue_vorrat() -> void:
 		_vorrat_kopf.add_child(zeile)
 
 
+## Ein Knopf für alle Helden der Party: auf den selbst gepackten Stand
+## auffüllen. Darunter, was dazu fehlt und was der Vorrat oder der Platz nicht
+## hergibt. Nichts füllt sich von selbst.
+func _baue_auffuellen() -> void:
+	var fehlt := {}
+	var vorrat_fehlt := {}
+	var platz_fehlt := {}
+	var nehmen := 0
+	var gepackt := 0
+	var je_held: Array[String] = []
+	for eintrag in GameState.auffuell_plan():
+		var held: Combatant = eintrag["held"]
+		gepackt += held.gepackt.size()
+		nehmen += (eintrag["nehmen"] as Array).size()
+		var seine := {}
+		for id in held.gepackt_fehlt():
+			seine[id] = int(seine.get(id, 0)) + 1
+			fehlt[id] = int(fehlt.get(id, 0)) + 1
+		if not seine.is_empty():
+			je_held.append("%s: %s" % [held.display_name, _mengen_text(seine)])
+		for paar in [[eintrag["vorrat_fehlt"], vorrat_fehlt], [eintrag["platz_fehlt"], platz_fehlt]]:
+			for id in paar[0]:
+				paar[1][id] = int(paar[1].get(id, 0)) + int(paar[0][id])
+	var knopf := Button.new()
+	knopf.text = Loc.pick("Wie gepackt auffüllen", "Refill as packed")
+	knopf.set_meta(TRANK_KNOPF, "auffuellen:")
+	knopf.disabled = nehmen == 0
+	knopf.tooltip_text = "\n".join(je_held)
+	knopf.pressed.connect(func() -> void:
+		var anzahl := GameState.auffuellen()
+		if anzahl <= 0:
+			return
+		_meldung = Loc.pick("Aufgefüllt: %d", "Refilled: %d") % anzahl
+		# Der Knopf ist danach gesperrt: der Fokus geht an den ersten Knopf der
+		# Szene (Heldenleiste), nie auf „In Inventar legen“ — der nächste E-Druck
+		# packt nichts ein und ändert den gepackten Stand nicht.
+		_trank_fokus = ["auffuellen:"]
+		Sfx.play(&"bestaetigen")
+		_trank_geaendert())
+	_vorrat_kopf.add_child(knopf)
+	var zeilen: Array[String] = []
+	if gepackt == 0:
+		zeilen.append(Loc.pick("Noch nichts gepackt.", "Nothing packed yet."))
+	elif fehlt.is_empty():
+		zeilen.append(Loc.pick("Es fehlt nichts.", "Nothing is missing."))
+	else:
+		zeilen.append(Loc.pick("Fehlt: %s", "Missing: %s") % _mengen_text(fehlt))
+		if not vorrat_fehlt.is_empty():
+			zeilen.append(Loc.pick("Nicht im Vorrat: %s", "Not in stock: %s") % _mengen_text(vorrat_fehlt))
+		if not platz_fehlt.is_empty():
+			zeilen.append(Loc.pick("Kein Platz: %s", "No room: %s") % _mengen_text(platz_fehlt))
+	var stand := Label.new()
+	stand.text = "\n".join(zeilen)
+	stand.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+	stand.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
+	stand.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_vorrat_kopf.add_child(stand)
+
+
+## {id: n} » „2× Heiltrank, 1× Manatrank“ — ein Eintrag bricht nicht mitten
+## im Namen um (geschützte Leerzeichen).
+static func _mengen_text(mengen: Dictionary) -> String:
+	var teile: Array[String] = []
+	for id in mengen:
+		var def := ConsumableLibrary.get_def(id)
+		if def != null:
+			teile.append("%d×\u00a0%s" % [int(mengen[id]), def.display_name.replace(" ", "\u00a0")])
+	return ", ".join(teile)
+
+
 ## Ein Trank hat seinen Platz verlassen (gegeben, zurückgelegt, benutzt): Die
 ## Auswahl geht auf den nächsten gleichen Trank des Helden, damit dieselbe
 ## Aktion mit E wiederholbar ist — sonst zurück auf seine Plätze.
@@ -1711,27 +1799,27 @@ func _trank_fokus_setzen() -> void:
 						and String(knopf.get_meta(TRANK_KNOPF, "")).begins_with(anfang):
 					knopf.grab_focus()
 					return
-		UiTheme.focus_first_button(self)).call_deferred()
+		_unschaedlicher_fokus()).call_deferred()
 
 
-## Hat `def` beim Helden eine Wirkung? (volle HP/MP oder nichts zu kurieren »
-## nein — dann wird nichts verbraucht, Prüfung 2026-11-09.)
+## Fokus auf einen Knopf, der nichts verändert: ein anderer Held der Heldenleiste
+## oder ein Reiter. (focus_first_button fände noch die alten, zum Löschen
+## vorgemerkten Heldenknöpfe.)
+func _unschaedlicher_fokus() -> void:
+	var kandidaten: Array[Node] = _char_bar.get_children()
+	kandidaten.append_array(_tab_buttons.values())
+	for knoten in kandidaten:
+		var knopf := knoten as Button
+		if knopf != null and not knopf.disabled and not knopf.is_queued_for_deletion() \
+				and knopf.is_visible_in_tree():
+			knopf.grab_focus()
+			return
+	UiTheme.focus_first_button(self)
+
+
+## Hat `def` beim Helden eine Wirkung? (ConsumableDef.wirkt_auf)
 static func trank_wirkt(def: ConsumableDef, target: Combatant) -> bool:
-	match def.effect:
-		Enums.ConsumableEffect.HEAL_HP:
-			return target.is_alive() and target.hp < target.max_hp
-		Enums.ConsumableEffect.RESTORE_MP:
-			return target.is_alive() and target.mp < target.max_mp
-		Enums.ConsumableEffect.CURE_AILMENTS:
-			if not target.is_alive():
-				return false
-			for entry in target.statuses:
-				if entry["status"] in def.cures:
-					return true
-			return false
-		Enums.ConsumableEffect.REVIVE:
-			return not target.is_alive()
-	return true
+	return def.wirkt_auf(target)
 
 
 ## Benutzt den Trank auf Platz `platz` aus dem Inventar von `held` — er wirkt
@@ -1742,34 +1830,8 @@ func _use_consumable(held: Combatant, held_index: int, platz: int) -> void:
 	if def == null or not trank_wirkt(def, target):
 		Sfx.play(&"fehler")
 		return
-	# Ergebniszeile wie beim Feldzauber („Heiltrank: Aldric +120 HP“) — mit dem,
-	# was wirklich ankam (Heilung endet bei den Max-HP).
-	var wirkung := ""
-	match def.effect:
-		Enums.ConsumableEffect.HEAL_HP:
-			if not target.is_alive():
-				return
-			var hp_vorher := target.hp
-			target.heal(def.heal_amount(target))
-			wirkung = "+%d HP" % (target.hp - hp_vorher)
-		Enums.ConsumableEffect.RESTORE_MP:
-			if not target.is_alive():
-				return
-			var mp_vorher := target.mp
-			target.mp = mini(target.max_mp, target.mp + def.mana_amount(target))
-			wirkung = "+%d MP" % (target.mp - mp_vorher)
-		Enums.ConsumableEffect.CURE_AILMENTS:
-			if not target.is_alive():
-				return
-			for entry in target.statuses.duplicate():
-				if entry["status"] in def.cures:
-					target.statuses.erase(entry)
-			wirkung = Loc.pick("kuriert", "cured")
-		Enums.ConsumableEffect.REVIVE:
-			if target.is_alive():
-				return
-			target.hp = maxi(1, roundi(target.max_hp * def.potency / 100.0))
-			wirkung = Loc.pick("steht auf", "gets up")
+	# Ergebniszeile wie beim Feldzauber („Heiltrank: Aldric +120 HP“).
+	var wirkung := def.im_feld_anwenden(target)
 	held.items.remove_at(platz)
 	_meldung = "%s: %s %s" % [def.display_name, target.display_name, wirkung]
 	Sfx.play(&"trank")
@@ -1780,13 +1842,8 @@ func _use_consumable(held: Combatant, held_index: int, platz: int) -> void:
 ## AUSSERHALB des Kampfs wirkbar (Prep vor Kämpfen) — Buffs bewusst nicht.
 func _build_field_skill_section() -> void:
 	var rows: Array[Control] = []
-	for caster in GameState.eigene_helden():
-		if not caster.is_alive():
-			continue
-		for skill: Skill in caster.skills.slice(0, caster.skill_slots()):
-			if not FeldZauber.ist_feldzauber(skill, caster):
-				continue
-			rows.append(_make_field_skill_row(caster, skill))
+	for angebot: Array in FeldZauber.angebote(GameState.eigene_helden()):
+		rows.append(_make_field_skill_row(angebot[0], angebot[1]))
 	if rows.is_empty():
 		return
 	var header := Label.new()
@@ -1804,38 +1861,21 @@ func _make_field_skill_row(caster: Combatant, skill: Skill) -> Control:
 	row.add_theme_constant_override("separation", 8)
 	panel.add_child(row)
 	var ziele := _feld_ziele(caster, skill)
-	var cost := FeldZauber.kosten(skill, caster, ziele)
-	var kosten_text := Loc.pick("MP nach Bedarf", "MP as needed") \
-		if skill.hat(Enums.SkillModifier.VOLLHEILUNG) and cost != skill.get_mp_cost(caster) \
-		else "%d MP" % cost
 	var info := Label.new()
 	info.text = "%s: %s (%s)  ·  %d/%d MP" % [caster.display_name,
-		skill.display_name, kosten_text, caster.mp, caster.max_mp]
+		skill.display_name, FeldZauber.kosten_text(skill, caster, ziele), caster.mp, caster.max_mp]
 	info.add_theme_font_size_override("font_size", 12)
 	var cast := Button.new()
 	cast.text = Loc.pick("Wirken", "Cast")
 	# Gesperrt ohne Nutzen (alle gesund, nichts zu kurieren) oder ohne Mana —
 	# es wird nie Mana für nichts verbraucht.
 	cast.disabled = not FeldZauber.wirkbar(skill, caster, ziele)
-	var grund := ""
-	if not FeldZauber.nutzen(skill, caster, ziele):
-		var wen := Loc.pick("die Party", "the party")
-		if FeldZauber.nur_wirkender(skill):
-			wen = caster.display_name
-		elif skill.get_form() == Enums.SkillForm.ALLY:
-			wen = _selected.display_name
-		grund = _ohne_wirkung(wen)
-	elif cast.disabled:
-		grund = Loc.pick("Zu wenig MP", "Not enough MP")
+	var grund := FeldZauber.sperrgrund(skill, caster, ziele, _selected)
 	cast.tooltip_text = grund
 	row.add_child(_info_mit_grund(info, grund))
 	cast.pressed.connect(_cast_field_skill.bind(caster, skill))
 	row.add_child(cast)
 	return panel
-
-
-static func _ohne_wirkung(wen: String) -> String:
-	return Loc.pick("Keine Wirkung auf %s", "No effect on %s") % wen
 
 
 ## Info-Spalte einer Trank- oder Feldzauber-Zeile. Ist der Knopf der Zeile

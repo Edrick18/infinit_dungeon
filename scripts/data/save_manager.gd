@@ -58,6 +58,7 @@ const FELD_FORM := {
 	"reserve": OBJEKTE,
 	"inventory": OBJEKTE,
 	"beute_warteliste": OBJEKTE,
+	"funde": TEXTE,
 	"consumables": ZAHLEN,
 	"materials": ZAHLEN,
 	"cards": OBJEKTE,

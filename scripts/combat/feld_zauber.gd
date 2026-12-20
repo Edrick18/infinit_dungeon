@@ -1,7 +1,7 @@
 class_name FeldZauber
 extends RefCounted
 ## Skills auf Party-Mitglieder AUSSERHALB des Kampfs (Inventar » Tränke &
-## Feldzauber): Heilig-Heilung (auch Vollheilung), Reinigung, Wiederbeleben,
+## Feldzauber und im Dungeon das Feldfenster): Heilig-Heilung (auch Vollheilung), Reinigung, Wiederbeleben,
 ## Lebensgabe und Innere Ruhe. Gleiche Formeln wie im Kampf (Battle), normale
 ## MP-Kosten — Vollheilung kostet wie dort nach Bedarf (Lutz 2026-11-09: der
 ## Heiler soll draußen Status und HP heilen können, wenn er das Mana hat).
@@ -26,6 +26,46 @@ static func ist_feldzauber(skill: Skill, caster: Combatant) -> bool:
 		if effect.status in FELD_EFFEKTE:
 			return true
 	return false
+
+
+## Alle Feldzauber in den Slots der lebenden Helden: [[Wirkender, Skill], …] in
+## Party-Reihenfolge.
+static func angebote(party: Array) -> Array:
+	var liste: Array = []
+	for caster: Combatant in party:
+		if not caster.is_alive():
+			continue
+		for skill: Skill in caster.skills.slice(0, caster.skill_slots()):
+			if ist_feldzauber(skill, caster):
+				liste.append([caster, skill])
+	return liste
+
+
+## Kosten als Anzeige: „12 MP“, bei Vollheilung nach Bedarf „MP nach Bedarf“.
+static func kosten_text(skill: Skill, caster: Combatant, ziel_liste: Array[Combatant]) -> String:
+	var cost := kosten(skill, caster, ziel_liste)
+	if skill.hat(Enums.SkillModifier.VOLLHEILUNG) and cost != skill.get_mp_cost(caster):
+		return Loc.pick("MP nach Bedarf", "MP as needed")
+	return "%d MP" % cost
+
+
+## Warum der Zauber gerade nicht gewirkt werden kann (leer: wirkbar).
+static func sperrgrund(skill: Skill, caster: Combatant, ziel_liste: Array[Combatant],
+		gewaehlt: Combatant) -> String:
+	if not nutzen(skill, caster, ziel_liste):
+		var wen := Loc.pick("die Party", "the party")
+		if nur_wirkender(skill):
+			wen = caster.display_name
+		elif skill.get_form() == Enums.SkillForm.ALLY and gewaehlt != null:
+			wen = gewaehlt.display_name
+		return ohne_wirkung(wen)
+	if not wirkbar(skill, caster, ziel_liste):
+		return Loc.pick("Zu wenig MP", "Not enough MP")
+	return ""
+
+
+static func ohne_wirkung(wen: String) -> String:
+	return Loc.pick("Keine Wirkung auf %s", "No effect on %s") % wen
 
 
 ## Wen der Zauber trifft: Verbündeter = das gewählte Ziel, Aura = die Party,

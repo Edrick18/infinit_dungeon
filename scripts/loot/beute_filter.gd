@@ -88,6 +88,18 @@ static func trifft(item: ItemInstance, filter: Dictionary, schwaechste_stufe: in
 	return true
 
 
+## Schützt eine Behalten-Regel des eingeschalteten Filters dieses Teil, weil es
+## einen Wert aus der Behalten-Liste trägt? (Besondere Teile: ist_besonders.)
+static func behaelt(item: ItemInstance, filter: Dictionary) -> bool:
+	if not bool(filter["an"]):
+		return false
+	var behalten: Array = filter["werte"]
+	for wert in werte_von(item):
+		if behalten.has(String(wert)):
+			return true
+	return false
+
+
 ## Art eines Teils (Schlüssel aus ARTEN).
 static func art_von(item: ItemInstance) -> StringName:
 	var familie := item.base.family

@@ -206,8 +206,10 @@ func _test_fokus_und_stacks() -> void:
 	var caster := _caster(20)
 	var target := _fighter("Ziel", false, 500)
 	battle.start([caster], [target])
-	# Trifft nichts, bleibt die Konzentration für den nächsten Angriff.
+	# Trifft nichts, bleibt die Konzentration für den nächsten Angriff. Nur
+	# gegen Bosse: sonst höbe der konzentrierte Treffer die Eigenheit auf.
 	battle.concentrate(caster)
+	target.is_boss = true
 	target.eigenheit = &"feuerseele"
 	battle.use_skill(caster, _spell(&"elem_fire"), target)
 	_check(int(caster.get_status(Enums.Status.FOCUS).get("potency", 0)) == 100
@@ -218,7 +220,14 @@ func _test_fokus_und_stacks() -> void:
 	_check(int(caster.get_status(Enums.Status.FOCUS).get("potency", 0)) == 100
 		and not target.has_status(Enums.Status.POISON_DOT),
 		"Gesteinskörper: Gift trifft nicht, Konzentration bleibt")
+	target.is_boss = false
+	battle.use_skill(caster, _spell(&"elem_poison"), target)
+	_check(not caster.has_status(Enums.Status.FOCUS) and target.eigenheit == &""
+		and target.has_status(Enums.Status.POISON_DOT),
+		"kein Boss: der konzentrierte Treffer hebt den Gesteinskörper auf und verbraucht die Konzentration")
+	target.statuses.clear()
 	target.eigenheit = &""
+	battle.concentrate(caster)
 	target.hp = target.max_hp
 	# Der nächste direkte Treffer bekommt den Bonus — und verbraucht ihn.
 	var hp := target.hp
@@ -480,8 +489,8 @@ func _test_enum_stabil() -> void:
 	_check(Enums.Element.WATER == 7 and Enums.Element.EARTH == 8 and Enums.Element.size() == 9,
 		"Wasser = 7 und Erde = 8 hängen hinten an")
 	_check(Enums.Status.FROZEN == 15 and Enums.Status.EXHAUSTED == 24 and Enums.Status.MANARAUB == 39
-		and Enums.Status.DURCHNAESST == 40 and Enums.Status.size() == 41,
-		"Durchnässt = 40 hängt hinter Manaraub (39), nichts hat sich verschoben")
+		and Enums.Status.DURCHNAESST == 40 and Enums.Status.AUS_DEM_TRITT == 41 and Enums.Status.size() == 42,
+		"Durchnässt = 40 und Aus dem Tritt = 41 hängen hinter Manaraub (39), nichts hat sich verschoben")
 	var ohne: Array = []
 	for element: int in Enums.Element.values():
 		if element == Enums.Element.NONE:

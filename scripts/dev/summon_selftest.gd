@@ -97,10 +97,13 @@ func _test_summon_appears() -> void:
 ## Der Geist des Beschwörers ist schon welt-skaliert (Spieler über stat(),
 ## Gegner über die Factory) — die Weltkurve darf in den Beschwörungs-HP nur
 ## einmal stecken. Auf Level 1 (Faktor 1) fällt das nicht auf, darum hier
-## Level 60 (Freischaltung) und 100.
+## Level 32 (Freischaltung), 60 und 100.
 func _test_summon_hohes_level() -> void:
 	print("Beschwörungs-HP auf hohem Level (Weltkurve nur einmal):")
-	for level in [60, 100]:
+	_check(BlockLibrary.get_block(&"form_summon").unlock_level == 32
+		and BlockLibrary.get_block(&"eff_cleanse").unlock_level == 29,
+		"Beschwörung ab Level 32, Reinigen ab Level 29")
+	for level in [32, 60, 100]:
 		var caster := _caster(100)
 		caster.stats.vitality = 64
 		caster.level = level

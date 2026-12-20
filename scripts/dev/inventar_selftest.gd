@@ -31,6 +31,8 @@ func _initialize() -> void:
 		await _test_taschen_fenster(gs)
 		await _test_inventar_szene(gs)
 		await _test_auto_verkauf(gs)
+		_test_fund_marken(gs)
+		_test_gast_beute(gs)
 		await _test_gast_helden_gesperrt(gs)
 		await _test_wunschkarte_lager_voll(gs)
 		await _test_stufe_lager_voll(gs)
@@ -460,6 +462,141 @@ func _test_werte_planung(szene: Node, gs: Node) -> void:
 ## Werkstatt bieten sie nicht an (sonst Item-Duplikat / Verlust beim Trennen).
 ## Auto-Verkauf (BeuteFilter): der Einlass für Beute, Vorschau und Verkauf,
 ## das Fenster im Inventar. Die Einstellungen gehen in eine Wegwerf-Datei.
+## Marken „Neu“ und „Besser für X“ samt Gedächtnis im Spielstand.
+func _test_fund_marken(gs: Node) -> void:
+	print("Fund-Marken:")
+	var held := Combatant.create("Mira", StatBlock.new(), true)
+	var helm := ItemLibrary.make_item(&"helm_leicht", 5)
+	_check(BeuteMarken.ist_besser(helm, held), "freier Helmplatz: besser")
+	_check(not BeuteMarken.ist_besser(ItemLibrary.make_item(&"schwert", 5), held), "freie Waffenhand zählt nicht")
+	held.equip(helm)
+	_check(BeuteMarken.ist_besser(ItemLibrary.make_item(&"helm_leicht", 12), held), "gleiche Basis, höhere Stufe: besser")
+	_check(not BeuteMarken.ist_besser(ItemLibrary.make_item(&"helm_leicht", 5), held), "gleich gut: keine Marke")
+	_check(not BeuteMarken.ist_besser(ItemLibrary.make_item(&"helm_schwer", 40), held), "andere Basis: nicht eindeutig")
+	var flink := ItemLibrary.make_item(&"helm_leicht", 5)
+	flink.affixes.append(ItemLibrary.get_affix(&"flink"))
+	flink.affix_rolls.append(1.0)
+	_check(BeuteMarken.ist_besser(flink, held), "zusätzlicher Wert: besser")
+	held.equip(flink)
+	_check(not BeuteMarken.ist_besser(ItemLibrary.make_item(&"helm_leicht", 40), held),
+		"höhere Stufe, aber ein Wert fehlt: keine Marke")
+	held.equip(ItemLibrary.make_item(&"ring", 9))
+	_check(BeuteMarken.ist_besser(ItemLibrary.make_item(&"ring", 1), held), "zweiter Ringplatz frei: besser")
+	held.equip(ItemLibrary.make_item(&"schwert", 3))
+	_check(not BeuteMarken.ist_besser(ItemLibrary.make_item(&"koecher", 20), held), "Köcher ohne Fernkampfwaffe: keine Marke")
+	var helden: Array[Combatant] = [held]
+	_check(BeuteMarken.besser_fuer(ItemLibrary.make_item(&"schwert", 30), helden) == ["Mira"], "Name des Helden")
+	var wahl := BeuteMarken.vergleich(ItemLibrary.make_item(&"schwert", 30), helden)
+	_check(wahl["held"] == held and wahl["teil"] == held.equipment[Enums.EquipSlot.WEAPON],
+		"Vergleich mit der angelegten Waffe")
+
+	var einst: Node = root.get_node(^"Settings")
+	var filter_vorher: Dictionary = einst.beute_filter.duplicate(true)
+	einst.beute_filter = BeuteFilter.standard()
+	gs.party = [held] as Array[Combatant]
+	gs.reserve.clear()
+	gs.inventory.clear()
+	gs.beute_warteliste.clear()
+	gs.funde.clear()
+	var erste := ItemLibrary.make_item(&"armbrust", 5)
+	gs.beute_aufnehmen(erste)
+	_check(erste.has_meta(BeuteMarken.META_NEU), "erste Armbrust: Neu")
+	gs.inventory.clear()  # verkauft: bleibt gefunden
+	var zweite := ItemLibrary.make_item(&"armbrust", 6)
+	gs.beute_aufnehmen(zweite)
+	_check(not zweite.has_meta(BeuteMarken.META_NEU), "zweite Armbrust nach dem Verkauf: nicht Neu")
+	var getragen := ItemLibrary.make_item(&"schwert", 6)
+	gs.beute_aufnehmen(getragen)
+	_check(not getragen.has_meta(BeuteMarken.META_NEU), "Basis, die ein Held trägt: nicht Neu")
+	einst.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [0]})
+	gs.beute_aufnehmen(ItemLibrary.make_item(&"dolch", 6))
+	einst.beute_filter = BeuteFilter.standard()
+	var dolch := ItemLibrary.make_item(&"dolch", 6)
+	gs.beute_aufnehmen(dolch)
+	_check(dolch.has_meta(BeuteMarken.META_NEU), "automatisch Verkauftes zählt nicht als gefunden")
+
+	# Speichern und Laden; Stände ohne das Feld kennen nur den Besitz.
+	gs.inventory.clear()
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
+	_check(SaveManager.form_fehler(daten) == "" and "basis:armbrust" in daten["funde"], "„funde“ steht im Spielstand")
+	var geladen: Node = load("res://autoload/game_state.gd").new()
+	geladen.apply_save_dict(daten)
+	_check(geladen.funde.has("basis:armbrust") and geladen.funde.has("basis:schwert"), "Gefundenes übersteht das Laden")
+	daten.erase("funde")
+	geladen.apply_save_dict(daten)
+	_check(not geladen.funde.has("basis:armbrust") and geladen.funde.has("basis:schwert")
+		and geladen.funde.has("basis:helm_leicht"), "alter Stand: nur der Besitz beim Laden zählt")
+	geladen.free()
+
+	# Deckel mit dem eigenen Filter.
+	var teile: Array[ItemInstance] = [_item(Enums.Rarity.MAGIC, 5001), _item(Enums.Rarity.RARE, 5002),
+		_item(Enums.Rarity.EPIC, 5003), _item(Enums.Rarity.MAGIC, 5004)]
+	_check(gs.beute_deckeln(teile, 2)["items"].size() == 2, "Filter aus: 2 Teile bleiben")
+	einst.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [1]})
+	_check(gs.beute_deckeln(teile, 2)["items"].size() == 4, "Filter an: seine Treffer zählen nicht zum Deckel")
+	_check(root.get_node(^"Net").BEUTE_VERKAUFT == gs.BeuteWeg.VERKAUFT, "Koop: dieselbe Zahl wie BeuteWeg.VERKAUFT")
+
+	# Behalten-Liste des eingeschalteten Filters: nie zu Gold, auch graue ab Stufe 10.
+	var ring := ItemLibrary.make_item(&"ring", 20)  # grau, trägt Glück
+	var zwei: Array[ItemInstance] = [ring, _item(Enums.Rarity.EPIC, 5005)]
+	einst.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [0], "werte": ["luck"]})
+	_check(gs.beute_deckeln(zwei, 2)["items"] == zwei and gs.beute_deckeln([ring] as Array[ItemInstance], 2)["gold"] == 0,
+		"Behalten-Liste: der graue Ring bleibt")
+	einst.beute_filter = BeuteFilter.normalisieren({"an": false, "seltenheit": [0], "werte": ["luck"]})
+	_check(gs.beute_deckeln(zwei, 2)["items"] == [zwei[1]], "Filter aus: der graue Ring wird Gold wie bisher")
+	einst.beute_filter = filter_vorher
+	gs.inventory.clear()
+
+
+## Koop-Gast: Das Beute-Paket des Hosts wird mit dem eigenen Stand gedeckelt
+## und bringt fürs Panel die behaltenen Teile samt Marken mit.
+func _test_gast_beute(gs: Node) -> void:
+	print("Koop-Gast: Beute-Paket mit Deckel und Marken:")
+	var einst: Node = root.get_node(^"Settings")
+	var filter_vorher: Dictionary = einst.beute_filter.duplicate(true)
+	einst.beute_filter = BeuteFilter.standard()
+	var held := Combatant.create("Gastheld", StatBlock.new(), true)
+	gs.party = [held] as Array[Combatant]
+	gs.reserve.clear()
+	gs.inventory.clear()
+	gs.beute_warteliste.clear()
+	gs.funde.clear()
+	var teile: Array = []
+	var rarities := [Enums.Rarity.MAGIC, Enums.Rarity.EPIC, Enums.Rarity.RARE, Enums.Rarity.MAGIC]
+	for i in rarities.size():
+		var teil := ItemLibrary.make_item(&"helm_leicht", 5)
+		teil.rarity = rarities[i]
+		teile.append(teil.to_dict())
+	var rest := 0
+	for i in [0, 3]:
+		rest += LootGenerator.sell_price(ItemInstance.from_dict(teile[i]))
+	var net: Node = load("res://autoload/net.gd").new()
+	net._gs = gs
+	net.autosave = false
+	var paket := {"xp": 0, "gold": 10, "materials": {}, "items": teile, "deckel": 2.0}  # JSON: Kommazahl
+	var gold_vorher: int = gs.gold
+	net._apply_gains(paket)
+	_check(gs.inventory.size() == 2 and paket["items"].size() == 2, "Gast: 2 Teile bleiben")
+	_check(gs.gold == gold_vorher + 10 + rest and paket["gold"] == 10 + rest and paket["ueberschuss"] == 2,
+		"Gast: der Rest ist Gold (+%d)" % rest)
+	_check(paket["marken"].size() == 2 and paket["marken"][0]["neu"] and not paket["marken"][1]["neu"]
+		and paket["marken"][0]["besser"] == ["Gastheld"], "Gast: Marken je Teil %s" % [paket["marken"]])
+	# Automatisch Verkauftes: nicht in der Fundliste, sondern Anzahl und Gold.
+	gs.inventory.clear()
+	einst.beute_filter = BeuteFilter.normalisieren({"an": true, "seltenheit": [1]})
+	var zweites := {"xp": 0, "gold": 10, "materials": {}, "items": [teile[0], teile[1], teile[3]], "deckel": 2.0}
+	gold_vorher = gs.gold
+	net._apply_gains(zweites)
+	_check(zweites["items"].size() == 1 and zweites["marken"].size() == 1 and gs.inventory.size() == 1,
+		"Gast: verkaufte Teile stehen nicht in der Fundliste")
+	_check(zweites["verkauft_anzahl"] == 2 and zweites["verkauft_gold"] == rest and zweites["gold"] == 10
+		and gs.gold == gold_vorher + 10 + rest, "Gast: Anzahl und Gold des Verkaufs (%d, +%d)"
+		% [zweites["verkauft_anzahl"], zweites["verkauft_gold"]])
+	net.free()
+	einst.beute_filter = filter_vorher
+	gs.inventory.clear()
+
+
 func _test_auto_verkauf(gs: Node) -> void:
 	print("Auto-Verkauf:")
 	var einst: Node = root.get_node(^"Settings")

@@ -17,6 +17,9 @@ func _init() -> void:
 	_test_skill_affixes()
 	_test_affix_rolls_and_rarities()
 	_test_boss_beute()
+	_test_funde_deckel()
+	_test_boss_mindestbeute()
+	_test_lexikon_funde()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Loot-Tests bestanden")
@@ -373,6 +376,140 @@ func _test_affix_rolls_and_rarities() -> void:
 		and restored.get_total_armor() == original.get_total_armor()
 		and restored.get_total_stat_bonus().strength == original.get_total_stat_bonus().strength,
 		"Qualitäts-Rolls überstehen den Speicher-Rundweg (Werte identisch)")
+
+
+# --- Funde je Kampf --------------------------------------------------------------
+
+func _teil(rarity: Enums.Rarity, stufe := 5, base_id := &"schwert") -> ItemInstance:
+	var item := ItemLibrary.make_item(base_id, stufe)
+	item.rarity = rarity
+	return item
+
+
+func _wert(teile: Array) -> int:
+	var summe := 0
+	for item: ItemInstance in teile:
+		summe += LootGenerator.sell_price(item)
+	return summe
+
+
+func _test_funde_deckel() -> void:
+	print("Funde je Kampf (Deckel, Überschuss zu Gold):")
+	var normal := Combatant.create("Gegner", StatBlock.new(), false)
+	var champion := Combatant.create("Champion", StatBlock.new(), false)
+	champion.set_meta(&"rang", "champion")
+	var elite := Combatant.create("Elite", StatBlock.new(), false)
+	elite.set_meta(&"rang", "elite")
+	var gulden := Combatant.create("Güldener", StatBlock.new(), false)
+	gulden.set_meta(&"gulden", true)
+	_check(LootGenerator.fund_deckel([normal, elite] as Array[Combatant], false) == 2, "normaler Kampf: 2 Teile")
+	_check(LootGenerator.fund_deckel([normal, champion] as Array[Combatant], false) == 3
+		and LootGenerator.fund_deckel([gulden] as Array[Combatant], false) == 3
+		and LootGenerator.fund_deckel([normal] as Array[Combatant], true) == 3,
+		"Champion, güldener Gegner und Boss: 3 Teile")
+
+	var teile: Array[ItemInstance] = [_teil(Enums.Rarity.COMMON), _teil(Enums.Rarity.RARE),
+		_teil(Enums.Rarity.MAGIC), _teil(Enums.Rarity.EPIC), _teil(Enums.Rarity.MAGIC)]
+	var res := LootGenerator.funde_deckeln(teile, 2)
+	_check(res["items"] == [teile[1], teile[3]], "die zwei seltensten bleiben, in Würfelfolge")
+	_check(res["gold"] == _wert([teile[0], teile[2], teile[4]]) and res["anzahl"] == 3,
+		"Rest zum vollen Verkaufspreis (%d Gold für 3 Teile)" % res["gold"])
+	_check(LootGenerator.funde_deckeln(teile, 3)["items"] == [teile[1], teile[2], teile[3]],
+		"Gleichstand: der früher gewürfelte bleibt")
+
+	var grau_frueh := _teil(Enums.Rarity.COMMON, 9)
+	var grau := _teil(Enums.Rarity.COMMON, 10)
+	_check(LootGenerator.funde_deckeln([grau_frueh] as Array[ItemInstance], 2)["items"].size() == 1,
+		"Gewöhnliches unter Itemstufe 10 bleibt")
+	var grau_res := LootGenerator.funde_deckeln([grau] as Array[ItemInstance], 2)
+	_check(grau_res["items"].is_empty() and grau_res["gold"] == LootGenerator.sell_price(grau),
+		"Gewöhnliches ab Itemstufe 10 wird Gold")
+
+	var besonders := _boss_item(&"boss_schleimgott_schlund")
+	var mit_boss: Array[ItemInstance] = [_teil(Enums.Rarity.LEGENDARY), _teil(Enums.Rarity.LEGENDARY), besonders]
+	res = LootGenerator.funde_deckeln(mit_boss, 2)
+	_check(BossBeute.hat_boss_affix(besonders) and res["items"] == [mit_boss[0], besonders],
+		"Boss-Affix bleibt und belegt einen der Plätze")
+	var voll: Array[ItemInstance] = [_boss_item(&"boss_schleimgott_schlund"), _boss_item(&"boss_golem_haut"),
+		_teil(Enums.Rarity.EPIC), _teil(Enums.Rarity.RARE)]
+	_check(LootGenerator.funde_deckeln(voll, 2)["items"] == [voll[0], voll[1], voll[2]],
+		"besondere füllen die Plätze: das seltenste Teil bleibt trotzdem")
+
+	# Der Auto-Verkauf des Empfängers zählt nicht zum Deckel.
+	var magisch := func(item: ItemInstance) -> bool: return item.rarity == Enums.Rarity.MAGIC
+	res = LootGenerator.funde_deckeln(teile, 2, magisch)
+	_check(res["items"] == [teile[1], teile[2], teile[3], teile[4]]
+		and res["gold"] == LootGenerator.sell_price(teile[0]),
+		"vom Filter Getroffenes bleibt für den Verkauf in der Liste")
+
+	# Behalten-Regel: nie zu Gold (auch graues ab Stufe 10), belegt einen Platz.
+	var geschuetzt := func(item: ItemInstance) -> bool: return item == grau
+	var mit_grau: Array[ItemInstance] = [grau, _teil(Enums.Rarity.MAGIC, 12), _teil(Enums.Rarity.RARE, 12)]
+	res = LootGenerator.funde_deckeln(mit_grau, 2, Callable(), geschuetzt)
+	_check(res["items"] == [grau, mit_grau[2]] and res["gold"] == LootGenerator.sell_price(mit_grau[1]),
+		"Behalten-Regel: das graue Teil bleibt und belegt einen der Plätze")
+
+	# Echte Würfe: die Liste bleibt ungekürzt, der Deckel steht dabei.
+	var elite_stark := Combatant.create("Elite", StatBlock.new(), false)
+	elite_stark.loot_mult = 8.0
+	var loot := LootGenerator.roll_battle_loot([elite_stark] as Array[Combatant], 30, false, _rng(11))
+	_check(loot["deckel"] == 2 and loot["items"].size() > 2
+		and LootGenerator.funde_deckeln(loot["items"], loot["deckel"])["items"].size() <= 2,
+		"%d gewürfelte Teile, höchstens 2 bleiben" % loot["items"].size())
+
+
+func _test_boss_mindestbeute() -> void:
+	print("Boss-Mindestbeute:")
+	var boss := Combatant.create("Boss: Schleimgott", StatBlock.new(), false)
+	boss.archetype_id = &"schleimgott"
+	boss.ist_bossgegner = true
+	var alle_magisch := true
+	var eines_selten := true
+	var gross_episch := true
+	var affixe_passen := true
+	for i in 300:
+		for gross in [false, true]:
+			var loot := LootGenerator.roll_battle_loot([boss] as Array[Combatant], 30, true,
+				_rng(31000 + i), 0, false, 1.0, gross)
+			var beste := 0
+			for item: ItemInstance in loot["items"]:
+				beste = maxi(beste, item.rarity)
+				alle_magisch = alle_magisch and item.rarity >= Enums.Rarity.MAGIC
+				var ids := {}
+				for affix in item.affixes:
+					ids[affix.id] = true
+				affixe_passen = affixe_passen and ids.size() == item.affixes.size() \
+					and item.affixes.size() >= LootGenerator.AFFIX_COUNT[item.rarity] \
+					and item.affixes.size() == item.affix_rolls.size()
+			if gross:
+				gross_episch = gross_episch and beste >= Enums.Rarity.EPIC
+			else:
+				eines_selten = eines_selten and beste >= Enums.Rarity.RARE
+			var bleibt: Array = LootGenerator.funde_deckeln(loot["items"], loot["deckel"])["items"]
+			var beste_bleibt := 0
+			for item: ItemInstance in bleibt:
+				beste_bleibt = maxi(beste_bleibt, item.rarity)
+			eines_selten = eines_selten and beste_bleibt == beste
+	_check(alle_magisch, "jedes Boss-Teil ist mindestens Magisch")
+	_check(eines_selten, "eines ist mindestens Selten und bleibt auch unter dem Deckel")
+	_check(gross_episch, "großer Boss: eines ist mindestens Episch")
+	_check(affixe_passen, "angehobene Teile tragen die Affixe ihrer Seltenheit, keinen doppelt")
+
+
+## Das Lexikon nennt die Ausnahmen vom Deckel in beiden Sprachen.
+func _test_lexikon_funde() -> void:
+	print("Lexikon „Funde & Marken“:")
+	var sprache := Loc.language
+	for probe in [["de", "Funde & Marken", ["in der Regel höchstens", "Behalten-Liste", "seltenste andere"]],
+			["en", "Finds & marks", ["as a rule at most", "keep list", "rarest other"]]]:
+		Loc.language = probe[0]
+		var text := ""
+		for eintrag in LexiconLibrary.entries(&"items"):
+			if eintrag["title"] == probe[1]:
+				text = eintrag["body"]
+		_check((probe[2] as Array).all(func(wort: String) -> bool: return text.contains(wort)),
+			"%s: Höchstzahl mit ihren Ausnahmen" % probe[0])
+	Loc.language = sprache
 
 
 # --- Boss-Beute (BossBeute) ------------------------------------------------------

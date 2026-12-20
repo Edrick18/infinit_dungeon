@@ -478,7 +478,7 @@ const KOPF_ZEICHEN: Array[Enums.Status] = [Enums.Status.STUN, Enums.Status.BURN,
 	Enums.Status.BLEED, Enums.Status.SCHWEIGEN, Enums.Status.EXHAUSTED,
 	Enums.Status.MARKED, Enums.Status.CURSED, Enums.Status.WEAKEN, Enums.Status.ARMOR_BREAK,
 	Enums.Status.MAGIE_BRUCH, Enums.Status.ELEMENT_SCHWAECHE, Enums.Status.SLOW,
-	Enums.Status.DURCHNAESST,
+	Enums.Status.DURCHNAESST, Enums.Status.AUS_DEM_TRITT,
 	Enums.Status.GUARD, Enums.Status.PROTECT, Enums.Status.DECKUNG, Enums.Status.EISERNE_ABWEHR,
 	Enums.Status.PROVOKATION, Enums.Status.REGEN, Enums.Status.MANA_REGEN,
 	Enums.Status.ATK_UP, Enums.Status.DEF_UP, Enums.Status.MAGIE_SCHUTZ,
@@ -978,6 +978,10 @@ static func zeichen_teile(id: int) -> Array:
 			# Handspiegel.
 			return [_t(&"box", 0.0, -0.34, 0.15, 0.32), _t(&"kreis", 0.0, 0.13, 0.36, 0.0),
 				_t(&"kreis", 0.0, 0.13, 0.25, 0.0, 0.0, TON_HELL), _t(&"box", -0.02, 0.15, 0.3, 0.08, 45.0)]
+		Enums.Status.AUS_DEM_TRITT:
+			# Gekippter Kegel über der Standlinie: aus dem Gleichgewicht.
+			return [_t(&"dreieck", 0.1, 0.06, 0.5, 0.74, -38.0), _t(&"box", 0.0, -0.4, 0.9, 0.11, 0.0, TON_HELL),
+				_t(&"box", -0.34, 0.24, 0.26, 0.09, 24.0, TON_HELL), _t(&"box", -0.36, 0.0, 0.2, 0.09, 0.0, TON_HELL)]
 		Enums.Status.PROVOKATION:
 			# Wimpel.
 			return [_t(&"box", -0.27, 0.0, 0.11, 0.98), _t(&"dreieck", 0.08, 0.23, 0.46, 0.6, -90.0)]

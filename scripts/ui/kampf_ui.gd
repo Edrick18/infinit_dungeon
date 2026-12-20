@@ -374,6 +374,41 @@ static func karte_zeilen(karte: Dictionary) -> void:
 			zeile.visible = not zeile.text.is_empty()
 
 
+## Zeile im Ergebnisfenster (Host + Koop-Gast): Gold-Bonus eines Blitzsiegs,
+## schon im Gold-Betrag darüber enthalten.
+static func blitzsieg_zeile(bonus: int, runde: int) -> Label:
+	var zeile := Label.new()
+	zeile.text = Loc.pick("Blitzsieg in Runde %d: +%d %% Gold (+%d)", "Swift victory in round %d: +%d%% gold (+%d)") \
+		% [maxi(1, runde), roundi(Battle.BLITZSIEG_GOLD * 100), bonus]
+	zeile.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	zeile.add_theme_color_override("font_color", UiTheme.GOLD)
+	return zeile
+
+
+## Sieg-Fenster: Funde über dem Deckel (LootGenerator.funde_deckeln) sind Gold,
+## das schon in der Gold-Zeile steckt.
+static func ueberschuss_zeile(anzahl: int, gold: int) -> Label:
+	var zeile := Label.new()
+	zeile.text = Loc.pick("Weitere Funde: %s (+%d Gold, oben enthalten)",
+		"Further finds: %s (+%d gold, included above)") \
+		% [Loc.anzahl(anzahl, "Teil", "Teile", "item", "items"), gold]
+	zeile.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	zeile.add_theme_color_override("font_color", UiTheme.GOLD)
+	return zeile
+
+
+## Sieg-Fenster: eine Sammelzeile für alles, was der Auto-Verkauf genommen hat.
+static func verkauft_zeile(anzahl: int, gold: int) -> Label:
+	var zeile := Label.new()
+	zeile.text = Loc.pick("Automatisch verkauft: %d Teile, +%d Gold",
+		"Sold automatically: %d items, +%d gold") % [anzahl, gold]
+	zeile.modulate = UiTheme.GOLD
+	zeile.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return zeile
+
+
 ## Meldung zum Kampfbeginn („Wolf ×2 und Golem erscheinen!“).
 static func auftritt_meldung(namen: Array) -> String:
 	if namen.is_empty():

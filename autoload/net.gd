@@ -128,6 +128,7 @@ var _open_map: Dictionary = {}
 
 ## GameState.BeuteWeg.WARTET (Net greift auf GameState nur über _game_state() zu).
 const BEUTE_WARTET := 1
+const BEUTE_VERKAUFT := 2
 
 ## Im Selbsttest injizierbar; im Spiel das GameState-Autoload.
 var _gs: Node
@@ -1051,13 +1052,43 @@ func _apply_gains(gains: Dictionary) -> void:
 	for id_str in mats:
 		gs.add_material(StringName(id_str), int(mats[id_str]))
 		gs.bilanz_add("materialien", int(mats[id_str]))
+	var funde: Array[ItemInstance] = []
 	for item_data in gains.get("items", []):
 		var item := ItemInstance.from_dict(item_data)
 		if item != null:
-			gs.bilanz_item(item.rarity)
-		if item != null and gs.beute_aufnehmen(item) == BEUTE_WARTET:
+			funde.append(item)
+	# Kampfbeute deckelt jeder selbst, mit seinem eigenen Auto-Verkauf-Filter.
+	if gains.has("deckel"):
+		var gedeckelt: Dictionary = gs.beute_deckeln(funde, int(gains["deckel"]))
+		funde = gedeckelt["items"]
+		var rest_gold := int(gedeckelt["gold"])
+		gs.gold += rest_gold
+		gs.bilanz_add("gold", rest_gold)
+		gains["gold"] = int(gains.get("gold", 0)) + rest_gold
+		gains["ueberschuss"] = int(gedeckelt["anzahl"])
+		gains["ueberschuss_gold"] = rest_gold
+	# Fürs Beute-Panel: die behaltenen Teile und je Teil seine Marken; was der
+	# Auto-Verkauf nimmt, nur als Anzahl und Gold (wie beim Host).
+	var gezeigt: Array = []
+	var marken: Array = []
+	var verkauft_anzahl := 0
+	var verkauft_gold := 0
+	for item in funde:
+		gs.bilanz_item(item.rarity)
+		var weg: int = gs.beute_aufnehmen(item)
+		if weg == BEUTE_VERKAUFT:
+			verkauft_anzahl += 1
+			verkauft_gold += LootGenerator.sell_price(item)
+			continue
+		if weg == BEUTE_WARTET:
 			# Taschen voll: wartet (Fenster zeigt der eigene Dungeon, nur lokal).
 			gains["items_wartend"] = int(gains.get("items_wartend", 0)) + 1
+		gezeigt.append(item.to_dict())
+		marken.append(BeuteMarken.marken(item, gs.eigene_helden()))
+	gains["items"] = gezeigt
+	gains["marken"] = marken
+	gains["verkauft_anzahl"] = verkauft_anzahl
+	gains["verkauft_gold"] = verkauft_gold
 	if int(gains.get("medaillen", 0)) > 0:
 		gs.medaille(int(gains["medaillen"]))
 	# Eigene Karten (Belohnungs- und Schatzkarten) ins eigene Kartenlager.

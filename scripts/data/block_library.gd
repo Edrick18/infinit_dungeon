@@ -133,8 +133,8 @@ static func _ensure_built() -> void:
 	list.append(_lvl(_mod(&"mod_schwachstelle", Loc.pick("Schwachstelle suchen", "Seek weak spot"), Enums.SkillModifier.SCHWACHSTELLE, 20, 0, 1), 38))
 	list.append(_lvl(_mod(&"mod_blutpreis", Loc.pick("Blutpreis", "Blood price"), Enums.SkillModifier.BLUTPREIS, 0, 0, 1), 40))
 	list.append(_lvl(_effect(&"eff_def_up", Loc.pick("Wappnen", "Brace"), Enums.Status.DEF_UP, 100, 3, 30, 4, 1), 12))
-	list.append(_lvl(_effect(&"eff_cleanse", Loc.pick("Reinigen", "Cleanse"), Enums.Status.CLEANSE, 100, 0, 0, 5, 1), 50))
-	list.append(_lvl(_form(&"form_summon", Loc.pick("Beschwörung", "Summoning"), Enums.SkillForm.SUMMON, 2.0, 1.0, 1), 60))
+	list.append(_lvl(_effect(&"eff_cleanse", Loc.pick("Reinigen", "Cleanse"), Enums.Status.CLEANSE, 100, 0, 0, 5, 1), 29))
+	list.append(_lvl(_form(&"form_summon", Loc.pick("Beschwörung", "Summoning"), Enums.SkillForm.SUMMON, 2.0, 1.0, 1), 32))
 
 	# =========================================================================
 	# WAFFEN-KLÖTZE — Waffen-Training der Gattung, nur mit dieser Waffe nutzbar.

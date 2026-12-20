@@ -110,6 +110,7 @@ enum Status {
 	INNERE_RUHE,       ## Kein echter Status: heilt % Max-HP und entfernt Leiden
 	MANARAUB,          ## Kein echter Status: % des Schadens kommen als MP zurück
 	DURCHNAESST,       ## Durchnässt (Wasser): Blitz ×1,5, Eis friert öfter ein, Erde verlangsamt, Feuer legt halben Brand
+	AUS_DEM_TRITT,     ## Gegner, dessen Eigenheit ein Treffer aufhob: +% erlittener Schaden bis Ende der nächsten Runde
 }
 
 

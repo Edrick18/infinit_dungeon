@@ -897,13 +897,48 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 		# Beute-Icons: Gold + jedes Item + jedes Material (Texturen kommen im
 		# nächsten Bild, verteilt) — alle gesetzt, keins ragt heraus.
 		var icons := _zeilen_icons(fenster)
-		_check(int(icons[0]) >= 10 and (icons[1] as Array).is_empty(),
+		# Gold, höchstens 2 Teile (Deckel) und mehrere Materialien.
+		_check(int(icons[0]) >= 5 and (icons[1] as Array).is_empty(),
 			"Beute-Zeilen mit Icon (%d), keins ragt heraus %s" % [icons[0], icons[1]])
 		var gold_icon := false
 		for l in fenster.find_children("*", "Label", true, false):
 			if (l as Label).text.ends_with(" Gold") and (l as Label).get_child_count() > 0:
 				gold_icon = ((l as Label).get_child(0) as TextureRect).texture != null
 		_check(gold_icon, "Gold-Zeile hat das Gold-Icon")
+		# Funde: W vom Knopf erreicht sie, ihre Karte steht im Bild neben dem Fenster.
+		var funde := fenster.find_children("*", "BeuteZeile", true, false)
+		_check(funde.size() == 2, "Deckel: 2 anwählbare Funde (%d)" % funde.size())
+		var start := root.gui_get_focus_owner()
+		_check(start is Button, "Startfokus auf dem Knopf, nicht auf einem Fund")
+		if funde.size() == 2 and start is Button:
+			var oben: Control = start.find_valid_focus_neighbor(SIDE_TOP)
+			_check(oben == funde[1] and oben.find_valid_focus_neighbor(SIDE_TOP) == funde[0]
+				and oben.find_valid_focus_neighbor(SIDE_BOTTOM) == start, "W/S läuft durch die Funde und zurück")
+			oben.grab_focus()
+			await _bilder(4)
+			var karte: Control = funde[1]._karte
+			var tafel_rect := (fenster.get_child(0) as Control).get_global_rect()
+			_check(karte != null and karte.is_visible_in_tree()
+				and root.get_visible_rect().grow(1.0).encloses(karte.get_global_rect())
+				and not karte.get_global_rect().intersects(tafel_rect.grow(-1.0)),
+				"Item-Karte neben dem Fenster und im Bild (%s)" % (karte.get_global_rect() if karte else "-"))
+			# Große Oberfläche: die Karte schrumpft neben das Fenster, statt darauf zu liegen.
+			(start as Button).grab_focus()
+			await _bilder(2)
+			root.content_scale_factor = 1.3
+			await _bilder(4)
+			oben.grab_focus()
+			await _bilder(4)
+			var gross: Control = funde[1]._karte
+			var gross_rect := Rect2(gross.global_position, gross.size * gross.scale) if gross != null else Rect2()
+			_check(gross != null and root.get_visible_rect().grow(1.0).encloses(gross_rect)
+				and not gross_rect.intersects((fenster.get_child(0) as Control).get_global_rect().grow(-1.0)),
+				"Item-Karte bei Oberfläche 1,3 neben dem Fenster und im Bild (%s)" % gross_rect)
+			root.content_scale_factor = 1.0
+			await _bilder(3)
+			(start as Button).grab_focus()
+			await _bilder(2)
+			_check(not funde[1].karte_offen(), "Fokus weg: Karte weg")
 		var weiter: Button = null
 		for b in fenster.find_children("*", "Button", true, false):
 			if (b as Button).is_visible_in_tree() and (b as Button).text == Loc.pick("Weiter »", "Next »"):
@@ -959,6 +994,16 @@ func _test_meldung() -> void:
 	await _bilder(2)
 	_check((hud._meldung as Label).autowrap_mode == TextServer.AUTOWRAP_OFF and tafel.size.x < 300.0,
 		"kurze Meldung bleibt einzeilig und schmal")
+	# Fund-Karte am linken Rand (vier Affixe), ohne Fokus.
+	var fund := LootGenerator.roll_item_with_rarity(60, Enums.Rarity.LEGENDARY, _rng)
+	hud.fund_karte_zeigen(fund, {})
+	await _bilder(3)
+	var karte: Control = hud._fund_karte
+	_check(karte != null and root.get_visible_rect().grow(1.0).encloses(karte.get_global_rect())
+		and karte.get_global_rect().end.x < frei * 0.5 and root.gui_get_focus_owner() == null,
+		"Fund-Karte links im Bild, ohne Fokus (%s)" % (karte.get_global_rect() if karte else "-"))
+	hud.fund_karte_weg()
+	_check(not hud.fund_karte_offen(), "Fund-Karte lässt sich abräumen")
 	hud.queue_free()
 	await _bilder(1)
 

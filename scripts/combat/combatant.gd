@@ -204,6 +204,11 @@ var equipment: Dictionary = {}
 ## bleibt in der Stadt.
 const ITEM_PLAETZE := 10
 var items: Array[StringName] = []
+## Selbst gepackter Stand (Verbrauchsgut-IDs, ein Eintrag je Stück): das Ziel
+## von „Auffüllen“. Er ändert sich nur, wenn der Spieler in der Stadt selbst
+## umpackt (GameState.in_inventar_legen, in_vorrat_legen, trank_geben) — nicht
+## durch Verbrauch, Aufbruch, Funde oder das Auffüllen.
+var gepackt: Array[StringName] = []
 
 ## Aktive Statuseffekte: {"status": Enums.Status, "turns": int, "potency": int}
 var statuses: Array[Dictionary] = []
@@ -245,6 +250,37 @@ func item_nehmen(id: StringName) -> bool:
 		return false
 	items.remove_at(stelle)
 	return true
+
+
+## Nach dem Einpacken von `id` von Hand: Trägt der Held jetzt mehr davon als
+## gepackt, gilt die neue Zahl. Zusammen nie mehr als die Plätze — dann weichen
+## fehlende Stücke anderer Sorten.
+func gepackt_dazu(id: StringName) -> void:
+	while gepackt.count(id) < items.count(id):
+		gepackt.append(id)
+	var i := gepackt.size() - 1
+	while gepackt.size() > ITEM_PLAETZE and i >= 0:
+		if gepackt.count(gepackt[i]) > items.count(gepackt[i]):
+			gepackt.remove_at(i)
+		i -= 1
+
+
+## Nach dem Herausnehmen von `id` von Hand: War der Held damit nicht über dem
+## gepackten Stand, sinkt dieser um eins (ein Überschuss geht zuerst).
+func gepackt_weg(id: StringName) -> void:
+	if gepackt.count(id) > items.count(id):
+		gepackt.erase(id)
+
+
+## Was zum gepackten Stand fehlt (ein Eintrag je Stück).
+func gepackt_fehlt() -> Array[StringName]:
+	var fehlt: Array[StringName] = []
+	var gezaehlt := {}
+	for id in gepackt:
+		gezaehlt[id] = int(gezaehlt.get(id, 0)) + 1
+		if gezaehlt[id] > items.count(id):
+			fehlt.append(id)
+	return fehlt
 
 
 ## Inventar-Inhalt in der Reihenfolge der Plätze, gleiche zusammengefasst:
@@ -1244,6 +1280,7 @@ func to_dict() -> Dictionary:
 		"skills": skills_list,
 		"rezeptbuch": buch_list,
 		"items": items.map(func(id: StringName) -> String: return String(id)),
+		"gepackt": gepackt.map(func(id: StringName) -> String: return String(id)),
 		"leiden": leiden_to_list(),
 	}
 
@@ -1321,6 +1358,8 @@ static func from_dict(data: Dictionary) -> Combatant:
 		combatant.rezeptbuch.append(Skill.from_dict(skill_data))
 	# Stände ohne das Feld: leeres Inventar (die Tränke liegen im Vorrat).
 	combatant.items = items_aufteilen(data.get("items", []))["items"]
+	# Stände ohne das Feld: Als gepackt gilt, was der Held gerade trägt.
+	combatant.gepackt = items_aufteilen(data.get("gepackt", data.get("items", [])))["items"]
 	# Stände ohne das Feld: keine Leiden (wie bisher).
 	combatant.leiden_aus_liste(data.get("leiden", []))
 	combatant.portrait_tile = int(data.get("portrait_tile", -1))
@@ -1364,6 +1403,7 @@ func stufen_status_setzen(status: Enums.Status, turns: int, potency: int, elemen
 	if eintrag.is_empty():
 		eintrag = {"status": status, "turns": turns, "potency": 0, "basis": potency, "element": element}
 		statuses.append(eintrag)
+	eintrag.erase("trommel")  # setzt nur die Trommel selbst wieder (Battle._rolle_trommeln)
 	eintrag["basis"] = maxi(int(eintrag.get("basis", 0)), potency)
 	eintrag["stufe"] = mini(STUFEN_MAX, int(eintrag.get("stufe", 0)) + 1)
 	var gesamt: int = eintrag["basis"] * eintrag["stufe"]
@@ -1412,5 +1452,6 @@ func add_status(status: Enums.Status, turns: int, potency: int) -> void:
 	if existing.is_empty():
 		statuses.append({"status": status, "turns": turns, "potency": potency})
 	else:
+		existing.erase("trommel")  # nicht mehr allein von der Trommel
 		existing["turns"] = maxi(existing["turns"], turns)
 		existing["potency"] = maxi(existing["potency"], potency)

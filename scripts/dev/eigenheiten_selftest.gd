@@ -15,6 +15,11 @@ func _init() -> void:
 	_test_rufer()
 	_test_gerufene()
 	_test_parierer()
+	_test_schirm()
+	_test_trommler()
+	_test_tritt()
+	_test_fokus_bricht()
+	_test_blitzsieg()
 	_test_neue_typen()
 	_test_zugbeginn_regeln()
 	_test_dieb()
@@ -444,7 +449,7 @@ func _test_rollen() -> void:
 	_check(absf(mit / 600.0 - GruppenRollen.CHANCE) < 0.08,
 		"etwa %d%% der Dreiergruppen haben eine Rolle (%d von 600)" % [roundi(GruppenRollen.CHANCE * 100), mit])
 	var selten := GruppenRollen.ALLE.filter(func(r: StringName) -> bool: return int(je_rolle.get(r, 0)) < 30)
-	_check(GruppenRollen.ALLE.size() == 4 and selten.is_empty(), "alle vier Rollen kommen vor %s" % [je_rolle])
+	_check(GruppenRollen.ALLE.size() == 6 and selten.is_empty(), "alle sechs Rollen kommen vor %s" % [je_rolle])
 	var zu_klein := 0
 	var kleinste := 0
 	var zu_niedrig := 0
@@ -491,40 +496,74 @@ func _test_rollen() -> void:
 		gleich = gleich and erst[i].rolle == zweit[i].rolle
 	_check(gleich, "dieselbe Gruppe bekommt dieselbe Rolle (deterministisch)")
 
-	# Leibwache: fängt Einzeltreffer auf Angeschlagene ab, Fläche nicht.
+	# Leibwache: fängt Einzeltreffer auf jeden anderen Verbündeten ab, Fläche nicht.
 	var wache := _gegner(&"wolf")
-	wache.eigenheit = &""
 	wache.rolle = GruppenRollen.LEIBWACHE
-	wache.max_hp = 100000
-	wache.hp = wache.max_hp
 	var opfer := _gegner(&"wolf")
-	opfer.eigenheit = &""
-	opfer.max_hp = 100000
-	opfer.hp = 20000
-	var held := _held()
+	for gegner: Combatant in [wache, opfer]:
+		gegner.eigenheit = &""
+		gegner.max_hp = 1000000
+		gegner.hp = gegner.max_hp
+	var held := _magier()
 	var b := _kampf([held] as Array[Combatant], [wache, opfer] as Array[Combatant])
 	var abgefangen := 0
-	for i in 100:
-		var vorher := wache.hp
-		b._deal_damage(held, opfer, 100.0, Enums.DamageAxis.MAGICAL)
-		abgefangen += 1 if wache.hp < vorher else 0
-	_check(abgefangen > 30 and abgefangen < 70,
-		"Leibwache fängt etwa die Hälfte der Einzeltreffer auf Angeschlagene ab (%d von 100)" % abgefangen)
-	b._kontext = {"flaeche": true}
+	for i in 400:
+		abgefangen += 1 if b._rolle_umlenken(held, opfer) == wache else 0
+	_check(absf(abgefangen / 400.0 - GruppenRollen.LEIBWACHE_CHANCE / 100.0) < 0.08,
+		"Leibwache fängt rund %d %% der Einzeltreffer ab, auch auf Unverletzte (%d von 400)"
+		% [GruppenRollen.LEIBWACHE_CHANCE, abgefangen])
+	var sich := true
+	for i in 40:
+		sich = sich and b._rolle_umlenken(held, wache) == wache
+	_check(sich, "Treffer auf die Leibwache selbst bleiben bei ihr")
+	var zeilen: Array[String] = []
+	b.log_line.connect(func(t: String) -> void: zeilen.append(t))
+	wache.display_name = "Leibwache: Wolf"
+	var bei_wache := 0
+	var sauber := true
+	for i in 60:
+		var vor_wache := wache.hp
+		var vor_opfer := opfer.hp
+		if i % 2 == 0:
+			b.basic_attack(held, opfer)
+		else:
+			b.use_skill(held, _zauber_skill([]), opfer)
+		held.mp = held.max_mp
+		bei_wache += 1 if wache.hp < vor_wache else 0
+		sauber = sauber and ((wache.hp < vor_wache) != (opfer.hp < vor_opfer))
+	var falsch := zeilen.filter(func(t: String) -> bool:
+		return t.begins_with("» ") and (t.contains("Schaden an " + opfer.display_name + ".")
+			or t.contains("damage to " + opfer.display_name + ".")))
+	var voll_ziel := b._deal_damage(held, opfer, 1000.0, Enums.DamageAxis.MAGICAL)
+	var voll_wache := 0
+	var halb := 0
+	for i in 60:
+		held.mp = held.max_mp
+		var vor := wache.hp
+		b.use_skill(held, _zauber_skill([]), wache)
+		voll_wache = vor - wache.hp
+		vor = wache.hp
+		held.mp = held.max_mp
+		b.use_skill(held, _zauber_skill([]), opfer)
+		if wache.hp < vor:
+			halb = vor - wache.hp
+			break
+	_check(voll_ziel > 0 and absf(float(halb) / voll_wache - GruppenRollen.LEIBWACHE_FAKTOR) < 0.03,
+		"ein abgefangener Treffer richtet nur %d %% an (%d gegen %d)"
+		% [roundi(GruppenRollen.LEIBWACHE_FAKTOR * 100), halb, voll_wache])
+	_check(sauber and bei_wache > 15 and bei_wache < 55,
+		"Angriff und Einzeltreffer-Zauber treffen ganz die Leibwache oder ganz das Ziel (%d von 60)" % bei_wache)
+	_check(falsch.size() == 60 - bei_wache, "die Schadenszeile nennt, wen es wirklich trifft (%d)" % falsch.size())
+	zeilen.clear()
 	var flaeche := 0
-	for i in 40:
-		var vorher := wache.hp
-		b._deal_damage(held, opfer, 100.0, Enums.DamageAxis.MAGICAL)
-		flaeche += 1 if wache.hp < vorher else 0
-	_check(flaeche == 0, "Leibwache: Flächentreffer werden nicht umgelenkt")
-	b._kontext = {}
-	opfer.hp = opfer.max_hp
-	var gesund := 0
-	for i in 40:
-		var vorher := wache.hp
-		b._deal_damage(held, opfer, 100.0, Enums.DamageAxis.MAGICAL)
-		gesund += 1 if wache.hp < vorher else 0
-	_check(gesund == 0, "Leibwache schützt nur Verbündete unter %d %% HP" % roundi(GruppenRollen.LEIBWACHE_SCHWELLE * 100))
+	for i in 20:
+		var vor_opfer := opfer.hp
+		var vor_wache := wache.hp
+		b.use_skill(held, _zauber_skill([&"form_aoe"]), opfer)
+		held.mp = held.max_mp
+		flaeche += 1 if opfer.hp < vor_opfer and wache.hp < vor_wache else 0
+	_check(flaeche == 20 and not zeilen.any(func(t: String) -> bool: return t.contains("fängt den Treffer")),
+		"Flächen werden nicht umgelenkt")
 
 	# Feldscher: heilt den am schwersten Verletzten unter der Schwelle.
 	var medic := _gegner(&"wolf")
@@ -543,7 +582,11 @@ func _test_rollen() -> void:
 	_check(schwer.hp == schwer_vor + roundi(schwer.max_hp * GruppenRollen.FELDSCHER_HEIL) and leicht.hp == leicht_vor,
 		"Feldscher heilt den am schwersten Verletzten (+%d%% seiner Max-HP)" % roundi(GruppenRollen.FELDSCHER_HEIL * 100))
 	schwer.hp = schwer.max_hp
-	leicht.hp = roundi(leicht.max_hp * 0.8)
+	leicht.hp = roundi(leicht.max_hp * (GruppenRollen.FELDSCHER_SCHWELLE - 0.05))
+	leicht_vor = leicht.hp
+	b._rolle_zugbeginn(medic)
+	_check(leicht.hp > leicht_vor, "Feldscher heilt knapp unter der Schwelle")
+	leicht.hp = roundi(leicht.max_hp * (GruppenRollen.FELDSCHER_SCHWELLE + 0.05))
 	leicht_vor = leicht.hp
 	b._rolle_zugbeginn(medic)
 	_check(leicht.hp == leicht_vor, "Feldscher heilt nicht über der Schwelle (%d %%)" % roundi(GruppenRollen.FELDSCHER_SCHWELLE * 100))
@@ -574,8 +617,8 @@ func _test_rollen() -> void:
 	_check(begleiter_mit == 0, "Bosse tragen keine Rolle")
 
 
-## Rufer: holt ab Runde RUFER_AB_RUNDE zu Zugbeginn einmal einen seiner Art,
-## solange weniger als RUFER_MAX_GEGNER stehen.
+## Rufer: holt ab Runde RUFER_AB_RUNDE zu Zugbeginn alle RUFER_ABSTAND Runden
+## einen seiner Art, solange weniger als RUFER_MAX_GEGNER stehen.
 func _test_rufer() -> void:
 	print("Rufer:")
 	var rufer := _gegner(&"wolf", 20)
@@ -599,15 +642,28 @@ func _test_rufer() -> void:
 		_check(not neu.eigenheit_verbraucht, "Verstärkung: ihre Eigenheit hat einen Gegenweg wie sonst")
 		_check(is_equal_approx(neu.loot_mult, frisch.loot_mult * 0.5) and is_equal_approx(neu.xp_mult, frisch.xp_mult * 0.5),
 			"Verstärkung: halbe Beute und XP (×%.2f, ×%.2f)" % [neu.loot_mult, neu.xp_mult])
-		_check(neu.max_hp == maxi(1, roundi(frisch.max_hp * EnemyFactory.NORMAL_HP)) and neu.hp == neu.max_hp,
-			"Verstärkung: HP wie normale Gegner ohne Zäh-Faktor (%d)" % neu.max_hp)
+		_check(neu.max_hp == maxi(1, roundi(maxi(1, roundi(frisch.max_hp * EnemyFactory.NORMAL_HP))
+			* EnemyFactory.zaeh_hp(rufer.level))) and neu.hp == neu.max_hp,
+			"Verstärkung: so zäh wie die Gruppe (%d)" % neu.max_hp)
 		# Zweimal gerundet (Zäh-Schaden, dann Normal-Schaden): 1 Punkt Spiel.
 		var schaden := EnemyFactory.NORMAL_SCHADEN * EnemyFactory.zaeh_schaden(rufer.level)
 		_check(absi(neu.stats.strength - roundi(frisch.stats.strength * schaden)) <= 1
 			and absi(neu.innate_weapon_damage - roundi(frisch.innate_weapon_damage * schaden)) <= 1,
 			"Verstärkung trifft wie ihre Gruppe (STR %d von %d)" % [neu.stats.strength, frisch.stats.strength])
 	b._process_turn_start(rufer)
-	_check(b.enemies.size() == 2, "er ruft nur einmal")
+	b.round_number = GruppenRollen.RUFER_AB_RUNDE + GruppenRollen.RUFER_ABSTAND - 1
+	b._process_turn_start(rufer)
+	_check(b.enemies.size() == 2, "vor dem Abstand ruft er nicht noch einmal")
+	b.round_number = GruppenRollen.RUFER_AB_RUNDE + GruppenRollen.RUFER_ABSTAND
+	b._process_turn_start(rufer)
+	_check(b.enemies.size() == 3, "nach %d Runden ruft er wieder" % GruppenRollen.RUFER_ABSTAND)
+	for gerufen in b.enemies.slice(1):
+		gerufen.hp = 0
+	for i in range(2, 6):
+		b.round_number = GruppenRollen.RUFER_AB_RUNDE + GruppenRollen.RUFER_ABSTAND * i
+		b._process_turn_start(rufer)
+	_check(GruppenRollen.RUFER_MAX_RUFE == 2 and b.enemies.size() == 3,
+		"höchstens zwei Rufe je Rufer, auch wenn die Gerufenen gefallen sind (%d Gegner)" % b.enemies.size())
 
 	# Wer aussetzt (betäubt, erschöpft), ruft in diesem Zug nicht.
 	for status: Enums.Status in [Enums.Status.STUN, Enums.Status.EXHAUSTED]:
@@ -729,6 +785,306 @@ func _hieb(battle: Battle, angreifer: Combatant, ziel: Combatant) -> int:
 
 func _zauber(battle: Battle, angreifer: Combatant, ziel: Combatant) -> int:
 	return battle._deal_damage(angreifer, ziel, 1000.0, Enums.DamageAxis.MAGICAL)
+
+
+## Held mit Sockeln und Mana für Test-Zauber.
+func _magier() -> Combatant:
+	var held := _held("Magier")
+	held.level = 100
+	held.peak_level = 100
+	held.max_mp = 100000
+	held.mp = held.max_mp
+	return held
+
+
+func _zauber_skill(extra: Array) -> Skill:
+	var skill := Skill.new()
+	skill.display_name = "Probe"
+	skill.blocks = [BlockLibrary.get_block(&"src_spell")]
+	for id: StringName in extra:
+		skill.blocks.append(BlockLibrary.get_block(id))
+	return skill
+
+
+func _zwei_woelfe() -> Array[Combatant]:
+	var gruppe := _wolfsrudel(2)
+	for gegner in gruppe:
+		gegner.max_hp = 1000000
+		gegner.hp = gegner.max_hp
+	return gruppe
+
+
+## Schirmträger: Flächen-Skills richten gegen seine Gruppe nur die Hälfte an.
+func _test_schirm() -> void:
+	print("Schirmträger:")
+	var gruppe := _zwei_woelfe()
+	var held := _magier()
+	var b := _kampf([held] as Array[Combatant], gruppe)
+	var wirken := func(extra: Array) -> Array:
+		for gegner in gruppe:
+			gegner.hp = gegner.max_hp
+			gegner.statuses.clear()
+		held.mp = held.max_mp
+		b.use_skill(held, _zauber_skill(extra), gruppe[1])
+		return [gruppe[0].max_hp - gruppe[0].hp, gruppe[1].max_hp - gruppe[1].hp,
+			int(gruppe[1].get_status(Enums.Status.BURN).get("potency", 0))]
+	var ohne: Array = wirken.call([&"elem_fire", &"form_aoe"])
+	var ohne_einzel: Array = wirken.call([&"elem_fire"])
+	gruppe[0].rolle = GruppenRollen.SCHIRM
+	var zeilen: Array[String] = []
+	b.log_line.connect(func(t: String) -> void: zeilen.append(t))
+	var mit: Array = wirken.call([&"elem_fire", &"form_aoe"])
+	_check(ohne[0] > 0 and absi(mit[0] * 2 - ohne[0]) <= 2 and absi(mit[1] * 2 - ohne[1]) <= 2
+		and absi(mit[2] * 2 - ohne[2]) <= 2,
+		"Fläche: Schaden und Brand halbiert, auch am Träger (%s gegen %s)" % [mit, ohne])
+	_check(zeilen.filter(func(t: String) -> bool: return t.contains("Fläche ab")).size() == 1,
+		"einmal je Aktion im Log")
+	var mit_einzel: Array = wirken.call([&"elem_fire"])
+	_check(mit_einzel == ohne_einzel, "Einzeltreffer bleiben voll (%s = %s)" % [mit_einzel, ohne_einzel])
+	var gebrochen := _zwei_woelfe()
+	gebrochen[0].rolle = GruppenRollen.SCHIRM
+	var zielstrebig := _magier()
+	var f := _kampf([zielstrebig] as Array[Combatant], gebrochen)
+	f.concentrate(zielstrebig)
+	f.use_skill(zielstrebig, _zauber_skill([&"form_aoe"]), gebrochen[0])
+	_check(gebrochen[0].rolle == &"" and absi((gebrochen[0].max_hp - gebrochen[0].hp)
+		- (gebrochen[1].max_hp - gebrochen[1].hp)) <= 2,
+		"konzentrierte Fläche: die ganze Aktion noch gedämpft, danach ist die Rolle weg")
+	gruppe[0].hp = 0
+	held.mp = held.max_mp
+	gruppe[1].hp = gruppe[1].max_hp
+	b.use_skill(held, _zauber_skill([&"elem_fire", &"form_aoe"]), gruppe[1])
+	_check(gruppe[1].max_hp - gruppe[1].hp == ohne[1], "ohne lebenden Träger wieder voll")
+
+
+## Trommler: stärkt zu Zugbeginn die Gruppe, höchstens zwei Stufen.
+func _test_trommler() -> void:
+	print("Trommler:")
+	var gruppe := _zwei_woelfe()
+	var trommler := gruppe[0]
+	var kamerad := gruppe[1]
+	trommler.rolle = GruppenRollen.TROMMLER
+	var held := _held()
+	var b := _kampf([held] as Array[Combatant], gruppe)
+	var vorher := b._deal_damage(kamerad, held, 1000.0, Enums.DamageAxis.MAGICAL)
+	var staerke := func() -> int: return int(kamerad.get_status(Enums.Status.ATK_UP).get("potency", 0))
+	b._process_turn_start(trommler)
+	var eins: int = staerke.call()
+	var danach := b._deal_damage(kamerad, held, 1000.0, Enums.DamageAxis.MAGICAL)
+	_check(eins == GruppenRollen.TROMMLER_STAERKE and trommler.has_status(Enums.Status.ATK_UP)
+		and absf(float(danach) / vorher - (1.0 + eins / 100.0)) < 0.02,
+		"Trommeln stärkt die ganze Gruppe (+%d %%, %d » %d Schaden)" % [eins, vorher, danach])
+	b._process_turn_start(trommler)
+	b._process_turn_start(trommler)
+	var hoechst := mini(GruppenRollen.TROMMLER_STAERKE * Combatant.STUFEN_MAX,
+		int(Combatant.STUFEN_DECKEL[Enums.Status.ATK_UP]))
+	_check(staerke.call() == hoechst, "höchstens zwei Stufen (+%d %%)" % staerke.call())
+	kamerad.stufen_status_setzen(Enums.Status.DEF_UP, 3, 20)
+	trommler.hp = 0
+	b._check_battle_end()
+	_check(staerke.call() == 0 and kamerad.has_status(Enums.Status.DEF_UP),
+		"fällt der Trommler, endet seine Stärkung sofort, andere bleiben")
+	var gebrochen := _zwei_woelfe()
+	gebrochen[0].rolle = GruppenRollen.TROMMLER
+	var fokussiert := _held()
+	b = _kampf([fokussiert] as Array[Combatant], gebrochen)
+	b._process_turn_start(gebrochen[0])
+	b.concentrate(fokussiert)
+	b.basic_attack(fokussiert, gebrochen[0])
+	_check(gebrochen[0].rolle == &"" and not gebrochen[1].has_status(Enums.Status.ATK_UP),
+		"auch mit aufgehobener Rolle endet die Stärkung")
+	var lahm := _zwei_woelfe()
+	lahm[0].rolle = GruppenRollen.TROMMLER
+	b = _kampf([_held()] as Array[Combatant], lahm)
+	lahm[0].add_status(Enums.Status.STUN, 1, 0)
+	b._process_turn_start(lahm[0])
+	_check(not lahm[1].has_status(Enums.Status.ATK_UP), "betäubt trommelt er nicht")
+
+	# Fremde Stärkungen überleben den Trommler: schon vorhandene und solche, die
+	# den Eintrag der Trommel danach anfassen.
+	for fall: String in ["vorher", "danach", "fest"]:
+		var paar := _zwei_woelfe()
+		paar[0].rolle = GruppenRollen.TROMMLER
+		b = _kampf([_held()] as Array[Combatant], paar)
+		if fall == "vorher":
+			paar[1].stufen_status_setzen(Enums.Status.ATK_UP, 3, Merkmale.RACHE_STAERKE)
+		b._process_turn_start(paar[0])
+		if fall == "danach":
+			paar[1].stufen_status_setzen(Enums.Status.ATK_UP, 3, Eigenheiten.OPFER_STAERKE)
+		elif fall == "fest":
+			paar[1].add_status(Enums.Status.ATK_UP, 99, 10)
+		b._process_turn_start(paar[0])  # trommelt weiter, der Eintrag bleibt gemischt
+		paar[0].hp = 0
+		b._check_battle_end()
+		_check(paar[1].has_status(Enums.Status.ATK_UP), "fremde Stärkung bleibt beim Tod des Trommlers (%s)" % fall)
+	var reiz := _zwei_woelfe()
+	reiz[0].rolle = GruppenRollen.TROMMLER
+	reiz[1].eigenheit = &"reizbar"
+	var schlaeger := _held()
+	b = _kampf([schlaeger] as Array[Combatant], reiz)
+	b._process_turn_start(reiz[0])
+	b._deal_damage(schlaeger, reiz[1], 10.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+	reiz[0].hp = 0
+	b._check_battle_end()
+	_check(reiz[1].has_status(Enums.Status.ATK_UP), "Reizbar: die Stärkung bleibt beim Tod des Trommlers")
+
+	# Verschwindet der Trommler (Entwischen, Diebesflucht), endet die Stärkung.
+	for weg: String in ["entwischt", "dieb"]:
+		var paar := _zwei_woelfe()
+		paar[0].rolle = GruppenRollen.TROMMLER
+		b = _kampf([_held()] as Array[Combatant], paar)
+		b._process_turn_start(paar[0])
+		var vorher_da := paar[1].has_status(Enums.Status.ATK_UP)
+		if weg == "entwischt":
+			paar[0].flee_chance = 1.0
+			b._try_flee(paar[0])
+		else:
+			paar[0].eigenheit = &"taschendieb"
+			b._diebe[paar[0]] = 5
+			for i in 60:
+				if b._eigenheit_zug(paar[0]):
+					break
+		_check(vorher_da and not b.enemies.has(paar[0]) and not paar[1].has_status(Enums.Status.ATK_UP),
+			"Trommler weg (%s): die Stärkung endet" % weg)
+	var haufen: Array[Combatant] = []
+	for i in 3:
+		haufen.append(_gegner(&"schleim"))
+	var wolf := _gegner(&"wolf")
+	haufen.append(wolf)
+	haufen[0].rolle = GruppenRollen.TROMMLER
+	b = _kampf([_held()] as Array[Combatant], haufen)
+	b._process_turn_start(haufen[0])
+	var trommelt := wolf.has_status(Enums.Status.ATK_UP)
+	var erster: Combatant = b.enemies[0]
+	for i in 80:
+		if b._try_slime_merge(erster):
+			break
+	_check(trommelt and not b.enemies.has(erster) and not wolf.has_status(Enums.Status.ATK_UP),
+		"Trommler im Schleim-Stapel aufgegangen: die Stärkung endet")
+
+
+## Aus dem Tritt: nach dem Aufheben einer Eigenheit +30 % Schaden bis zum Ende
+## der nächsten Runde; nicht für Bosse.
+func _test_tritt() -> void:
+	print("Aus dem Tritt:")
+	var gruppe := _zwei_woelfe()
+	var wolf := gruppe[0]
+	var normal := gruppe[1]
+	wolf.eigenheit = &"rudel"
+	var held := _held()
+	var b := _kampf([held] as Array[Combatant], gruppe)
+	var zeilen: Array[String] = []
+	var woerter: Array = []
+	b.log_line.connect(func(t: String) -> void: zeilen.append(t))
+	b.effekt.connect(func(d: Dictionary) -> void:
+		if d["art"] == &"zustand" and int(d.get("status", -1)) == Enums.Status.AUS_DEM_TRITT:
+			woerter.append(d["an"]))
+	b.next_turn()
+	b._apply_elemental_hit(held, wolf, 10.0, BlockLibrary.element_block(Enums.Element.FIRE))
+	_check(wolf.has_status(Enums.Status.AUS_DEM_TRITT) and woerter == [wolf]
+		and zeilen.any(func(t: String) -> bool: return t.contains(Eigenheiten.name_von(&"rudel")))
+		and zeilen.any(func(t: String) -> bool: return t.contains("aus dem Tritt") or t.contains("off balance")),
+		"Meldung, Wort über der Figur und Zustand %s" % [zeilen])
+	wolf.statuses = wolf.statuses.filter(func(e: Dictionary) -> bool: return e["status"] == Enums.Status.AUS_DEM_TRITT)
+	var sofort := b._deal_damage(held, wolf, 1000.0, Enums.DamageAxis.MAGICAL)
+	b._zug_serial += 1
+	_check(sofort == b._deal_damage(held, normal, 1000.0, Enums.DamageAxis.MAGICAL),
+		"die aufhebende Aktion selbst trifft noch ohne Bonus")
+	var mit := b._deal_damage(held, wolf, 1000.0, Enums.DamageAxis.MAGICAL)
+	var ohne := b._deal_damage(held, normal, 1000.0, Enums.DamageAxis.MAGICAL)
+	_check(absf(float(mit) / ohne - (1.0 + Battle.TRITT_PROZENT / 100.0)) < 0.02,
+		"+%d %% erlittener Schaden (%d gegen %d)" % [Battle.TRITT_PROZENT, mit, ohne])
+	_check(b.preview_mitigated(held, wolf, 1000.0, Enums.DamageAxis.MAGICAL) == mit, "die Vorschau rechnet ihn mit")
+	while b.next_turn(true) != null:
+		pass
+	b.runden_schutz_aufheben()
+	_check(b.round_number == 1 and wolf.has_status(Enums.Status.AUS_DEM_TRITT), "hält über das Rundenende")
+	b.next_turn()
+	while b.next_turn(true) != null:
+		pass
+	_check(b.round_number == 2 and wolf.has_status(Enums.Status.AUS_DEM_TRITT), "gilt in der ganzen nächsten Runde")
+	b.runden_schutz_aufheben()
+	_check(not wolf.has_status(Enums.Status.AUS_DEM_TRITT), "endet mit der nächsten Runde")
+	wolf.add_status(Enums.Status.AUS_DEM_TRITT, 99, Battle.TRITT_PROZENT)
+	wolf.get_status(Enums.Status.AUS_DEM_TRITT)["bis"] = b.round_number
+	b.next_turn()
+	_check(not wolf.has_status(Enums.Status.AUS_DEM_TRITT), "auch ohne Oberfläche: der Rundenstart räumt ab")
+
+	var boss := _gegner(&"wolf")
+	boss.is_boss = true
+	boss.eigenheit = &"rudel"
+	b = _kampf([_held()] as Array[Combatant], [boss] as Array[Combatant])
+	b._apply_elemental_hit(b.players[0], boss, 10.0, BlockLibrary.element_block(Enums.Element.FIRE))
+	_check(not boss.has_status(Enums.Status.AUS_DEM_TRITT), "Bosse geraten nicht aus dem Tritt")
+
+
+## Konzentriert: hebt bei Nicht-Bossen Eigenheit und Rolle mit jeder Waffe auf.
+func _test_fokus_bricht() -> void:
+	print("Konzentriert:")
+	var geist := _gegner(&"geist")
+	geist.max_hp = 1000000
+	geist.hp = geist.max_hp
+	geist.rolle = GruppenRollen.TROMMLER
+	var art_name := geist.display_name
+	geist.display_name = GruppenRollen.name_von(GruppenRollen.TROMMLER) + ": " + art_name
+	var held := _held()
+	var b := _kampf([held] as Array[Combatant], [geist] as Array[Combatant])
+	var schnitt := [Enums.PhysicalSubtype.SLASH] as Array[Enums.PhysicalSubtype]
+	b._deal_damage(held, geist, 100.0, Enums.DamageAxis.PHYSICAL, schnitt)
+	_check(geist.eigenheit == &"koerperlos" and geist.rolle == GruppenRollen.TROMMLER,
+		"ohne Konzentration bleibt beides")
+	b.concentrate(held)
+	var zeilen: Array[String] = []
+	b.log_line.connect(func(t: String) -> void: zeilen.append(t))
+	b.basic_attack(held, geist)
+	_check(geist.eigenheit == &"" and geist.eigenheit_aufgehoben == &"koerperlos"
+		and geist.has_status(Enums.Status.AUS_DEM_TRITT) and not held.has_status(Enums.Status.FOCUS),
+		"konzentriert: Eigenheit aufgehoben ohne passende Waffe")
+	_check(geist.rolle == &"" and geist.display_name == art_name
+		and zeilen.any(func(t: String) -> bool: return t.contains(GruppenRollen.name_von(GruppenRollen.TROMMLER))),
+		"konzentriert: Rolle aufgehoben, der Name verliert den Vorsatz (%s)" % geist.display_name)
+
+	var daemon := _gegner(&"kleindaemon")
+	daemon.hp = daemon.max_hp / 2
+	held = _held()
+	b = _kampf([held] as Array[Combatant], [daemon] as Array[Combatant])
+	var vorher := daemon.hp
+	b.concentrate(held)
+	b._apply_elemental_hit(held, daemon, 5.0, BlockLibrary.element_block(Enums.Element.FIRE))
+	_check(daemon.hp < vorher, "konzentriertes Feuer schadet trotz Feuerseele")
+
+	var boss := _gegner(&"wolf")
+	boss.is_boss = true
+	boss.eigenheit = &"koerperlos"
+	held = _held()
+	b = _kampf([held] as Array[Combatant], [boss] as Array[Combatant])
+	b.concentrate(held)
+	b._deal_damage(held, boss, 5.0, Enums.DamageAxis.PHYSICAL, schnitt)
+	_check(boss.eigenheit == &"koerperlos", "bei Bossen hebt die Konzentration nichts auf")
+
+
+## Blitzsieg: kein Boss, gewonnen bis einschließlich Runde 2: +30 % Gold.
+func _test_blitzsieg() -> void:
+	print("Blitzsieg:")
+	var sieg := func(runde: int, boss: bool) -> Battle:
+		var gegner := _wolfsrudel(2)
+		gegner[0].ist_bossgegner = boss
+		var battle := _kampf([_held()] as Array[Combatant], gegner)
+		battle.round_number = runde
+		for g in gegner:
+			g.hp = 0
+		battle._check_battle_end()
+		return battle
+	_check(Battle.BLITZSIEG_RUNDE == 2 and is_equal_approx(Battle.BLITZSIEG_GOLD, 0.3), "Runde 2, +30 %")
+	_check(sieg.call(1, false).blitzsieg_gold(100) == 30 and sieg.call(2, false).blitzsieg_gold(100) == 30,
+		"Sieg bis Runde 2: +30 Gold auf 100")
+	_check(sieg.call(3, false).blitzsieg_gold(100) == 0, "ab Runde 3 nichts")
+	_check(sieg.call(1, true).blitzsieg_gold(100) == 0, "Bosskampf: nichts")
+	var offen := _kampf([_held()] as Array[Combatant], _wolfsrudel(2))
+	offen.round_number = 1
+	_check(not offen.blitzsieg(), "laufender Kampf: kein Blitzsieg")
+	offen.is_over = true  # Flucht: die Gegner stehen noch
+	_check(offen.blitzsieg_gold(100) == 0, "Flucht: nichts")
 
 
 func _test_zugbeginn_regeln() -> void:
@@ -875,14 +1231,19 @@ func _test_gegenwege() -> void:
 	_check(zeilen.any(func(t: String) -> bool: return t.contains(Eigenheiten.name_von(&"taschendieb"))),
 		"gewirkte Eigenheit: das Aufheben steht im Log %s" % [zeilen])
 
-	# Noch nicht gezeigt: aufheben ja, aber kein Log (Eigenheiten zeigen sich erst nach dem Wirken).
+	# Auch noch nicht gezeigt: das Aufheben steht immer im Log und entdeckt sie.
 	var spinne := _gegner(&"spinne")
 	b = _kampf([_held()] as Array[Combatant], [spinne] as Array[Combatant])
 	var still: Array[String] = []
+	var entdeckt: Array = []
 	b.log_line.connect(func(t: String) -> void: still.append(t))
+	var ausgeloest: Array = []
+	b.eigenheit_gekontert.connect(func(_g: Combatant, e: StringName) -> void: entdeckt.append(e))
+	b.eigenheit_ausgeloest.connect(func(_g: Combatant, e: StringName) -> void: ausgeloest.append(e))
 	b._apply_elemental_hit(b.players[0], spinne, 10.0, BlockLibrary.element_block(Enums.Element.FIRE))
-	_check(spinne.eigenheit == &"" and not still.any(func(t: String) -> bool: return t.contains(Eigenheiten.name_von(&"netz"))),
-		"ungezeigte Eigenheit: still aufgehoben %s" % [still])
+	_check(spinne.eigenheit == &"" and entdeckt == [&"netz"] and ausgeloest.is_empty()
+		and still.any(func(t: String) -> bool: return t.contains(Eigenheiten.name_von(&"netz"))),
+		"ungezeigte Eigenheit: Aufheben wird gemeldet und entdeckt %s" % [still])
 	var opfer := _held("Opfer")
 	b = _kampf([opfer] as Array[Combatant], [spinne] as Array[Combatant])
 	b._deal_damage(spinne, opfer, 50.0, Enums.DamageAxis.MAGICAL)
@@ -924,8 +1285,11 @@ func _test_hoehle() -> void:
 	_check(zauber_mit > 0 and absi(zauber_mit * 2 - zauber_ohne) <= 2,
 		"Kristallpanzer: Zauber halb (%d vs %d)" % [zauber_mit, zauber_ohne])
 	b._deal_damage(b.players[0], kaefer, 5.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.BLUNT])
+	b._zug_serial += 1  # nächste Aktion: aus dem Tritt
 	var danach := b._deal_damage(b.players[0], kaefer, 400.0, Enums.DamageAxis.MAGICAL)
-	_check(kaefer.eigenheit == &"" and absi(danach - zauber_ohne) <= 2, "stumpfer Treffer zerschlägt den Kristallpanzer")
+	var soll := roundi(zauber_ohne * (1.0 + Battle.TRITT_PROZENT / 100.0))
+	_check(kaefer.eigenheit == &"" and absi(danach - soll) <= 2,
+		"stumpfer Treffer zerschlägt den Kristallpanzer (%d, aus dem Tritt)" % danach)
 
 	var olm := _gegner(&"blindolm")
 	b = _kampf([_held()] as Array[Combatant], [olm] as Array[Combatant])

@@ -3,28 +3,36 @@ extends RefCounted
 ## Gruppen-Rollen (Lutz 2026-12-18, „Gegner und Boss-Mechaniken“): in manchen
 ## normalen Gruppen übernimmt EIN Mitglied eine Rolle, die der Gruppe hilft.
 ## Angezeigt wird vorher nichts außer dem Namen („Leibwache: Wolf“) — die
-## Wirkung zeigt sich im Kampf (Log) und steht im Lexikon. Die Rolle lohnt
-## sich, zuerst auszuschalten. Bosse und ihre Begleiter haben keine Rollen.
+## Wirkung zeigt sich im Kampf (Log) und steht im Lexikon. Gegenweg jeder
+## Rolle: den Träger ausschalten (oder seine Rolle mit einem konzentrierten
+## Treffer aufheben). Bosse und ihre Begleiter haben keine Rollen.
 ## Die Wirkung steckt in Battle (_rolle_*).
 
-const LEIBWACHE := &"leibwache"  ## fängt Einzeltreffer auf angeschlagene Verbündete ab
+const LEIBWACHE := &"leibwache"  ## fängt Einzeltreffer auf jeden Verbündeten ab
 const FELDSCHER := &"feldscher"  ## heilt zu Zugbeginn den am schwersten Verletzten
-const RUFER := &"rufer"          ## holt ab Runde 2 einmal Verstärkung
+const RUFER := &"rufer"          ## holt ab Runde 2 bis zu zweimal Verstärkung
 const PARIERER := &"parierer"    ## pariert dieselbe Angriffsart in Folge
-const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER, RUFER, PARIERER]
+const SCHIRM := &"schirmtraeger" ## Flächenschaden gegen die Gruppe wirkt nur halb
+const TROMMLER := &"trommler"    ## stärkt zu Zugbeginn die ganze Gruppe
+const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER, RUFER, PARIERER, SCHIRM, TROMMLER]
 
 const AB_STUFE := 4              ## Kartenstufe, ab der Rollen vergeben werden
 const MIN_GRUPPE := 2            ## so viele Gegner braucht eine Gruppe dafür
-const CHANCE := 0.5              ## Anteil der passenden Gruppen mit Rolle
+const CHANCE := 0.65             ## Anteil der passenden Gruppen mit Rolle
 const BEUTE := 1.2               ## Beute-Faktor des Rollenträgers
 
-const LEIBWACHE_SCHWELLE := 0.5  ## Verbündete unter diesem HP-Anteil werden geschützt
-const LEIBWACHE_CHANCE := 50     ## % je Einzeltreffer
-const FELDSCHER_SCHWELLE := 0.7  ## Verbündete unter diesem HP-Anteil werden geheilt
-const FELDSCHER_HEIL := 0.2      ## Anteil der Max-HP des Geheilten
+const LEIBWACHE_CHANCE := 60     ## % je Einzeltreffer
+const LEIBWACHE_FAKTOR := 0.5     ## Schaden eines abgefangenen Treffers
+const FELDSCHER_SCHWELLE := 0.8  ## Verbündete unter diesem HP-Anteil werden geheilt
+const FELDSCHER_HEIL := 0.3      ## Anteil der Max-HP des Geheilten
 const RUFER_AB_RUNDE := 2        ## lebt er dann noch, ruft er
+const RUFER_ABSTAND := 2         ## und danach wieder nach so vielen Runden
+const RUFER_MAX_RUFE := 2         ## so oft ruft ein Rufer insgesamt
 const RUFER_MAX_GEGNER := 5      ## so viele stehen höchstens gegenüber
 const PARIER_FAKTOR := 0.4       ## Schaden bei derselben Angriffsart in Folge
+const SCHIRM_FAKTOR := 0.5       ## Flächenschaden gegen die Gruppe
+const TROMMLER_STAERKE := 30     ## Stärken-Prozent je Stufe (höchstens zwei)
+const TROMMLER_DAUER := 2        ## eigene Züge der Gestärkten
 
 
 static func name_von(rolle: StringName) -> String:
@@ -37,6 +45,10 @@ static func name_von(rolle: StringName) -> String:
 			return Loc.pick("Rufer", "Caller")
 		PARIERER:
 			return Loc.pick("Parierer", "Parrier")
+		SCHIRM:
+			return Loc.pick("Schirmträger", "Screen bearer")
+		TROMMLER:
+			return Loc.pick("Trommler", "Drummer")
 	return ""
 
 

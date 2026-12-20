@@ -57,6 +57,11 @@ const RARITY_COLORS := {
 
 const ITEM_DROP_CHANCE := 0.35
 const BOSS_ITEM_COUNT := 2
+## Funde je Kampf: höchstens so viele Teile bleiben Gegenstände, der Rest wird
+## zum Verkaufspreis Gold (funde_deckeln).
+const FUND_DECKEL := 2
+const FUND_DECKEL_STARK := 3  ## Champion, güldener Gegner, Boss
+const GRAU_ALS_GOLD_AB := 10  ## ab dieser Itemstufe wird Graues direkt Gold
 
 
 static func roll_item(tier: int, rng: RandomNumberGenerator) -> ItemInstance:
@@ -351,8 +356,11 @@ static func xp_fuer(enemies: Array[Combatant], is_boss: bool, run_affixes: Array
 ## wie ein Beutefaktor des Gegners auf Gold, Item- und Material-Chance. Die
 ## festen Boss-Zugaben (Mindestzahl Items, Boss-Materialien, Rune, Boss-Affix)
 ## bleiben unberührt; mit 1.0 ist die Würfelfolge dieselbe wie ohne Serie.
+## gross: großer Boss (boss_mindestens). "items" ist ungekürzt, "deckel" nennt,
+## wie viele davon als Gegenstand bleiben (funde_deckeln, je Empfänger).
 static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool,
-		rng: RandomNumberGenerator, luck := 0, legacy := false, serie := 1.0) -> Dictionary:
+		rng: RandomNumberGenerator, luck := 0, legacy := false, serie := 1.0,
+		gross := false) -> Dictionary:
 	var gold := 0
 	var items: Array[ItemInstance] = []
 	var material_ids: Array[StringName] = []
@@ -384,7 +392,87 @@ static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool
 		if rune != &"":
 			material_ids.append(rune)
 		gold *= 2
+		boss_mindestens(items, gross, rng)
 		# Boss-Beute: Chance auf einen Boss-Affix je Item (BossBeute).
 		BossBeute.beute_wuerfeln(items, BossBeute.boss_von(enemies), rng,
 			BossBeute.CHANCE_LEGACY if legacy else BossBeute.CHANCE)
-	return {"gold": gold, "items": items, "materials": material_ids}
+	return {"gold": gold, "items": items, "materials": material_ids,
+		"deckel": fund_deckel(enemies, is_boss)}
+
+
+## Boss-Beute: alles mindestens Magisch, eines mindestens Selten — beim großen
+## Boss eines mindestens Episch. Angehobene Teile würfeln ihre Affixe neu.
+static func boss_mindestens(items: Array[ItemInstance], gross: bool,
+		rng: RandomNumberGenerator) -> void:
+	if items.is_empty():
+		return
+	var bestes := items[0]
+	for item in items:
+		_anheben(item, Enums.Rarity.MAGIC, rng)
+		if item.rarity > bestes.rarity:
+			bestes = item
+	_anheben(bestes, Enums.Rarity.EPIC if gross else Enums.Rarity.RARE, rng)
+
+
+static func _anheben(item: ItemInstance, rarity: Enums.Rarity, rng: RandomNumberGenerator) -> void:
+	if item.rarity >= rarity:
+		return
+	item.rarity = rarity
+	item.affixes.clear()
+	item.affix_rolls.clear()
+	apply_random_affixes(item, rng)
+
+
+## So viele Teile bleiben nach diesem Kampf höchstens Gegenstände.
+static func fund_deckel(enemies: Array[Combatant], is_boss: bool) -> int:
+	if is_boss:
+		return FUND_DECKEL_STARK
+	for foe in enemies:
+		if bool(foe.get_meta(&"gulden", false)) or String(foe.get_meta(&"rang", "")) == "champion":
+			return FUND_DECKEL_STARK
+	return FUND_DECKEL
+
+
+## Kürzt die Kampfbeute auf den Deckel. verkauft (Callable(item) -> bool) nennt,
+## was der Auto-Verkauf des Empfängers ohnehin nimmt: das bleibt in der Liste und
+## zählt nicht. Boss-Affixe, Regelbrecher und was geschuetzt (Callable(item) ->
+## bool, die Behalten-Regel des Filters) nennt, werden nie umgewandelt (sie
+## belegen die Plätze zuerst); übriges Graues ab GRAU_ALS_GOLD_AB wird Gold; vom
+## Rest bleiben die seltensten. Das seltenste Teil bleibt immer (Boss-Zusage),
+## auch wenn die geschützten schon alle Plätze belegen. Liefert {"items": die
+## bleibenden in Würfelfolge, "gold": Verkaufswert der übrigen, "anzahl": ihre Zahl}.
+static func funde_deckeln(items: Array[ItemInstance], deckel: int,
+		verkauft := Callable(), geschuetzt := Callable()) -> Dictionary:
+	var bleibt := {}  ## Stelle » true
+	var kandidaten: Array[int] = []
+	var belegt := 0
+	var geschuetzt_beste := -1  ## höchste Seltenheit der geschützten Teile
+	for i in items.size():
+		var item := items[i]
+		if verkauft.is_valid() and verkauft.call(item):
+			bleibt[i] = true
+		elif BeuteFilter.ist_besonders(item) or (geschuetzt.is_valid() and geschuetzt.call(item)):
+			bleibt[i] = true
+			belegt += 1
+			geschuetzt_beste = maxi(geschuetzt_beste, item.rarity)
+		elif item.rarity != Enums.Rarity.COMMON or item.item_level < GRAU_ALS_GOLD_AB:
+			kandidaten.append(i)
+	# Seltenste zuerst, bei Gleichstand die früher gewürfelte (sort_custom ist
+	# nicht stabil, darum die Stelle als zweiter Schlüssel).
+	kandidaten.sort_custom(func(a: int, b: int) -> bool:
+		if items[a].rarity != items[b].rarity:
+			return items[a].rarity > items[b].rarity
+		return a < b)
+	for i in mini(kandidaten.size(), maxi(0, deckel - belegt)):
+		bleibt[kandidaten[i]] = true
+	if belegt >= deckel and not kandidaten.is_empty() \
+			and items[kandidaten[0]].rarity > geschuetzt_beste:
+		bleibt[kandidaten[0]] = true
+	var behalten: Array[ItemInstance] = []
+	var gold := 0
+	for i in items.size():
+		if bleibt.has(i):
+			behalten.append(items[i])
+		else:
+			gold += sell_price(items[i])
+	return {"items": behalten, "gold": gold, "anzahl": items.size() - behalten.size()}

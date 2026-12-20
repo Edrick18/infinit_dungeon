@@ -30,6 +30,11 @@ var _meldung_tafel: PanelContainer
 ## Item, Mini-Medaille, Material. Texturen erst im nächsten Bild (wie die
 ## Beute im Sieg-Fenster) — das Öffnen der Truhe ruckelt nicht.
 const MELDUNG_ICON := 30
+## Item-Karte eines frischen Funds am linken Rand: ohne Fokus, geht von selbst.
+const FUND_KARTE_ZEIT := 6.0
+const FUND_KARTE_MIN_SKALA := 0.6
+var _fund_karte: Control
+var _fund_nr := 0  ## nur der Timer der neuesten Karte räumt sie ab
 var _meldung_icons: HBoxContainer
 var _icons_offen: Array = []  ## [TextureRect, Dictionary]
 
@@ -73,7 +78,6 @@ func _init() -> void:
 
 	# Unten rechts: Tasten
 	_tasten = GridContainer.new()
-	_tasten.columns = 8  # vier Paare in einer Zeile (_tasten_einpassen)
 	_tasten.add_theme_constant_override("h_separation", 6)
 	_tasten.add_theme_constant_override("v_separation", 4)
 	_tasten.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -81,9 +85,12 @@ func _init() -> void:
 	_tasten.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_tasten.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
 	add_child(_tasten)
-	for paar in [[Settings.key_name(&"open_inventory"), Loc.pick("Inventar & Tränke", "Inventory & potions")],
+	var paare := [[Settings.key_name(&"open_inventory"), Loc.pick("Inventar & Tränke", "Inventory & potions")],
 			[Settings.key_name(&"open_workshop"), Loc.pick("Werkstatt", "Workshop")],
-			["Esc", Loc.pick("Verlassen", "Leave")], [Loc.pick("Mausrad", "Wheel"), "Zoom"]]:
+			["Esc", Loc.pick("Verlassen", "Leave")], [Loc.pick("Mausrad", "Wheel"), "Zoom"]]
+	if not GameState.coop_guest_run:  # das Feldfenster gibt es für Gäste nicht
+		paare.insert(1, [Settings.key_name(&"open_feld"), Loc.pick("Tränke & Zauber", "Potions & spells")])
+	for paar in paare:
 		var kappe := _taste(paar[0])
 		kappe.size_flags_horizontal = Control.SIZE_SHRINK_END  # nicht auf die Spaltenbreite ziehen
 		_tasten.add_child(kappe)
@@ -92,6 +99,7 @@ func _init() -> void:
 		text.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		text.modulate = UiTheme.HALB
 		_tasten.add_child(text)
+	_tasten.columns = _tasten.get_child_count()  # alle Paare in einer Zeile (_tasten_einpassen)
 	resized.connect(_tasten_einpassen)
 	_party_leiste.minimum_size_changed.connect(_tasten_einpassen)
 
@@ -135,6 +143,7 @@ func aktualisieren(titel: String, werte: Dictionary, party: Array) -> void:
 			chips_neu = true
 	if chips_neu:
 		_chips_einpassen()
+	_fund_karte_pruefen()
 	for held in _karten.keys():
 		if held not in party:
 			_karten[held]["root"].queue_free()
@@ -193,7 +202,7 @@ func schaden_text(held: Combatant) -> String:
 func _tasten_einpassen() -> void:
 	# 10 und 12 = Abstände links der Party-Karten und rechts der Hinweise.
 	var frei := size.x - 10.0 - _party_leiste.get_combined_minimum_size().x - 12.0 - 12.0
-	for spalten: int in [8, 4, 2]:
+	for spalten: int in [_tasten.get_child_count(), 6, 4, 2]:
 		_tasten.columns = spalten
 		if _tasten.get_combined_minimum_size().x <= frei:
 			return
@@ -228,6 +237,107 @@ func meldung_zeigen(text: String, icons: Array = []) -> void:
 		if _meldung.get_minimum_size().x > grenze:
 			_meldung.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_meldung.custom_minimum_size.x = grenze
+
+
+## `wahl` = BeuteMarken.vergleich: {"held", "teil"}, womit verglichen wird.
+func fund_karte_zeigen(item: ItemInstance, wahl: Dictionary) -> void:
+	fund_karte_weg()
+	var held: Combatant = wahl.get("held")
+	_fund_karte = ItemInfo.karte(item, wahl.get("teil"), held != null, _studio, true,
+		held.display_name if held != null else "")
+	add_child(_fund_karte)
+	_fund_karte.minimum_size_changed.connect(_fund_karte_setzen)
+	_fund_karte_setzen.call_deferred()
+	_fund_nr += 1
+	get_tree().create_timer(FUND_KARTE_ZEIT).timeout.connect(_fund_karte_ablauf.bind(_fund_nr))
+
+
+func _fund_karte_ablauf(nr: int) -> void:
+	if nr == _fund_nr:
+		fund_karte_weg()
+
+
+func fund_karte_weg() -> void:
+	if fund_karte_offen():
+		_fund_karte.hide()
+		_fund_karte.queue_free()
+	_fund_karte = null
+
+
+func fund_karte_offen() -> bool:
+	return _fund_karte != null and is_instance_valid(_fund_karte)
+
+
+## Zwischen dem Kopf oben links und den Party-Karten unten links; ist dort
+## nicht genug Platz (große Oberfläche), schrumpft die Karte.
+func _fund_karte_setzen() -> void:
+	if not fund_karte_offen():
+		return
+	_fund_karte.reset_size()
+	var groesse := _fund_karte.get_combined_minimum_size()
+	var oben := _kopf.position.y + _kopf.size.y + 8.0
+	var unten := size.y - _party_leiste.size.y - 18.0
+	var faktor := clampf((unten - oben) / maxf(1.0, groesse.y), FUND_KARTE_MIN_SKALA, 1.0)
+	_fund_karte.scale = Vector2.ONE * faktor
+	var hoehe := groesse.y * faktor
+	_fund_karte.position = Vector2(10.0, clampf((size.y - hoehe) * 0.5, oben, maxf(oben, unten - hoehe)))
+	_fund_karte_pruefen()
+
+
+## Die Fund-Karte weicht der Meldung: Sie bleibt unsichtbar, solange die
+## Meldungstafel auf ihr läge (beide wollen den linken Bildrand) — danach steht
+## sie für den Rest ihrer Zeit da.
+func _fund_karte_pruefen() -> void:
+	if not fund_karte_offen():
+		return
+	var sichtbar := not (_meldung_tafel.visible
+		and _meldung_tafel.get_global_rect().intersects(_bild_rect(_fund_karte)))
+	if sichtbar and not _fund_karte.visible:
+		# Sie war verdeckt: ihre Lesezeit beginnt erst jetzt.
+		_fund_nr += 1
+		get_tree().create_timer(FUND_KARTE_ZEIT).timeout.connect(_fund_karte_ablauf.bind(_fund_nr))
+	_fund_karte.visible = sichtbar
+
+
+## Wohin ein Namensschild im Rechteck `r` ausweichen muss, damit es weder die
+## Meldung noch die Fund-Karte noch die Minimap verdeckt und im Bild über den
+## Party-Karten bleibt: Verschiebung für BeuteSchild. Erst unter die Meldung,
+## dann rechts neben die Karte; ist neben der Minimap kein Platz mehr, darunter.
+func beute_ausweichen(r: Rect2) -> Vector2:
+	var minimap := Rect2(size.x - Minimap.MAX_GROESSE - 18.0, 6.0, Minimap.MAX_GROESSE + 12.0,
+		Minimap.MAX_GROESSE + 12.0)
+	var ziel := r.position
+	if _meldung_tafel.visible:
+		var meldung := _meldung_tafel.get_global_rect().grow(6.0)
+		if Rect2(ziel, r.size).intersects(meldung):
+			ziel.y = meldung.end.y
+	var links := _beute_links(ziel.y, r.size.y)
+	var rechts := size.x - 8.0
+	if ziel.y < minimap.end.y and ziel.y + r.size.y > minimap.position.y:
+		if links + r.size.x <= minimap.position.x - 6.0:
+			rechts = minimap.position.x - 6.0
+		else:
+			ziel.y = minimap.end.y + 6.0
+			links = _beute_links(ziel.y, r.size.y)
+	ziel.x = clampf(ziel.x, links, maxf(links, rechts - r.size.x))
+	var unten := size.y - _party_leiste.size.y - 18.0
+	ziel.y = clampf(ziel.y, 8.0, maxf(8.0, unten - r.size.y))
+	return ziel - r.position
+
+
+## Linke Grenze für ein Schild auf Höhe `y`: rechts neben der Fund-Karte, soweit
+## beide auf gleicher Höhe liegen.
+func _beute_links(y: float, hoehe: float) -> float:
+	if fund_karte_offen() and _fund_karte.visible:
+		var karte := _bild_rect(_fund_karte)
+		if y < karte.end.y + 6.0 and y + hoehe > karte.position.y - 6.0:
+			return karte.end.x + 6.0
+	return 8.0
+
+
+## Lage im Bild, mit der Skalierung des Knotens.
+static func _bild_rect(knoten: Control) -> Rect2:
+	return Rect2(knoten.global_position, knoten.size * knoten.scale)
 
 
 func meldung() -> String:

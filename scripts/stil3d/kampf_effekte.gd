@@ -56,7 +56,7 @@ const STATUS_FARBEN := {
 	Enums.Status.GUARD: Color("8fa6c8"), Enums.Status.FOCUS: Color("ffe9a0"),
 	Enums.Status.EXHAUSTED: Color("a9b6cc"), Enums.Status.BURN: Color("ff8a2a"),
 	Enums.Status.POISON_DOT: Color("8fe04a"), Enums.Status.BLEED: BLUT_FARBE,
-	Enums.Status.DURCHNAESST: Color("3f7ff2"),
+	Enums.Status.DURCHNAESST: Color("3f7ff2"), Enums.Status.AUS_DEM_TRITT: Color("ffb347"),
 }
 ## Abgewehrtes: Block, Widerstand gegen Kontrolle, Ausweichen.
 const ABWEHR_FARBE := Color("9fc0ff")
@@ -68,7 +68,7 @@ const ABWEHR_FARBE := Color("9fc0ff")
 const LEIDEN_MIT_NAMEN: Array[Enums.Status] = [Enums.Status.STUN, Enums.Status.FROZEN,
 	Enums.Status.SCHWEIGEN, Enums.Status.WEAKEN, Enums.Status.SLOW, Enums.Status.CURSED,
 	Enums.Status.MARKED, Enums.Status.ARMOR_BREAK, Enums.Status.MAGIE_BRUCH,
-	Enums.Status.ELEMENT_SCHWAECHE, Enums.Status.DURCHNAESST]
+	Enums.Status.ELEMENT_SCHWAECHE, Enums.Status.DURCHNAESST, Enums.Status.AUS_DEM_TRITT]
 ## Ereignisse, die nur Schrift an die Figur setzen (ohne eigenen Einschlag).
 const NUR_SCHRIFT: Array[StringName] = [&"zustand", &"widerstand", &"ausweichen"]
 ## Diese Schrift kommt nach dem Treffer, dessen Popups noch stehen: reine

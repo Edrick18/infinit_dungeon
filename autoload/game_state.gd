@@ -23,6 +23,8 @@ var beute_warteliste: Array[ItemInstance] = []
 ## Ausrüstung. Im Spiel gibt es sie nicht; to_save_dict schreibt sie
 ## unverändert ins Lager zurück, damit sie beim Speichern nicht verloren gehen.
 var unbekannte_items: Array[Dictionary] = []
+## Alles je Gefundene (Marke „Neu“): BeuteMarken-Schlüssel » true.
+var funde := {}
 
 ## Verbrauchsgegenstände stacken: ID » Anzahl.
 var consumables: Dictionary = {}
@@ -419,6 +421,7 @@ func reset_to_new_game() -> void:
 	inventory.clear()
 	beute_warteliste.clear()
 	unbekannte_items.clear()
+	funde.clear()
 	consumables.clear()
 	materials.clear()
 	cards.clear()
@@ -486,6 +489,7 @@ func switch_to_active_copy(slot: int) -> void:
 func item_aufnehmen(item: ItemInstance) -> bool:
 	if item == null:
 		return false
+	_fund_merken(item)
 	warteliste_nachruecken()
 	# Wartet schon etwas, stellt sich Neues hinten an (Reihenfolge bleibt).
 	if beute_warteliste.is_empty() and inventory.size() < TASCHEN_LIMIT:
@@ -493,6 +497,54 @@ func item_aufnehmen(item: ItemInstance) -> bool:
 		return true
 	beute_warteliste.append(item)
 	return false
+
+
+## Jedes Teil im Besitz: Taschen, Warteliste und was die eigenen Helden (Party
+## und Bank) angelegt haben, samt Zweitwaffen.
+func besitz() -> Array[ItemInstance]:
+	var teile: Array[ItemInstance] = []
+	teile.append_array(inventory)
+	teile.append_array(beute_warteliste)
+	var helden := eigene_helden()
+	helden.append_array(reserve)
+	for held in helden:
+		for satz: Dictionary in [held.equipment, held.weapon_set_b]:
+			for slot in satz:
+				if satz[slot] != null:
+					teile.append(satz[slot])
+	return teile
+
+
+## Alles je Gefundene: das Gemerkte und was gerade im Besitz ist (Ausrüstung
+## neuer Helden kommt ohne item_aufnehmen dazu).
+func gefundenes() -> Dictionary:
+	var alle := funde.duplicate()
+	for item in besitz():
+		for schluessel in BeuteMarken.schluessel(item):
+			alle[schluessel] = true
+	return alle
+
+
+## Erstmals Gefundenes bekommt die Marke „Neu“ und bleibt gemerkt.
+func _fund_merken(item: ItemInstance) -> void:
+	if BeuteMarken.ist_neu(item, funde) and BeuteMarken.ist_neu(item, gefundenes()):
+		item.set_meta(BeuteMarken.META_NEU, true)
+	for schluessel in BeuteMarken.schluessel(item):
+		funde[schluessel] = true
+
+
+## Deckelt die Beute eines Kampfs (LootGenerator.funde_deckeln) mit dem eigenen
+## Filter: Was der Auto-Verkauf ohnehin nimmt, zählt nicht zum Deckel; was seine
+## Behalten-Liste schützt, wird nie zu Gold. Das Gold für den Rest schreibt der
+## Aufrufer gut.
+func beute_deckeln(items: Array[ItemInstance], deckel: int) -> Dictionary:
+	var filter := beute_filter()
+	var stufe := schwaechste_stufe()
+	var verkauft := func(item: ItemInstance) -> bool:
+		return bool(filter["an"]) and BeuteFilter.trifft(item, filter, stufe)
+	var geschuetzt := func(item: ItemInstance) -> bool:
+		return BeuteFilter.behaelt(item, filter)
+	return LootGenerator.funde_deckeln(items, deckel, verkauft, geschuetzt)
 
 
 ## Wohin Beute gekommen ist (beute_aufnehmen).
@@ -634,12 +686,14 @@ func vorrat_erreichbar() -> bool:
 	return current_run.is_empty() and eigener_run.is_empty()
 
 
-## Ein Exemplar aus dem Vorrat ins Inventar des Helden. false: nicht in der
-## Stadt, keins im Vorrat, kein Platz oder kein Verbrauchsgut.
+## Ein Exemplar aus dem Vorrat ins Inventar des Helden (von Hand: gehört zum
+## gepackten Stand). false: nicht in der Stadt, keins im Vorrat, kein Platz oder
+## kein Verbrauchsgut.
 func in_inventar_legen(held: Combatant, id: StringName) -> bool:
 	if not vorrat_erreichbar() or consumable_count(id) <= 0 or not held.item_einstecken(id):
 		return false
 	consume(id)
+	held.gepackt_dazu(id)
 	return true
 
 
@@ -647,8 +701,10 @@ func in_inventar_legen(held: Combatant, id: StringName) -> bool:
 func in_vorrat_legen(held: Combatant, platz: int) -> bool:
 	if not vorrat_erreichbar() or platz < 0 or platz >= held.items.size():
 		return false
-	add_consumable(held.items[platz])
+	var id := held.items[platz]
+	add_consumable(id)
 	held.items.remove_at(platz)
+	held.gepackt_weg(id)
 	return true
 
 
@@ -658,9 +714,55 @@ func in_vorrat_legen(held: Combatant, platz: int) -> bool:
 func trank_geben(von: Combatant, platz: int, an: Combatant) -> bool:
 	if von == an or platz < 0 or platz >= von.items.size() or an.items_frei() <= 0:
 		return false
-	an.items.append(von.items[platz])
+	var id := von.items[platz]
+	an.items.append(id)
 	von.items.remove_at(platz)
+	# Nur in der Stadt ist das Umpacken: Unterwegs bleibt der gepackte Stand.
+	if vorrat_erreichbar():
+		von.gepackt_weg(id)
+		an.gepackt_dazu(id)
 	return true
+
+
+## Was zum gepackten Stand fehlt und was der Vorrat davon hergibt, je eigenem
+## Helden der Party (der Vorrat wird in dieser Reihenfolge geteilt): {"held",
+## "nehmen": Array[StringName], "vorrat_fehlt": {id: n}, "platz_fehlt": {id: n}}.
+## Ändert nichts.
+func auffuell_plan() -> Array[Dictionary]:
+	var rest := consumables.duplicate()
+	var plan: Array[Dictionary] = []
+	for held in eigene_helden():
+		var nehmen: Array[StringName] = []
+		var vorrat_fehlt := {}
+		var platz_fehlt := {}
+		var frei := held.items_frei()
+		for id in held.gepackt_fehlt():
+			if int(rest.get(id, 0)) <= 0:
+				vorrat_fehlt[id] = int(vorrat_fehlt.get(id, 0)) + 1
+			elif frei <= 0:
+				platz_fehlt[id] = int(platz_fehlt.get(id, 0)) + 1
+			else:
+				rest[id] -= 1
+				frei -= 1
+				nehmen.append(id)
+		plan.append({"held": held, "nehmen": nehmen, "vorrat_fehlt": vorrat_fehlt,
+			"platz_fehlt": platz_fehlt})
+	return plan
+
+
+## Füllt die Inventare aus dem Vorrat zum gepackten Stand auf (nur in der Stadt,
+## nur auf Knopfdruck; nimmt nichts heraus). Gibt die Zahl der Stücke zurück.
+func auffuellen() -> int:
+	if not vorrat_erreichbar():
+		return 0
+	var anzahl := 0
+	for eintrag in auffuell_plan():
+		var held: Combatant = eintrag["held"]
+		for id: StringName in eintrag["nehmen"]:
+			if held.item_einstecken(id):
+				consume(id)
+				anzahl += 1
+	return anzahl
 
 
 ## Freie Inventar-Plätze aller eigenen Helden der Party.
@@ -1444,6 +1546,7 @@ func recruit(hero_name: String, kit_id: StringName, portrait_tile := -1) -> bool
 		# im ersten Dungeon. Später rekrutierte Helden starten leer.
 		for id in START_ITEMS:
 			hero.item_einstecken(id)
+		hero.gepackt = hero.items.duplicate()
 	if party.size() < HeroLibrary.MAX_PARTY_SIZE:
 		party.append(hero)
 	else:
@@ -1735,6 +1838,7 @@ func to_save_dict() -> Dictionary:
 		"party": party_list,
 		"inventory": inventory_list,
 		"beute_warteliste": warteliste_list,
+		"funde": gefundenes().keys(),
 		"consumables": consumables_dict,
 		"materials": materials_dict,
 		"cards": cards_list,
@@ -1814,6 +1918,14 @@ func apply_save_dict(data: Dictionary) -> void:
 			beute_warteliste.append(item)
 		else:
 			unbekannte_items.append((item_data as Dictionary).duplicate(true))
+
+	# „Neu“-Gedächtnis; Stände ohne das Feld kennen nur ihren jetzigen Besitz.
+	funde.clear()
+	for schluessel in data.get("funde", []):
+		funde[String(schluessel)] = true
+	for item in besitz():
+		for schluessel in BeuteMarken.schluessel(item):
+			funde[schluessel] = true
 
 	consumables.clear()
 	for id_str in data.get("consumables", {}).keys():

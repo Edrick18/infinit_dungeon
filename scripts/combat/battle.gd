@@ -21,6 +21,9 @@ signal element_reaktion(target: Combatant, element: Enums.Element, faktor: float
 signal effekt(daten: Dictionary)
 ## Eine Gegner-Eigenheit hat gewirkt (Bestiarium-Entdeckung).
 signal eigenheit_ausgeloest(gegner: Combatant, eigenheit: StringName)
+## Ein Treffer hat eine Eigenheit aufgehoben (Bestiarium-Entdeckung, zählt
+## nicht als Auslösen für Händler-Aufträge).
+signal eigenheit_gekontert(gegner: Combatant, eigenheit: StringName)
 
 const BASIC_ATTACK_BASE := 5
 const CRIT_BASE_PERCENT := 5
@@ -110,6 +113,15 @@ const KEINE_UEBERRASCHUNG := 0
 const ERSTSCHLAG := 1     ## Party erwischt die Gegner von hinten: nur sie handelt in Runde 1
 const HINTERHALT := -1    ## Gegner erwischen die Party von hinten: nur sie handeln in Runde 1
 
+## Aus dem Tritt: hebt ein Treffer die Eigenheit eines Gegners auf, nimmt er
+## ab der folgenden Aktion bis zum Ende der nächsten Runde so viel Prozent mehr
+## Schaden aus direkten Treffern (nicht für Bosse).
+const TRITT_PROZENT := 30
+## Blitzsieg: ein gewöhnlicher Kampf (kein Boss), gewonnen bis einschließlich
+## dieser Runde, bringt mehr Gold (kein XP-Bonus).
+const BLITZSIEG_RUNDE := 2
+const BLITZSIEG_GOLD := 0.3
+
 var rng := RandomNumberGenerator.new()
 var crit_enabled := true  ## Tests schalten Krits für Determinismus ab
 var ueberraschung := KEINE_UEBERRASCHUNG
@@ -144,6 +156,8 @@ var _ueberschuss := 0
 ## dann verbraucht er die Konzentration — nicht, wenn nichts traf (Feuerseele
 ## saugt das Feuer auf, Gift perlt am Gesteinskörper ab).
 var _direkt_getroffen := false
+## Schirmträger, der die Fläche des laufenden Skills dämpft (null = keiner).
+var _schirm: Combatant = null
 
 var players: Array[Combatant] = []
 var enemies: Array[Combatant] = []
@@ -447,7 +461,9 @@ func _skill_wirken_innen(actor: Combatant, skill: Skill, primary_target: Combata
 			_apply_skill_hit(actor, skill, target, power_mult)
 			last_target = target
 	else:
+		_schirm_setzen(actor, skill)
 		last_target = _offensiv_treffer(actor, skill, primary_target, power_mult)
+		_schirm = null
 
 	_gezielte_effekte(actor, skill)
 	_axt_erschoepfung(actor)
@@ -525,10 +541,18 @@ func _offensiv_treffer(actor: Combatant, skill: Skill, primary: Combatant, power
 					ziele = [letzter]
 				else:
 					ziele = [pool[rng.randi_range(0, pool.size() - 1)]]
-		# Beschützer fangen JEDEN Treffer ab, der ein Teammitglied treffen würde.
+		# Beschützer fangen JEDEN Treffer ab, der ein Teammitglied treffen würde,
+		# die Leibwache einer Gegner-Gruppe nur Einzeltreffer.
 		var umgeleitet: Array[Combatant] = []
+		var abgefangen := 1.0  # nur ein Ziel je Treffer außer bei Flächen
 		for ziel in ziele:
-			umgeleitet.append(_apply_protection(ziel))
+			var neues := _apply_protection(ziel)
+			if modus != &"alle":
+				var wache := _rolle_umlenken(actor, neues)
+				if wache != neues:
+					abgefangen = GruppenRollen.LEIBWACHE_FAKTOR
+					neues = wache
+			umgeleitet.append(neues)
 		for ziel in umgeleitet:
 			if not actor.is_alive():
 				break
@@ -537,7 +561,7 @@ func _offensiv_treffer(actor: Combatant, skill: Skill, primary: Combatant, power
 			var faktor := je_treffer
 			if serie:
 				faktor = _serien_stufe(actor, ziel)
-			_apply_skill_hit(actor, skill, ziel, power_mult * faktor)
+			_apply_skill_hit(actor, skill, ziel, power_mult * faktor * abgefangen)
 			if skill.hat(Enums.SkillModifier.UEBERSCHLAG) and _ueberschuss > 0:
 				_ueberschlag(actor, ziel, _ueberschuss)
 			letzter = ziel
@@ -726,8 +750,8 @@ func concentrate(actor: Combatant) -> void:
 
 ## Regelzeile für die Tooltips von „Konzentrieren“ (Kampfszene, Koop-Gast).
 static func fokus_regel() -> String:
-	return Loc.pick("Gilt für direkte Treffer, auch für den Direktschaden von Feuer und Gift; Brand- und Gift-Stacks bleiben unverändert.",
-		"Applies to direct hits, including the direct damage of fire and poison; burn and poison stacks stay unchanged.")
+	return Loc.pick("Gilt für direkte Treffer, auch für den Direktschaden von Feuer und Gift; Brand- und Gift-Stacks bleiben unverändert. Außer bei Bossen hebt der Treffer außerdem Eigenheit und Gruppen-Rolle des Ziels auf.",
+		"Applies to direct hits, including the direct damage of fire and poison; burn and poison stacks stay unchanged. Except against bosses, the hit also cancels the target's trait and group role.")
 
 
 ## Verbraucht die Konzentration nach einem Angriff mit direktem Treffer.
@@ -774,6 +798,18 @@ static func status_label(entry: Dictionary, traeger: Combatant = null) -> String
 	if runden > 0 and runden < 50 and not entry["status"] in Combatant.STACKING_STATUSES:
 		text += " (%d)" % runden
 	return text
+
+
+## Blitzsieg: kein Boss, alle Gegner besiegt (oder entwischt) bis
+## einschließlich Runde BLITZSIEG_RUNDE.
+func blitzsieg() -> bool:
+	return is_over and not has_boss() and round_number <= BLITZSIEG_RUNDE \
+		and _living_real(enemies).is_empty()
+
+
+## Zusätzliches Gold für die Beute `gold` durch den Blitzsieg (0 ohne).
+func blitzsieg_gold(gold: int) -> int:
+	return roundi(gold * BLITZSIEG_GOLD) if blitzsieg() else 0
 
 
 ## Kämpft hier ein Boss? (Vor Bossen gibt es kein Entkommen.)
@@ -1364,6 +1400,7 @@ func _try_slime_merge(actor: Combatant) -> bool:
 		side.erase(part)
 		_queue.erase(part)
 		combatant_removed.emit(part)
+	_trommel_verstummt()
 	if not has_boss():  # so zäh wie die übrigen Gegner
 		merged.max_hp = maxi(1, roundi(merged.max_hp * EnemyFactory.zaeh_hp(merged.level)))
 		EnemyFactory.daempfe_schaden(merged, EnemyFactory.zaeh_schaden(merged.level))
@@ -1384,6 +1421,7 @@ func _try_flee(actor: Combatant) -> bool:
 	enemies.erase(actor)
 	_queue.erase(actor)
 	combatant_removed.emit(actor)
+	_trommel_verstummt()
 	_check_battle_end()
 	return true
 
@@ -1595,6 +1633,9 @@ func preview_mitigated(attacker: Combatant, target: Combatant, raw: float,
 	var marked := target.get_status(Enums.Status.MARKED)
 	if not marked.is_empty():
 		amount = roundi(amount * (1.0 + marked["potency"] / 100.0))
+	var tritt := target.get_status(Enums.Status.AUS_DEM_TRITT)
+	if not tritt.is_empty():
+		amount = roundi(amount * (1.0 + tritt["potency"] / 100.0))
 	var guard := target.get_status(Enums.Status.GUARD)
 	if not guard.is_empty():
 		amount = roundi(amount * (1.0 - guard["potency"] / 100.0))
@@ -1641,12 +1682,23 @@ static func dot_tick(entry: Dictionary, traeger: Combatant) -> int:
 ## Befehlsphase keinen Schutz anzeigt, der nicht mehr gilt (Spieltest
 ## 2026-10-23: „Beschützer“ stand da, der Tank griff aber an).
 func runden_schutz_aufheben() -> void:
+	_tritt_verfaellt()
 	_schutz_offen.clear()
 	for kaempfer in _living(players) + _living(enemies):
 		for runden_status in RUNDENSCHUTZ:
 			var alt := kaempfer.get_status(runden_status)
 			if not alt.is_empty():
 				kaempfer.statuses.erase(alt)
+
+
+## Aus dem Tritt endet mit der Runde, die auf das Aufheben folgt. Läuft gerade
+## eine Runde, ist die vorige die letzte beendete.
+func _tritt_verfaellt() -> void:
+	var beendet := round_number if _queue.is_empty() else round_number - 1
+	for gegner in _living(enemies):
+		var eintrag := gegner.get_status(Enums.Status.AUS_DEM_TRITT)
+		if not eintrag.is_empty() and beendet >= int(eintrag.get("bis", 0)):
+			gegner.statuses.erase(eintrag)
 
 
 ## Anführer-Affixe: der Träger stärkt an jedem eigenen Zugbeginn seine ganze
@@ -2025,8 +2077,12 @@ func basic_attack(actor: Combatant, target: Combatant) -> void:
 		return
 	target = _apply_protection(target)
 	log_line.emit(Loc.pick("%s greift %s an.", "%s attacks %s.") % [actor.display_name, target.display_name])
+	var wache := _rolle_umlenken(actor, target)
 	var raw := float(BASIC_ATTACK_BASE + actor.stat(&"strength") + actor.weapon_damage()) \
 		* actor.training_weapon_mult()
+	if wache != target:
+		raw *= GruppenRollen.LEIBWACHE_FAKTOR
+		target = wache
 	_waffen_treffer(actor, target, raw, 0.0, false)
 	if not target.is_alive():
 		log_line.emit(Loc.pick("%s wurde besiegt!", "%s was defeated!") % target.display_name)
@@ -2133,6 +2189,8 @@ func _situations_faktor(actor: Combatant, skill: Skill, target: Combatant, nur_v
 
 func _apply_skill_hit(actor: Combatant, skill: Skill, target: Combatant, power_mult: float) -> void:
 	var total_dealt := 0
+	if _schirm != null:
+		power_mult *= GruppenRollen.SCHIRM_FAKTOR
 	var friendly := _is_friendly_form(skill.get_form())
 	var element_block := skill.get_element()
 	_ueberschuss = 0
@@ -2655,7 +2713,6 @@ func _element_stacks(target: Combatant, status: Enums.Status, stacks: int) -> vo
 func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		axis: Enums.DamageAxis,
 		subtypes: Array[Enums.PhysicalSubtype] = [], pierce := 0.0) -> int:
-	target = _rolle_umlenken(attacker, target)
 	_direkt_getroffen = true
 	# Schwert-Besonderheit Parade (+ Meisterschaft „Klingenmeister“): Nahkampf-
 	# treffer abwehren und zurückschlagen.
@@ -2738,6 +2795,10 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 	var marked := target.get_status(Enums.Status.MARKED)
 	if not marked.is_empty():
 		amount = roundi(amount * (1.0 + marked["potency"] / 100.0))
+	# Aus dem Tritt: erst ab der Aktion nach der, die die Eigenheit aufhob.
+	var tritt := target.get_status(Enums.Status.AUS_DEM_TRITT)
+	if not tritt.is_empty() and int(tritt.get("seit", -1)) != _zug_serial:
+		amount = roundi(amount * (1.0 + tritt["potency"] / 100.0))
 	var guard := target.get_status(Enums.Status.GUARD)
 	if not guard.is_empty():
 		amount = roundi(amount * (1.0 - guard["potency"] / 100.0))
@@ -3039,6 +3100,9 @@ static func _status_wirkung(status: Enums.Status, potency: int) -> String:
 			return Loc.pick("%d%% des verursachten Schadens kommen als MP zurück", "%d%% of damage dealt returns as MP") % potency
 		Enums.Status.DURCHNAESST:
 			return durchnaesst_text()
+		Enums.Status.AUS_DEM_TRITT:
+			return Loc.pick("Ziel nimmt +%d%% Schaden aus direkten Treffern, bis zum Ende der nächsten Runde",
+				"target takes +%d%% damage from direct hits until the end of the next round") % potency
 	return status_display_name(status)
 
 
@@ -3093,6 +3157,7 @@ static func status_display_name(status: Enums.Status) -> String:
 		Enums.Status.INNERE_RUHE: return Loc.pick("Innere Ruhe", "Inner calm")
 		Enums.Status.MANARAUB: return Loc.pick("Manaraub", "Mana drain")
 		Enums.Status.DURCHNAESST: return Loc.pick("Durchnässt", "Soaked")
+		Enums.Status.AUS_DEM_TRITT: return Loc.pick("Aus dem Tritt", "Off balance")
 	return "?"
 
 
@@ -3114,8 +3179,16 @@ func _fire_echoes(actor: Combatant) -> void:
 		var skill: Skill = entry["skill"]
 		log_line.emit(Loc.pick("Das Echo von %s hallt nach!", "The echo of %s resounds!")
 			% skill.display_name)
+		var staerke: float = entry["power"]
+		if skill.get_form() != Enums.SkillForm.AOE:
+			var wache := _rolle_umlenken(actor, target)
+			if wache != target:
+				staerke *= GruppenRollen.LEIBWACHE_FAKTOR
+				target = wache
 		_skill_boni_setzen(actor, skill)
-		_apply_skill_hit(actor, skill, target, entry["power"])
+		_schirm_setzen(actor, skill)
+		_apply_skill_hit(actor, skill, target, staerke)
+		_schirm = null
 		_skill_boni_setzen(null, null)
 		_check_battle_end()
 
@@ -3128,13 +3201,7 @@ func _eigenheit_melden(gegner: Combatant, text: String, einmal := false) -> void
 		log_line.emit(text)
 	if einmal:
 		_einmal_gemeldet[gegner] = true
-	_eigenheit_gezeigt[gegner] = true
 	eigenheit_ausgeloest.emit(gegner, gegner.eigenheit)
-
-
-## Gegner, deren Eigenheit in diesem Kampf schon gewirkt hat — erst dann
-## nennt das Log auch ihr Aufheben (vorher zeigt sich die Eigenheit nicht).
-var _eigenheit_gezeigt := {}
 
 
 ## Treffer-Arten eines Treffers für die Gegenwege (Eigenheiten.KONTER):
@@ -3163,24 +3230,59 @@ func _treffer_arten(attacker: Combatant, axis: Enums.DamageAxis,
 
 ## Gegenweg: trifft ein Held einen Gegner mit der Treffer-Art aus
 ## Eigenheiten.KONTER, ist dessen Eigenheit für den Rest des Kampfes
-## aufgehoben. Schon verbrauchte Einmal-Eigenheiten bleiben, wie sie sind.
+## aufgehoben und der Gegner aus dem Tritt. Ein konzentrierter Treffer hebt bei
+## Nicht-Bossen Eigenheit und Gruppen-Rolle mit jeder Treffer-Art auf. Schon
+## verbrauchte Einmal-Eigenheiten bleiben, wie sie sind.
 func _eigenheit_konter(attacker: Combatant, target: Combatant, arten: Array[StringName]) -> void:
-	if target.eigenheit == &"" or target.is_player or attacker == null or not attacker.is_player \
-			or target.eigenheit_verbraucht:
+	if target.is_player or attacker == null or not attacker.is_player:
+		return
+	var fokus := not target.is_boss and attacker.has_status(Enums.Status.FOCUS)
+	if fokus:
+		_rolle_brechen(target)
+	if target.eigenheit == &"" or target.eigenheit_verbraucht:
 		return
 	var art := Eigenheiten.konter_treffer(target.eigenheit, arten)
-	if art == &"":
+	if art == &"" and not fokus:
 		return
 	var alt := target.eigenheit
 	target.eigenheit = &""
 	target.eigenheit_aufgehoben = alt
-	if _eigenheit_gezeigt.has(target):
-		log_line.emit(Loc.pick("%s hebt die Eigenheit „%s“ von %s auf.", "%s cancels the trait “%s” of %s.")
-			% [Eigenheiten.treffer_name(art), Eigenheiten.name_von(alt), target.display_name])
+	var womit := Loc.pick("Der konzentrierte Treffer", "The focused hit") if art == &"" \
+		else Eigenheiten.treffer_name(art)
+	log_line.emit(Loc.pick("%s hebt die Eigenheit „%s“ von %s auf.", "%s cancels the trait “%s” of %s.")
+		% [womit, Eigenheiten.name_von(alt), target.display_name])
+	# Die Meldung nennt die Eigenheit: damit ist sie auch entdeckt.
+	eigenheit_gekontert.emit(target, alt)
 	if alt == &"taschendieb" and _diebe.has(target):
 		_diebe.erase(target)
 		log_line.emit(Loc.pick("%s lässt das Gold fallen — es ist zurück.", "%s drops the gold — it is back.")
 			% target.display_name)
+	_aus_dem_tritt(attacker, target)
+
+
+func _aus_dem_tritt(attacker: Combatant, target: Combatant) -> void:
+	if target.is_boss:
+		return
+	target.add_status(Enums.Status.AUS_DEM_TRITT, 99, TRITT_PROZENT)
+	target.get_status(Enums.Status.AUS_DEM_TRITT)["bis"] = round_number + 1
+	target.get_status(Enums.Status.AUS_DEM_TRITT)["seit"] = _zug_serial
+	_fx(&"zustand", attacker, target, {"status": Enums.Status.AUS_DEM_TRITT})
+	log_line.emit(Loc.pick("%s ist aus dem Tritt: +%d %% erlittener Schaden bis zum Ende der nächsten Runde.",
+		"%s is off balance: +%d%% damage taken until the end of the next round.")
+		% [target.display_name, TRITT_PROZENT])
+
+
+## Hebt die Gruppen-Rolle auf; der Name verliert den Rollen-Vorsatz (die
+## Beute des Trägers bleibt erhöht).
+func _rolle_brechen(target: Combatant) -> void:
+	if target.rolle == &"":
+		return
+	var rolle_name := GruppenRollen.name_von(target.rolle)
+	log_line.emit(Loc.pick("Der konzentrierte Treffer hebt die Rolle „%s“ von %s auf.",
+		"The focused hit cancels the role “%s” of %s.") % [rolle_name, target.display_name])
+	target.rolle = &""
+	target.display_name = target.display_name.replace(rolle_name + ": ", "")
+	_trommel_verstummt()
 
 
 ## Faktor auf den Rohschaden eines Treffers (0 = ausgewichen).
@@ -3359,20 +3461,42 @@ func _boss_besonderheit_vorher(attacker: Combatant, target: Combatant) -> float:
 	return faktor
 
 
-## Leibwache: ein Einzeltreffer eines Helden auf einen angeschlagenen
-## Verbündeten trifft mit etwas Chance stattdessen die Leibwache.
+## Leibwache: ein Einzeltreffer eines Helden auf einen ihrer Verbündeten trifft
+## mit etwas Chance stattdessen die Leibwache, abgefangen nur mit
+## LEIBWACHE_FAKTOR. Aufgerufen bei der Zielwahl (Angriff, Einzeltreffer-Skills,
+## Echo), nicht für Flächen.
 func _rolle_umlenken(attacker: Combatant, target: Combatant) -> Combatant:
-	if not attacker.is_player or target.is_player or target.rolle == GruppenRollen.LEIBWACHE \
-			or _kontext.get("flaeche", false) \
-			or target.hp >= target.max_hp * GruppenRollen.LEIBWACHE_SCHWELLE:
+	if not attacker.is_player or target == null or target.is_player or not target.is_alive() \
+			or target.rolle == GruppenRollen.LEIBWACHE:
 		return target
 	for wache in _living(enemies):
-		if wache != target and wache.rolle == GruppenRollen.LEIBWACHE \
+		if wache.rolle == GruppenRollen.LEIBWACHE \
 				and rng.randi_range(1, 100) <= GruppenRollen.LEIBWACHE_CHANCE:
 			log_line.emit(Loc.pick("%s fängt den Treffer für %s ab!", "%s takes the hit for %s!")
 				% [wache.display_name, target.display_name])
 			return wache
 	return target
+
+
+## Der Schirmträger, der diesen Skill eines Helden dämpft (null = keiner):
+## solange er lebt, richtet Flächenschaden gegen seine Gruppe nur die Hälfte an.
+func flaechen_schirm(actor: Combatant, skill: Skill) -> Combatant:
+	if not actor.is_player or skill.get_form() != Enums.SkillForm.AOE:
+		return null
+	for gegner in _living(enemies):
+		if gegner.rolle == GruppenRollen.SCHIRM:
+			return gegner
+	return null
+
+
+## Zu Beginn eines Flächen-Skills: dämpft ihn ein Schirmträger? Gilt für alle
+## Treffer dieses Skills, auch wenn der Träger dabei fällt.
+func _schirm_setzen(actor: Combatant, skill: Skill) -> void:
+	_schirm = flaechen_schirm(actor, skill)
+	if _schirm != null:
+		_fx(&"block", actor, _schirm)
+		log_line.emit(Loc.pick("%s hält die Fläche ab: nur halber Schaden.",
+			"%s screens the area attack: only half damage.") % _schirm.display_name)
 
 
 ## Parierer: trifft ihn dieselbe Angriffsart (Waffe oder Zauber) zweimal
@@ -3396,29 +3520,75 @@ func _rolle_parieren(attacker: Combatant, target: Combatant, axis: Enums.DamageA
 	return faktor
 
 
-## Rufer: lebt er ab Runde 2 noch, holt er einmal einen weiteren seiner Art
-## (halbe Beute und XP, ohne das zusätzliche Leben).
+## Rufer: lebt er ab Runde 2 noch, holt er alle zwei Runden einen weiteren
+## seiner Art (halbe Beute und XP), so zäh wie die Gruppe, höchstens
+## RUFER_MAX_RUFE-mal (sonst ließen sich XP und Beute endlos holen).
 func _rolle_rufen(actor: Combatant) -> void:
-	if round_number < GruppenRollen.RUFER_AB_RUNDE or actor.get_meta(&"hat_gerufen", false) \
+	var rufe := int(actor.get_meta(&"rufe", 0))
+	if round_number < GruppenRollen.RUFER_AB_RUNDE or rufe >= GruppenRollen.RUFER_MAX_RUFE \
+			or round_number < int(actor.get_meta(&"ruf_runde", -99)) + GruppenRollen.RUFER_ABSTAND \
 			or actor.get_meta(&"setzt_aus", false) \
 			or _living(enemies).size() >= GruppenRollen.RUFER_MAX_GEGNER:
 		return
 	var neu := _eigenheit_spawn(actor, actor.archetype_id)
 	if neu == null:
 		return
-	actor.set_meta(&"hat_gerufen", true)
+	actor.set_meta(&"ruf_runde", round_number)
+	actor.set_meta(&"rufe", rufe + 1)
 	neu.eigenheit_verbraucht = false  # sonst griffe ihr Gegenweg nie
-	neu.set_meta(&"ohne_zaeh", true)  # kein zusätzliches Leben (Plattenpanzer-Grenze)
 	EnemyFactory._normale_gruppe_daempfen([neu] as Array[Combatant])
+	neu.max_hp = maxi(1, roundi(neu.max_hp * EnemyFactory.zaeh_hp(neu.level)))
+	neu.hp = neu.max_hp
 	log_line.emit(Loc.pick("%s ruft Verstärkung: %s!", "%s calls for help: %s!")
 		% [actor.display_name, neu.display_name])
 
 
-## Zugbeginn der Rollen: der Rufer ruft, der Feldscher heilt den am schwersten
-## verletzten Verbündeten.
+## Trommler: stärkt zu Zugbeginn die ganze Gruppe (Stärken, höchstens Stufe 2),
+## solange er lebt. Wer aussetzt, trommelt nicht.
+func _rolle_trommeln(actor: Combatant) -> void:
+	if actor.get_meta(&"setzt_aus", false) or not actor.is_alive():
+		return
+	var stufe := 0
+	for kamerad in _living(enemies):
+		# "trommel" trägt nur eine Stärkung, die allein von der Trommel stammt:
+		# Jede andere Quelle nimmt das Merkmal (Combatant), sonst verlöre der
+		# Gegner beim Tod des Trommlers auch fremde Stärkungen.
+		var vorher := kamerad.get_status(Enums.Status.ATK_UP)
+		var eigen: bool = vorher.is_empty() or vorher.get("trommel", false)
+		stufe = maxi(stufe, kamerad.stufen_status_setzen(Enums.Status.ATK_UP,
+			GruppenRollen.TROMMLER_DAUER, GruppenRollen.TROMMLER_STAERKE))
+		if eigen:
+			kamerad.get_status(Enums.Status.ATK_UP)["trommel"] = true
+	_fx(&"status", actor, actor, {"status": Enums.Status.ATK_UP})
+	log_line.emit(Loc.pick("%s trommelt: die Gruppe schlägt härter zu (Stufe %d).",
+		"%s drums: the group hits harder (stage %d).") % [actor.display_name, stufe])
+
+
+## Fällt oder verschwindet der letzte Trommler (oder verliert er die Rolle),
+## endet seine Stärkung.
+func _trommel_verstummt() -> void:
+	for gegner in _living(enemies):
+		if gegner.rolle == GruppenRollen.TROMMLER:
+			return
+	var still := false
+	for gegner in _living(enemies):
+		var eintrag := gegner.get_status(Enums.Status.ATK_UP)
+		if eintrag.get("trommel", false):
+			gegner.statuses.erase(eintrag)
+			still = true
+	if still:
+		log_line.emit(Loc.pick("Die Trommel verstummt, die Stärkung endet.",
+			"The drum falls silent, the boost ends."))
+
+
+## Zugbeginn der Rollen: der Rufer ruft, der Trommler stärkt, der Feldscher
+## heilt den am schwersten verletzten Verbündeten.
 func _rolle_zugbeginn(actor: Combatant) -> void:
 	if actor.rolle == GruppenRollen.RUFER:
 		_rolle_rufen(actor)
+		return
+	if actor.rolle == GruppenRollen.TROMMLER:
+		_rolle_trommeln(actor)
 		return
 	if actor.rolle != GruppenRollen.FELDSCHER:
 		return
@@ -3507,6 +3677,7 @@ func _eigenheit_zug(actor: Combatant) -> bool:
 		enemies.erase(actor)
 		_queue.erase(actor)
 		combatant_removed.emit(actor)
+		_trommel_verstummt()
 		_check_battle_end()
 		return true
 	if actor.eigenheit == &"totenruf" and not actor.eigenheit_verbraucht:
@@ -3567,6 +3738,8 @@ func _eigenheit_tode() -> void:
 			log_line.emit(Loc.pick("%s steht mit letzter Kraft wieder auf!", "%s rises again with its last strength!")
 				% c.display_name)
 			continue
+		if c.rolle == GruppenRollen.TROMMLER:
+			_trommel_verstummt()
 		if Merkmale.hat(c, Merkmale.RACHSUECHTIG) and not c.is_player:
 			var racheziele := _living(allies_of(c))
 			for ziel in racheziele:
@@ -3603,7 +3776,7 @@ func _eigenheit_tode() -> void:
 ## Ohne den Zäh-Faktor: sonst verdoppelte sich mit dem Leben auch die Grenze.
 func _platten_schwelle(target: Combatant) -> float:
 	var schwelle := target.max_hp * Eigenheiten.PLATTE_SCHWELLE
-	if has_boss() or target.get_meta(&"feste_hp", false) or target.get_meta(&"ohne_zaeh", false):
+	if has_boss() or target.get_meta(&"feste_hp", false):
 		return schwelle
 	return schwelle / EnemyFactory.zaeh_hp(target.level)
 

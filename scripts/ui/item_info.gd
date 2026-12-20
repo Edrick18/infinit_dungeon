@@ -312,7 +312,7 @@ static func _trenner(farbe: Color) -> Control:
 
 
 static func karte(item: ItemInstance, ausgeruestet: ItemInstance = null, vergleich := false,
-		studio: PortraitStudio = null, flach := false) -> PanelContainer:
+		studio: PortraitStudio = null, flach := false, traeger := "") -> PanelContainer:
 	var farbe: Color = LootGenerator.RARITY_COLORS[item.rarity]
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", UiHolz.box_mit_rand("tafel", RAHMEN_RAND))
@@ -418,6 +418,8 @@ static func karte(item: ItemInstance, ausgeruestet: ItemInstance = null, verglei
 		box.add_child(_trenner(farbe))
 		var hinweis := Loc.pick("Vergleich mit: %s", "Compared to: %s") % ausgeruestet.get_display_name() \
 			if zeigt_vergleich else Loc.pick("Nichts ausgerüstet zum Vergleichen", "Nothing equipped to compare")
+		if not traeger.is_empty():
+			hinweis += "  (%s)" % traeger
 		var hinweis_label := _label(hinweis, SCHRIFT_KLEIN, NEBEN)
 		hinweis_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(_mittig(hinweis_label))

@@ -51,6 +51,19 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   jedem Inventar auf jeden eigenen Helden, und Tränke lassen sich zwischen Helden geben. Der fahrende
   Händler füllt freie Plätze oder sperrt das Angebot. An der Raststätte braut man aus Materialien
   direkt in ein Inventar. Nichts füllt sich von selbst auf.
+- Weniger Handgriffe (Lutz 2026-12-20):
+  - **Gepackter Stand** (`Combatant.gepackt`): das Ziel von „Wie gepackt auffüllen“ (Inventar »
+    Tränke & Feldzauber, `GameState.auffuellen`). Er ändert sich NUR, wenn der Spieler in der Stadt
+    von Hand umpackt — nicht durch Verbrauch, Aufbruch, Funde oder das Auffüllen. Er gilt je
+    Trank-Sorte: Einpacken hebt ihn auf die getragene Zahl (nie darunter), Herausnehmen senkt ihn um
+    eins (ein Überschuss geht zuerst). Zusammen höchstens 10; wird mehr gepackt, weichen fehlende
+    Stücke anderer Sorten. Stände ohne das Feld übernehmen beim Laden das getragene Inventar, die
+    Startausstattung gilt als gepackt. Aufgefüllt wird nur auf Knopfdruck, entfernt wird nichts.
+  - **Feldfenster** (Taste Q, `feld_fenster.gd`): im Dungeon über der Karte HP/MP/Leiden aller
+    eigenen Helden, Tränke und Feldzauber auf das gewählte Ziel, ohne Szenenwechsel. WASD + E,
+    Esc oder Q schließt; solange es offen ist, steht der Held (allein auch die Welt). Nicht für
+    Co-op-Gäste. Eine alte Belegung, die Q schon nutzt, behält ihre Taste (das Feldfenster nimmt
+    dann die erste freie aus R, F, T, G, H).
 - Spieltexte nur sachlich: Klötze, Lexikon, Banner sagen, was etwas tut — keine Warnungen, keine Tipps.
 
 ---
@@ -313,8 +326,9 @@ Effekte addieren flach, Eigenschaften multiplizieren und tragen einen Schadensfa
 
 ### Freischaltung
 - **49 universelle Klötze** über das Charakter-Level — Level 1 das Fundament (Waffenangriff,
-  Zauber, Selbst, Zusatztreffer, Feuer, Heilig), Level 2–20 jedes Level einer, danach alle 2–5
-  Level bis Beschwörung auf 60. Der Level-up nennt sie.
+  Zauber, Selbst, Zusatztreffer, Feuer, Heilig), Level 2–20 jedes Level einer, danach alle 1–4
+  Level bis Blutpreis auf 40. Reinigen (29) und Beschwörung (32) liegen seit „Beute und Fortschritt“
+  dazwischen (vorher 50 und 60). Der Level-up nennt sie.
 - **81 Waffen-Klötze** über das Waffen-Training (s. o.).
 
 ### Werkstatt (UI)
@@ -337,6 +351,11 @@ Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch
 - Rundenbasiert wie Dragon Quest: **Befehlsphase** (alle Helden planen), dann handeln alle nach
   Zugreihenfolge (Geschick + Würfel). Zugleiste, Kampflog, Schadensvorschau, Typ-Chips.
 - Aktionen: Angriff, Skills, Verteidigen, Konzentrieren, Waffenset wechseln, Fliehen.
+- **Konzentrieren:** der nächste direkte Treffer macht +100 % je Zug (bis +200 %). Außer bei Bossen
+  hebt er zusätzlich Eigenheit und Gruppen-Rolle des getroffenen Gegners auf, mit jeder Waffe und
+  jedem Element.
+- **Blitzsieg:** ein gewöhnlicher Kampf (kein Boss), gewonnen bis einschließlich Runde 2, gibt +30 %
+  Gold (`Battle.blitzsieg_gold`), keine zusätzliche Erfahrung; das Ergebnisfenster nennt den Bonus.
 - **Bedienung der Befehlsphase:** Jedes Menü (Befehle, Skills, Items, Ziele) startet mit Fokus. Die
   Abbrechen-Taste löst in Untermenü und Zielwahl „Zurück“ aus, in der Befehlsebene „Befehl ändern“;
   während der Runde und im Ergebnisfenster tut sie nichts. **Zeiger-Gedächtnis:** Je Held sind der
@@ -347,7 +366,8 @@ Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch
   das Gedächtnis beginnt in jedem Kampf leer. Host und Koop-Gast bedienen sich gleich.
 - **Lesepause:** Vor jeder Aktion 0,9 s, am Rundenende 0,54 s (läuft mit dem Kampftempo). Die
   Bestätigen-Taste kürzt sie ab — getippt die nächste, gehalten jede —, solange kein Gast
-  mitkämpft; die Effekte laufen immer ganz. Danach verbraucht die Kampfszene die Taste 250 ms lang,
+  mitkämpft; die Effekte laufen immer ganz. Die Befehlsleiste nennt das während der Runde („E
+  halten: Ablauf beschleunigen“). Danach verbraucht die Kampfszene die Taste 250 ms lang,
   in der Befehlsphase und im Ergebnisfenster: Der Druck, der noch eine Pause wegdrücken wollte,
   bestätigt nichts.
 - **Erstschlag/Hinterhalt:** Kontakt mit dem Rücken eines Gegners → in Runde 1 handelt nur die
@@ -462,14 +482,28 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   ohne, danach linear, voll ab Stufe 8. Gegner mit fester HP-Zahl (Metallschleim) bekommen keinen
   HP-Zuschlag; von Gegnern im Kampf gerufene oder abgespaltene bekommen keinen Zäh-Faktor. Bosse
   und ihre Begleiter sind nicht betroffen.
-- **Gruppen-Rollen (`scripts/combat/gruppen_rollen.gd`):** ab Stufe 4 hat eine normale Gruppe ab
-  2 Gegnern mit 50 % Chance genau ein Mitglied mit Rolle (steht im Namen, ×1,2 Beute).
-  - Leibwache: fängt mit 50 % einen Einzeltreffer auf einen Verbündeten unter 50 % HP ab.
-  - Feldscher: heilt zu Zugbeginn den am schwersten Verletzten unter 70 % HP um 20 % seiner Max-HP.
-  - Rufer: lebt er ab Runde 2, ruft er einmal einen Gegner seiner Art (halbe Beute und XP),
-    solange weniger als 5 Gegner stehen.
+- **Gruppen-Rollen (`scripts/combat/gruppen_rollen.gd`, Stand „Kampf aufbrechen“):** ab Stufe 4 hat
+  eine normale Gruppe ab 2 Gegnern mit 65 % Chance genau ein Mitglied mit Rolle (steht im Namen,
+  ×1,2 Beute). Gegenweg jeder Rolle: den Träger ausschalten (auch mit dem einfachen Angriff) oder die
+  Rolle mit einem konzentrierten Treffer aufheben.
+  - Leibwache: fängt mit 60 % einen Einzeltreffer auf jeden anderen Verbündeten ab (ohne
+    HP-Schwelle); ein abgefangener Treffer richtet nur 50 % an. Flächen werden nicht umgelenkt.
+  - Feldscher: heilt zu Zugbeginn den am schwersten Verletzten unter 80 % HP um 30 % seiner Max-HP.
+  - Rufer: holt ab Runde 2 zu seinem Zugbeginn und danach alle zwei Runden einen Gegner seiner Art
+    (so zäh wie die Gruppe, halbe Beute und XP), solange weniger als 5 Gegner stehen; insgesamt
+    höchstens zweimal (`RUFER_MAX_RUFE`, sonst ließen sich XP und Beute endlos holen).
   - Parierer: dieselbe Angriffsart (Waffe oder Zauber) zweimal hintereinander macht beim
     Folgetreffer nur 40 % Schaden; gezählt wird jeder Treffer, auch innerhalb eines Mehrfachangriffs.
+  - Schirmträger: solange er lebt, richten Flächen-Skills gegen seine Gruppe nur 50 % an.
+  - Trommler: stärkt zu Zugbeginn die ganze Gruppe (Stärken 30 %, zweite Stufe 60 %); die
+    Stärkung endet, wenn er fällt oder aus dem Kampf verschwindet (Stärkungen aus anderen Quellen
+    bleiben); wer aussetzt, trommelt nicht.
+  - Messstand (Kette von 10 normalen Kämpfen ohne Tränke, 80 Läufe, Stufe 8/15/30/50): festes Muster
+    (Tank greift an, Axt und Magier Skill 1, Heiler heilt unter 50 %, erstes Ziel) 6,5/7,0/6,0/6,3 von
+    10, Spielweise mit Rollenträger zuerst und Gegenwegen 8,1/9,4/9,0/9,4. Einzelkampf mit dem festen
+    Muster weiter 98 bis 100 %. „Rollenträger zuerst“ ändert die Rundenzahl deutlich nur beim
+    Feldscher (−32 bis −42 %) und Rufer (−18 bis −21 %); Parierer, Schirmträger und Trommler liegen
+    unter dem Richtwert von 25 %.
 - **Sondergegner:** Güldener 3 % (Gold ×6, XP ×1,5), Strahlender 3 % (XP ×8), Kartenhüter 1 % ab
   Stufe 4 (Schatzkarte episch/legendär).
 - **Untot-Tag** (Skelett, Kultist, Geist, Nekromant) → Heilig-Bonus.
@@ -484,6 +518,11 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   (`Eigenheiten.KONTER`): ein Helden-Treffer der passenden Art hebt sie für den Kampf auf (Feuer » Rudel,
   Stumpf » Gesteinskörper, Schnitt » Schildwall, Fernkampf » Taschendieb …), einige tragen ihn in der
   Regel selbst (Flatterhaft, Regeneration, Wiederkehr, Stachelpanzer). Text im Tooltip/Bestiarium.
+- **Aus dem Tritt:** jedes Aufheben steht im Log (auch bei noch unentdeckter Eigenheit, die damit
+  entdeckt ist; für den Händler-Auftrag „Eigenheit auslösen“ zählt das Aufheben nicht) und als
+  Wort über der Figur; der Gegner nimmt ab der folgenden Aktion bis zum Ende
+  der nächsten Runde +30 % Schaden aus direkten Treffern (`Battle.TRITT_PROZENT`, Zustandszeichen
+  über dem Kopf). Nicht für Bosse.
 - **Höhlen-Familie (2026-11-02):** Grubenratte (Seuchenbiss), Kristallkäfer (Kristallpanzer: Zauber
   halb), Blindolm (Häutung) und die Kristallkönigin als Höhlen-Boss (Gefolge aus Kristallkäfern).
 - **Gegner-Schere:** zusätzlich zur Weltkurve ab Stufe 25 (`BRUTAL_RAMPEN`), wirkt voll auf HP,
@@ -657,7 +696,8 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   16 Verbrauchsgüter. Start und Ende eines Laufs heilen voll.
 - **Vorrat und Helden-Inventare (2026-11-12):** Kauf und Brauen füllen den Vorrat; mit in den Dungeon
   kommt nur, was die Helden tragen (10 Plätze je Held, siehe Feste Entscheidungen). Startausstattung
-  (3 Heiltränke, 1 Manatrank) beim ersten Helden. Spielstand: Feld `items` je Held, Dateiversion 2;
+  (3 Heiltränke, 1 Manatrank) beim ersten Helden. Spielstand: Felder `items` und `gepackt` je Held,
+  Dateiversion 2;
   ältere Stände behalten ihre Tränke im Vorrat, Überschuss und unbekannte IDs gehen in den Vorrat.
   Co-op: Der Gast-Held bringt sein Inventar mit (Protokoll 3); der Host zieht Kampf-Items an der Kopie
   ab und meldet es (`item_used`), der Gast zieht beim Original ab.
@@ -670,6 +710,22 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Brauen, 3 wechselnde Aufträge (Liefern, Jagen, Biom säubern; seit 2026-11-02 auch Grundtyp jagen,
   Elite mit Merkmal, Eigenheit auslösen, bestimmter Boss eines Bioms ab Stufe N — Ziele aus den Biomen
   um den Party-Schnitt).
+- **Funde je Kampf (2026-12-20, `LootGenerator.funde_deckeln`):** in der Regel bleiben höchstens
+  2 Teile Gegenstände, 3 bei Champion, güldenem Gegner oder Boss (die seltensten). Alle übrigen werden
+  zum vollen Verkaufspreis Gold; Gewöhnliches ab Itemstufe 10 direkt. Nie umgewandelt werden
+  Boss-Affixe, Regelbrecher und, bei eingeschaltetem Filter, Teile mit einem Wert aus seiner
+  Behalten-Liste (auch gewöhnliche). Sie belegen die Plätze zuerst (mehr als der Deckel: alle
+  bleiben); das seltenste andere Teil bleibt zusätzlich, wenn es seltener ist als jedes geschützte.
+  Was der Filter trifft, verkauft er und zählt nicht zum Deckel; im Koop deckelt jeder mit seinem
+  eigenen Filter. Die Drop-Würfe bleiben, so hebt die Tiefe die
+  Qualität der gezeigten Funde. Truhen (je ein Teil) sind unverändert.
+- **Fund-Marken (`BeuteMarken`):** „Neu“ = Basis, Boss-Affix oder Regelbrecher noch nie gefunden
+  (Spielstand-Feld `funde`; Stände ohne das Feld kennen nur ihren Besitz beim Laden; automatisch
+  Verkauftes und Umgewandeltes zählt nicht als gefunden). „Besser für X“ nur bei gleicher Basis und
+  nirgends weniger. Sieg-Fenster: Funde mit W/S anwählbar, daneben die Item-Karte mit Vergleich
+  (`BeuteZeile`); Truhen: Marken auf dem Namensschild, Karte 6 s am linken Rand.
+- **Boss-Mindestbeute:** alle Teile mindestens Magisch, eines mindestens Selten, beim großen Boss
+  eines mindestens Episch (`LootGenerator.boss_mindestens`).
 - **Boss-Beute (2026-11-02, `BossBeute`):** statt Unikaten trägt jedes Boss-Item mit 12 % (Legacy 20 %)
   einen Boss-Affix aus dem Pool seines Bosses (je zwei: eigener Effekt wie Wut, Jäger, Steinhaut,
   Verschlingen, Opfergabe, Lebensraub, Regeneration, Rache — oder Rider/Rüstung/Attribut/MP),

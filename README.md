@@ -27,9 +27,10 @@ Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 | E | Interagieren (Schreine, Opferstein, Raststätte); in Menüs bestätigen (auch Enter und Leertaste) |
 | I | Inventar öffnen (im Dungeon) |
 | K | Skill-Werkstatt öffnen (im Dungeon) |
+| Q | Tränke und Feldzauber über der Karte (im Dungeon) |
 | Esc | Zurück; im Dungeon: Dungeon verlassen (nach Rückfrage, der Lauf endet) |
 
-Die Tasten für Bewegen, Interagieren, Inventar und Werkstatt lassen sich unter Optionen » Steuerung neu belegen. Menüs sind auch mit der Maus bedienbar. Die Sprache stellt man unter Optionen » Spiel um.
+Die Tasten für Bewegen, Interagieren, Inventar, Werkstatt und Tränke/Zauber lassen sich unter Optionen » Steuerung neu belegen. Menüs sind auch mit der Maus bedienbar. Die Sprache stellt man unter Optionen » Spiel um.
 
 ### Systemanforderungen
 
