@@ -304,6 +304,7 @@ func _show_next_local() -> void:
 	if battle.is_over or _resolving:
 		return
 	if not _pending_local.is_empty():
+		Sfx.play(&"zug")
 		_show_actions(_pending_local[0])
 		return
 	_active = null
@@ -509,6 +510,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var knopf := KampfUi.zurueck_knopf(_action_box)
 	if knopf != null:
 		get_viewport().set_input_as_handled()
+		Sfx.play(&"zurueck")
 		knopf.pressed.emit()
 
 
@@ -1902,6 +1904,10 @@ func _on_battle_ended(victory: bool) -> void:
 		UiTheme.fokus_einsperren(center)
 		UiTheme.focus_first_button(pages[0])
 		_aufstieg_feiern(aufgestiegen, center)
+		if victory:
+			if aufgestiegen.is_empty():
+				Sfx.play(&"erfahrung")  # ein Level-Aufstieg klingt schon selbst
+			get_tree().create_timer(0.35).timeout.connect(Sfx.play.bind(&"gold"))
 	if _ergebnis_verzug > 0.0:
 		center.visible = false
 		_nach_boss_tod(center, zeigen)

@@ -538,4 +538,5 @@ class EscWaechter:
 		if event is InputEventKey and event.pressed and not event.echo \
 				and event.keycode == KEY_ESCAPE:
 			get_viewport().set_input_as_handled()
+			Sfx.play(&"zurueck")  # entfällt, wenn die Aktion selbst klingt
 			aktion.call()

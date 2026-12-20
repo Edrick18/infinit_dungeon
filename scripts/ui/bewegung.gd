@@ -85,6 +85,9 @@ static func ebene_auf(ebene: CanvasLayer) -> void:
 ## Schließen: `knoten` (Ebene oder Fenster-Mitte) wird sofort freigegeben wie
 ## bisher; fürs Auge schrumpft ein Abbild seiner Tafel weg.
 static func zu(knoten: Node) -> void:
+	var sfx := knoten.get_node_or_null(^"/root/Sfx") if knoten.is_inside_tree() else null
+	if sfx != null:
+		sfx.fenster_zu()  # klingt nur, wenn Esc geschlossen hat
 	if an(knoten):
 		_abbild(knoten)
 	knoten.queue_free()

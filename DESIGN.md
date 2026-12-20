@@ -74,27 +74,39 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   Ebenenwechsel/Kampfende 0,25 s + 0,25 s, Kampfbeginn als Irisblende zur Bildmitte (0,22 s + 0,2 s).
   Echtzeit unabhängig vom Kampftempo; während der Blende kommen keine Eingaben in der neuen Szene an.
   Kein Schalter in den Optionen. Headless und in Selbsttests ohne Blende. Details: STIL-3D.md 7l.
-- **Audio:** komplett prozedural, keine Audio-Dateien.
-  - Musik = Partituren in `autoload/music.gd` (Tonart, Modus, Akkordfolgen A/B, Form, Instrumente,
-    Schlagzeug; Melodie aus einem Motiv je Formteil), Stereo mit Hall + Echo, im Hintergrund-Thread
-    gerendert (~2 s je Track, 14 Tracks ~28 s). Tracks: menu, stadt, wald, hoehle, ruinen, krypta,
-    Kampf je Biom (kampf = Wald, kampf_hoehle, kampf_ruinen, kampf_krypta; `Music.kampf_track`),
-    boss_ebene (Gang zum Boss), boss, sieg (Fanfare + Schleife), niederlage. Nach dem Bosssieg läuft
-    auf der Boss-Ebene der Sieg-Track weiter (`Music.ebenen_track`). Noch nicht gerenderte Varianten
-    spielen bis dahin ihren Grund-Track (`Music.ERSATZ`). Erkundungsstücke (`Music.FORTSETZEN`:
-    menu, stadt, Biome, boss_ebene) setzen nach einer Unterbrechung an der Stelle fort, an der sie
-    ausgeblendet wurden; Kampf, Boss, Sieg und Niederlage beginnen immer von vorn.
-  - Effekte in `autoload/sfx.gd` (~60 Klänge, Bus „Effekte“, Tonhöhen-Variation, Drosselung 45 ms);
-    jedes Kampf-Ereignis hat seinen Klang (`Sfx.klang_fuer`). WAV-Export: `scripts/dev/musik_export.gd`.
-    Der Sound-Selbsttest gleicht alle im Spielcode gespielten Klangnamen mit dem Katalog ab (jeder
-    gespielte Name existiert, jeder Katalogname wird gespielt).
-  - Atmo in `autoload/atmo.gd` (Autoload `Atmo`, Bus „Effekte“): leise, im Code erzeugte Schleifen
-    (4–9 s, fester Zufall, nahtlos geschlossen, im Hintergrund-Thread gerendert), rund 22 dB unter der
-    Musik. Stadt: Lagerfeuer und Brunnen, Lautstärke nach Abstand des Helden (`Atmo.abstand`).
-    Dungeon je Biom (`Atmo.biom_schicht`): Wald = Wind im Laub, Höhle = Tropfen mit Nachhall,
-    Ruinen = hohler Wind, Krypta = tiefes Grollen (gruft), Höllenschlund = Glut und Lava (glut).
-    Eine Szene meldet sich mit `Atmo.ort(self, …)` an; verlässt sie den Baum, blendet die Atmo in
-    0,5 s aus (Echtzeit). Im Kampf und in Menüs schweigt sie.
+- **Audio:** komplett prozedural, keine Audio-Dateien. **Klangbild (Lutz 2026-12-20): düster und
+  wuchtig** — tiefer Körper und Gewölbe-Hall, dazu klare eigene Signale für Menü, Fund und
+  Level-Aufstieg. Eigene Melodien, nichts aus anderen Spielen nachgebaut (die frühere Siegfanfare
+  entsprach einer bekannten fremden und wurde ersetzt).
+  - Musik = ausgeschriebene Partituren in `autoload/music.gd` (Akkorde, eigene Melodie je Teil,
+    wechselnde Besetzung je Durchgang), Streicher, Chor, Orgel, Blech, Holz, Zupfsaiten, Glocken und
+    Pauken; Stereo, Gewölbe-Hall, nach Lautheit ausgesteuert (Kampf rund -16, Erkundung rund -18
+    LUFS), im Hintergrund-Thread gerendert (16 Tracks rund 45 s; das Menü zuerst in Kurzfassung nach
+    rund 3 s). Gespielt wie von Menschen (Runde 2): versetzte Einsätze, Anschlagstärke je Note,
+    Phrasenbögen, spätes unregelmäßiges Vibrato, Bogen-, Atem- und Zupfgeräusche, mehrere Fassungen
+    je Ton und Schlag, Wiederholungen anders besetzt. Tracks: menu, stadt,
+    wald, hoehle, ruinen, krypta, hoelle, Kampf je Biom (kampf = Wald, kampf_hoehle, kampf_ruinen,
+    kampf_krypta, kampf_hoelle; `Music.kampf_track`), boss_ebene (Gang zum Boss), boss, sieg
+    (Fanfare + Schleife), niederlage. Nach dem Bosssieg läuft auf der Boss-Ebene der Sieg-Track
+    weiter (`Music.ebenen_track`). Noch nicht gerenderte Varianten spielen bis dahin ihren
+    Grund-Track (`Music.ERSATZ`). Erkundungsstücke (`Music.FORTSETZEN`: menu, stadt, Biome,
+    boss_ebene) setzen nach einer Unterbrechung an der Stelle fort, an der sie ausgeblendet wurden;
+    Kampf, Boss, Sieg und Niederlage beginnen immer von vorn. Wichtige Effekte senken die Musik kurz
+    ab (`Music.ducken`).
+  - Effekte in `autoload/sfx.gd` (geschichtet: Anschlag, Körper, Ausklang; schwingende Körper aus
+    Einzeltönen je Material, Instrumente für die Oberflächen-Signale; 32 kHz; Bus „Effekte“),
+    im Hintergrund-Thread erzeugt, Varianten für häufige Klänge, Lautheit nach Gruppen (Oberfläche
+    leiser, Boss und Level-Aufstieg am stärksten), Drosselung 45 ms; jedes Kampf-Ereignis hat seinen
+    Klang (`Sfx.klang_fuer`). Der Sound-Selbsttest gleicht alle im Spielcode gespielten Klangnamen
+    mit dem Katalog ab. WAV-Export aller Klänge zum Anhören: `scripts/dev/klang_export.gd`.
+  - Atmo in `autoload/atmo.gd` (Autoload `Atmo`, Bus „Effekte“): leise Schleifen (10–12 s, fester
+    Zufall, nahtlos, im Hintergrund-Thread, Lautstärke schwankt im Spiel), dazu kurze Tupfer
+    (Tropfen, Böen, Rascheln, Hauchen, Zischen) zu zufälliger Zeit, Höhe und Lautstärke und seltene
+    Einzelklänge in je 3 Fassungen (Uhu, Kette, Steinschlag …, alle 6–28 s), rund 20 dB unter der
+    Musik. Stadt: Lagerfeuer und Brunnen, Lautstärke nach Abstand
+    des Helden (`Atmo.abstand`). Dungeon je Biom (`Atmo.biom_schicht`): Wald, Höhle, Ruinen, Krypta
+    (gruft), Höllenschlund (glut). Eine Szene meldet sich mit `Atmo.ort(self, …)` an; verlässt sie
+    den Baum, blendet die Atmo in 0,5 s aus (Echtzeit). Im Kampf und in Menüs schweigt sie.
   - Schritte: sehr leise, im Takt des Lauf-Hopsers (`Atmo.schritt_takt`, Landung = Schritt; `schritt`
     auf Stein/Pflaster, `schritt_weich` auf Waldboden), nur für den eigenen Helden.
 - **Optionen:** Tabs Audio (Gesamt/Musik/Effekte, stumm im Hintergrund), Anzeige (Fenstermodus,

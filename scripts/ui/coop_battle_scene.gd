@@ -104,6 +104,8 @@ func _on_net_message(_peer_id: int, type: String, data: Dictionary) -> void:
 			_round = int(data.get("round", _round))
 			_my_name = String(data.get("you", _my_name))
 			_refresh_info()
+			if not _my_down:
+				Sfx.play(&"zug")
 			_show_command_menu()
 
 
@@ -390,6 +392,10 @@ func _on_battle_ended(data: Dictionary) -> void:
 		center.visible = true
 	if not fled:
 		Music.play(&"sieg" if victory else &"niederlage", 0.25)
+	if victory and not _last_gains.is_empty():
+		if levels == 0:
+			Sfx.play(&"erfahrung")  # ein Level-Aufstieg klingt schon selbst
+		get_tree().create_timer(0.35).timeout.connect(Sfx.play.bind(&"gold"))
 	_ergebnis_freigeben = UiTheme.fokus_einsperren(center)
 	back.grab_focus.call_deferred()
 	# Level-Up: der Klang einmal, die eigene Karte leuchtet golden auf.
@@ -739,6 +745,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var knopf := KampfUi.zurueck_knopf(_action_box)
 	if knopf != null:
 		get_viewport().set_input_as_handled()
+		Sfx.play(&"zurueck")
 		knopf.pressed.emit()
 
 
