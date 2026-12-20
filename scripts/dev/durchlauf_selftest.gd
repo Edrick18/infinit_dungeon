@@ -1189,6 +1189,17 @@ func _test_raststaette(gs: Node) -> void:
 		return
 	dungeon._enemies.clear()
 	dungeon._gegner_max = 0
+	# Zwei [E]-Ereignisse in Reichweite: das nähere gilt, egal in welcher Reihenfolge.
+	var alle_ereignisse: Array = dungeon._events.duplicate()
+	var schrein := {"id": 990, "type": DungeonGenerator.EventType.SHRINE_HEAL, "pos": rast["pos"] + Vector2(56, 0)}
+	for reihe: Array in [[rast, schrein], [schrein, rast]]:
+		dungeon._events.assign(reihe)
+		for lage: Array in [[20.0, rast, "Raststätte"], [40.0, schrein, "Schrein"]]:
+			dungeon.player_pos = rast["pos"] + Vector2(lage[0], 0)
+			await _bilder(2)
+			_check(dungeon._ereignis_nah == lage[1],
+				"zwei Ereignisse in Reichweite (%s zuerst): %s ist näher und gilt" % ["Raststätte" if reihe[0] == rast else "Schrein", lage[2]])
+	dungeon._events.assign(alle_ereignisse)
 	gs.materials.clear()
 	gs.add_material(&"manabluete", 5)
 	gs.add_consumable(&"manatrank", 2)

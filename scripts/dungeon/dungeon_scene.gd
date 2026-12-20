@@ -782,6 +782,7 @@ func _lokale_kontakte() -> bool:
 	# Schreine verlangen [E] (Spieltest 2026-10-22: im Vorbeigehen verbrauchte
 	# Mana-Schreine bei voller MP).
 	var nah: Dictionary = {}
+	var nah_abstand := EREIGNIS_DIST  # bei mehreren in Reichweite gilt das nächste
 	for event in _events.duplicate():
 		var abstand := player_pos.distance_to(event["pos"])
 		if event["type"] == DungeonGenerator.EventType.RISK_CHEST:
@@ -789,8 +790,9 @@ func _lokale_kontakte() -> bool:
 				_open_risk_chest(event)
 				if _entering_battle:
 					return true
-		elif abstand < EREIGNIS_DIST:
+		elif abstand < nah_abstand:
 			nah = event
+			nah_abstand = abstand
 	if not nah.is_empty() and nah != _ereignis_nah:
 		_show_message(ereignis_text(nah))
 	_ereignis_nah = nah
