@@ -313,7 +313,7 @@ func _test_kampfregeln_wirkung() -> void:
 	_check(stufen == ([100, 200, 300, 300] as Array[int]), "Kampfrausch: Konzentrieren 100/200/300/300 (%s)" % [stufen])
 	var normal := _held("Normal")
 	battle.concentrate(normal)
-	_check(int(normal.get_status(Enums.Status.FOCUS)["potency"]) == Battle.FOCUS_STEP, "ohne Regel bleibt es bei +50 %")
+	_check(int(normal.get_status(Enums.Status.FOCUS)["potency"]) == Battle.FOCUS_STEP, "ohne Regel bleibt es bei +100 %")
 
 	# Polarität: Schwäche ×1,5 » ×2, Resistenz ×0,5 » ×0,25, nur einmal, nie Helden.
 	var pol := _karte(Sonderregeln.POLARITAET)

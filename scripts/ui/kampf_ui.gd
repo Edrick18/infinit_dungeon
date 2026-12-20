@@ -544,13 +544,85 @@ static func figur_luft(groesse: float) -> Control:
 	return luft
 
 
+## Standfestigkeit eines Bosses im Gegner-Schild (Host + Co-op-Gast): ein
+## Kästchen je Punkt, darauf Wort und Zahl. Ist sie leer, sagt er „GEBROCHEN“;
+## in der Taumel-Runde ist der ganze Balken golden und sagt „TAUMELT“. Ohne
+## Leiste (stand_max 0) unsichtbar.
+class StandBalken:
+	extends Control
+
+	const HOEHE := 15
+	const FUGE := 2.0
+
+	var _stand := 0
+	var _stand_max := 0
+	var _taumelt := false
+	var _text: Label
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(0, HOEHE)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		visible = false
+		_text = Label.new()
+		_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_text.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_text.grow_vertical = Control.GROW_DIRECTION_BOTH
+		_text.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
+		_text.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.95))
+		_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_text)
+
+	func setzen(stand: int, stand_max: int, taumelt: bool) -> void:
+		_stand = stand
+		_stand_max = stand_max
+		_taumelt = taumelt
+		visible = stand_max > 0
+		if taumelt:
+			_text.text = Loc.pick("TAUMELT · Schaden ×%s", "STAGGERED · damage ×%s") \
+				% Loc.zahl(Battle.TAUMEL_SCHADEN, 1).trim_suffix(",0").trim_suffix(".0")
+		elif stand <= 0:
+			_text.text = Loc.pick("GEBROCHEN · taumelt gleich", "BROKEN · staggers next")
+		else:
+			_text.text = Loc.pick("Standfestigkeit %d/%d", "Poise %d/%d") % [stand, stand_max]
+		# Dunkle Schrift auf Gold braucht weder Kontur noch Schatten (der Schatten
+		# des Themes ließ sie doppelt erscheinen).
+		_text.add_theme_color_override("font_color", UiTheme.KERBE if taumelt else UiTheme.TEXT_HELL)
+		_text.add_theme_constant_override("outline_size", 0 if taumelt else 4)
+		if taumelt:
+			_text.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+		else:
+			_text.remove_theme_color_override("font_shadow_color")
+		queue_redraw()
+
+	func _draw() -> void:
+		if _stand_max <= 0:
+			return
+		if _taumelt:
+			draw_rect(Rect2(Vector2.ZERO, size), UiTheme.GOLD)
+			return
+		var breite := (size.x - FUGE * (_stand_max - 1)) / _stand_max
+		for i in _stand_max:
+			var feld := Rect2(i * (breite + FUGE), 0, breite, size.y)
+			draw_rect(feld, Color(UiTheme.KERBE, 0.9))
+			if i < _stand:
+				draw_rect(feld, (Stil3D.PAL["stern"] as Color).darkened(0.3))
+			draw_rect(feld, UiTheme.MESSING, false, 1.0)
+
+
+static func stand_zeigen(schild: Dictionary, stand: int, stand_max: int, taumelt: bool) -> void:
+	(schild["stand"] as StandBalken).setzen(stand, stand_max, taumelt)
+
+
 ## Schild unter einer Gegner-Figur (Host + Co-op-Gast): eine flache
-## Rauchglas-Plakette mit Name, HP-Balken im Rahmen, einer Wertzeile (Rüstung,
-## Magie) und einer Chip-Zeile (Lücke der Rüstung, Typen, entdeckte Schwächen).
+## Rauchglas-Plakette mit Name, HP-Balken im Rahmen, bei Bossen der
+## Standfestigkeit, einer Wertzeile (Rüstung, Magie) und einer Chip-Zeile
+## (Lücke der Rüstung, Typen, entdeckte Schwächen).
 ## Vorher standen diese Zeilen klein und ohne Grund auf dem Hallenboden.
-## Liefert {"root", "name", "hp", "werte", "ruestung", "magie", "chips",
-## "luecke", "wissen"}; Wert- und Chip-Zeile brechen um, wenn der Platz bei
-## vielen Gegnern eng wird.
+## Liefert {"root", "name", "hp", "stand", "werte", "ruestung", "magie",
+## "chips", "luecke", "wissen"}; Wert- und Chip-Zeile brechen um, wenn der
+## Platz bei vielen Gegnern eng wird.
 static func gegner_schild(name: String, boss := false) -> Dictionary:
 	var tafel := PanelContainer.new()
 	var stil := UiTheme.glas_tafel()
@@ -575,6 +647,8 @@ static func gegner_schild(name: String, boss := false) -> Dictionary:
 	box.add_child(name_label)
 	var hp := balken(10, HP_GUT, true, false, true)
 	box.add_child(hp)
+	var stand := StandBalken.new()  # sichtbar erst mit stand_zeigen (Bosse)
+	box.add_child(stand)
 	var werte := HFlowContainer.new()
 	werte.alignment = FlowContainer.ALIGNMENT_CENTER
 	werte.add_theme_constant_override("h_separation", 8)
@@ -601,8 +675,8 @@ static func gegner_schild(name: String, boss := false) -> Dictionary:
 	wissen.add_theme_constant_override("separation", 4)
 	wissen.visible = false
 	chips.add_child(wissen)
-	return {"root": tafel, "name": name_label, "hp": hp, "werte": werte, "ruestung": zellen[0],
-		"magie": zellen[1], "chips": chips, "luecke": luecke, "wissen": wissen}
+	return {"root": tafel, "name": name_label, "hp": hp, "stand": stand, "werte": werte,
+		"ruestung": zellen[0], "magie": zellen[1], "chips": chips, "luecke": luecke, "wissen": wissen}
 
 
 ## Wertzeile eines Gegner-Schilds setzen: Minderung durch Rüstung und Magie,

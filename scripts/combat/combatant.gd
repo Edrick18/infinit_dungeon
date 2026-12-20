@@ -142,6 +142,11 @@ var signature_active := true          ## z.B. Steinpanzer: noch intakt?
 var boss_phase := 1
 var boss_add_id: StringName = &""     ## Archetyp der gerufenen Begleiter
 var charge_active := false            ## lädt gerade den Spezialangriff auf
+## Standfestigkeit (nur Bosse, sonst stand_max 0): direkte Treffer senken sie,
+## bei 0 taumelt der Boss bis Ende der Runde `taumel_bis` (Battle.taumelt).
+var stand_max := 0
+var stand := 0
+var taumel_bis := 0
 var charge_cooldown := 0
 var stance_counter := 0               ## Haltungs-Wechsel (Schattenbestie)
 var stance_physical := true

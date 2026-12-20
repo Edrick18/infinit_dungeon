@@ -116,7 +116,9 @@ func _im_korridor(wert: float, von: float, bis: float, label: String) -> void:
 const BOSS_KORRIDORE := [
 	[10, 10, 28, 100, 40.1, 3.8], [30, 30, 1, 100, 8.6, 2.3], [50, 50, 8, 100, 16.9, 2.8],
 	[100, 100, 19, 100, 31.3, 3.8], [150, 150, 29, 100, 44.9, 5.2],
-	[45, 50, 0, 4, 1.0, 1.0], [95, 100, 1, 16, 7.3, 2.6], [90, 100, 0, 4, 1.3, 0.7],
+	# Rückstand: seit „Brechen und entladen“ (2026-12-20) holt gutes Spiel einen
+	# Level-Rückstand zum Teil auf (vorher unter 4 %).
+	[45, 50, 3, 25, 1.0, 1.0], [95, 100, 10, 35, 7.3, 2.6], [90, 100, 3, 27, 1.3, 0.7],
 	[110, 100, 81, 100, 87.0, 2.0],
 ]
 
@@ -390,8 +392,8 @@ const WAECHTER_LAEUFE := 30
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
 const VERSCHLEISS_IST := [
 	[10, "standard", 100.0, 96.9, 77.5, 90.0, 11.9, 2.5, 0.4],
-	[30, "standard", 100.0, 96.1, 86.8, 56.7, 13.3, 2.4, 2.0],
-	[50, "standard", 96.7, 96.4, 81.5, 48.3, 19.7, 1.5, 2.3],
+	[30, "standard", 100.0, 96.1, 86.8, 56.7, 13.3, 2.4, 0.6],
+	[50, "standard", 96.7, 96.4, 81.5, 48.3, 19.7, 1.5, 0.6],
 	[100, "standard", 86.7, 97.3, 68.5, 42.3, 30.1, 0.1, 2.9],
 ]
 const VERSCHLEISS_KENNZAHLEN := ["boss_erreicht", "hp", "mp", "boss_sieg", "traenke", "aufstiege", "gefallene"]
@@ -400,9 +402,12 @@ const VERSCHLEISS_NAMEN := ["Boss erreicht %", "HP beim Boss %", "MP beim Boss %
 const VERSCHLEISS_TOLERANZ := [20.0, 8.0, 12.0, 25.0, 4.0, 0.5, 1.0]
 ## Ziele von Lutz. Stufe » {Kennzahl: [Ziel, Toleranz]}.
 const VERSCHLEISS_ZIELE := {
-	30: {"boss_erreicht": [95.0, 15.0], "boss_sieg": [45.0, 20.0]},
-	50: {"boss_erreicht": [85.0, 20.0], "boss_sieg": [45.0, 20.0]},
-	100: {"boss_sieg": [45.0, 20.0]},
+	# Lutz 2026-12-20: richtig gespielt 7 bis 8 von 10. Der Simulator entscheidet
+	# erst im eigenen Zug und weiß damit mehr als ein Spieler, der vor der Runde
+	# befiehlt, deshalb liegt sein Ziel etwas höher.
+	30: {"boss_erreicht": [95.0, 15.0], "boss_sieg": [82.0, 17.0]},
+	50: {"boss_erreicht": [85.0, 20.0], "boss_sieg": [82.0, 17.0]},
+	100: {"boss_sieg": [70.0, 20.0]},
 }
 ## Ziele, die das Spiel nicht auf ±7 trifft (siehe oben). Stufe » {Kennzahl: Ziel}.
 const VERSCHLEISS_OFFEN := {100: {"boss_erreicht": 70.0}}

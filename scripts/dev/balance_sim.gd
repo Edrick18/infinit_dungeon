@@ -324,6 +324,16 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 			if _ausbaufaehig(haupt, skill):
 				battle.use_skill(actor, skill, haupt)
 				return
+	# 3b. Brechen und entladen: wer zum Brechen nicht gebraucht wird, sammelt.
+	if _sammeln(battle, actor):
+		var fokus := actor.get_status(Enums.Status.FOCUS)
+		if fokus.is_empty() or int(fokus["potency"]) < Battle.FOCUS_MAX:
+			_letzte_aktion = "konzentrieren"
+			battle.concentrate(actor)
+		else:
+			_letzte_aktion = "verteidigen"
+			battle.defend(actor)
+		return
 	# 4. Angreifen: Skill, solange das Mana reicht (Waffen-Skills kosten seit
 	# der MP-Formel 1 MP + 3 % der Max-MP — Sparen lohnt sich nicht mehr).
 	if not angreifen.is_empty():
@@ -377,6 +387,23 @@ func _schutz_skill(actor: Combatant) -> Skill:
 ## Vor jeder neuen Runde (wie die Befehlsphase): lädt ein Boss auf oder ist
 ## ein Verbündeter unter 35 % HP, plant der Tank den Schutzwall — er steht
 ## dann ab Rundenbeginn; seinen Zug verbraucht er dafür.
+## Gegen Bosse mit Standfestigkeit sammeln statt schlagen: die Leiste ist schon
+## leer (das Fenster kommt), oder die Helden, die in dieser Runde noch dran sind,
+## leeren sie allein. Im Taumeln schlagen alle zu.
+func _sammeln(battle: Battle, actor: Combatant) -> bool:
+	for gegner in battle._living(battle.opponents_of(actor)):
+		if gegner.stand_max <= 0 or battle.taumelt(gegner):
+			continue
+		if gegner.stand <= 0:
+			return true
+		var spaeter := 0
+		for wer in battle._queue:
+			if wer != actor and wer.is_player and not wer.is_summon and wer.is_alive():
+				spaeter += wer.weapon_hit_count()
+		return spaeter >= gegner.stand
+	return false
+
+
 func _runde_planen(battle: Battle, party: Array[Combatant]) -> void:
 	if not battle._queue.is_empty():
 		return

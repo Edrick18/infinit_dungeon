@@ -35,8 +35,8 @@ const BOSS_DMG_RAMPE_ENDE := 60
 ## Siegquote. Gegen Spammen wirkt dagegen die Länge: Auf Stufe 30 bis 40
 ## haben Bosse deshalb viel HP und weniger Schaden (Lutz 2026-12-20). Die Werte wirken ungleichmäßig, weil sie auf
 ## BOSS_FRUEH aufsetzen (dort fällt der Faktor zwischen 30 und 40 von 2,5 auf 1).
-static var BOSS_HAERTE := [[20, 1.0, 1.0], [25, 1.2, 1.1], [30, 2.2, 1.7], [35, 1.95, 2.0], [40, 1.7, 3.3], [50, 1.3, 2.4],
-		[75, 1.3, 2.2], [100, 1.3, 1.75], [150, 1.3, 1.1]]
+static var BOSS_HAERTE := [[20, 1.0, 1.0], [25, 1.02, 1.0], [30, 1.5, 1.34], [35, 1.26, 1.6], [40, 1.05, 2.75],
+		[50, 0.8, 1.83], [75, 0.92, 1.63], [100, 0.99, 1.55], [150, 1.06, 0.98]]
 
 
 static func boss_haerte_hp(tier: int) -> float:
@@ -52,11 +52,20 @@ static func boss_haerte_schaden(tier: int) -> float:
 ## Schadens-Faktor, ab Stufe 30 voll, bis Stufe 20 ohne Wirkung. Schlüssel sind
 ## Strings (StringNames verschieben die Sortierung der Sim).
 static var BOSS_TYP_SCHADEN := {
-	"schattenbestie": 0.55, "troll": 0.6, "demonenkonig": 0.65, "hexenmeisterin": 0.7,
-	"verfluchtbock": 0.83, "todesmeister": 0.85, "kristallkoenigin": 0.88, "baer": 1,
-	"nekromant": 1.03, "golem": 1.04, "kultist": 1.4, "schleimgott": 1.4,
+	"schattenbestie": 0.47, "troll": 0.62, "demonenkonig": 0.47, "hexenmeisterin": 0.44,
+	"verfluchtbock": 0.71, "todesmeister": 0.69, "kristallkoenigin": 0.93, "baer": 1.15,
+	"nekromant": 1.26, "golem": 0.98, "kultist": 1.62, "schleimgott": 1.95,
 	"aschekoloss": 1.6,
 }
+
+
+## HP-Ausgleich je Boss-Typ, wie oben ab Stufe 30 voll. Der Haltungswechsel der
+## Schattenbestie zog ihre Kämpfe auf 16 bis 20 Runden.
+static var BOSS_TYP_LEBEN := {"schattenbestie": 0.82}
+
+
+static func boss_typ_leben(id: StringName, tier: int) -> float:
+	return lerpf(1.0, float(BOSS_TYP_LEBEN.get(String(id), 1.0)), clampf((tier - 20) / 10.0, 0.0, 1.0))
 
 
 static func boss_typ_schaden(id: StringName, tier: int) -> float:
@@ -689,7 +698,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		var boss := build(archetype, tier, rng, boss_modifiers, card.biome, boss_element)
 		boss.display_name = "Boss: " + boss.display_name
 		boss.ist_bossgegner = true
-		boss.max_hp = roundi(boss.max_hp * boss_hp_faktor(tier))
+		boss.max_hp = roundi(boss.max_hp * boss_hp_faktor(tier) * boss_typ_leben(archetype.id, tier))
 		boss.hp = boss.max_hp
 		boss.eigenheit = &""  # Bosse: Signaturen statt Eigenheiten
 		boss.loot_mult *= 1.5

@@ -204,6 +204,9 @@ func _apply_state(data: Dictionary) -> void:
 			panel["mp"].value = int(unit.get("mp", 0))
 		var status_names: Array = unit.get("st", [])
 		panel["status"].text = ", ".join(status_names)
+		if panel.has("schild"):
+			KampfUi.stand_zeigen(panel["schild"], int(unit.get("stand", 0)),
+				int(unit.get("stand_max", 0)), bool(unit.get("taumelt", false)))
 		if panel.has("plan"):
 			KampfUi.karte_zeilen(panel)
 		# Element-Wissen des Hosts (▲ schwach · ▼ resistent) — nur bei Änderung neu.
@@ -466,8 +469,9 @@ func _show_command_menu() -> void:
 	focus.text = Loc.pick("Konzentrieren", "Focus")
 	BefehlsFenster.befehl(focus, "konzentrieren")
 	focus.tooltip_text = Loc.pick(
-		"Opfert den Zug: nächster Angriff +50% Schaden (stapelbar bis +200%).",
-		"Sacrifices the turn: next attack +50% damage (stacks up to +200%).") + " " + Battle.fokus_regel()
+		"Opfert den Zug: nächster Angriff +%d%% Schaden (stapelbar bis +%d%%).",
+		"Sacrifices the turn: next attack +%d%% damage (stacks up to +%d%%).") \
+		% [Battle.FOCUS_STEP, Battle.FOCUS_MAX] + " " + Battle.fokus_regel()
 	focus.pressed.connect(func() -> void:
 		_send_pick({"kind": "focus"}))
 	_action_box.add_child(focus)

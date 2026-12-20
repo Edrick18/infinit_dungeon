@@ -291,7 +291,7 @@ static func befehl_gesperrt(card: DungeonCard, art: String) -> String:
 	return ""
 
 
-## Kampfrausch-Konzentrieren: +100 % je Zug, höchstens +300 % (statt +50/+200).
+## Kampfrausch-Konzentrieren: +100 % je Zug, höchstens +300 % (statt +100/+200).
 static func rausch_konzentrieren(battle: Battle, actor: Combatant) -> void:
 	if battle.is_over:
 		return

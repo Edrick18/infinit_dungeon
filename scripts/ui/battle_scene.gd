@@ -757,7 +757,10 @@ func _unit_data(combatant: Combatant, side: String) -> Dictionary:
 		"sw": [] if combatant.is_player else KampfUi.element_wissen(combatant),
 		"wk": "" if combatant.is_player else combatant.wissens_schluessel(),
 		"sid": combatant.statuses.map(func(entry: Dictionary) -> int: return int(entry["status"])),
-		"sh": int(combatant.get_status(Enums.Status.SHIELD).get("potency", 0))}
+		"sh": int(combatant.get_status(Enums.Status.SHIELD).get("potency", 0)),
+		# Standfestigkeit (nur Bosse, sonst stand_max 0).
+		"stand": _stand_jetzt(combatant), "stand_max": combatant.stand_max,
+		"taumelt": _taumelt_jetzt(combatant)}
 
 
 func _broadcast_plans() -> void:
@@ -914,8 +917,9 @@ func _show_actions(actor: Combatant) -> void:
 	focus.text = Loc.pick("Konzentrieren", "Focus")
 	BefehlsFenster.befehl(focus, "konzentrieren")
 	focus.tooltip_text = Loc.pick(
-		"Opfert den Zug: nächster Angriff +50% Schaden (stapelbar bis +200%).",
-		"Sacrifices the turn: next attack +50% damage (stacks up to +200%).")
+		"Opfert den Zug: nächster Angriff +%d%% Schaden (stapelbar bis +%d%%).",
+		"Sacrifices the turn: next attack +%d%% damage (stacks up to +%d%%).") \
+		% [Battle.FOCUS_STEP, Battle.FOCUS_MAX]
 	if Sonderregeln.hat(_regel_karte(), Sonderregeln.KAMPFRAUSCH):
 		focus.tooltip_text = Loc.pick(
 			"Opfert den Zug: nächster Angriff +%d%% Schaden (stapelbar bis +%d%%, Kampfrausch).",
@@ -2216,7 +2220,15 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	preview_label.add_theme_font_size_override("font_size", 13)
 	preview_label.add_theme_constant_override("outline_size", 5)
 	preview_label.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.9))
-	box.add_child(preview_label)
+	if enemy.stand_max > 0:
+		# Die Standfestigkeit macht das Boss-Schild höher: Die Vorschau steht
+		# dafür in der Luft ÜBER dem Schild, die Spalte wächst insgesamt nicht.
+		preview_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		preview_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		preview_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		luft.add_child(preview_label)
+	else:
+		box.add_child(preview_label)
 
 	var status_label := Label.new()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2288,6 +2300,13 @@ func _enemy_tooltip(enemy: Combatant) -> String:
 	if not type_names.is_empty():
 		lines.append(Loc.pick("Typen: ", "Types: ") + ", ".join(type_names))
 	lines.append(abwehr_text(enemy))
+	if enemy.stand_max > 0:
+		var stand_zeile := Loc.pick("Standfestigkeit: Direkte Treffer senken sie (Schwäche: 2). Bei 0 taumelt der Boss in der nächsten Runde.",
+			"Poise: direct hits lower it (weakness: 2). At 0 the boss staggers in the next round.")
+		if enemy.level > Battle.STAND_AB:
+			stand_zeile += Loc.pick(" Solange er steht, erleidet er weniger Schaden.",
+				" While it stands, it takes less damage.")
+		lines.append(stand_zeile)
 	for element in elements:
 		if not element_hinweis(element).is_empty():
 			lines.append(element_hinweis(element))
@@ -2360,6 +2379,8 @@ func _refresh_all() -> void:
 			panel["name"].text = combatant.display_name
 		if panel.has("schild"):
 			_abwehr_zeigen(combatant, panel["schild"])
+			KampfUi.stand_zeigen(panel["schild"], _stand_jetzt(combatant), combatant.stand_max,
+				_taumelt_jetzt(combatant))
 		var names: Array[String] = []
 		if combatant.charge_active:
 			names.append(Loc.pick("⚡ LÄDT AUF", "⚡ CHARGING"))
@@ -2377,6 +2398,20 @@ func _refresh_all() -> void:
 			_buehne.status_setzen(combatant, ids if combatant.is_alive() else [])
 		panel["root"].modulate = Color.WHITE if combatant.is_alive() \
 			else UiTheme.INAKTIV
+
+
+## Taumelt der Boss in der Runde, um die es gerade geht? In der Befehlsphase
+## ist das die kommende.
+func _taumelt_jetzt(c: Combatant) -> bool:
+	return c.is_alive() and (battle.taumelt(c) if _resolving else battle.taumelt_geplant(c))
+
+
+## Anzuzeigende Standfestigkeit: in genau dieser Befehlsphase schon die volle.
+func _stand_jetzt(c: Combatant) -> int:
+	# Nach der Taumel-Runde räumt Battle erst beim Rundenstart auf.
+	if not _resolving and c.taumel_bis > 0 and c.taumel_bis <= battle.round_number:
+		return c.stand_max
+	return c.stand
 
 
 ## Zugreihenfolge-Leiste: aktueller Kämpfer (groß, Goldrahmen) und die
@@ -2776,7 +2811,8 @@ func _boss_auftritt() -> void:
 	if BOSS_HINWEISE.has(boss.boss_signature):
 		hinweise.append(Loc.pick(BOSS_HINWEISE[boss.boss_signature][0], BOSS_HINWEISE[boss.boss_signature][1]))
 	if boss.level >= Battle.BANNWELLE_AB_STUFE:
-		hinweise.append(Loc.pick("Bannwelle: hebt aufgebaute Stärkungen auf", "Disruptive wave: dispels built-up buffs"))
+		hinweise.append(Loc.pick("Bannwelle: hebt aufgebaute Stärkungen auf (Konzentration bleibt)",
+			"Disruptive wave: dispels built-up buffs (focus stays)"))
 	for aura in boss.get_meta(&"auren", []):
 		hinweise.append(Loc.pick("%s: stärkt seine Gruppe", "%s: empowers its group") % aura[2])
 	# Name ohne Modifikator-Liste — die stehen als Hinweis darunter.

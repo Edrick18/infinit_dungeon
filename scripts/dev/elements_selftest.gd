@@ -191,7 +191,6 @@ func _test_fokus_und_stacks() -> void:
 		var direkt_ohne := hp - ziel.hp
 		var stacks_ohne: int = ziel.get_status(status)["potency"]
 		kampf.concentrate(zauberer)
-		kampf.concentrate(zauberer)
 		hp = ziel.hp
 		kampf.use_skill(zauberer, _spell(element_id), ziel)
 		var direkt_mit := hp - ziel.hp
@@ -208,7 +207,6 @@ func _test_fokus_und_stacks() -> void:
 	var target := _fighter("Ziel", false, 500)
 	battle.start([caster], [target])
 	# Trifft nichts, bleibt die Konzentration für den nächsten Angriff.
-	battle.concentrate(caster)
 	battle.concentrate(caster)
 	target.eigenheit = &"feuerseele"
 	battle.use_skill(caster, _spell(&"elem_fire"), target)

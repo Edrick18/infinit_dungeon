@@ -584,11 +584,11 @@ func _test_concentrate() -> void:
 
 	battle.concentrate(hero)
 	var focus := hero.get_status(Enums.Status.FOCUS)
-	_check(not focus.is_empty() and int(focus["potency"]) == 50,
-		"einmal konzentrieren: +50%")
+	_check(not focus.is_empty() and int(focus["potency"]) == 100,
+		"einmal konzentrieren: +100%")
 	battle.concentrate(hero)
-	_check(int(hero.get_status(Enums.Status.FOCUS)["potency"]) == 100,
-		"stapelt: zweimal = +100%")
+	_check(int(hero.get_status(Enums.Status.FOCUS)["potency"]) == 200,
+		"stapelt: zweimal = +200%")
 	for i in 10:
 		battle.concentrate(hero)
 	_check(int(hero.get_status(Enums.Status.FOCUS)["potency"]) == battle.FOCUS_MAX,

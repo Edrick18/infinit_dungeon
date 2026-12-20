@@ -198,6 +198,11 @@ func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
 	_erschoepfen.clear()
 	vorrang.clear()
 	_pending_echoes.clear()
+	for gegner in enemies:
+		if gegner.is_boss:
+			gegner.stand_max = STAND_PUNKTE
+			gegner.stand = STAND_PUNKTE
+			gegner.taumel_bis = 0
 
 
 ## Liefert den nächsten handlungsfähigen Kämpfer. Verarbeitet dabei
@@ -560,7 +565,7 @@ func _ueberschlag(actor: Combatant, von: Combatant, menge: int) -> void:
 	for anderer in _living(opponents_of(actor)):
 		if anderer == von:
 			continue
-		var dealt := anderer.take_damage(menge)
+		var dealt := anderer.take_damage(_stand_schaden(anderer, menge))
 		_fx(&"waffe", von, anderer, {"fern": false})
 		log_line.emit(Loc.pick("Überschlag: %d Schaden an %s!", "Overflow: %d damage to %s!")
 			% [dealt, anderer.display_name])
@@ -700,10 +705,10 @@ func use_consumable(actor: Combatant, item: ConsumableDef, target: Combatant) ->
 
 
 ## Konzentrieren (DQ-Psyche-Up): opfert den Zug — der nächste Angriff macht
-## +50% Schaden, stapelbar bis +200%. Wird beim nächsten Angriff mit direktem
+## +100% Schaden, stapelbar bis +200%. Wird beim nächsten Angriff mit direktem
 ## Treffer verbraucht (auch vom Direktteil eines Feuer- oder Gifttreffers;
 ## Brand-/Gift-Stacks verstärkt sie nicht, siehe _direkt_getroffen).
-const FOCUS_STEP := 50
+const FOCUS_STEP := 100
 const FOCUS_MAX := 200
 
 func concentrate(actor: Combatant) -> void:
@@ -1014,6 +1019,74 @@ const PHASE4_SCHWELLE := 0.15      ## Boss-Aufstieg „phase“
 static func _signatur2(boss: Combatant) -> bool:
 	return &"signatur" in boss.boss_aufstiege
 
+# --- Standfestigkeit („Brechen und entladen“, Lutz 2026-12-20) ----------------
+## Jeder Boss hat eine Leiste. Direkte Treffer der Helden senken sie, Element-
+## Schwächen doppelt. Steht er, nimmt er weniger Schaden. Ist sie leer, verfällt
+## seine Aufladung und er taumelt die ganze NÄCHSTE Runde: er handelt nicht und
+## nimmt ein Vielfaches an Schaden. Danach steht er wieder voll. Weil das Fenster
+## erst mit der nächsten Runde beginnt, sieht man es vor den Befehlen und hat
+## darin genau einen Zug je Held — dafür lohnt das Ansparen.
+static var STAND_PUNKTE := 12
+static var STAND_SCHADEN := 0.5   ## Schaden am stehenden Boss (ab Stufe 30)
+static var TAUMEL_SCHADEN := 3.0  ## Schaden am taumelnden Boss
+const STAND_AB := 10              ## bis hier nimmt ein stehender Boss vollen Schaden
+const STAND_VOLL := 30
+
+
+## Taumelt er in der laufenden Runde?
+func taumelt(c: Combatant) -> bool:
+	return c.stand_max > 0 and c.taumel_bis > 0 and c.taumel_bis == round_number
+
+
+## Taumelt er in der Runde, für die gerade befohlen wird? Zwischen zwei Runden
+## ist das die kommende.
+func taumelt_geplant(c: Combatant) -> bool:
+	if not _queue.is_empty():
+		return taumelt(c)
+	return c.stand_max > 0 and c.taumel_bis == round_number + 1
+
+
+## `geplant`: für die Schadensvorschau beim Befehlen.
+func stand_faktor(c: Combatant, geplant := false) -> float:
+	if c.stand_max <= 0:
+		return 1.0
+	if taumelt_geplant(c) if geplant else taumelt(c):
+		return TAUMEL_SCHADEN
+	return lerpf(1.0, STAND_SCHADEN, clampf(float(c.level - STAND_AB) / (STAND_VOLL - STAND_AB), 0.0, 1.0))
+
+
+func _stand_schaden(target: Combatant, amount: int, geplant := false) -> int:
+	if target.stand_max <= 0 or amount <= 0:
+		return amount
+	return maxi(1, roundi(amount * stand_faktor(target, geplant)))
+
+
+## Ein direkter Treffer der Helden nimmt Standfestigkeit (Schwäche: 2).
+func _stand_treffer(attacker: Combatant, target: Combatant) -> void:
+	if target.stand <= 0 or not attacker.is_player or not target.is_alive():
+		return
+	var schwaeche := _treffer_element >= 0 and (target.element_faktor(_treffer_element) > 1.0
+		or (_treffer_element == Enums.Element.HOLY and target.is_undead))
+	target.stand = maxi(0, target.stand - (2 if schwaeche else 1))
+	if target.stand > 0:
+		return
+	target.taumel_bis = round_number + 1
+	target.charge_active = false
+	_fx(&"status", attacker, target, {"status": Enums.Status.STUN})
+	log_line.emit(Loc.pick("%s ist gebrochen: in der nächsten Runde taumelt er, setzt aus und nimmt %s-fachen Schaden!",
+		"%s is broken: next round it staggers, cannot act and takes %s times the damage!")
+		% [target.display_name, Loc.zahl(TAUMEL_SCHADEN, 1).trim_suffix(",0").trim_suffix(".0")])
+
+
+## Rundenbeginn: wer ausgetaumelt hat, steht wieder mit voller Leiste.
+func _stand_erholen() -> void:
+	for gegner in enemies:
+		if gegner.stand_max > 0 and gegner.taumel_bis > 0 and round_number > gegner.taumel_bis:
+			gegner.stand = gegner.stand_max
+			gegner.taumel_bis = 0
+			log_line.emit(Loc.pick("%s fängt sich wieder.", "%s recovers its footing.") % gegner.display_name)
+
+
 ## Boss-Zugbeginn: Entfesselung > neue Aufladung > Signature-Pflege.
 ## true = der Zug ist verbraucht.
 func _boss_pre_turn(actor: Combatant) -> bool:
@@ -1109,7 +1182,9 @@ func _bannwelle(actor: Combatant) -> bool:
 		return false
 	var helden_stufen := 0
 	for held in helden:
-		helden_stufen += _stufen_summe(held, HELDEN_BUFFS)
+		# Konzentration lässt die Welle stehen: das Ansparen für das Taumeln
+		# soll planbar bleiben (Lutz 2026-12-20).
+		helden_stufen += _stufen_summe(held, HELDEN_BUFFS) - (1 if held.has_status(Enums.Status.FOCUS) else 0)
 	var lohnt := float(helden_stufen) / helden.size() >= BANNWELLE_STUFEN_JE_HELD \
 		or _stufen_summe(actor, BOSS_DEBUFFS) >= BANNWELLE_BOSS_STUFEN
 	if not lohnt or rng.randf() >= BANNWELLE_CHANCE:
@@ -1118,14 +1193,14 @@ func _bannwelle(actor: Combatant) -> bool:
 	_fx(&"bannwelle", actor, actor)
 	for held in helden:
 		for entry in held.statuses.duplicate():
-			if entry["status"] in HELDEN_BUFFS:
+			if entry["status"] in HELDEN_BUFFS and entry["status"] != Enums.Status.FOCUS:
 				held.statuses.erase(entry)
 		_fx(&"status", actor, held, {"status": Enums.Status.CLEANSE})
 	for entry in actor.statuses.duplicate():
 		if entry["status"] in BOSS_DEBUFFS:
 			actor.statuses.erase(entry)
-	log_line.emit(Loc.pick("🌀 %s entfesselt eine Bannwelle! Alle Stärkungen der Helden verfliegen — und seine Schwächungen auch.",
-		"🌀 %s unleashes a disruptive wave! All of the heroes' buffs vanish — and its own debuffs too.")
+	log_line.emit(Loc.pick("🌀 %s entfesselt eine Bannwelle! Die Stärkungen der Helden verfliegen — und seine Schwächungen auch. Konzentration bleibt.",
+		"🌀 %s unleashes a disruptive wave! The heroes' buffs vanish — and its own debuffs too. Focus remains.")
 		% actor.display_name)
 	return true
 
@@ -1381,6 +1456,7 @@ func initiative(combatant: Combatant) -> float:
 
 func _start_new_round() -> void:
 	round_number += 1
+	_stand_erholen()
 	var all := _living(players)
 	all.append_array(_living(enemies))
 	# Überraschung (Dungeon: von hinten erwischt): in Runde 1 handelt nur
@@ -1525,7 +1601,7 @@ func preview_mitigated(attacker: Combatant, target: Combatant, raw: float,
 	var abwehr := target.get_status(Enums.Status.EISERNE_ABWEHR)
 	if not abwehr.is_empty() and axis == Enums.DamageAxis.PHYSICAL:
 		amount = roundi(amount * (1.0 - abwehr["potency"] / 100.0))
-	return maxi(1, amount)
+	return _stand_schaden(target, maxi(1, amount), true)
 
 
 ## Gift und Blutung bleiben bis zur Kur und stapeln sich mit jedem Treffer —
@@ -1623,6 +1699,7 @@ func _process_turn_start(actor: Combatant) -> bool:
 				var burn_dmg: int = entry["potency"]
 				if actor.is_player:  # Schutz der Helden — Gegner-Brand der Spieler bleibt Burst
 					burn_dmg = mini(burn_dmg, maxi(1, roundi(actor.max_hp * BRAND_DECKEL_PROZENT / 100.0)))
+				burn_dmg = _stand_schaden(actor, burn_dmg)
 				_fx(&"dot", null, actor, {"element": Enums.Element.FIRE})
 				actor.take_damage(burn_dmg)
 				log_line.emit(Loc.pick("%s erleidet %d Brand-Schaden.", "%s takes %d burn damage.") % [actor.display_name, burn_dmg])
@@ -1631,13 +1708,13 @@ func _process_turn_start(actor: Combatant) -> bool:
 					actor.statuses.erase(entry)
 				continue
 			Enums.Status.POISON_DOT:
-				var poison_dmg := _dot_gedeckelt(actor, int(entry["potency"]))
+				var poison_dmg := _stand_schaden(actor, _dot_gedeckelt(actor, int(entry["potency"])))
 				_fx(&"dot", null, actor, {"element": Enums.Element.POISON})
 				actor.take_damage(poison_dmg)
 				log_line.emit(Loc.pick("%s erleidet %d Gift-Schaden.", "%s takes %d poison damage.") % [actor.display_name, poison_dmg])
 				continue  # Gift läuft nie von selbst ab
 			Enums.Status.BLEED:
-				var bleed_dmg := _dot_gedeckelt(actor, int(entry["potency"]))
+				var bleed_dmg := _stand_schaden(actor, _dot_gedeckelt(actor, int(entry["potency"])))
 				_fx(&"dot", null, actor, {"element": -1})
 				actor.take_damage(bleed_dmg)
 				log_line.emit(Loc.pick("%s erleidet %d Blutungs-Schaden.", "%s takes %d bleed damage.") % [actor.display_name, bleed_dmg])
@@ -1670,6 +1747,9 @@ func _process_turn_start(actor: Combatant) -> bool:
 	for entry in actor.statuses.duplicate():
 		if entry["turns"] <= 0 and entry["status"] not in Combatant.STACKING_STATUSES:
 			actor.statuses.erase(entry)
+	if taumelt(actor):
+		stunned = true
+		log_line.emit(Loc.pick("%s taumelt und setzt aus!", "%s staggers and skips the turn!") % actor.display_name)
 	# Betäubung/Einfrieren BRICHT die Boss-Aufladung — das Gegenspiel.
 	if stunned and actor.charge_active:
 		actor.charge_active = false
@@ -2588,7 +2668,8 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		log_line.emit(Loc.pick("%s pariert!", "%s parries!") % target.display_name)
 		_fx(&"block", attacker, target)
 		_retaliating = true
-		var gegen := attacker.take_damage(maxi(1, roundi(target.weapon_damage() * Combatant.SCHWERT_RIPOSTE)))
+		var gegen := attacker.take_damage(_stand_schaden(attacker,
+			maxi(1, roundi(target.weapon_damage() * Combatant.SCHWERT_RIPOSTE))))
 		log_line.emit(Loc.pick("Gegenschlag: %d Schaden an %s.", "Riposte: %d damage to %s.") % [gegen, attacker.display_name])
 		_retaliating = false
 		_ueberschuss = 0
@@ -2722,6 +2803,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		and (attacker.weapon_family() == &"stumpf" or attacker.meister(&"stumpf"))
 	if stumpf:
 		target.armor_shred = mini(Combatant.ZERTRUEMMERN_MAX, target.armor_shred + STUMPF_ZERTRUEMMERN)
+	amount = _stand_schaden(target, amount)
 	if target.eigenheit == &"plattenpanzer" and amount > 1 \
 			and amount < _platten_schwelle(target):
 		amount = 1
@@ -2740,6 +2822,8 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 			"%s is tough and survives the hit with 1 HP!") % target.display_name)
 	_ueberschuss = maxi(0, amount - target.hp)
 	var dealt_final := target.take_damage(amount)
+	if dealt_final > 0:
+		_stand_treffer(attacker, target)
 	if not target.is_alive():
 		_letzter_treffer[target] = {"heilig": _treffer_element == Enums.Element.HOLY,
 			"stumpf": stumpfer_treffer}
@@ -2780,15 +2864,15 @@ func _retaliate(attacker: Combatant, target: Combatant, dealt: int,
 	_retaliating = true
 	var counter := target.get_status(Enums.Status.COUNTER)
 	if not counter.is_empty() and axis == Enums.DamageAxis.PHYSICAL:
-		var back := attacker.take_damage(maxi(1,
-			roundi(target.weapon_damage() * counter["potency"] / 100.0)))
+		var back := attacker.take_damage(_stand_schaden(attacker, maxi(1,
+			roundi(target.weapon_damage() * counter["potency"] / 100.0))))
 		log_line.emit(Loc.pick("%s kontert: %d Schaden an %s!",
 			"%s counters: %d damage to %s!")
 			% [target.display_name, back, attacker.display_name])
 	var thorns := target.get_status(Enums.Status.THORNS)
 	if not thorns.is_empty():
-		var reflected := attacker.take_damage(maxi(1,
-			roundi(dealt * thorns["potency"] / 100.0)))
+		var reflected := attacker.take_damage(_stand_schaden(attacker, maxi(1,
+			roundi(dealt * thorns["potency"] / 100.0))))
 		log_line.emit(Loc.pick("Vergeltung! %s erleidet %d Schaden.",
 			"Retribution! %s suffers %d damage.")
 			% [attacker.display_name, reflected])

@@ -147,8 +147,9 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     **Ziele von Lutz (2026-11-13)**, Ausstattung „standard“, alle Gruppen bekämpft, ein Abschnitt:
     Boss erreichen rund 95 / 85 / 70 % auf Stufe 30 / 50 / 100, Boss besiegen aus diesem Stand
     rund 90 / 70 / 50 %; Stufe 10 bleibt leicht, Bosse bleiben gefährlich.
-    **Seit 2026-12-19** gilt für den Boss-Sieg ab Stufe 30: klug gespielt 40 bis 50 % nach einem
-    Abschnitt. Die folgenden Messstände stammen von vor den zäheren Kämpfen, den neuen
+    **Seit 2026-12-20** gilt für den Boss-Sieg ab Stufe 30: richtig gespielt (brechen, ansparen)
+    7 bis 8 von 10, wer nur draufhaut höchstens 2 von 10 (vorher seit 2026-12-19: klug 40 bis
+    50 %). Die folgenden Messstände stammen von vor den zäheren Kämpfen, den neuen
     Gruppen-Rollen und den harten Bossen (Abschnitt 5) und sind neu zu messen.
     **Ursache der Niederlagen vor dem Boss** (Messung vor dem Gruppen-Deckel): Die Party stirbt
     nicht an einem einzelnen Schlag, sondern mit leerem Mana. Rund 77 % der tödlichen Kämpfe
@@ -486,15 +487,15 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   36 %, Stufe 30 rund 65 % (vor den harten Bossen). Sofort-Tode von Nicht-Tanks aus voller HP: auf
   Stufe 50 und 100 jetzt 14 bis 19 % der Treffer (Grenze im Test 20 %). Stufe 1 und 2 bleiben leicht.
 - **Harte Bosse (Lutz 2026-12-19):** ab Stufe 30 haben Bosse deutlich mehr HP und Schaden (der
-  Anstieg beginnt schon darunter). Ziel: Eine klug spielende Party gewinnt nach einem Abschnitt 40
-  bis 50 % der Bosskämpfe (gemessen: 45 % auf Stufe 30, 46 % auf 40, 52 % auf 50, 45 % auf 100;
-  ohne Tränke im Einzelkampf Stufe 30 rund 9 %, 50 rund 17 %, 100 rund 31 %). `EnemyFactory.BOSS_HAERTE` führt Stützstellen je Stufe mit getrenntem HP- und Schadensfaktor
-  (dazwischen linear, darüber gleich). `BOSS_TYP_SCHADEN` gleicht den Schaden je Boss-Typ aus (voll ab
-  Stufe 30, bis Stufe 20 ohne Wirkung), sonst wären Troll und Dämonen-König unbesiegbar.
-- **Gegen Spammen (Lutz 2026-12-20):** Auf Stufe 30 bis 40 haben Bosse viel HP und weniger Schaden;
-  ein Kampf dauert 10 bis 13 Runden. Mit viel Schaden war er ein Wettrennen, in dem sich Heilen und
-  Stärken nicht lohnten. Gemessen Stufe 30: klug 45 %, stärkster Angriff plus Heilen 27 %, nur
-  Angriff 12 %; Stufe 40: 46 % gegen 18 %.
+  Anstieg beginnt schon darunter). `EnemyFactory.BOSS_HAERTE` führt Stützstellen je Stufe mit
+  getrenntem HP- und Schadensfaktor (dazwischen linear, darüber gleich). `BOSS_TYP_SCHADEN` gleicht
+  den Schaden je Boss-Typ aus, `BOSS_TYP_LEBEN` die HP (nur Schattenbestie); beides voll ab Stufe
+  30, bis Stufe 20 ohne Wirkung.
+- **Messstand 2026-12-20** (Einzelkampf, Befehle vor der Runde, Standard-Tränke): Stufe 30 auf
+  gleichem Level richtig gespielt 68 %, nur stärkster Angriff plus Heilen 14 %; mit zwei Leveln mehr
+  (Stand nach einem Abschnitt) 68 gegen 27 %; Stufe 50 mit einem Level mehr 78 gegen 30 %. Ein
+  Kampf dauert 10 bis 12 Runden. Der Abschnitts-Simulator entscheidet erst im eigenen Zug und
+  kommt auf Stufe 30 und 50 auf rund 90 %.
 - 12 Grundtypen können Boss sein, 3 nur als Boss (Schleimgott, Todesmeister, Dämonen-König).
 - **Signaturen** ab Stufe 3: Wut (Bär), Steinpanzer (Golem), Regeneration (Troll), Beschwören
   (Kultist, Nekromant), Gefolge (Hexenmeisterin, Verfluchter Bock, Kristallkönigin: Phase 2 ein,
@@ -505,8 +506,19 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   eine Stärke aus dem Baukasten, je Karte fest: vierte Phase (15 %), Kombo aus dem Biom, zweite
   Signatur-Stufe oder Aufladung alle 3 Züge. Sim (N=200, gleiches Level): 50 » 87→86 %,
   100 » 73→67 %, 150 » 64→58 %, 200 » 80→74 %; unter 50 unverändert.
-- **Aufladung:** alle 4 eigenen Züge ein angekündigter Flächenangriff (×1,25), Betäuben bricht ihn.
+- **Brechen und entladen (Lutz 2026-12-20):** Ein Bosskampf soll Entscheidungen verlangen, nicht nur
+  dauern; nur auf die Aufladung zu verteidigen ist Reagieren, keine Strategie, und kein Boss darf
+  neue Skills voraussetzen. Jeder Boss hat **Standfestigkeit** (`Battle.STAND_PUNKTE` = 12): jeder
+  direkte Treffer nimmt 1, eine Element-Schwäche 2, Brand/Gift/Blutung nichts. Solange er steht,
+  erleidet er oberhalb von Stufe 10 weniger Schaden (gleitend bis ×0,5 ab Stufe 30). Bei 0 verfällt
+  seine Aufladung, und in der **nächsten** Runde taumelt er: kein Zug, ×3 Schaden. Danach ist die
+  Leiste wieder voll. Weil das Fenster erst mit der nächsten Runde beginnt, steht es beim Befehlen
+  fest und gibt jedem Helden genau einen Zug. **Konzentrieren** gibt dafür +100 % je Zug (bis +200 %,
+  vorher +50 %). Die Entscheidung je Runde: brechen, ansparen oder heilen.
+- **Aufladung:** alle 4 eigenen Züge ein angekündigter Flächenangriff (×1,25), Betäuben oder Brechen
+  verhindert ihn.
 - **Bannwelle** ab Stufe 20: hebt Helden-Buffs auf und Boss-Debuffs ab, sobald sich das lohnt.
+  Konzentration lässt sie stehen und zählt nicht als Anlass.
 - **Vernichtende Treffer:** +10 % Krit, Krit ×2. Kontrolle: halbe Chance, +50 % Resistenz je Erfolg.
 - Nachschub-Wellen bei 66 % und 33 % HP.
 - Werte: HP ×6 (Rampe +1,2 %/Stufe von 10 bis 60), Schaden ×1,9 (Rampe bis ×2,5 auf 60), dazu die
