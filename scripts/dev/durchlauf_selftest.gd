@@ -428,6 +428,11 @@ func _test_lauf(gs: Node) -> void:
 		return
 	_check(gs.party.all(func(h: Combatant) -> bool: return h.hp == h.max_hp and h.mp == h.max_mp),
 		"der Start des Laufs heilt die Party")
+	# Ein erbeuteter Tresor-Schlüssel bleibt, auch ohne besiegten Träger.
+	_check(not dungeon.hat_schluessel(), "beim Start: kein Tresor-Schlüssel")
+	gs.current_run["schluessel"] = [int(dungeon.floor_index)]
+	_check(dungeon.hat_schluessel(), "gemerkter Schlüssel der Ebene zählt")
+	gs.current_run.erase("schluessel")
 
 	print("Dungeon » Gegnerkontakt » Kampfszene:")
 	# Wunden, Leiden und Tränke, mit denen die Party in den Kampf geht.

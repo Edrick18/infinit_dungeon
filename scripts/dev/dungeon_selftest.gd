@@ -81,7 +81,7 @@ func _test_placements() -> void:
 		"normale Ebene: Treppe statt Boss")
 	_check(dist[map.stairs_cell] >= 10, "Treppe liegt weit weg vom Spawn (%d Tiles)" % dist[map.stairs_cell])
 	_check(map.enemies.size() == DungeonGenerator.gegner_gruppen(3),
-		"Gegneranzahl = 6 + 2 je Größenstufe (%d)" % map.enemies.size())
+		"Gegneranzahl wie gegner_gruppen (%d)" % map.enemies.size())
 	_check("3" in DungeonGenerator.boss_ziel_text(0, false) and "3" in DungeonGenerator.boss_ziel_text(1, false)
 		and "6" in DungeonGenerator.boss_ziel_text(3, false) and DungeonGenerator.boss_ziel_text(2, true).is_empty(),
 		"Kopfzeile nennt die nächste Boss-Ebene")
@@ -102,8 +102,9 @@ func _test_placements() -> void:
 		float(DungeonGenerator.gegner_gruppen(start.tier)))
 		and DungeonGenerator.auftakt_faktor(start, 3) == 1.0,
 		"Auftakt: je Ebene gleich viel XP und Beute")
-	_check(DungeonGenerator.gegner_gruppen(200) == 14 and DungeonGenerator.beute_faktor(200) > 3.5,
-		"höchstens 14 Gruppen, dafür lohnendere Gegner (Faktor %.2f)" % DungeonGenerator.beute_faktor(200))
+	_check(DungeonGenerator.gegner_gruppen(1) == 4 and DungeonGenerator.gegner_gruppen(200) == 9
+		and DungeonGenerator.beute_faktor(200) > 3.5,
+		"4 bis 9 Gruppen, dafür lohnendere Gegner (Faktor %.2f)" % DungeonGenerator.beute_faktor(200))
 
 	var all_valid := true
 	for enemy in map.enemies:
@@ -256,8 +257,8 @@ func _test_card_affix_generation() -> void:
 	var plain_map := DungeonGenerator.generate(plain)
 	var crowded_map := DungeonGenerator.generate(crowded)
 	var rich_map := DungeonGenerator.generate(rich)
-	_check(crowded_map.enemies.size() == plain_map.enemies.size() + 3,
-		"'Bevölkert': +3 Gegner (%d » %d)" % [plain_map.enemies.size(), crowded_map.enemies.size()])
+	_check(crowded_map.enemies.size() == plain_map.enemies.size() + 2,
+		"'Bevölkert': +2 Gegner (%d » %d)" % [plain_map.enemies.size(), crowded_map.enemies.size()])
 	_check(rich_map.chests.size() == plain_map.chests.size() + 2,
 		"'Schatzkammer': +2 Truhen (%d » %d)" % [plain_map.chests.size(), rich_map.chests.size()])
 
@@ -497,8 +498,9 @@ func _test_map_growth() -> void:
 	var dist := t10.distances_from(t10.spawn)
 	_check(dist.size() == t10.floor_cells().size(),
 		"Stufe-10-Karte: jede Bodenzelle erreichbar (Prune-Garantie)")
-	_check(t10.enemies.size() == t1.enemies.size() + 4,
-		"größere Karte » etwas mehr Gegner (%d = %d + 4)" % [t10.enemies.size(), t1.enemies.size()])
+	var mehr := DungeonGenerator.gegner_gruppen(10) - DungeonGenerator.gegner_gruppen(1)
+	_check(mehr > 0 and t10.enemies.size() == t1.enemies.size() + mehr,
+		"größere Karte » etwas mehr Gegner (%d = %d + %d)" % [t10.enemies.size(), t1.enemies.size(), mehr])
 	_check(t10.chests.size() == DungeonGenerator.CHEST_COUNT + 2,
 		"größere Karte » mehr Truhen (%d)" % t10.chests.size())
 
@@ -523,6 +525,23 @@ func _test_gegner_nachschub() -> void:
 		voll.append(i)
 	var wieder := GegnerNachschub.neue_id([], voll, 0, map.enemies.size(), 1000)
 	_check(wieder >= map.enemies.size(), "IDs gehen nie aus (Aufräumen, dann %d)" % wieder)
+	# Schlüsselträger: fehlt er im Bestand und ist nicht besiegt, kommt er zurück.
+	var tresor_karte := _card(500, 3)
+	tresor_karte.card_affix_ids = [&"verschlossen"] as Array[StringName]
+	var tresor_map := DungeonGenerator.generate(tresor_karte, 1)
+	var traeger_id := tresor_map.schluessel_id
+	var tresor_lauf := {"defeated": []}
+	var alle := GegnerNachschub.bestand(tresor_lauf, tresor_map, 1, 1000)
+	var ist_traeger := func(eintrag: Array) -> bool: return int(eintrag[0]) == traeger_id
+	_check(traeger_id >= 0 and alle.filter(ist_traeger).size() == 1, "Ebene mit Tresor: der Schlüsselträger steht im Bestand")
+	tresor_lauf["gegner_by_floor"]["1"] = alle.filter(func(eintrag: Array) -> bool: return int(eintrag[0]) != traeger_id)
+	var zurueck := GegnerNachschub.bestand(tresor_lauf, tresor_map, 1, 1000)
+	_check(zurueck.size() == tresor_map.enemies.size() and zurueck.filter(ist_traeger).size() == 1
+		and GegnerNachschub.bestand(tresor_lauf, tresor_map, 1, 1000).size() == zurueck.size(),
+		"fehlender Schlüsselträger wird wieder angelegt, aber nur einmal")
+	tresor_lauf["defeated"].append(1000 + traeger_id)
+	_check(GegnerNachschub.bestand(tresor_lauf, tresor_map, 1, 1000).filter(ist_traeger).is_empty(),
+		"besiegter Schlüsselträger kommt nicht wieder")
 	# Neue Gegner tauchen auf Boden auf, weit weg vom Helden.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 9
@@ -634,7 +653,9 @@ func _test_boss_figur() -> void:
 ## übrigen Ebenen ist neu gemessen. Vorher gegen den Stand davor geprüft: alle
 ## 1.302 normalen Ebenen einer Stichprobe (60 Karten × 24 Ebenen, mit Boss-
 ## Ebenen) hatten denselben Hash, nur die 138 besonderen Ebenen wichen ab.
-const KARTEN_PRUEFSUMME := 2472090848
+## 2026-12-19: weniger Gegnergruppen je Ebene (vorher 2472090848). Gegenprobe:
+## mit den alten Gruppenzahlen kommt wieder exakt die alte Summe heraus.
+const KARTEN_PRUEFSUMME := 1366291706
 const SPAETE_ARTEN: Array[int] = [DungeonGenerator.EventType.RASTSTAETTE,
 	DungeonGenerator.EventType.WAECHTER_TRUHE, DungeonGenerator.EventType.BRUNNEN]
 
@@ -905,7 +926,7 @@ func _test_ebenen_arten() -> void:
 		var dist := map.distances_from(map.spawn)
 		var basis := DungeonGenerator.CHEST_COUNT + DungeonGenerator.size_steps(karte.tier)
 		schatz_ok = schatz_ok and map.ebenen_art == Art.SCHATZ and map.chests.size() >= basis * 2 \
-			and map.enemies.size() <= maxi(2, DungeonGenerator.gruppen_auf(karte, int(paar[1])) / 3) \
+			and map.enemies.size() <= maxi(1, DungeonGenerator.gruppen_auf(karte, int(paar[1])) / 3) \
 			and dist.has(map.stairs_cell)
 	_check(schatz_ok, "Schatzebene: mindestens doppelt so viele Truhen wie sonst, höchstens ein Drittel der Gegner")
 
@@ -918,7 +939,7 @@ func _test_ebenen_arten() -> void:
 		var map := DungeonGenerator.generate(karte, int(paar[1]))
 		var dist := map.distances_from(map.spawn)
 		labyrinth_ok = labyrinth_ok and map.ebenen_art == Art.LABYRINTH and dist.has(map.stairs_cell) \
-			and map.enemies.size() <= maxi(3, DungeonGenerator.gruppen_auf(karte, int(paar[1])) / 2)
+			and map.enemies.size() <= maxi(2, DungeonGenerator.gruppen_auf(karte, int(paar[1])) / 2)
 		for cell in map.floor_cells():
 			var block := true
 			for dx in 3:
@@ -955,7 +976,7 @@ func _test_ebenen_arten() -> void:
 				ids[int(gegner["id"])] = true
 		leer_ok = leer_ok and map.events.is_empty() and map.chests.is_empty() and map.tresor_cell.x < 0
 	_check(arena_ok, "Arena: Halle, Treppe und Beute-Truhe (mindestens Episch) erreichbar")
-	_check(wellen_ok, "Arena: drei Wellen mit 2, 3 und 4 Gruppen, die erste steht in `enemies`")
+	_check(wellen_ok, "Arena: drei Wellen mit %s Gruppen, die erste steht in `enemies`" % [EbenenArten.WELLEN_GRUPPEN])
 	_check(leer_ok, "Arena: keine Ereignisse, keine Truhen vor dem Sieg, kein Tresor")
 
 	# Dunkle Ebene: eine Stufe höher.
@@ -984,8 +1005,10 @@ func _test_ebenen_arten() -> void:
 	var bestand: Array = []
 	for gegner: Dictionary in map.enemies:
 		bestand.append([int(gegner["id"]), gegner["cell"].x, gegner["cell"].y])
-	_check(not EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset) and bestand.size() == 2,
-		"Welle 1: nichts rückt nach, 2 Gruppen stehen")
+	var welle_1: int = EbenenArten.WELLEN_GRUPPEN[0]
+	var welle_2: int = EbenenArten.WELLEN_GRUPPEN[1]
+	_check(not EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset) and bestand.size() == welle_1,
+		"Welle 1: nichts rückt nach, %d Gruppen stehen" % welle_1)
 	EbenenArten.ausgang_anwenden(map, besiegt, [], arena_ebene, offset)
 	_check(map.stairs_cell.x < 0 and map.chests.is_empty(), "vor dem Sieg: keine Treppe, keine Truhe")
 	for w in EbenenArten.WELLEN:
@@ -993,9 +1016,9 @@ func _test_ebenen_arten() -> void:
 			besiegt.append(arena_ebene * offset + int(gegner["id"]))
 		if w == 0:
 			_check(EbenenArten.welle(map, besiegt, arena_ebene, offset) == 1, "Welle 1 besiegt: Welle 2 läuft")
-			_check(EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset) and bestand.size() == 2 + 3
+			_check(EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset) and bestand.size() == welle_1 + welle_2
 				and not EbenenArten.nachruecken(map, bestand, besiegt, arena_ebene, offset),
-				"Welle 2 rückt nach (3 Gruppen, zweimal gerufen: nur einmal)")
+				"Welle 2 rückt nach (%d Gruppen, zweimal gerufen: nur einmal)" % welle_2)
 		elif w == 1:
 			_check(EbenenArten.welle(map, besiegt, arena_ebene, offset) == 2, "Welle 2 besiegt: Welle 3 läuft")
 	_check(EbenenArten.geschafft(map, besiegt, arena_ebene, offset)

@@ -15,7 +15,7 @@ extends RefCounted
 ## Reine Klasse: headless testbar (dungeon_selftest).
 
 const WELLEN := 3
-const WELLEN_GRUPPEN: Array[int] = [2, 3, 4]   ## Gegnergruppen je Welle
+const WELLEN_GRUPPEN: Array[int] = [1, 2, 3]   ## Gegnergruppen je Welle
 const DUNKEL_LICHT := 0.6                       ## Licht-Faktor der dunklen Ebene
 const WELLEN_ID_SCHRITT := 10                   ## Gegner-ID einer Welle: welle * 10 + n
 

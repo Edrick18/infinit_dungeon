@@ -25,6 +25,8 @@ func _init() -> void:
 	_test_hoellenschlund()
 	_test_kombo_reihenfolge()
 	_test_gruppen_deckel()
+	_test_boss_haerte()
+	_test_zaeh()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Gegner-Baukasten-Tests bestanden")
@@ -209,15 +211,126 @@ func _test_build() -> void:
 	_check(is_equal_approx(EnemyFactory.brutal_faktor(100), 2.275)
 		and is_equal_approx(EnemyFactory.brutal_faktor(150), 2.925)
 		and is_equal_approx(EnemyFactory.brutal_faktor(200), 3.575), "Endgame: ×2,3 / ×2,9 / ×3,6")
-	_check(EnemyFactory.boss_hp_faktor(60) > EnemyFactory.boss_hp_faktor(10)
-		and is_equal_approx(EnemyFactory.boss_hp_faktor(100), EnemyFactory.boss_hp_faktor(200)),
+	# Die Boss-Härte ist herausgerechnet: ihre Zahlen sind Abstimmsache
+	# (eigene Prüfungen in _test_boss_haerte).
+	_check(EnemyFactory.boss_hp_faktor(60) / EnemyFactory.boss_haerte_hp(60)
+			> EnemyFactory.boss_hp_faktor(10) / EnemyFactory.boss_haerte_hp(10)
+		and is_equal_approx(EnemyFactory.boss_hp_faktor(100) / EnemyFactory.boss_haerte_hp(100),
+			EnemyFactory.boss_hp_faktor(200) / EnemyFactory.boss_haerte_hp(200)),
 		"Boss-HP-Rampe wächst bis Stufe 100, danach übernimmt die Schere")
-	_check(EnemyFactory.boss_spaet(EnemyFactory.BOSS_SPAET_START, 1.3) == 1.0
-		and is_equal_approx(EnemyFactory.boss_hp_faktor(100),
-			EnemyFactory.boss_hp_faktor(60) * EnemyFactory.BOSS_SPAET_HP)
-		and is_equal_approx(EnemyFactory.boss_schaden_faktor(100),
-			EnemyFactory.boss_schaden_faktor(60) * EnemyFactory.BOSS_SPAET_SCHADEN),
-		"Späte Bosse: Aufschlag erst ab Stufe 60, voll ab Stufe 100")
+
+
+## Boss-Härte (EnemyFactory.BOSS_HAERTE, Zeilen [Stufe, HP-Faktor, Schadens-
+## Faktor]). Die Zahlen werden abgestimmt: geprüft sind nur Aufbau und Verhalten.
+func _test_boss_haerte() -> void:
+	print("Boss-Härte:")
+	var tabelle: Array = EnemyFactory.BOSS_HAERTE
+	var aufbau := not tabelle.is_empty()
+	var vorige := 0
+	for zeile: Array in tabelle:
+		aufbau = aufbau and zeile.size() == 3 and int(zeile[0]) > vorige \
+			and float(zeile[1]) > 0.0 and float(zeile[2]) > 0.0
+		vorige = int(zeile[0])
+	_check(aufbau, "Tabelle: je Zeile Stufe, HP- und Schadens-Faktor, Stufen aufsteigend")
+	if not aufbau:
+		return
+	var erste := int(tabelle[0][0])
+	var letzte := int(tabelle[-1][0])
+	var ohne_aufschlag := true
+	for tier in range(1, erste + 1):
+		ohne_aufschlag = ohne_aufschlag and is_equal_approx(EnemyFactory.boss_haerte_hp(tier), 1.0) \
+			and is_equal_approx(EnemyFactory.boss_haerte_schaden(tier), 1.0)
+	_check(ohne_aufschlag, "bis Stufe %d Faktor 1,0" % erste)
+	var gleich := true
+	for tier: int in [letzte, letzte + 1, letzte + 500]:
+		gleich = gleich and is_equal_approx(EnemyFactory.boss_haerte_hp(tier), float(tabelle[-1][1])) \
+			and is_equal_approx(EnemyFactory.boss_haerte_schaden(tier), float(tabelle[-1][2]))
+	_check(gleich, "ab Stufe %d gleichbleibend" % letzte)
+
+	# Mit einer Prüf-Tabelle: linear zwischen den Stufen, und die Faktoren
+	# stecken in boss_hp_faktor und boss_schaden_faktor.
+	var stufen: Array[int] = [5, 30, 50, 70, 120]
+	var soll_hp: Array[float] = [1.0, 1.0, 1.5, 2.0, 2.0]
+	var soll_schaden: Array[float] = [1.0, 1.0, 2.0, 3.0, 3.0]
+	var hp_ohne: Array[float] = []
+	var schaden_ohne: Array[float] = []
+	EnemyFactory.BOSS_HAERTE = [[1, 1.0, 1.0]]
+	for tier in stufen:
+		hp_ohne.append(EnemyFactory.boss_hp_faktor(tier))
+		schaden_ohne.append(EnemyFactory.boss_schaden_faktor(tier))
+	EnemyFactory.BOSS_HAERTE = [[30, 1.0, 1.0], [70, 2.0, 3.0]]
+	var linear := true
+	var drin := true
+	for i in stufen.size():
+		linear = linear and is_equal_approx(EnemyFactory.boss_haerte_hp(stufen[i]), soll_hp[i]) \
+			and is_equal_approx(EnemyFactory.boss_haerte_schaden(stufen[i]), soll_schaden[i])
+		drin = drin and is_equal_approx(EnemyFactory.boss_hp_faktor(stufen[i]), hp_ohne[i] * soll_hp[i]) \
+			and is_equal_approx(EnemyFactory.boss_schaden_faktor(stufen[i]), schaden_ohne[i] * soll_schaden[i])
+	EnemyFactory.BOSS_HAERTE = tabelle
+	_check(linear, "zwischen zwei Stufen linear")
+	_check(drin, "in boss_hp_faktor und boss_schaden_faktor eingerechnet")
+
+
+## Zähere normale Kämpfe (EnemyFactory.zaeh_hp/zaeh_schaden): bis ZAEH_AB
+## nichts, ab ZAEH_VOLL ganz; angewendet auf normale Gruppen.
+func _test_zaeh() -> void:
+	print("Zähe Kämpfe:")
+	var ab := EnemyFactory.ZAEH_AB
+	var voll := EnemyFactory.ZAEH_VOLL
+	var leicht := true
+	for tier: int in [0, 1, ab]:
+		leicht = leicht and is_equal_approx(EnemyFactory.zaeh_hp(tier), 1.0) \
+			and is_equal_approx(EnemyFactory.zaeh_schaden(tier), 1.0)
+	_check(leicht, "bis Stufe %d kein Zäh-Faktor" % ab)
+	var ganz := EnemyFactory.ZAEH_HP > 1.0 and EnemyFactory.ZAEH_SCHADEN < 1.0
+	for tier: int in [voll, voll + 1, voll + 500]:
+		ganz = ganz and is_equal_approx(EnemyFactory.zaeh_hp(tier), EnemyFactory.ZAEH_HP) \
+			and is_equal_approx(EnemyFactory.zaeh_schaden(tier), EnemyFactory.ZAEH_SCHADEN)
+	_check(ganz, "ab Stufe %d ganz: HP ×%.2f, Schaden ×%.2f" % [voll, EnemyFactory.ZAEH_HP, EnemyFactory.ZAEH_SCHADEN])
+	var linear := true
+	for tier in range(ab, voll + 1):
+		var anteil := float(tier - ab) / (voll - ab)
+		linear = linear and is_equal_approx(EnemyFactory.zaeh_hp(tier), lerpf(1.0, EnemyFactory.ZAEH_HP, anteil)) \
+			and is_equal_approx(EnemyFactory.zaeh_schaden(tier), lerpf(1.0, EnemyFactory.ZAEH_SCHADEN, anteil))
+	_check(linear, "dazwischen linear")
+
+	# _normale_gruppe_daempfen: feste HP (Metallschleim) ohne HP-Faktor, der
+	# Schadens-Faktor gilt für alle; ohne Stufe (Verstärkung) kein Zäh-Faktor.
+	var wolf := EnemyLibrary.get_archetype(&"wolf")
+	var roh := EnemyFactory.build(wolf, 20, _rng(1))
+	for tier: int in [0, voll]:
+		var gruppe: Array[Combatant] = [EnemyFactory.build(wolf, 20, _rng(1)), EnemyFactory.build(wolf, 20, _rng(1))]
+		gruppe[1].set_meta(&"feste_hp", true)
+		EnemyFactory._normale_gruppe_daempfen(gruppe, tier)
+		var schaden := EnemyFactory.NORMAL_SCHADEN * EnemyFactory.zaeh_schaden(tier)
+		var ok := gruppe[0].max_hp == roundi(roh.max_hp * EnemyFactory.NORMAL_HP * EnemyFactory.zaeh_hp(tier)) \
+			and gruppe[1].max_hp == roundi(roh.max_hp * EnemyFactory.NORMAL_HP)
+		for gegner in gruppe:
+			ok = ok and gegner.hp == gegner.max_hp \
+				and gegner.stats.strength == roundi(roh.stats.strength * schaden) \
+				and gegner.stats.intelligence == roundi(roh.stats.intelligence * schaden) \
+				and gegner.innate_weapon_damage == maxi(1, roundi(roh.innate_weapon_damage * schaden)) \
+				and gegner.innate_spell_damage == maxi(1, roundi(roh.innate_spell_damage * schaden))
+		_check(ok, "Stufe %d: HP %d (feste HP %d), Schaden ×%.2f" % [tier, gruppe[0].max_hp, gruppe[1].max_hp, schaden])
+
+	# Echte Begegnungen geben ihre Stufe weiter (ohne Varianten und Kartenhüter,
+	# deren HP eigene Faktoren haben).
+	for stufe: int in [ab, voll, 20]:
+		var geprueft := 0
+		var falsch := 0
+		for i in 40:
+			var karte := _card(3000 + i, stufe, Enums.Biome.FOREST)
+			for enemy in EnemyFactory.make_encounter(karte, _rng(i * 17)):
+				if enemy.has_meta(&"variante") or enemy.has_meta(&"schatzkarte"):
+					continue
+				var vorlage := EnemyFactory.build(EnemyLibrary.get_archetype(enemy.archetype_id), enemy.level,
+					_rng(1), [], karte.biome, Enums.Element.NONE, false)
+				var soll := roundi(vorlage.max_hp * EnemyFactory.NORMAL_HP * EnemyFactory.zaeh_hp(enemy.level))
+				soll = roundi(soll * float(enemy.get_meta(&"gruppen_deckel", 1.0)))
+				geprueft += 1
+				falsch += 1 if absi(enemy.max_hp - soll) > 1 else 0
+		_check(geprueft > 0 and falsch == 0, "Stufe %d: Begegnungen mit Zäh-HP (%d Gegner, %d abweichend)"
+			% [stufe, geprueft, falsch])
 
 
 func _test_modifiers() -> void:

@@ -36,8 +36,24 @@ static func bestand(run: Dictionary, map: DungeonMap, floor_index: int, offset: 
 	for eintrag in alle[schluessel]:
 		if not (floor_index * offset + int(eintrag[0])) in defeated:
 			bereinigt.append([int(eintrag[0]), int(eintrag[1]), int(eintrag[2])])
+	_traeger_sichern(bereinigt, map, floor_index * offset, defeated)
 	alle[schluessel] = bereinigt
 	return bereinigt
+
+
+## Der Schlüsselträger muss im Bestand stehen, solange er nicht besiegt ist —
+## ein älterer Bestand kann ihn nach einer Änderung der Ebene verloren haben.
+static func _traeger_sichern(liste: Array, map: DungeonMap, basis: int, defeated: Array) -> void:
+	if map.schluessel_id < 0 or (basis + map.schluessel_id) in defeated:
+		return
+	for eintrag in liste:
+		if int(eintrag[0]) == map.schluessel_id:
+			return
+	for enemy in map.enemies:
+		if int(enemy["id"]) == map.schluessel_id:
+			var cell: Vector2i = enemy["cell"]
+			liste.append([map.schluessel_id, cell.x, cell.y])
+			return
 
 
 ## Freie ID für einen neuen Gegner: über den Generator-IDs, nicht im

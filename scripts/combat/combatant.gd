@@ -160,7 +160,8 @@ var eigenheit_aufgehoben: StringName = &""
 ## Elite-Merkmale mit Kampfregel (Merkmale.gd): ids der Modifikatoren, die der
 ## Gegner trägt; Einmal-Merkmale tragen sich in merkmal_verbraucht ein.
 var merkmale: Array[StringName] = []
-## Gruppen-Rolle (GruppenRollen.gd): Leibwache oder Feldscher, sonst leer.
+## Gruppen-Rolle (GruppenRollen.gd): Leibwache, Feldscher, Rufer oder Parierer,
+## sonst leer.
 var rolle: StringName = &""
 var merkmal_verbraucht := {}
 ## Boss-Besonderheit (BossBesonderheiten.gd), leer ohne.

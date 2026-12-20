@@ -122,15 +122,18 @@ static func groessen_schritte(card: DungeonCard) -> int:
 ## XP): 8 + 2 je Größenstufe, also 8 bis 16. Vorher 6 + Stufe + 2 je
 ## Größenstufe — auf Stufe 50 über 60 Gruppen pro Ebene.
 ## Lutz 2026-12-11: zwei Gruppen weniger je Ebene (vorher 8), bei gleichem Ertrag.
-const GRUPPEN_BASIS := 6
+## Lutz 2026-12-19: ein Drittel weniger auf jeder Stufe (4 bis 9), dafür zäher
+## (EnemyFactory.ZAEH_HP).
+const GRUPPEN_BASIS := 4
+const GRUPPEN_JE_GROESSE := 4.0 / 3.0
 const GRUPPEN_ERTRAG := 8          ## Maß für XP/Gold/Beute je Ebene (Stand bis 2026-12-11)
 ## Auftakt: Auf der Startkarte stehen bis zum ersten Boss noch weniger Gruppen.
-const AUFTAKT_GRUPPEN := 4
+const AUFTAKT_GRUPPEN := 3
 const GRUPPEN_ALT_DECKEL := 68  ## so viele passten früher höchstens auf eine Ebene
 
 
 static func gegner_gruppen(tier: int) -> int:
-	return GRUPPEN_BASIS + size_steps(tier) * 2
+	return GRUPPEN_BASIS + roundi(size_steps(tier) * GRUPPEN_JE_GROESSE)
 
 
 ## Ausgleich für die kleinere Gegnerzahl: XP, Gold und Beute normaler Gegner
@@ -369,7 +372,7 @@ static func generate(card: DungeonCard, floor_index := 0,
 	# bekommen mehr Gegner, Truhen und Events (Dichte bleibt erlebbar).
 	var enemy_count := gruppen_auf(card, floor_index)
 	if &"bevoelkert" in card.card_affix_ids:
-		enemy_count += 3
+		enemy_count += 2
 	var chest_count := CHEST_COUNT + steps
 	if &"schatz" in card.card_affix_ids:
 		chest_count += 2
@@ -385,10 +388,10 @@ static func generate(card: DungeonCard, floor_index := 0,
 	# Besondere Ebenen verschieben die Verteilung: Schatzebene viele Truhen und
 	# wenige Gegner, Labyrinth wenige Gegner (und seine große Truhe unten).
 	if art == EbenenArt.SCHATZ:
-		enemy_count = maxi(2, enemy_count / SCHATZ_GRUPPEN_TEILER)
+		enemy_count = maxi(1, enemy_count / SCHATZ_GRUPPEN_TEILER)
 		chest_count *= SCHATZ_TRUHEN_FAKTOR
 	elif art == EbenenArt.LABYRINTH:
-		enemy_count = maxi(3, enemy_count / LABYRINTH_GRUPPEN_TEILER)
+		enemy_count = maxi(2, enemy_count / LABYRINTH_GRUPPEN_TEILER)
 
 	_place_enemies(map, rng, dist, enemy_count)
 	_place_chests(map, rng, dist, gegner_stufe(card, floor_index), chest_count, floor_index, card)

@@ -176,6 +176,7 @@ var _skill_summe := 0
 ## Effekte, +% Stacks für Brand/Gift/Blutung — 0 außerhalb eines Skills.
 var _bonus_dauer := 0
 var _bonus_stacks := 0.0
+var _zug_serial := 0  ## zählt die Züge; damit gilt „je Aktion“ statt je Treffer
 
 
 func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
@@ -223,6 +224,7 @@ func next_turn(nur_laufende_runde := false) -> Combatant:
 				return null
 		var actor: Combatant = _queue.pop_front()
 		_am_zug = actor
+		_zug_serial += 1
 		if not actor.is_alive():
 			continue
 		# Beschwörungen laufen nach einer festen Zahl eigener Züge ab.
@@ -1287,6 +1289,9 @@ func _try_slime_merge(actor: Combatant) -> bool:
 		side.erase(part)
 		_queue.erase(part)
 		combatant_removed.emit(part)
+	if not has_boss():  # so zäh wie die übrigen Gegner
+		merged.max_hp = maxi(1, roundi(merged.max_hp * EnemyFactory.zaeh_hp(merged.level)))
+		EnemyFactory.daempfe_schaden(merged, EnemyFactory.zaeh_schaden(merged.level))
 	merged.hp = mini(merged.max_hp, hp_sum)
 	merged.loot_mult = loot_sum
 	side.append(merged)
@@ -1331,6 +1336,10 @@ func _try_call_reinforcements(actor: Combatant) -> bool:
 		return false
 	var mate := EnemyFactory.build(archetype, actor.level, rng)
 	mate.reinforcement_called = true  # Gerufene rufen nicht weiter (Kettenschutz)
+	if not has_boss():  # so zäh wie die Gruppe, sonst traf er doppelt so hart
+		mate.max_hp = maxi(1, roundi(mate.max_hp * EnemyFactory.zaeh_hp(mate.level)))
+		mate.hp = mate.max_hp
+		EnemyFactory.daempfe_schaden(mate, EnemyFactory.zaeh_schaden(mate.level))
 	allies_of(actor).append(mate)
 	_queue.append(mate)
 	combatant_added.emit(mate)
@@ -1593,6 +1602,7 @@ func _anfuehrer_aura(actor: Combatant) -> void:
 ## Gibt true zurück, wenn der Zug ausgesetzt wird.
 func _process_turn_start(actor: Combatant) -> bool:
 	_fire_echoes(actor)
+	_zug_serial += 1  # das Echo zählt als eigener Angriff (Parierer)
 	_anfuehrer_aura(actor)
 	var stunned := false
 	var erschoepft := false
@@ -1674,6 +1684,7 @@ func _process_turn_start(actor: Combatant) -> bool:
 			log_line.emit(Loc.pick("%s regeneriert %d HP — Brand oder Gift würden das stoppen.", "%s regenerates %d HP — burn or poison would stop it.")
 				% [actor.display_name, regen])
 	if actor.is_alive():
+		actor.set_meta(&"setzt_aus", stunned or erschoepft)
 		_eigenheit_zugbeginn(actor, had_dot, had_burn)
 	BossBeute.zugbeginn(self, actor, had_dot)  # Boss-Beute (Helden)
 	if not actor.is_alive():
@@ -2712,7 +2723,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 	if stumpf:
 		target.armor_shred = mini(Combatant.ZERTRUEMMERN_MAX, target.armor_shred + STUMPF_ZERTRUEMMERN)
 	if target.eigenheit == &"plattenpanzer" and amount > 1 \
-			and amount < target.max_hp * Eigenheiten.PLATTE_SCHWELLE:
+			and amount < _platten_schwelle(target):
 		amount = 1
 		_eigenheit_melden(target, Loc.pick("Der Treffer prallt am Plattenpanzer von %s ab.",
 			"The hit glances off %s's plate armor.") % target.display_name, true)
@@ -3160,7 +3171,7 @@ func _eigenheit_vorher(attacker: Combatant, target: Combatant, axis: Enums.Damag
 				faktor *= 2.0
 				_eigenheit_melden(attacker, Loc.pick("%s stürmt mit voller Wucht heran!",
 					"%s charges in at full force!") % attacker.display_name)
-	return faktor * _boss_besonderheit_vorher(attacker, target)
+	return faktor * _rolle_parieren(attacker, target, axis) * _boss_besonderheit_vorher(attacker, target)
 
 
 ## Reaktionen nach einem Treffer (Angreifer- und Ziel-Eigenheiten).
@@ -3280,8 +3291,51 @@ func _rolle_umlenken(attacker: Combatant, target: Combatant) -> Combatant:
 	return target
 
 
-## Feldscher: heilt zu Zugbeginn den am schwersten verletzten Verbündeten.
+## Parierer: trifft ihn dieselbe Angriffsart (Waffe oder Zauber) zweimal
+## hintereinander, richtet der Folgetreffer deutlich weniger an.
+func _rolle_parieren(attacker: Combatant, target: Combatant, axis: Enums.DamageAxis) -> float:
+	if target.rolle != GruppenRollen.PARIERER or not attacker.is_player or attacker.is_summon:
+		return 1.0
+	# [Angriffsart, Zug, Faktor]: die Treffer EINER Aktion (Mehrfachhiebe,
+	# Element-Zusatz) zählen als ein Angriff, der erste legt die Art fest.
+	var zuletzt: Array = target.get_meta(&"pariert", [-1, -1, 1.0])
+	if int(zuletzt[1]) == _zug_serial:
+		return float(zuletzt[2])
+	var faktor := GruppenRollen.PARIER_FAKTOR if int(zuletzt[0]) == int(axis) else 1.0
+	target.set_meta(&"pariert", [int(axis), _zug_serial, faktor])
+	if faktor < 1.0:
+		_fx(&"block", attacker, target)
+		log_line.emit((Loc.pick("%s pariert — zweimal hintereinander die Waffe.", "%s parries — a weapon twice in a row.")
+			if axis == Enums.DamageAxis.PHYSICAL
+			else Loc.pick("%s pariert — zweimal hintereinander Zauber.", "%s parries — a spell twice in a row."))
+			% target.display_name)
+	return faktor
+
+
+## Rufer: lebt er ab Runde 2 noch, holt er einmal einen weiteren seiner Art
+## (halbe Beute und XP, ohne das zusätzliche Leben).
+func _rolle_rufen(actor: Combatant) -> void:
+	if round_number < GruppenRollen.RUFER_AB_RUNDE or actor.get_meta(&"hat_gerufen", false) \
+			or actor.get_meta(&"setzt_aus", false) \
+			or _living(enemies).size() >= GruppenRollen.RUFER_MAX_GEGNER:
+		return
+	var neu := _eigenheit_spawn(actor, actor.archetype_id)
+	if neu == null:
+		return
+	actor.set_meta(&"hat_gerufen", true)
+	neu.eigenheit_verbraucht = false  # sonst griffe ihr Gegenweg nie
+	neu.set_meta(&"ohne_zaeh", true)  # kein zusätzliches Leben (Plattenpanzer-Grenze)
+	EnemyFactory._normale_gruppe_daempfen([neu] as Array[Combatant])
+	log_line.emit(Loc.pick("%s ruft Verstärkung: %s!", "%s calls for help: %s!")
+		% [actor.display_name, neu.display_name])
+
+
+## Zugbeginn der Rollen: der Rufer ruft, der Feldscher heilt den am schwersten
+## verletzten Verbündeten.
 func _rolle_zugbeginn(actor: Combatant) -> void:
+	if actor.rolle == GruppenRollen.RUFER:
+		_rolle_rufen(actor)
+		return
 	if actor.rolle != GruppenRollen.FELDSCHER:
 		return
 	var ziel: Combatant = null
@@ -3462,6 +3516,14 @@ func _eigenheit_tode() -> void:
 			log_line.emit(Loc.pick("Das gestohlene Gold ist zurück.", "The stolen gold is back."))
 
 
+## Ohne den Zäh-Faktor: sonst verdoppelte sich mit dem Leben auch die Grenze.
+func _platten_schwelle(target: Combatant) -> float:
+	var schwelle := target.max_hp * Eigenheiten.PLATTE_SCHWELLE
+	if has_boss() or target.get_meta(&"feste_hp", false) or target.get_meta(&"ohne_zaeh", false):
+		return schwelle
+	return schwelle / EnemyFactory.zaeh_hp(target.level)
+
+
 ## Neuer Gegner aus einer Eigenheit (Teilung, Zerfall) — halbe Beute/XP,
 ## teilt sich nicht weiter. null, wenn die Gruppe schon voll ist.
 func _eigenheit_spawn(vorlage: Combatant, archetype_id: StringName) -> Combatant:
@@ -3475,6 +3537,8 @@ func _eigenheit_spawn(vorlage: Combatant, archetype_id: StringName) -> Combatant
 	neu.reinforcement_called = true
 	neu.loot_mult *= 0.5
 	neu.xp_mult *= 0.5
+	if not has_boss():  # sonst träfe die Verstärkung doppelt so hart wie ihre Gruppe
+		EnemyFactory.daempfe_schaden(neu, EnemyFactory.zaeh_schaden(vorlage.level))
 	enemies.append(neu)
 	combatant_added.emit(neu)
 	return neu

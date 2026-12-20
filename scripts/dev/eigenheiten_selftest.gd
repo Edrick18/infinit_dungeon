@@ -12,6 +12,9 @@ func _init() -> void:
 	_test_tod_regeln()
 	_test_merkmale()
 	_test_rollen()
+	_test_rufer()
+	_test_gerufene()
+	_test_parierer()
 	_test_neue_typen()
 	_test_zugbeginn_regeln()
 	_test_dieb()
@@ -353,6 +356,34 @@ func _test_neue_typen() -> void:
 	var nach_stumpf := b._deal_damage(stumpf_held, ruestung, 5.0, Enums.DamageAxis.MAGICAL)
 	_check(ruestung.eigenheit == &"" and nach_stumpf > 1, "Plattenpanzer: ein stumpfer Treffer hebt ihn auf (%d)" % nach_stumpf)
 
+	# Die Grenze zählt ohne die Zäh-HP (sonst prallte doppelt so viel ab), außer
+	# im Bosskampf und bei fester HP-Zahl (beide haben keine Zäh-HP).
+	var zaeh_panzer := _gegner(&"waechterruestung", 20)
+	zaeh_panzer.max_hp = 100000000
+	zaeh_panzer.hp = zaeh_panzer.max_hp
+	zaeh_panzer.eigenheit = &""
+	b = _kampf([_held()] as Array[Combatant], [zaeh_panzer] as Array[Combatant])
+	var ohne_panzer := b._deal_damage(b.players[0], zaeh_panzer, 2000.0, Enums.DamageAxis.MAGICAL)
+	var zaeh := EnemyFactory.zaeh_hp(20)
+	# Grenze so legen, dass der Treffer zwischen geteilter und voller Grenze liegt.
+	zaeh_panzer.max_hp = roundi(ohne_panzer * sqrt(zaeh) / Eigenheiten.PLATTE_SCHWELLE)
+	zaeh_panzer.hp = zaeh_panzer.max_hp
+	zaeh_panzer.eigenheit = &"plattenpanzer"
+	var voll_grenze := zaeh_panzer.max_hp * Eigenheiten.PLATTE_SCHWELLE
+	_check(zaeh > 1.0 and is_equal_approx(b._platten_schwelle(zaeh_panzer), voll_grenze / zaeh)
+		and b._deal_damage(b.players[0], zaeh_panzer, 2000.0, Enums.DamageAxis.MAGICAL) == ohne_panzer,
+		"Plattenpanzer: die Grenze rechnet ohne die Zäh-HP (%d Schaden kommen durch)" % ohne_panzer)
+	zaeh_panzer.set_meta(&"feste_hp", true)
+	_check(is_equal_approx(b._platten_schwelle(zaeh_panzer), voll_grenze), "Plattenpanzer: feste HP, volle Grenze")
+	zaeh_panzer.remove_meta(&"feste_hp")
+	var boss := _gegner(&"golem", 20)
+	boss.is_boss = true
+	b = _kampf([_held()] as Array[Combatant], [zaeh_panzer, boss] as Array[Combatant])
+	zaeh_panzer.hp = zaeh_panzer.max_hp
+	_check(is_equal_approx(b._platten_schwelle(zaeh_panzer), voll_grenze)
+		and b._deal_damage(b.players[0], zaeh_panzer, 2000.0, Enums.DamageAxis.MAGICAL) == 1,
+		"Plattenpanzer: im Bosskampf volle Grenze")
+
 	# Lebensraub: heilt 30 % des angerichteten Schadens.
 	var sauger := _gegner(&"seelensauger")
 	sauger.max_hp = 100000
@@ -394,8 +425,7 @@ func _test_rollen() -> void:
 	print("Gruppen-Rollen:")
 	var mit := 0
 	var kaputt := 0
-	var leib := 0
-	var feld := 0
+	var je_rolle := {}
 	for zustand in 600:
 		var gruppe := _wolfsrudel(3)
 		GruppenRollen.vergeben(gruppe, 8, zustand)
@@ -406,30 +436,52 @@ func _test_rollen() -> void:
 				if gegner.rolle not in GruppenRollen.ALLE or not gegner.display_name.begins_with(
 						GruppenRollen.name_von(gegner.rolle) + ": ") or gegner.loot_mult <= 1.0:
 					kaputt += 1
-				if gegner.rolle == GruppenRollen.LEIBWACHE:
-					leib += 1
-				else:
-					feld += 1
+				je_rolle[gegner.rolle] = int(je_rolle.get(gegner.rolle, 0)) + 1
 		mit += 1 if traeger > 0 else 0
 		if traeger > 1:
 			kaputt += 1
 	_check(kaputt == 0, "höchstens eine Rolle je Gruppe, mit Namen, Beute-Bonus und gültiger Rolle (%d Fehler)" % kaputt)
-	_check(mit > 600 * 0.2 and mit < 600 * 0.4,
+	_check(absf(mit / 600.0 - GruppenRollen.CHANCE) < 0.08,
 		"etwa %d%% der Dreiergruppen haben eine Rolle (%d von 600)" % [roundi(GruppenRollen.CHANCE * 100), mit])
-	_check(leib > 0 and feld > 0, "beide Rollen kommen vor (%d Leibwachen, %d Feldscher)" % [leib, feld])
+	var selten := GruppenRollen.ALLE.filter(func(r: StringName) -> bool: return int(je_rolle.get(r, 0)) < 30)
+	_check(GruppenRollen.ALLE.size() == 4 and selten.is_empty(), "alle vier Rollen kommen vor %s" % [je_rolle])
 	var zu_klein := 0
+	var kleinste := 0
 	var zu_niedrig := 0
 	for zustand in 300:
-		var klein := _wolfsrudel(2)
+		var klein := _wolfsrudel(GruppenRollen.MIN_GRUPPE - 1)
 		GruppenRollen.vergeben(klein, 8, zustand)
+		var passend := _wolfsrudel(GruppenRollen.MIN_GRUPPE)
+		GruppenRollen.vergeben(passend, 8, zustand)
 		var niedrig := _wolfsrudel(3)
 		GruppenRollen.vergeben(niedrig, GruppenRollen.AB_STUFE - 1, zustand)
 		for gegner in klein:
 			zu_klein += 1 if gegner.rolle != &"" else 0
+		for gegner in passend:
+			kleinste += 1 if gegner.rolle != &"" else 0
 		for gegner in niedrig:
 			zu_niedrig += 1 if gegner.rolle != &"" else 0
-	_check(zu_klein == 0, "Zweiergruppen bekommen nie eine Rolle")
+	_check(zu_klein == 0 and kleinste > 0, "Rollen erst ab %d Gegnern (%d in 300 kleinsten Gruppen, %d darunter)"
+		% [GruppenRollen.MIN_GRUPPE, kleinste, zu_klein])
 	_check(zu_niedrig == 0, "unter Kartenstufe %d keine Rollen" % GruppenRollen.AB_STUFE)
+
+	# Riesenwuchs („höchstens 2 Gegner pro Gruppe“): kein Rufer, andere Rollen schon.
+	var riesen := 0
+	var riesen_rufer := 0
+	for i in 400:
+		var karte := DungeonCard.new()
+		karte.seed = 5000 + i
+		karte.tier = 8
+		karte.biome = Enums.Biome.FOREST
+		karte.sonderregel = Sonderregeln.RIESENWUCHS
+		var rng := RandomNumberGenerator.new()
+		rng.seed = i
+		for gegner in EnemyFactory.make_encounter(karte, rng):
+			if gegner.rolle != &"":
+				riesen += 1
+				riesen_rufer += 1 if gegner.rolle == GruppenRollen.RUFER else 0
+	_check(riesen > 20 and riesen_rufer == 0, "Riesenwuchs: Rollen ja, aber kein Rufer (%d Rollen, %d Rufer)"
+		% [riesen, riesen_rufer])
 	var erst := _wolfsrudel(4)
 	var zweit := _wolfsrudel(4)
 	GruppenRollen.vergeben(erst, 8, 12345)
@@ -520,6 +572,163 @@ func _test_rollen() -> void:
 			begleiter_mit += 1 if gegner.rolle != &"" else 0
 	_check(mit_rolle > 0, "in echten Begegnungen kommen Rollen vor (%d in 200 Gruppen)" % mit_rolle)
 	_check(begleiter_mit == 0, "Bosse tragen keine Rolle")
+
+
+## Rufer: holt ab Runde RUFER_AB_RUNDE zu Zugbeginn einmal einen seiner Art,
+## solange weniger als RUFER_MAX_GEGNER stehen.
+func _test_rufer() -> void:
+	print("Rufer:")
+	var rufer := _gegner(&"wolf", 20)
+	rufer.eigenheit = &""
+	rufer.rolle = GruppenRollen.RUFER
+	var b := _kampf([_held()] as Array[Combatant], [rufer] as Array[Combatant])
+	var gemeldet: Array[Combatant] = []
+	b.combatant_added.connect(func(c: Combatant) -> void: gemeldet.append(c))
+	b.round_number = GruppenRollen.RUFER_AB_RUNDE - 1
+	b._process_turn_start(rufer)
+	_check(b.enemies.size() == 1, "vor Runde %d ruft er nicht" % GruppenRollen.RUFER_AB_RUNDE)
+	b.round_number = GruppenRollen.RUFER_AB_RUNDE
+	b._process_turn_start(rufer)
+	_check(b.enemies.size() == 2 and gemeldet.size() == 1, "ab Runde %d holt er zu Zugbeginn Verstärkung (gemeldet)"
+		% GruppenRollen.RUFER_AB_RUNDE)
+	if b.enemies.size() == 2:
+		var neu := b.enemies[1]
+		var frisch := _gegner(&"wolf", 20)
+		_check(neu.is_alive() and neu.archetype_id == rufer.archetype_id and neu.level == rufer.level
+			and neu.rolle == &"", "Verstärkung: gleiche Art und Stufe, ohne Rolle")
+		_check(not neu.eigenheit_verbraucht, "Verstärkung: ihre Eigenheit hat einen Gegenweg wie sonst")
+		_check(is_equal_approx(neu.loot_mult, frisch.loot_mult * 0.5) and is_equal_approx(neu.xp_mult, frisch.xp_mult * 0.5),
+			"Verstärkung: halbe Beute und XP (×%.2f, ×%.2f)" % [neu.loot_mult, neu.xp_mult])
+		_check(neu.max_hp == maxi(1, roundi(frisch.max_hp * EnemyFactory.NORMAL_HP)) and neu.hp == neu.max_hp,
+			"Verstärkung: HP wie normale Gegner ohne Zäh-Faktor (%d)" % neu.max_hp)
+		# Zweimal gerundet (Zäh-Schaden, dann Normal-Schaden): 1 Punkt Spiel.
+		var schaden := EnemyFactory.NORMAL_SCHADEN * EnemyFactory.zaeh_schaden(rufer.level)
+		_check(absi(neu.stats.strength - roundi(frisch.stats.strength * schaden)) <= 1
+			and absi(neu.innate_weapon_damage - roundi(frisch.innate_weapon_damage * schaden)) <= 1,
+			"Verstärkung trifft wie ihre Gruppe (STR %d von %d)" % [neu.stats.strength, frisch.stats.strength])
+	b._process_turn_start(rufer)
+	_check(b.enemies.size() == 2, "er ruft nur einmal")
+
+	# Wer aussetzt (betäubt, erschöpft), ruft in diesem Zug nicht.
+	for status: Enums.Status in [Enums.Status.STUN, Enums.Status.EXHAUSTED]:
+		var lahm := _gegner(&"wolf", 20)
+		lahm.eigenheit = &""
+		lahm.rolle = GruppenRollen.RUFER
+		b = _kampf([_held()] as Array[Combatant], [lahm] as Array[Combatant])
+		b.round_number = GruppenRollen.RUFER_AB_RUNDE
+		lahm.add_status(status, 1, 0)
+		var setzt_aus := b._process_turn_start(lahm)
+		_check(setzt_aus and b.enemies.size() == 1, "setzt er aus (%s), ruft er nicht"
+			% Enums.Status.find_key(status))
+		b._process_turn_start(lahm)
+		_check(b.enemies.size() == 2, "im nächsten freien Zug ruft er (%s)" % Enums.Status.find_key(status))
+
+	var rudel := _wolfsrudel(GruppenRollen.RUFER_MAX_GEGNER)
+	rudel[0].rolle = GruppenRollen.RUFER
+	b = _kampf([_held()] as Array[Combatant], rudel)
+	b.round_number = GruppenRollen.RUFER_AB_RUNDE
+	b._process_turn_start(rudel[0])
+	_check(b.enemies.size() == GruppenRollen.RUFER_MAX_GEGNER,
+		"bei %d Gegnern ruft er nicht" % GruppenRollen.RUFER_MAX_GEGNER)
+	rudel[1].hp = 0
+	b._process_turn_start(rudel[0])
+	_check(b.enemies.size() == GruppenRollen.RUFER_MAX_GEGNER + 1,
+		"Gefallene zählen nicht: ist wieder Platz, ruft er noch")
+
+
+## Aus Eigenheiten gerufene Gegner treffen außerhalb von Bosskämpfen mit
+## zaeh_schaden, im Bosskampf ungedämpft.
+func _test_gerufene() -> void:
+	print("Gerufene Gegner:")
+	var vorlage := _gegner(&"wolf", 20)
+	var frisch := _gegner(&"wolf", 20)
+	var faktor := EnemyFactory.zaeh_schaden(vorlage.level)
+	var b := _kampf([_held()] as Array[Combatant], [vorlage] as Array[Combatant])
+	var neu := b._eigenheit_spawn(vorlage, &"wolf")
+	_check(neu != null and neu.stats.strength == roundi(frisch.stats.strength * faktor)
+		and neu.innate_weapon_damage == maxi(1, roundi(frisch.innate_weapon_damage * faktor))
+		and neu.innate_spell_damage == maxi(1, roundi(frisch.innate_spell_damage * faktor)),
+		"normaler Kampf: Schaden ×%.2f" % faktor)
+	var boss := _gegner(&"golem", 20)
+	boss.is_boss = true
+	b = _kampf([_held()] as Array[Combatant], [boss] as Array[Combatant])
+	var im_boss := b._eigenheit_spawn(boss, &"wolf")
+	_check(im_boss != null and im_boss.stats.strength == frisch.stats.strength
+		and im_boss.innate_weapon_damage == frisch.innate_weapon_damage, "im Bosskampf ungedämpft")
+
+
+## Parierer: dieselbe Angriffsart eines Helden in zwei Aktionen hintereinander
+## trifft nur mit PARIER_FAKTOR, ein Wechsel hebt es auf, Gegner-Treffer zählen
+## nicht. Alle Treffer einer Aktion (gleicher _zug_serial) sind ein Angriff: der
+## erste legt Art und Faktor fest, auch für den Element-Zusatz.
+func _test_parierer() -> void:
+	print("Parierer:")
+	var parierer := _gegner(&"wolf")
+	var normal := _gegner(&"wolf")
+	for gegner: Combatant in [parierer, normal]:
+		gegner.eigenheit = &""
+		gegner.max_hp = 1000000
+		gegner.hp = gegner.max_hp
+	parierer.rolle = GruppenRollen.PARIERER
+	var held := _held()
+	var zweiter := _held("Zweiter")
+	var b := _kampf([held, zweiter] as Array[Combatant], [parierer, normal] as Array[Combatant])
+	var zeilen: Array[String] = []
+	b.log_line.connect(func(t: String) -> void: zeilen.append(t))
+	var voll := _hieb(b, held, normal)
+	var voll_zauber := _zauber(b, held, normal)
+	_check(voll > 0 and _hieb(b, held, normal) == voll, "ohne Rolle trifft dieselbe Art in Folge voll")
+	var soll := roundi(voll * GruppenRollen.PARIER_FAKTOR)
+	var soll_zauber := roundi(voll_zauber * GruppenRollen.PARIER_FAKTOR)
+	var erster := _hieb(b, held, parierer)
+	var erster_nach := _hieb(b, held, parierer)
+	var erster_zusatz := _zauber(b, held, parierer)
+	_check(erster == voll and erster_nach == voll and erster_zusatz == voll_zauber,
+		"Hiebe und Element-Zusatz einer Aktion treffen alle voll (%d, %d, %d)" % [erster, erster_nach, erster_zusatz])
+	b._zug_serial += 1
+	var folge := _hieb(b, zweiter, parierer)
+	var folge_nach := _hieb(b, zweiter, parierer)
+	var folge_zusatz := _zauber(b, zweiter, parierer)
+	_check(absi(folge - soll) <= 1 and folge_nach == folge and absi(folge_zusatz - soll_zauber) <= 1,
+		"Waffe in Folge (auch von einem anderen Helden): die ganze Aktion nur %d %% (%d, %d, %d)"
+		% [roundi(GruppenRollen.PARIER_FAKTOR * 100), folge, folge_nach, folge_zusatz])
+	b._zug_serial += 1
+	var dritter := _hieb(b, held, parierer)
+	_check(dritter == folge, "die Art der Aktion ist die ihres ersten Treffers, nicht die des Zusatzes (%d)" % dritter)
+	b._zug_serial += 1
+	var wechsel := _zauber(b, held, parierer)
+	var wechsel_nach := _hieb(b, held, parierer)
+	b._zug_serial += 1
+	var zurueck := _hieb(b, held, parierer)
+	_check(wechsel == voll_zauber and wechsel_nach == voll and zurueck == voll,
+		"ein Wechsel der Angriffsart hebt es auf (%d, %d, %d)" % [wechsel, wechsel_nach, zurueck])
+	b._zug_serial += 1
+	var zauber_eins := _zauber(b, held, parierer)
+	b._zug_serial += 1
+	var zauber_zwei := _zauber(b, held, parierer)
+	_check(zauber_eins == voll_zauber and absi(zauber_zwei - soll_zauber) <= 1,
+		"gilt auch für Zauber in Folge (%d, %d)" % [zauber_eins, zauber_zwei])
+	b._zug_serial += 1
+	var fremd := _hieb(b, normal, parierer)
+	b._zug_serial += 1
+	var fremd_zwei := _hieb(b, normal, parierer)
+	_check(fremd > 0 and fremd_zwei == fremd, "Gegner-Treffer werden nicht pariert (%d, %d)" % [fremd, fremd_zwei])
+	b._zug_serial += 1
+	var danach := _zauber(b, held, parierer)
+	_check(danach == zauber_zwei, "Gegner-Treffer zählen auch nicht als Wechsel (%d)" % danach)
+	var pariert := zeilen.filter(func(t: String) -> bool: return t.contains("pariert") or t.contains("parries"))
+	_check(pariert.size() == 4, "jede parierte Aktion steht einmal im Log (%d)" % pariert.size())
+	var zug := b._zug_serial
+	b.next_turn()
+	_check(b._zug_serial > zug, "im Kampfablauf zählt jeder Zug als neue Aktion")
+
+
+func _hieb(battle: Battle, angreifer: Combatant, ziel: Combatant) -> int:
+	return battle._deal_damage(angreifer, ziel, 1000.0, Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.SLASH])
+
+
+func _zauber(battle: Battle, angreifer: Combatant, ziel: Combatant) -> int:
+	return battle._deal_damage(angreifer, ziel, 1000.0, Enums.DamageAxis.MAGICAL)
 
 
 func _test_zugbeginn_regeln() -> void:

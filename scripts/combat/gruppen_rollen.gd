@@ -9,17 +9,22 @@ extends RefCounted
 
 const LEIBWACHE := &"leibwache"  ## fängt Einzeltreffer auf angeschlagene Verbündete ab
 const FELDSCHER := &"feldscher"  ## heilt zu Zugbeginn den am schwersten Verletzten
-const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER]
+const RUFER := &"rufer"          ## holt ab Runde 2 einmal Verstärkung
+const PARIERER := &"parierer"    ## pariert dieselbe Angriffsart in Folge
+const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER, RUFER, PARIERER]
 
 const AB_STUFE := 4              ## Kartenstufe, ab der Rollen vergeben werden
-const MIN_GRUPPE := 3            ## so viele Gegner braucht eine Gruppe dafür
-const CHANCE := 0.3              ## Anteil der passenden Gruppen mit Rolle
+const MIN_GRUPPE := 2            ## so viele Gegner braucht eine Gruppe dafür
+const CHANCE := 0.5              ## Anteil der passenden Gruppen mit Rolle
 const BEUTE := 1.2               ## Beute-Faktor des Rollenträgers
 
 const LEIBWACHE_SCHWELLE := 0.5  ## Verbündete unter diesem HP-Anteil werden geschützt
 const LEIBWACHE_CHANCE := 50     ## % je Einzeltreffer
 const FELDSCHER_SCHWELLE := 0.7  ## Verbündete unter diesem HP-Anteil werden geheilt
 const FELDSCHER_HEIL := 0.2      ## Anteil der Max-HP des Geheilten
+const RUFER_AB_RUNDE := 2        ## lebt er dann noch, ruft er
+const RUFER_MAX_GEGNER := 5      ## so viele stehen höchstens gegenüber
+const PARIER_FAKTOR := 0.4       ## Schaden bei derselben Angriffsart in Folge
 
 
 static func name_von(rolle: StringName) -> String:
@@ -28,19 +33,24 @@ static func name_von(rolle: StringName) -> String:
 			return Loc.pick("Leibwache", "Bodyguard")
 		FELDSCHER:
 			return Loc.pick("Feldscher", "Field medic")
+		RUFER:
+			return Loc.pick("Rufer", "Caller")
+		PARIERER:
+			return Loc.pick("Parierer", "Parrier")
 	return ""
 
 
 ## Vergibt (mit Chance) eine Rolle an ein Mitglied der Gruppe. Eigener Würfel
 ## aus dem Zustand des Haupt-Würfels — zieht dort nichts ab, die Gruppen
 ## bestehender Karten bleiben also dieselben.
-static func vergeben(gruppe: Array[Combatant], tier: int, zustand: int) -> void:
+static func vergeben(gruppe: Array[Combatant], tier: int, zustand: int,
+		rollen: Array[StringName] = ALLE) -> void:
 	if tier < AB_STUFE or gruppe.size() < MIN_GRUPPE:
 		return
 	var w := RandomNumberGenerator.new()
 	w.seed = hash([zustand, "gruppen_rolle"])
 	var wurf := w.randf()
-	var rolle: StringName = ALLE[w.randi_range(0, ALLE.size() - 1)]
+	var rolle: StringName = rollen[w.randi_range(0, rollen.size() - 1)]
 	var kandidaten: Array[Combatant] = []
 	for gegner in gruppe:
 		# Sondergegner (Güldene, Strahlende, Kartenhüter) behalten ihre eigene Rolle.

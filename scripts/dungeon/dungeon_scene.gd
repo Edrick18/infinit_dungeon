@@ -1525,7 +1525,7 @@ func _gegner_hinzufuegen(id: int, cell: Vector2i) -> void:
 		"wander_timer": randf_range(WANDER_INTERVAL_MIN, WANDER_INTERVAL_MAX),
 		"archetype": _archetype_for_enemy(id),
 		"leben": GegnerNachschub.lebenszeit(_nachschub_rng),
-		"schluessel": id == map.schluessel_id and not _tresor.is_empty(),
+		"schluessel": id == map.schluessel_id and not _tresor.is_empty() and not hat_schluessel(),
 	})
 
 
@@ -2050,6 +2050,10 @@ const MIMIC_TRUHEN_ID := 500
 
 
 func hat_schluessel() -> bool:
+	# Einmal erbeutet bleibt erbeutet, auch wenn eine neu erzeugte Ebene einen
+	# anderen Träger bestimmt.
+	if floor_index in (GameState.current_run.get("schluessel", []) as Array):
+		return true
 	return map.schluessel_id >= 0 \
 		and _floor_id(map.schluessel_id) in GameState.current_run["defeated"]
 

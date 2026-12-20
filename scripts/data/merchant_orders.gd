@@ -29,7 +29,7 @@ static func make_order(avg_level: int, rng: RandomNumberGenerator, state: Node =
 	var art := _art_wuerfeln(avg_level, rng)
 	var order := _ziel_wuerfeln(art, avg_level, rng, state)
 	if order.is_empty():
-		order = {"type": "hunt", "count": rng.randi_range(8, 14), "progress": 0}
+		order = {"type": "hunt", "count": rng.randi_range(6, 11), "progress": 0}
 	order["reward"] = _roll_reward(avg_level, rng, float(GOLD_FAKTOR.get(order["type"], 1.0)))
 	return order
 
@@ -89,7 +89,7 @@ static func _ziel_wuerfeln(art: String, avg_level: int, rng: RandomNumberGenerat
 			return {"type": "deliver", "material": mat_ids[rng.randi_range(0, mat_ids.size() - 1)],
 				"count": rng.randi_range(3, 6)}
 		"hunt":
-			return {"type": "hunt", "count": rng.randi_range(8, 14), "progress": 0}
+			return {"type": "hunt", "count": rng.randi_range(6, 11), "progress": 0}
 		"clear":
 			var pool := biome_fuer(avg_level)
 			return {"type": "clear", "biome": pool[rng.randi_range(0, pool.size() - 1)],
@@ -99,7 +99,7 @@ static func _ziel_wuerfeln(art: String, avg_level: int, rng: RandomNumberGenerat
 			if typen.is_empty():
 				return {}
 			return {"type": "hunt_type", "archetype": typen[rng.randi_range(0, typen.size() - 1)],
-				"count": rng.randi_range(4, 8), "progress": 0}
+				"count": rng.randi_range(3, 6), "progress": 0}
 		"elite":
 			var merkmale: Array[StringName] = []
 			for modifier in EnemyLibrary.all_modifiers():

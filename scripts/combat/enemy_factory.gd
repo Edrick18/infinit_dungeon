@@ -28,25 +28,44 @@ const BOSS_DMG_RAMPE_START := 10
 const BOSS_DMG_RAMPE_ENDE := 60
 
 
-## Späte Bosse (Lutz 2026-12-19: nach einem Abschnitt sollen auf Stufe 100 rund
-## 50 % der Bosskämpfe gewonnen werden): ab Stufe 60 zusätzliche Boss-HP und
-## Boss-Schaden, voll ab Stufe 100, darüber gleich. Gemessen (240 Läufe,
-## balance_sim-Verschleiß): Boss-Sieg 53 % statt 69 %.
-const BOSS_SPAET_START := 60
-const BOSS_SPAET_ENDE := 100
-const BOSS_SPAET_HP := 1.3
-const BOSS_SPAET_SCHADEN := 1.25
+## Harte Bosse (Lutz 2026-12-19, „sehr hart“): ab Stufe 30 sollen klug
+## spielende Parties nach einem Abschnitt nur 40 bis 50 % der Bosskämpfe
+## gewinnen. [Stufe, HP-Faktor, Schadens-Faktor], dazwischen linear, darüber
+## gleich. Gemessen mit balance_sim (Verschleiß); der Schaden entscheidet die
+## Siegquote, mehr HP allein kaum. Die Werte wirken ungleichmäßig, weil sie auf
+## BOSS_FRUEH aufsetzen (dort fällt der Faktor zwischen 30 und 40 von 2,5 auf 1).
+static var BOSS_HAERTE := [[20, 1.0, 1.0], [30, 1.2, 2.35], [40, 1.25, 3.5], [50, 1.3, 2.4],
+		[75, 1.3, 2.2], [100, 1.3, 1.75], [150, 1.3, 1.1]]
 
 
-static func boss_spaet(tier: int, voll: float) -> float:
-	var anteil := clampf(float(tier - BOSS_SPAET_START) / (BOSS_SPAET_ENDE - BOSS_SPAET_START), 0.0, 1.0)
-	return lerpf(1.0, voll, anteil)
+static func boss_haerte_hp(tier: int) -> float:
+	return _stuetzen(BOSS_HAERTE, tier, 1)
+
+
+static func boss_haerte_schaden(tier: int) -> float:
+	return _stuetzen(BOSS_HAERTE, tier, 2)
+
+
+## Ausgleich je Boss-Typ (Lutz 2026-12-19): die Härte oben traf die Typen sehr
+## ungleich (Troll 1 %, Schleimgott 68 % Sieg im Einzelkampf auf Stufe 60).
+## Schadens-Faktor, ab Stufe 30 voll, bis Stufe 20 ohne Wirkung. Schlüssel sind
+## Strings (StringNames verschieben die Sortierung der Sim).
+static var BOSS_TYP_SCHADEN := {
+	"schattenbestie": 0.55, "troll": 0.6, "demonenkonig": 0.65, "hexenmeisterin": 0.7,
+	"verfluchtbock": 0.83, "todesmeister": 0.85, "kristallkoenigin": 0.88, "baer": 1,
+	"nekromant": 1.03, "golem": 1.04, "kultist": 1.4, "schleimgott": 1.4,
+	"aschekoloss": 1.6,
+}
+
+
+static func boss_typ_schaden(id: StringName, tier: int) -> float:
+	return lerpf(1.0, float(BOSS_TYP_SCHADEN.get(String(id), 1.0)), clampf((tier - 20) / 10.0, 0.0, 1.0))
 
 
 static func boss_schaden_faktor(tier: int) -> float:
 	var stufen := clampi(tier - BOSS_DMG_RAMPE_START, 0, BOSS_DMG_RAMPE_ENDE - BOSS_DMG_RAMPE_START)
 	return (BOSS_DMG_MULT + BOSS_DMG_RAMPE * stufen) * boss_frueh_schaden(tier) \
-		* boss_spaet(tier, BOSS_SPAET_SCHADEN)
+		* boss_haerte_schaden(tier)
 
 
 ## Frühe Bosse als Hürde (Lutz 2026-12-09), seit 2026-12-11 kürzer statt zäher:
@@ -69,14 +88,20 @@ static func boss_frueh_schaden(tier: int) -> float:
 
 
 static func _boss_frueh(tier: int, spalte: int) -> float:
-	if tier <= int(BOSS_FRUEH[0][0]):
-		return float(BOSS_FRUEH[0][spalte])
-	for i in range(1, BOSS_FRUEH.size()):
-		var a: Array = BOSS_FRUEH[i - 1]
-		var b: Array = BOSS_FRUEH[i]
+	return _stuetzen(BOSS_FRUEH, tier, spalte)
+
+
+## Lineare Stützstellen-Tabelle [[Stufe, Wert, ...]]; außerhalb gilt der Rand.
+static func _stuetzen(tabelle: Array, tier: int, spalte: int) -> float:
+	if tier <= int(tabelle[0][0]):
+		return float(tabelle[0][spalte])
+	for i in range(1, tabelle.size()):
+		var a: Array = tabelle[i - 1]
+		var b: Array = tabelle[i]
 		if tier <= int(b[0]):
 			return lerpf(float(a[spalte]), float(b[spalte]), float(tier - int(a[0])) / (int(b[0]) - int(a[0])))
-	return float(BOSS_FRUEH[-1][spalte])
+	return float(tabelle[-1][spalte])
+
 
 ## Signature-Mechanik pro Boss-Archetyp (ausgewertet in Battle):
 ## Wut (Bär), Steinpanzer (Golem), Regeneration (Troll), Adds (Kultist/
@@ -363,7 +388,7 @@ const BRUTAL_RAMPE1_ENDE := 50
 static func boss_hp_faktor(tier: int) -> float:
 	var rampe := clampi(tier - BOSS_HP_RAMPE_START, 0, BOSS_HP_RAMPE_ENDE - BOSS_HP_RAMPE_START)
 	return BOSS_HP_MULT * (1.0 + BOSS_HP_RAMPE * rampe) * boss_frueh_hp(tier) \
-		* boss_spaet(tier, BOSS_SPAET_HP)
+		* boss_haerte_hp(tier)
 
 
 ## Endgame-Schere als Faktor für eine Kartenstufe (1.0 bis Stufe 25).
@@ -673,8 +698,9 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		if card.legendary:
 			boss.loot_mult *= 1.0 + 0.2 * card.times_completed
 			boss.xp_mult *= 1.0 + 0.15 * card.times_completed
-		boss.stats.strength = roundi(boss.stats.strength * boss_schaden_faktor(tier))
-		boss.stats.intelligence = roundi(boss.stats.intelligence * boss_schaden_faktor(tier))
+		var schlag := boss_schaden_faktor(tier) * boss_typ_schaden(archetype.id, tier)
+		boss.stats.strength = roundi(boss.stats.strength * schlag)
+		boss.stats.intelligence = roundi(boss.stats.intelligence * schlag)
 		var escort_pool := EnemyLibrary.archetypes_for_biome(card.biome, false, tier)
 		# Boss-Mechaniken (ab Stufe 3): Phasen + Aufladung + Signature + Adds.
 		if tier >= BOSS_MECHANICS_MIN_TIER:
@@ -783,9 +809,12 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 			_strahlen(enemy)
 		elif wurf < GOLDEN_CHANCE + STRAHLEND_CHANCE + KARTENHUETER_CHANCE and tier >= KARTENHUETER_AB_STUFE:
 			_kartenhueter(enemy)
-	_normale_gruppe_daempfen(group)
+	_normale_gruppe_daempfen(group, tier)
 	gruppen_deckel(group, gewichte)
-	GruppenRollen.vergeben(group, tier, rng.state)
+	var rollen := GruppenRollen.ALLE.duplicate()
+	if card.sonderregel == Sonderregeln.RIESENWUCHS:  # „höchstens 2 Gegner pro Gruppe“
+		rollen.erase(GruppenRollen.RUFER)
+	GruppenRollen.vergeben(group, tier, rng.state, rollen)
 	if card.sonderregel == Sonderregeln.RIESENWUCHS:
 		for enemy in group:
 			enemy.max_hp = roundi(enemy.max_hp * Sonderregeln.RIESEN_HP)
@@ -807,7 +836,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 ## seltene Schatzkarte (episch/legendär, 1-5 Stufen über der Karte).
 const GOLDEN_CHANCE := 0.03
 const STRAHLEND_CHANCE := 0.03
-const KARTENHUETER_CHANCE := 0.01
+const KARTENHUETER_CHANCE := 0.015  ## weniger Gegner je Ebene, gleich viele Karten
 const KARTENHUETER_AB_STUFE := 4
 
 
@@ -850,14 +879,44 @@ static func _kartenhueter(enemy: Combatant) -> void:
 const NORMAL_SCHADEN := 0.8
 const NORMAL_HP := 0.9
 
+## Zähere Kämpfe (Lutz 2026-12-19: „sonst spammt man nur dasselbe“ — normale
+## Kämpfe dauerten 1 bis 2 Runden): weniger Gruppen je Ebene
+## (DungeonGenerator.GRUPPEN_BASIS), dafür hält jeder normale Gegner mehr aus.
+## Stufe 1 und 2 bleiben leicht, ab ZAEH_VOLL gilt der ganze Faktor.
+const ZAEH_AB := 2
+const ZAEH_VOLL := 8
+const ZAEH_HP := 2.0
+## Damit der längere Kampf die Party nicht aufzehrt, trifft jeder normale
+## Gegner schwächer.
+const ZAEH_SCHADEN := 0.75
 
-static func _normale_gruppe_daempfen(group: Array[Combatant]) -> void:
+
+static func _zaeh(tier: int, voll: float) -> float:
+	return lerpf(1.0, voll, clampf(float(tier - ZAEH_AB) / (ZAEH_VOLL - ZAEH_AB), 0.0, 1.0))
+
+
+static func zaeh_hp(tier: int) -> float:
+	return _zaeh(tier, ZAEH_HP)
+
+
+static func zaeh_schaden(tier: int) -> float:
+	return _zaeh(tier, ZAEH_SCHADEN)
+
+
+static func daempfe_schaden(enemy: Combatant, faktor: float) -> void:
+	enemy.stats.strength = roundi(enemy.stats.strength * faktor)
+	enemy.stats.intelligence = roundi(enemy.stats.intelligence * faktor)
+	enemy.innate_weapon_damage = maxi(1, roundi(enemy.innate_weapon_damage * faktor))
+	enemy.innate_spell_damage = maxi(1, roundi(enemy.innate_spell_damage * faktor))
+
+
+## tier = Stufe der Gruppe; ohne Angabe ohne den Zäh-Faktor (Verstärkung).
+static func _normale_gruppe_daempfen(group: Array[Combatant], tier := 0) -> void:
+	var schaden := NORMAL_SCHADEN * zaeh_schaden(tier)
 	for enemy in group:
-		enemy.stats.strength = roundi(enemy.stats.strength * NORMAL_SCHADEN)
-		enemy.stats.intelligence = roundi(enemy.stats.intelligence * NORMAL_SCHADEN)
-		enemy.innate_weapon_damage = maxi(1, roundi(enemy.innate_weapon_damage * NORMAL_SCHADEN))
-		enemy.innate_spell_damage = maxi(1, roundi(enemy.innate_spell_damage * NORMAL_SCHADEN))
-		enemy.max_hp = maxi(1, roundi(enemy.max_hp * NORMAL_HP))
+		daempfe_schaden(enemy, schaden)
+		var zaeh := 1.0 if enemy.get_meta(&"feste_hp", false) else zaeh_hp(tier)
+		enemy.max_hp = maxi(1, roundi(enemy.max_hp * NORMAL_HP * zaeh))
 		enemy.hp = enemy.max_hp
 
 

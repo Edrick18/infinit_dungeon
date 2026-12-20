@@ -105,25 +105,19 @@ func _im_korridor(wert: float, von: float, bis: float, label: String) -> void:
 ## Mittel der 8 Blöcke (768 Kämpfe), auf ganze Prozent zur weiten Seite
 ## gerundet: Eine verschobene Würfelfolge reißt sie nicht, eine echte
 ## Verschiebung um 15 Punkte schon.
-## Was die Zeilen sagen sollen, bleibt (Design 2026-10-16, Feuer/Gift
-## 2026-11-11): auf gleichem Level fair, aber gefährlich; Rückstand tut weh
-## und bleibt gewinnbar (darum dort auch eine Obergrenze); Farmen hilft.
-## Stufe 10 und 30 neu am 2026-12-09 (frühe Bosse als Hürde,
-## EnemyFactory.BOSS_FRUEH): vorher Mittel 70,8 und 75,7. Der einzelne Kampf
-## hier läuft ohne Tränke; mit Tränken über einen Abschnitt sind es rund 90 %
-## (VERSCHLEISS_IST).
-## 2026-12-11 (frühe Bosse kürzer statt zäher, ~10 statt ~16 Runden): Stufe 10
-## Mittel 37,8 → 36,1, Stufe 30 56,4 → 64,5; Grenzen wieder drei Streuungen darunter.
-## 2026-12-19 (späte Bosse stärker, EnemyFactory.BOSS_SPAET_*): die Zeilen der
-## Kartenstufen 100 und 150 neu vermessen, Mittel 56,9 → 40,5, 44,8 → 32,7,
-## 31,0 → 19,1, 12,1 → 6,0, 94,9 → 88,9. Die Untergrenze bei Level 90 steht bei 1
-## statt drei Streuungen darunter (unter 0): Der Kampf bleibt gewinnbar.
+## Was die Zeilen sagen sollen (Lutz 2026-12-19, „sehr hart“): Der einzelne
+## Bosskampf ohne Tränke ist ab Stufe 30 schwer (10 bis 45 % auf gleichem
+## Level), gewinnbar werden die Kämpfe mit Tränken und Vorbereitung über einen
+## Abschnitt (VERSCHLEISS_ZIELE, 40 bis 50 %). Rückstand von 5 oder 10 Stufen
+## ist fast aussichtslos (darum dort die Obergrenzen), Farmen hilft viel.
+## Stufe 10 bleibt leicht. Neu vermessen am 2026-12-19 (EnemyFactory.BOSS_HAERTE,
+## BOSS_TYP_SCHADEN).
 ## [Party-Level, Kartenstufe, Sieg von, Sieg bis, Mittel, Streuung]
 const BOSS_KORRIDORE := [
-	[10, 10, 19, 100, 36.1, 5.7], [30, 30, 47, 100, 64.5, 5.7], [50, 50, 49, 100, 61.5, 4.1],
-	[100, 100, 33, 100, 40.5, 2.2], [150, 150, 22, 100, 32.7, 3.5],
-	[45, 50, 10, 41, 25.5, 4.9], [95, 100, 5, 33, 19.1, 4.4], [90, 100, 1, 14, 6.0, 2.6],
-	[110, 100, 81, 100, 88.9, 2.4],
+	[10, 10, 28, 100, 40.1, 3.8], [30, 30, 1, 100, 10.0, 3.2], [50, 50, 8, 100, 16.9, 2.8],
+	[100, 100, 19, 100, 31.3, 3.8], [150, 150, 29, 100, 44.9, 5.2],
+	[45, 50, 0, 4, 1.0, 1.0], [95, 100, 1, 16, 7.3, 2.6], [90, 100, 0, 4, 1.3, 0.7],
+	[110, 100, 81, 100, 87.0, 2.0],
 ]
 
 
@@ -154,35 +148,25 @@ func _test_bosse() -> void:
 ## 360 Kämpfe statt 72 (rund 16 bis 38 je Typ statt 2 bis 10). Feste Seeds:
 ## der Test bleibt reproduzierbar.
 ##
-## Untergrenze JE TYP statt einer gemeinsamen: Die Typen liegen zwischen rund
-## 38 % (Dämonenkönig, von Lutz so gewollt) und 96 % (Schleimgott). Eine
-## gemeinsame Grenze müsste unter dem Dämonenkönig liegen und bemerkte dann
-## nicht, wenn Schleimgott oder Golem von 95 auf 50 % fielen. Jede Grenze
-## liegt etwa anderthalb bis zwei Standardabweichungen (bei der Zahl der
-## Kämpfe dieses Typs) unter dem Mittel aus 2160 Kämpfen, abgerundet: eine
-## verschobene Würfelfolge reißt sie nicht, ein echter Einbruch schon. Seltene
-## Typen (13 bis 21 Kämpfe) streuen stärker und haben darum mehr Abstand.
-## Dämonenkönig: Lutz will ihn so hart, wie er ist (rund 38 %), Grenze 28.
-## 2026-12-18: Neue Grundtypen im Pool verschoben die Würfelfolge: 22 % bei 37
-## Kämpfen (Standardabweichung dort rund 8 Punkte). Die Gegenprobe mit 436
-## Dämonenkönig-Kämpfen (4320 Kämpfe, nur dieser Typ gerechnet) ergab 35 % bei
-## unveränderten Boss-Regeln (er ist von den Boss-Besonderheiten ausgenommen).
-## Darum jetzt 1080 statt 360 Kämpfe: dreimal so viele je Typ, die Streuung
-## sinkt um rund 40 %, und eine verschobene Würfelfolge reißt die Grenzen
-## nicht mehr so leicht.
-## Typ » [Sieg-% mindestens, Mittel aus 2160 Kämpfen am 2026-11-12]. Die
-## Schlüssel sind bewusst Strings, keine StringNames (&"…"): Mit StringNames
-## der Gegner-IDs in dieser Tabelle fielen die Kämpfe der ganzen Sim anders
-## aus (Stufe 100 Boss 54,2 → 58,3 %), mit Strings nicht.
+## Untergrenze JE TYP statt einer gemeinsamen: Die Typen liegen verschieden
+## hoch. Jede Grenze liegt etwa zwei Standardabweichungen (bei der Zahl der
+## Kämpfe dieses Typs) unter dem gemessenen Wert, abgerundet: eine verschobene
+## Würfelfolge reißt sie nicht, ein echter Einbruch schon.
+## Stand 2026-12-19 (harte Bosse, Ausgleich EnemyFactory.BOSS_TYP_SCHADEN): im
+## Einzelkampf ohne Tränke 13 bis 48 %. Ohne den Ausgleich lagen Troll und
+## Dämonen-König unter 5 %.
+## Typ » [Sieg-% mindestens, gemessen am 2026-12-19]. Die Schlüssel sind bewusst
+## Strings, keine StringNames (&"…"): Mit StringNames der Gegner-IDs in dieser
+## Tabelle fielen die Kämpfe der ganzen Sim anders aus (Stufe 100 Boss
+## 54,2 → 58,3 %), mit Strings nicht.
 const BOSS_TYP_GRENZEN := {
-	"schleimgott": [85, 96], "golem": [85, 95], "baer": [85, 95],
-	"kultist": [65, 81], "aschekoloss": [55, 71], "verfluchtbock": [50, 71],
-	"kristallkoenigin": [45, 70], "nekromant": [40, 66], "schattenbestie": [40, 55],
-	"troll": [30, 56], "todesmeister": [20, 55], "hexenmeisterin": [20, 44],
-	"demonenkonig": [28, 35],
+	"aschekoloss": [38, 48], "schleimgott": [28, 38], "golem": [25, 34],
+	"schattenbestie": [23, 32], "todesmeister": [18, 31], "kristallkoenigin": [17, 31],
+	"verfluchtbock": [15, 26], "demonenkonig": [13, 21], "kultist": [10, 18],
+	"baer": [8, 19], "troll": [6, 13], "nekromant": [6, 17], "hexenmeisterin": [5, 15],
 }
 ## Typen ohne eigenen Eintrag (ein neuer Boss): die niedrigste Grenze.
-const BOSS_TYP_GRENZE_SONST := 20.0
+const BOSS_TYP_GRENZE_SONST := 5.0
 const BOSS_TYP_KAEMPFE := 1080
 
 
@@ -327,7 +311,9 @@ const GRIND_KARTEN := 8
 ## IST-WERTE vom 2026-11-13, KEINE ZIELE (Schutz vor ungewollten
 ## Verschiebungen, Toleranz ±15 %): [Kartenstufe, Level je Abschnitt].
 ## Stufe 10 und 30 neu am 2026-12-09 (Combatant.XP_FRUEH, vorher 3,13 und 1,56).
-const GRIND_IST := [[10, 1.42], [30, 1.41], [50, 0.94], [100, 0.33]]
+## Stufe 50 neu am 2026-12-19 (vorher 0,94): Bei ungerader Gruppenzahl kämpft
+## „jede 2. Gruppe“ mehr als die Hälfte; XP je Ebene ist unverändert.
+const GRIND_IST := [[10, 1.42], [30, 1.41], [50, 1.09], [100, 0.33]]
 const GRIND_TOLERANZ := 0.15
 
 
@@ -382,25 +368,19 @@ func _test_grind() -> void:
 ## beginnen alle mit vollen HP; seit „keine Heilung nach dem Kampf“ entscheidet
 ## aber, was beim Boss noch da ist.
 ##
-## ZIELE VON LUTZ, 2026-11-13 (Party auf eigener Stufe, Ausstattung „standard“,
-## alle Gruppen bekämpft, ein Abschnitt): Boss erreichen rund 95 / 85 / 70 %
-## auf Stufe 30 / 50 / 100, Boss besiegen aus diesem Stand rund 90 / 70 / 50 %.
-## Stufe 10 bleibt leicht. Für Stufe 30 und 50 sind das hier Ziel-Korridore
-## (VERSCHLEISS_ZIELE). Die große Tabelle (60 Läufe) soll die Ziele auf ±7
-## Punkte treffen; hier kommen zwei Standardfehler der WAECHTER_LAEUFE Läufe
-## dazu.
-## Stufe 100 (Lutz 2026-12-19): Ab Stufe 60 haben Bosse zusätzlich Leben und
-## Schaden (EnemyFactory.BOSS_SPAET_*). Gemessen mit 240 Läufen: Boss erreicht
-## 85 %, Boss-Sieg 53 % (vorher 83 / 69 %). „Boss erreicht“ bleibt damit über dem
-## Ziel von 70. Die beiden Zahlen der Stufe 100 sind unten Ist-Werte; weicht eine
-## mehr als 7 Punkte vom Ziel ab, nennt der Test das in einer Zeile „OFFEN: …“.
-## Auch Stufe 50 liegt über dem Ziel (93 / 89 statt 85 / 70), noch in den
-## Korridoren hier.
+## ZIELE VON LUTZ (Party auf eigener Stufe, Ausstattung „standard“, alle
+## Gruppen bekämpft, ein Abschnitt): Boss erreichen rund 95 / 85 / 70 % auf
+## Stufe 30 / 50 / 100 (2026-11-13); Boss besiegen aus diesem Stand 40 bis 50 %
+## auf allen Stufen ab 30 (2026-12-19, „sehr hart“). Stufe 10 bleibt leicht.
+## Die große Tabelle soll die Ziele treffen; hier kommen zwei Standardfehler der
+## WAECHTER_LAEUFE Läufe dazu.
+## Gemessen am 2026-12-19 mit 100 Läufen: Boss-Sieg 49 / 52 / 45 %. „Boss
+## erreicht“ liegt auf Stufe 100 bei 87 bis 91 % statt 70; der Test nennt das in
+## einer Zeile „OFFEN: …“.
 ##
-## Alle anderen Kennzahlen sind IST-WERTE vom 2026-11-13 (nach dem
-## Gruppen-Deckel und mit der Raststätte; „Tränke verbraucht“ zählt gebraute
-## mit), keine Ziele: Sie halten fest, wie das Spiel an diesem Tag
-## war, und schützen vor ungewollten Verschiebungen. Die Toleranz deckt die
+## Alle anderen Kennzahlen sind IST-WERTE vom 2026-12-19 („Tränke verbraucht“
+## zählt gebraute mit), keine Ziele: Sie halten fest, wie das Spiel an diesem
+## Tag war, und schützen vor ungewollten Verschiebungen. Die Toleranz deckt die
 ## Streuung der Läufe (rund zwei Standardfehler). Wer die Balance absichtlich
 ## ändert, trägt die neuen Werte hier ein. Die große Tabelle mit allen
 ## Ausstattungen druckt das Messwerkzeug.
@@ -408,32 +388,30 @@ const WAECHTER_LAEUFE := 30
 ## [Stufe, Ausstattung, Boss erreicht %, HP beim Boss %, MP beim Boss %,
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
 const VERSCHLEISS_IST := [
-	# Stufe 10 und 30: Ist-Werte vom 2026-12-11 (6 statt 8 Gruppen je Ebene,
-	# kürzere frühe Bosse); vorher 12 bzw. 13 Tränke je Abschnitt.
-	[10, "standard", 100.0, 97.1, 84.0, 100.0, 6.8, 2.9, 0.1],
-	[30, "standard", 100.0, 96.3, 90.2, 93.3, 10.9, 2.7, 0.4],
-	[50, "standard", 93.3, 98.0, 82.1, 89.3, 20.0, 1.6, 0.9],
-	# Stufe 100: Ist-Werte vom 2026-12-19 (späte Bosse stärker).
-	[100, "standard", 76.7, 98.0, 73.4, 43.5, 26.2, 0.1, 2.9],
+	[10, "standard", 100.0, 96.9, 77.5, 90.0, 11.9, 2.5, 0.4],
+	[30, "standard", 100.0, 96.1, 86.8, 43.3, 10.1, 2.4, 2.4],
+	[50, "standard", 96.7, 96.4, 81.5, 48.3, 19.7, 1.5, 2.3],
+	[100, "standard", 86.7, 97.3, 68.5, 42.3, 30.1, 0.1, 2.9],
 ]
 const VERSCHLEISS_KENNZAHLEN := ["boss_erreicht", "hp", "mp", "boss_sieg", "traenke", "aufstiege", "gefallene"]
 const VERSCHLEISS_NAMEN := ["Boss erreicht %", "HP beim Boss %", "MP beim Boss %", "Boss-Sieg %",
 	"Tränke verbraucht", "Level-Ups je Held", "Gefallene"]
 const VERSCHLEISS_TOLERANZ := [20.0, 8.0, 12.0, 25.0, 4.0, 0.5, 1.0]
-## Ziele von Lutz, 2026-11-13. Stufe » {Kennzahl: [Ziel, Toleranz]}.
+## Ziele von Lutz. Stufe » {Kennzahl: [Ziel, Toleranz]}.
 const VERSCHLEISS_ZIELE := {
-	30: {"boss_erreicht": [95.0, 15.0], "boss_sieg": [90.0, 18.0]},
-	50: {"boss_erreicht": [85.0, 20.0], "boss_sieg": [70.0, 25.0]},
+	30: {"boss_erreicht": [95.0, 15.0], "boss_sieg": [45.0, 20.0]},
+	50: {"boss_erreicht": [85.0, 20.0], "boss_sieg": [45.0, 20.0]},
+	100: {"boss_sieg": [45.0, 20.0]},
 }
 ## Ziele, die das Spiel nicht auf ±7 trifft (siehe oben). Stufe » {Kennzahl: Ziel}.
-const VERSCHLEISS_OFFEN := {100: {"boss_erreicht": 70.0, "boss_sieg": 50.0}}
+const VERSCHLEISS_OFFEN := {100: {"boss_erreicht": 70.0}}
 ## Stand beim Boss und Boss-Sieg zählen nur über die Läufe, die ihn erreichen:
 ## mit weniger Läufen als hier wird die Zahl genannt, aber nicht geprüft.
 const VERSCHLEISS_MIN_LAEUFE := 8
 
 
 func _test_verschleiss() -> void:
-	print("Verschleiß über einen Abschnitt (Ausstattung „standard“, alle Gruppen, %d Läufe je Zeile; Ziele von Lutz, sonst Ist-Werte vom 2026-11-13):"
+	print("Verschleiß über einen Abschnitt (Ausstattung „standard“, alle Gruppen, %d Läufe je Zeile; Ziele von Lutz, sonst Ist-Werte vom 2026-12-19):"
 		% WAECHTER_LAEUFE)
 	for zeile: Array in VERSCHLEISS_IST:
 		var stufe: int = zeile[0]

@@ -1,4 +1,4 @@
-# Mapbound Depths — Design-Dokument (Stand: 2026-10-17)
+# Mapbound Depths — Design-Dokument (Stand: 2026-12-19)
 
 Klassenloses, rundenbasiertes JRPG mit prozedural erzeugten Dungeons, einer Party aus bis zu
 vier Helden und freiem Skill-Bau aus Klötzen. Ausrüstung, Waffen-Training und selbst gebaute
@@ -147,6 +147,9 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     **Ziele von Lutz (2026-11-13)**, Ausstattung „standard“, alle Gruppen bekämpft, ein Abschnitt:
     Boss erreichen rund 95 / 85 / 70 % auf Stufe 30 / 50 / 100, Boss besiegen aus diesem Stand
     rund 90 / 70 / 50 %; Stufe 10 bleibt leicht, Bosse bleiben gefährlich.
+    **Seit 2026-12-19** gilt für den Boss-Sieg ab Stufe 30: klug gespielt 40 bis 50 % nach einem
+    Abschnitt. Die folgenden Messstände stammen von vor den zäheren Kämpfen, den neuen
+    Gruppen-Rollen und den harten Bossen (Abschnitt 5) und sind neu zu messen.
     **Ursache der Niederlagen vor dem Boss** (Messung vor dem Gruppen-Deckel): Die Party stirbt
     nicht an einem einzelnen Schlag, sondern mit leerem Mana. Rund 77 % der tödlichen Kämpfe
     beginnen mit unter 30 % MP (alle Kämpfe: 4 bis 10 %), sie dauern 7,5 Runden statt 3.
@@ -173,7 +176,8 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     statt 85 / 70). Offene Entscheidung, ob das so bleibt.
     Der `balance_selftest` prüft Stufe 30 und 50 als Ziel-Korridore, alle übrigen Kennzahlen als
     Ist-Werte vom 2026-11-13 mit Toleranz; für Stufe 100 druckt er einen Abstand zum Ziel von mehr
-    als 7 Punkten als Zeile „OFFEN: …“.
+    als 7 Punkten als Zeile „OFFEN: …“. Korridore und Ist-Werte bilden noch die Ziele und Regeln
+    vor den zäheren Kämpfen und harten Bossen ab.
   - **Benutzerordner-Umleitung:** Die Godot-Prozesse des Testlaufs bekommen ein eigenes `APPDATA`
     (`build\testlauf\benutzer`, vor jedem Lauf geleert). `user://` liegt damit dort; die echten
     Spielstände und Einstellungen bleiben unberührt.
@@ -215,8 +219,8 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   100 den Grundpreis; Helden ohne Wiedergeburt zahlen unverändert. Kein neues Speicherfeld: Es zählt
   der Zähler im Moment des Kaufs. Zielgröße auf Karte 105: 1→100 kostet das Gold von ~145 normalen
   Kämpfen nach der ersten, ~1.450 nach der zweiten Wiedergeburt (ohne Aufpreis ~15; ohne
-  Itemverkauf gerechnet, Modellrechnung). Die Taverne zeigt den Aufpreis als Zeile am Helden, Preise
-  mit Tausendertrennung, und kauft bei einem Preis mit Aufpreis erst beim zweiten Druck. Das
+  Itemverkauf gerechnet, Modellrechnung mit 16 Gruppen je Ebene). Die Taverne zeigt den Aufpreis als
+  Zeile am Helden, Preise mit Tausendertrennung, und kauft bei einem Preis mit Aufpreis erst beim zweiten Druck. Das
   kostenlose Mittraining der Bank bleibt unverändert, auch für Wiedergeborene.
 
 ### XP & Grind
@@ -439,6 +443,20 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   bleiben; Bosse, ihre Begleiter und Metallschleime sind ausgenommen. Grund: Die Party verlor vor
   dem Boss gegen Gruppen, deren HP sich aus Größe, Champion und Merkmalen aufschichteten (lange
   Kämpfe, die das Mana aufzehren; Messung `balance_sim.gd` mit `URSACHE=1`).
+- **Zähe normale Kämpfe (Lutz 2026-12-19):** weniger Gruppen je Ebene, dafür hält jeder normale
+  Gegner mehr aus. Normale Gruppen haben ×0,9 HP und ×0,8 Schaden (`NORMAL_HP`, `NORMAL_SCHADEN`),
+  dazu kommt der Zäh-Faktor bis ×2 HP und ×0,6 Schaden (`ZAEH_HP`, `ZAEH_SCHADEN`): Stufe 1 und 2
+  ohne, danach linear, voll ab Stufe 8. Gegner mit fester HP-Zahl (Metallschleim) bekommen keinen
+  HP-Zuschlag; von Gegnern im Kampf gerufene oder abgespaltene bekommen keinen Zäh-Faktor. Bosse
+  und ihre Begleiter sind nicht betroffen.
+- **Gruppen-Rollen (`scripts/combat/gruppen_rollen.gd`):** ab Stufe 4 hat eine normale Gruppe ab
+  2 Gegnern mit 50 % Chance genau ein Mitglied mit Rolle (steht im Namen, ×1,2 Beute).
+  - Leibwache: fängt mit 50 % einen Einzeltreffer auf einen Verbündeten unter 50 % HP ab.
+  - Feldscher: heilt zu Zugbeginn den am schwersten Verletzten unter 70 % HP um 20 % seiner Max-HP.
+  - Rufer: lebt er ab Runde 2, ruft er einmal einen Gegner seiner Art (halbe Beute und XP),
+    solange weniger als 5 Gegner stehen.
+  - Parierer: dieselbe Angriffsart (Waffe oder Zauber) zweimal hintereinander macht beim
+    Folgetreffer nur 40 % Schaden; gezählt wird jeder Treffer, auch innerhalb eines Mehrfachangriffs.
 - **Sondergegner:** Güldener 3 % (Gold ×6, XP ×1,5), Strahlender 3 % (XP ×8), Kartenhüter 1 % ab
   Stufe 4 (Schatzkarte episch/legendär).
 - **Untot-Tag** (Skelett, Kultist, Geist, Nekromant) → Heilig-Bonus.
@@ -463,13 +481,16 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - **Frühe Bosse als Hürde (Lutz 2026-12-09), kürzer statt zäher (2026-12-11):**
   `EnemyFactory.BOSS_FRUEH` führt je Stufe getrennt einen HP- und einen Schadensfaktor (Stufe 3 bis
   39). Weniger Boss-HP (×0,55 bis ×1,15), mehr Boss-Schaden (×1,7 bis ×2,76): Ein früher Bosskampf
-  dauert rund 10 bis 12 statt 14 bis 19 Runden. Ziel bleibt rund 90 % Boss-Sieg über einen Abschnitt
-  mit Tränken (gemessen 85 bis 100 %). Ohne Tränke im Einzelkampf: Stufe 10 rund 36 %, Stufe 30 rund
-  65 %. Sofort-Tode von Nicht-Tanks aus voller HP: 1 bis 9 % der Treffer. Stufe 1 und 2 bleiben leicht.
-- **Späte Bosse (Lutz 2026-12-19):** ab Stufe 60 wachsen Boss-HP (bis ×1,3) und Boss-Schaden (bis
-  ×1,25), voll ab Stufe 100 (`EnemyFactory.BOSS_SPAET_*`). Stufe 100 über einen Abschnitt mit
-  Tränken: rund 50 % Boss-Sieg (vorher rund 70 %). Einzelkampf ohne Tränke: gleiches Level rund
-  40 %, 5 Level Rückstand rund 19 %, 10 Level Rückstand rund 6 %.
+  dauert rund 10 bis 12 statt 14 bis 19 Runden. Ziel unter Stufe 30 bleibt rund 90 % Boss-Sieg über
+  einen Abschnitt mit Tränken (gemessen 85 bis 100 %). Ohne Tränke im Einzelkampf: Stufe 10 rund
+  36 %, Stufe 30 rund 65 % (vor den harten Bossen). Sofort-Tode von Nicht-Tanks aus voller HP: auf
+  Stufe 50 und 100 jetzt 14 bis 19 % der Treffer (Grenze im Test 20 %). Stufe 1 und 2 bleiben leicht.
+- **Harte Bosse (Lutz 2026-12-19):** ab Stufe 30 haben Bosse deutlich mehr HP und Schaden (der
+  Anstieg beginnt schon darunter). Ziel: Eine klug spielende Party gewinnt nach einem Abschnitt 40
+  bis 50 % der Bosskämpfe (gemessen 2026-12-19: 43 bis 52 % auf Stufe 30, 50 und 100; ohne Tränke im
+  Einzelkampf Stufe 30 rund 10 %, 50 rund 17 %, 100 rund 31 %). `EnemyFactory.BOSS_HAERTE` führt Stützstellen je Stufe mit getrenntem HP- und Schadensfaktor
+  (dazwischen linear, darüber gleich). `BOSS_TYP_SCHADEN` gleicht den Schaden je Boss-Typ aus (voll ab
+  Stufe 30, bis Stufe 20 ohne Wirkung), sonst wären Troll und Dämonen-König unbesiegbar.
 - 12 Grundtypen können Boss sein, 3 nur als Boss (Schleimgott, Todesmeister, Dämonen-König).
 - **Signaturen** ab Stufe 3: Wut (Bär), Steinpanzer (Golem), Regeneration (Troll), Beschwören
   (Kultist, Nekromant), Gefolge (Hexenmeisterin, Verfluchter Bock, Kristallkönigin: Phase 2 ein,
@@ -484,18 +505,20 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - **Bannwelle** ab Stufe 20: hebt Helden-Buffs auf und Boss-Debuffs ab, sobald sich das lohnt.
 - **Vernichtende Treffer:** +10 % Krit, Krit ×2. Kontrolle: halbe Chance, +50 % Resistenz je Erfolg.
 - Nachschub-Wellen bei 66 % und 33 % HP.
-- Werte: HP ×6 (Rampe +1,2 %/Stufe von 10 bis 60), Schaden ×1,9 (Rampe bis ×2,5 auf 60).
-- **Messstand 2026-10-16** (Sim, gleiches Level): Sieg 80–98 %, Tod in 45–90 % der Kämpfe,
-  Wiederbelebung 0,6–2,4/Kampf, One-Shots Magier 2–12 %, Heiler 0–4 %, Tank 1–6 %; Tank fängt
+- Werte: HP ×6 (Rampe +1,2 %/Stufe von 10 bis 60), Schaden ×1,9 (Rampe bis ×2,5 auf 60), dazu die
+  Faktoren aus `BOSS_FRUEH`, `BOSS_HAERTE` und `BOSS_TYP_SCHADEN`.
+- **Messstand 2026-10-16** (Sim, gleiches Level, vor den harten Bossen): Sieg 80–98 %, Tod in
+  45–90 % der Kämpfe, Wiederbelebung 0,6–2,4/Kampf, One-Shots Magier 2–12 %, Heiler 0–4 %, Tank 1–6 %; Tank fängt
   55–63 %; 7–15 Runden. Rückstand: Stufe 50 mit Lv 45 ~42 %, Stufe 100 mit Lv 95 ~62 %.
 
 ---
 
 ## 6. Dungeons & Karten
-- **Weniger Gruppen (Lutz 2026-12-11):** je Ebene 6 + 2 je Größenstufe (vorher 8 + 2); XP, Gold und
-  Beute je Ebene bleiben (`DungeonGenerator.beute_faktor`). Folge: weniger Wiederholung und weniger
-  Trankverbrauch, die Kämpfe selbst sind nicht schwerer geworden.
-- **Auftakt:** Auf der Startkarte stehen auf Ebene 1 und 2 nur 4 Gruppen mit entsprechend mehr Ertrag.
+- **Weniger Gruppen (Lutz 2026-12-11, erneut 2026-12-19):** je Ebene 4 + 2 je Größenstufe, also
+  4–12 (`DungeonGenerator.GRUPPEN_BASIS`; bis 2026-12-19 6 + 2, bis 2026-12-11 8 + 2). XP, Gold und
+  Beute je Ebene bleiben (`DungeonGenerator.beute_faktor`); die normalen Kämpfe sind dafür zäher
+  (Abschnitt 5).
+- **Auftakt:** Auf der Startkarte stehen auf Ebene 1 und 2 nur 3 Gruppen mit entsprechend mehr Ertrag.
 - **Wiedereinstieg:** Wer eine Boss-Ebene erreicht hat, steigt nach einer Niederlage auf ihr wieder
   ein (nur Karten im eigenen Lager).
 - **Nächstes Ziel sichtbar:** Die Dungeon-Kopfzeile nennt die nächste Boss-Ebene, der Level-Aufstieg
@@ -546,10 +569,16 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Ständen: Teil-Bilanz ab dem Laden.
   Erste Karten (Stufe 1–2) haben weder Eliten noch Boss-Merkmale noch Mimics.
   3 Layouts (Höhlen, Räume, Tunnel), Größe 48×36 wachsend bis 88×76.
-- **Gegnerdichte (2026-10-17):** 8 + 2 Gruppen je Größenstufe, also 8–16 pro Ebene (Bevölkert +3).
+- **Gegnerdichte:** Gruppen je Ebene siehe „Weniger Gruppen“, dazu Bevölkert +2 bzw. Weitläufig +2.
   Ausgleich `DungeonGenerator.beute_faktor`: XP, Gold und Drop-Chancen normaler Gegner steigen so,
-  dass eine Ebene so viel abwirft wie früher mit 6 + Stufe + 2 je Größenstufe Gruppen (Faktor 1 auf
-  Stufe 1, ×1,7 auf 10, ×4,25 ab 75). Drop-Chancen über 100 % geben mehrere Drops. Bosse unverändert.
+  dass eine Ebene so viel abwirft wie früher mit 6 + Stufe + 2 je Größenstufe Gruppen, mindestens
+  wie mit 8 + 2 je Größenstufe (Faktor ×2 auf Stufe 1, ×2,5 auf 10, ×5,7 ab 54). Drop-Chancen über
+  100 % geben mehrere Drops. Bosse unverändert.
+- **Besondere Ebenen (`scripts/dungeon/ebenen_arten.gd`):** ab Ebene 4 etwa jede 6. normale Ebene
+  (fest je Karte, nie die Boss-Ebene): Schatzebene (dreifache Truhen, ein Drittel der Gruppen,
+  mindestens 2), Arena (drei Wellen mit 1 / 2 / 3 Gruppen; Treppe und Beute-Truhe erst nach der
+  letzten), Labyrinth (halb so viele Gruppen, mindestens 3, große Truhe abseits), Dunkle Ebene
+  (Gegner eine Stufe höher, Truhen eine Seltenheit besser).
 - **Ereignisse:** 4 Schreine (Heilung, Mana, Kraft, Schutz), Opferstein (15 % HP je Held für Beute) — alle per [E];
   Heil-/Manaschrein wirken nur, wenn jemandem HP/MP fehlen, sonst bleiben sie stehen (seit 2026-10-22),
   Risiko-Truhe (50 % Beute + Medaille, 50 % Mimic).

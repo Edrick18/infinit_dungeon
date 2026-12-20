@@ -293,11 +293,14 @@ func _test_bestiarium_auftraege() -> void:
 	# Häufigkeit und Ziele aus erreichbaren Biomen.
 	var arten := {}
 	var ziele_ok := true
+	var mengen := {"hunt": {}, "hunt_type": {}}
 	for i in 1000:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 3000 + i
 		var order := MerchantOrders.make_order(12, rng, state)
 		arten[order["type"]] = int(arten.get(order["type"], 0)) + 1
+		if mengen.has(order["type"]):
+			mengen[order["type"]][int(order["count"])] = true
 		match order["type"]:
 			"hunt_type":
 				ziele_ok = ziele_ok and order["archetype"] in MerchantOrders.grundtypen_fuer(12)
@@ -310,6 +313,11 @@ func _test_bestiarium_auftraege() -> void:
 				ziele_ok = ziele_ok and EnemyLibrary.get_modifier(order["modifier"]) != null
 	print("  Verteilung (1000 Aufträge, Party-Schnitt 12): %s" % arten)
 	_check(arten.size() == 7, "alle 7 Auftragsarten kommen vor")
+	for eintrag: Array in [["hunt", 6, 11], ["hunt_type", 3, 6]]:
+		var werte: Array = (mengen[eintrag[0]] as Dictionary).keys()
+		werte.sort()
+		_check(werte == range(eintrag[1], eintrag[2] + 1),
+			"%s: %d bis %d Gegner %s" % [eintrag[0], eintrag[1], eintrag[2], werte])
 	_check(ziele_ok, "Ziele stammen aus erreichbaren Biomen, Eigenheiten bekannt oder dort vorkommend")
 	var niedrig := {}
 	for i in 300:
