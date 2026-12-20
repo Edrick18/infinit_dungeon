@@ -516,6 +516,9 @@ func _test_raststaette(gs: Node) -> void:
 		return e["type"] == DungeonGenerator.EventType.RASTSTAETTE)
 	_check(rast.size() == 1, "Dungeon-Szene: die Ebene hat eine Raststätte")
 	if rast.size() == 1:
+		# Die Karte ist zufällig: ein Nachbar-Ereignis (Risiko-Truhe mit Mimic)
+		# würde sonst einen Kampf starten, dessen Szene im Baum bliebe.
+		dungeon._events.assign(rast)
 		dungeon.player_pos = rast[0]["pos"] + Vector2(20, 0)
 		await _bilder(3)
 		_check(dungeon._ereignis_nah == rast[0] and dungeon.ereignis_text(rast[0]).begins_with(Loc.pick("Raststätte", "Rest site")),
@@ -527,7 +530,8 @@ func _test_raststaette(gs: Node) -> void:
 		Input.action_press(&"move_right")
 		await _bilder(3)
 		Input.action_release(&"move_right")
-		_check(dungeon.player_pos == ort, "offenes Fenster hält den Helden an")
+		_check(rf.ist_offen(dungeon._raststaette_fenster) and dungeon.player_pos == ort,
+			"offenes Fenster hält den Helden an")
 		var esc := InputEventKey.new()
 		esc.keycode = KEY_ESCAPE
 		esc.pressed = true
@@ -544,6 +548,7 @@ func _test_raststaette(gs: Node) -> void:
 		await _bilder(2)
 	dungeon.queue_free()
 	await _bilder(2)
+	_check(current_scene == null, "die Raststätten-Prüfung hat keinen Szenenwechsel ausgelöst")
 	# Koop-Gast: Die Szene blendet die Raststätte beim Aufbau aus (nur _ready,
 	# danach sofort wieder weg — ohne Sitzung ginge sie sonst ins Menü).
 	gs.coop_guest_run = true
