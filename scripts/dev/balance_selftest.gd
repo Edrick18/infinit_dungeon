@@ -114,7 +114,7 @@ func _im_korridor(wert: float, von: float, bis: float, label: String) -> void:
 ## BOSS_TYP_SCHADEN).
 ## [Party-Level, Kartenstufe, Sieg von, Sieg bis, Mittel, Streuung]
 const BOSS_KORRIDORE := [
-	[10, 10, 28, 100, 40.1, 3.8], [30, 30, 1, 100, 10.0, 3.2], [50, 50, 8, 100, 16.9, 2.8],
+	[10, 10, 28, 100, 40.1, 3.8], [30, 30, 1, 100, 8.6, 2.3], [50, 50, 8, 100, 16.9, 2.8],
 	[100, 100, 19, 100, 31.3, 3.8], [150, 150, 29, 100, 44.9, 5.2],
 	[45, 50, 0, 4, 1.0, 1.0], [95, 100, 1, 16, 7.3, 2.6], [90, 100, 0, 4, 1.3, 0.7],
 	[110, 100, 81, 100, 87.0, 2.0],
@@ -374,7 +374,8 @@ func _test_grind() -> void:
 ## auf allen Stufen ab 30 (2026-12-19, „sehr hart“). Stufe 10 bleibt leicht.
 ## Die große Tabelle soll die Ziele treffen; hier kommen zwei Standardfehler der
 ## WAECHTER_LAEUFE Läufe dazu.
-## Gemessen am 2026-12-19 mit 100 Läufen: Boss-Sieg 49 / 52 / 45 %. „Boss
+## Gemessen mit 100 Läufen: Boss-Sieg 45 % (Stufe 30, 2026-12-20), 52 / 45 %
+## (Stufe 50 und 100, 2026-12-19). „Boss
 ## erreicht“ liegt auf Stufe 100 bei 87 bis 91 % statt 70; der Test nennt das in
 ## einer Zeile „OFFEN: …“.
 ##
@@ -389,7 +390,7 @@ const WAECHTER_LAEUFE := 30
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
 const VERSCHLEISS_IST := [
 	[10, "standard", 100.0, 96.9, 77.5, 90.0, 11.9, 2.5, 0.4],
-	[30, "standard", 100.0, 96.1, 86.8, 43.3, 10.1, 2.4, 2.4],
+	[30, "standard", 100.0, 96.1, 86.8, 56.7, 13.3, 2.4, 2.0],
 	[50, "standard", 96.7, 96.4, 81.5, 48.3, 19.7, 1.5, 2.3],
 	[100, "standard", 86.7, 97.3, 68.5, 42.3, 30.1, 0.1, 2.9],
 ]

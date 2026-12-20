@@ -487,10 +487,14 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Stufe 50 und 100 jetzt 14 bis 19 % der Treffer (Grenze im Test 20 %). Stufe 1 und 2 bleiben leicht.
 - **Harte Bosse (Lutz 2026-12-19):** ab Stufe 30 haben Bosse deutlich mehr HP und Schaden (der
   Anstieg beginnt schon darunter). Ziel: Eine klug spielende Party gewinnt nach einem Abschnitt 40
-  bis 50 % der Bosskämpfe (gemessen 2026-12-19: 43 bis 52 % auf Stufe 30, 50 und 100; ohne Tränke im
-  Einzelkampf Stufe 30 rund 10 %, 50 rund 17 %, 100 rund 31 %). `EnemyFactory.BOSS_HAERTE` führt Stützstellen je Stufe mit getrenntem HP- und Schadensfaktor
+  bis 50 % der Bosskämpfe (gemessen: 45 % auf Stufe 30, 46 % auf 40, 52 % auf 50, 45 % auf 100;
+  ohne Tränke im Einzelkampf Stufe 30 rund 9 %, 50 rund 17 %, 100 rund 31 %). `EnemyFactory.BOSS_HAERTE` führt Stützstellen je Stufe mit getrenntem HP- und Schadensfaktor
   (dazwischen linear, darüber gleich). `BOSS_TYP_SCHADEN` gleicht den Schaden je Boss-Typ aus (voll ab
   Stufe 30, bis Stufe 20 ohne Wirkung), sonst wären Troll und Dämonen-König unbesiegbar.
+- **Gegen Spammen (Lutz 2026-12-20):** Auf Stufe 30 bis 40 haben Bosse viel HP und weniger Schaden;
+  ein Kampf dauert 10 bis 13 Runden. Mit viel Schaden war er ein Wettrennen, in dem sich Heilen und
+  Stärken nicht lohnten. Gemessen Stufe 30: klug 45 %, stärkster Angriff plus Heilen 27 %, nur
+  Angriff 12 %; Stufe 40: 46 % gegen 18 %.
 - 12 Grundtypen können Boss sein, 3 nur als Boss (Schleimgott, Todesmeister, Dämonen-König).
 - **Signaturen** ab Stufe 3: Wut (Bär), Steinpanzer (Golem), Regeneration (Troll), Beschwören
   (Kultist, Nekromant), Gefolge (Hexenmeisterin, Verfluchter Bock, Kristallkönigin: Phase 2 ein,

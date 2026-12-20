@@ -32,9 +32,10 @@ const BOSS_DMG_RAMPE_ENDE := 60
 ## spielende Parties nach einem Abschnitt nur 40 bis 50 % der Bosskämpfe
 ## gewinnen. [Stufe, HP-Faktor, Schadens-Faktor], dazwischen linear, darüber
 ## gleich. Gemessen mit balance_sim (Verschleiß); der Schaden entscheidet die
-## Siegquote, mehr HP allein kaum. Die Werte wirken ungleichmäßig, weil sie auf
+## Siegquote. Gegen Spammen wirkt dagegen die Länge: Auf Stufe 30 bis 40
+## haben Bosse deshalb viel HP und weniger Schaden (Lutz 2026-12-20). Die Werte wirken ungleichmäßig, weil sie auf
 ## BOSS_FRUEH aufsetzen (dort fällt der Faktor zwischen 30 und 40 von 2,5 auf 1).
-static var BOSS_HAERTE := [[20, 1.0, 1.0], [30, 1.2, 2.35], [40, 1.25, 3.5], [50, 1.3, 2.4],
+static var BOSS_HAERTE := [[20, 1.0, 1.0], [25, 1.2, 1.1], [30, 2.2, 1.7], [35, 1.95, 2.0], [40, 1.7, 3.3], [50, 1.3, 2.4],
 		[75, 1.3, 2.2], [100, 1.3, 1.75], [150, 1.3, 1.1]]
 
 
