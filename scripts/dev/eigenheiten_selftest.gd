@@ -449,7 +449,7 @@ func _test_rollen() -> void:
 	_check(absf(mit / 600.0 - GruppenRollen.CHANCE) < 0.08,
 		"etwa %d%% der Dreiergruppen haben eine Rolle (%d von 600)" % [roundi(GruppenRollen.CHANCE * 100), mit])
 	var selten := GruppenRollen.ALLE.filter(func(r: StringName) -> bool: return int(je_rolle.get(r, 0)) < 30)
-	_check(GruppenRollen.ALLE.size() == 6 and selten.is_empty(), "alle sechs Rollen kommen vor %s" % [je_rolle])
+	_check(GruppenRollen.ALLE.size() == 7 and selten.is_empty(), "alle sieben Rollen kommen vor %s" % [je_rolle])
 	var zu_klein := 0
 	var kleinste := 0
 	var zu_niedrig := 0
@@ -847,9 +847,12 @@ func _test_schirm() -> void:
 	var f := _kampf([zielstrebig] as Array[Combatant], gebrochen)
 	f.concentrate(zielstrebig)
 	f.use_skill(zielstrebig, _zauber_skill([&"form_aoe"]), gebrochen[0])
-	_check(gebrochen[0].rolle == &"" and absi((gebrochen[0].max_hp - gebrochen[0].hp)
+	_check(gebrochen[0].rolle == GruppenRollen.SCHIRM and absi((gebrochen[0].max_hp - gebrochen[0].hp)
 		- (gebrochen[1].max_hp - gebrochen[1].hp)) <= 2,
-		"konzentrierte Fläche: die ganze Aktion noch gedämpft, danach ist die Rolle weg")
+		"konzentrierte Fläche: gedämpft wie jede Fläche, und sie hebt die Rolle nicht auf")
+	f.concentrate(zielstrebig)
+	f.basic_attack(zielstrebig, gebrochen[0])
+	_check(gebrochen[0].rolle == &"", "ein konzentrierter Einzeltreffer hebt die Rolle auf")
 	gruppe[0].hp = 0
 	held.mp = held.max_mp
 	gruppe[1].hp = gruppe[1].max_hp
@@ -1018,7 +1021,7 @@ func _test_tritt() -> void:
 	_check(not boss.has_status(Enums.Status.AUS_DEM_TRITT), "Bosse geraten nicht aus dem Tritt")
 
 
-## Konzentriert: hebt bei Nicht-Bossen Eigenheit und Rolle mit jeder Waffe auf.
+## Konzentriert: hebt bei Nicht-Bossen mit jeder Waffe EINE Sache auf (Rolle vor Eigenheit).
 func _test_fokus_bricht() -> void:
 	print("Konzentriert:")
 	var geist := _gegner(&"geist")
@@ -1037,12 +1040,17 @@ func _test_fokus_bricht() -> void:
 	var zeilen: Array[String] = []
 	b.log_line.connect(func(t: String) -> void: zeilen.append(t))
 	b.basic_attack(held, geist)
-	_check(geist.eigenheit == &"" and geist.eigenheit_aufgehoben == &"koerperlos"
-		and geist.has_status(Enums.Status.AUS_DEM_TRITT) and not held.has_status(Enums.Status.FOCUS),
-		"konzentriert: Eigenheit aufgehoben ohne passende Waffe")
 	_check(geist.rolle == &"" and geist.display_name == art_name
 		and zeilen.any(func(t: String) -> bool: return t.contains(GruppenRollen.name_von(GruppenRollen.TROMMLER))),
 		"konzentriert: Rolle aufgehoben, der Name verliert den Vorsatz (%s)" % geist.display_name)
+	_check(geist.eigenheit == &"koerperlos" and not geist.has_status(Enums.Status.AUS_DEM_TRITT)
+		and not held.has_status(Enums.Status.FOCUS),
+		"konzentriert: nur EINE Sache, die Eigenheit bleibt")
+	b.concentrate(held)
+	b.basic_attack(held, geist)
+	_check(geist.eigenheit == &"" and geist.eigenheit_aufgehoben == &"koerperlos"
+		and geist.has_status(Enums.Status.AUS_DEM_TRITT) and not held.has_status(Enums.Status.FOCUS),
+		"zweiter konzentrierter Treffer: Eigenheit aufgehoben ohne passende Waffe")
 
 	var daemon := _gegner(&"kleindaemon")
 	daemon.hp = daemon.max_hp / 2

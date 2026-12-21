@@ -351,9 +351,15 @@ Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch
 - Rundenbasiert wie Dragon Quest: **Befehlsphase** (alle Helden planen), dann handeln alle nach
   Zugreihenfolge (Geschick + Würfel). Zugleiste, Kampflog, Schadensvorschau, Typ-Chips.
 - Aktionen: Angriff, Skills, Verteidigen, Konzentrieren, Waffenset wechseln, Fliehen.
-- **Konzentrieren:** der nächste direkte Treffer macht +100 % je Zug (bis +200 %). Außer bei Bossen
-  hebt er zusätzlich Eigenheit und Gruppen-Rolle des getroffenen Gegners auf, mit jeder Waffe und
-  jedem Element.
+- **Konzentrieren:** der nächste direkte Treffer macht +100 % je Zug (bis +200 %), die Wucht gilt für
+  jeden Treffer der Aktion. Außer bei Bossen hebt er zusätzlich EINE Sache auf, mit jeder Waffe und
+  jedem Element: seine Gruppen-Rolle, hat er keine, seine Eigenheit (die bringt ihn auch aus dem
+  Tritt). Das gilt nur für das Hauptziel der Aktion, den ersten Gegner, den ein direkter Treffer
+  trifft (das gewählte Ziel oder sein Beschützer, bei Zufallszielen der erste Getroffene), und nur
+  einmal je Aktion, auch bei mehreren Hieben (Dolch, Bogen). Weitere Ziele (Blitz-Sprung,
+  Armbrust-Durchschuss, Überschlag, andere Zufallsziele) und Flächentreffer heben nichts auf. Die
+  Gegenwege über die Treffer-Art (Eigenheiten, z. B. Feuer gegen eine Eigenheit) wirken unabhängig
+  davon bei jedem getroffenen Gegner.
 - **Blitzsieg:** ein gewöhnlicher Kampf (kein Boss), gewonnen bis einschließlich Runde 2, gibt +30 %
   Gold (`Battle.blitzsieg_gold`), keine zusätzliche Erfahrung; das Ergebnisfenster nennt den Bonus.
 - **Bedienung der Befehlsphase:** Jedes Menü (Befehle, Skills, Items, Ziele) startet mit Fokus. Die
@@ -482,7 +488,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   ohne, danach linear, voll ab Stufe 8. Gegner mit fester HP-Zahl (Metallschleim) bekommen keinen
   HP-Zuschlag; von Gegnern im Kampf gerufene oder abgespaltene bekommen keinen Zäh-Faktor. Bosse
   und ihre Begleiter sind nicht betroffen.
-- **Gruppen-Rollen (`scripts/combat/gruppen_rollen.gd`, Stand „Kampf aufbrechen“):** ab Stufe 4 hat
+- **Gruppen-Rollen (`scripts/combat/gruppen_rollen.gd`, Stand „Kampf, zweiter Teil“):** ab Stufe 4 hat
   eine normale Gruppe ab 2 Gegnern mit 65 % Chance genau ein Mitglied mit Rolle (steht im Namen,
   ×1,2 Beute). Gegenweg jeder Rolle: den Träger ausschalten (auch mit dem einfachen Angriff) oder die
   Rolle mit einem konzentrierten Treffer aufheben.
@@ -498,12 +504,36 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   - Trommler: stärkt zu Zugbeginn die ganze Gruppe (Stärken 30 %, zweite Stufe 60 %); die
     Stärkung endet, wenn er fällt oder aus dem Kampf verschwindet (Stärkungen aus anderen Quellen
     bleiben); wer aussetzt, trommelt nicht.
-  - Messstand (Kette von 10 normalen Kämpfen ohne Tränke, 80 Läufe, Stufe 8/15/30/50): festes Muster
-    (Tank greift an, Axt und Magier Skill 1, Heiler heilt unter 50 %, erstes Ziel) 6,5/7,0/6,0/6,3 von
-    10, Spielweise mit Rollenträger zuerst und Gegenwegen 8,1/9,4/9,0/9,4. Einzelkampf mit dem festen
-    Muster weiter 98 bis 100 %. „Rollenträger zuerst“ ändert die Rundenzahl deutlich nur beim
+  - Jäger (Lutz 2026-12-20): wo die KI ein Ziel wählt (freier Angriff, Skills mit gewähltem
+    Einzelziel), ist es der lebende Held mit dem kleinsten HP-Anteil (Anteil, nicht Zahl;
+    Gleichstand zufällig; Beschwörungen zählen nicht). Bei Skills mit wechselndem Ziel gilt das nur
+    für den ersten Hieb; Flächen, Zufallsziel-Skills und alle anderen Entscheidungen der KI bleiben. Das Ziel
+    ist vorhersehbar, die Gegenwege wirken wie bei jedem Einzelangriff, weil sie nach der Zielwahl
+    greifen: Provozieren (Status Provokation geht vor), Deckung und Schutzwall (Schutz-Vormerken,
+    `_apply_protection`), den Schwächsten heilen (das Ziel wechselt zum nächsten), den Jäger zuerst
+    ausschalten oder seine Rolle mit einem konzentrierten Einzeltreffer aufheben. Angezeigt wird nur
+    der Rollenname im Gegnernamen, keine Absicht. Der Jäger hat keinen Schadenszuschlag: gemessen
+    ändert die reine Zielwahl die Zahl der Gefallenen um das 1,4- bis 1,9-Fache (siehe Messstand).
+  - Messstand „Kampf aufbrechen“ (Kette von 10 normalen Kämpfen ohne Tränke, 80 Läufe, Stufe
+    8/15/30/50): festes Muster (Tank greift an, Axt und Magier Skill 1, Heiler heilt unter 50 %,
+    erstes Ziel) 6,5/7,0/6,0/6,3 von 10, Spielweise mit Rollenträger zuerst und Gegenwegen
+    8,1/9,4/9,0/9,4, abwechselnd Konzentrieren und Angreifen 8,8/9,2/7,9/7,9. Einzelkampf mit dem
+    festen Muster weiter 98 bis 100 %. „Rollenträger zuerst“ ändert die Rundenzahl deutlich nur beim
     Feldscher (−32 bis −42 %) und Rufer (−18 bis −21 %); Parierer, Schirmträger und Trommler liegen
     unter dem Richtwert von 25 %.
+  - Messstand „Kampf, zweiter Teil“ (gleiche Kette, mit Jäger und der Konzentrieren-Regel „eine
+    Sache“): Stufe 8 mit 200 Läufen festes Muster 6,7, kluges Spiel 8,4, abwechselnd Konzentrieren
+    und Angreifen 8,4; Stufe 8/30 mit 80 Läufen festes Muster 6,8/6,4, klug 8,3/8,9, Konzentrieren
+    im Wechsel 8,3/7,7. Das feste Muster liegt damit 1,5 bis 2,5 unter dem klugen Spiel,
+    Konzentrieren im Wechsel nicht darüber. Einzelkämpfe mit dem festen Muster: 98,5/99,0 % Sieg.
+    Die Gegenwege gegen den Jäger (Kämpfe mit mindestens einem Gefallenen, Start mit 50 % HP, 250
+    Gruppen, Stufe 8/30/50): ohne Jäger 6,0/4,0/9,6 % (kluges Spiel), mit Jäger ignoriert
+    11,2/5,6/14,4 %, Schwächsten heilen 8,8/5,6/14,4 %, Jäger zuerst ausschalten 8,8/5,6/14,0 %,
+    Tank mit Schutzwall 2,8/1,6/4,4 %. Von den Gegenwegen wirkt „deutlich“ nur der Schutzwall; in den
+    kurzen Kämpfen (2 bis 4 Runden) bleibt dem Heilen und Zuerst-Ausschalten wenig Zeit. Ein
+    Schadenszuschlag von 40 % auf den Jäger (nur zur Probe, nicht eingebaut) hob die Spreizung
+    zwischen Ignorieren und Behandeln nur leicht und machte das feste Muster auf Stufe 50 deutlich
+    gefährlicher (32,8 statt 19,6 % der Kämpfe mit Gefallenen).
 - **Sondergegner:** Güldener 3 % (Gold ×6, XP ×1,5), Strahlender 3 % (XP ×8), Kartenhüter 1 % ab
   Stufe 4 (Schatzkarte episch/legendär).
 - **Untot-Tag** (Skelett, Kultist, Geist, Nekromant) → Heilig-Bonus.
@@ -768,7 +798,7 @@ Ecke Co-op, Spielstände, Speichern, Optionen.
   es in der Stadt nicht (verlassen ist verlassen, siehe Feste Entscheidungen). Die Kopftafel der
   Stadt zeigt keinen Party-Zustand.
 - **Werkstatt** (Skill-Bau) und **Training** (Waffen-Bäume, Meisterschaft, Wiedergeburt).
-- **Lexikon** (32 Einträge) mit Bestiarium (Fortschritt X/33, Element-Wissen) und Chronik (nur Zahlen,
+- **Lexikon** (45 Einträge) mit Bestiarium (Fortschritt X/33, Element-Wissen) und Chronik (nur Zahlen,
   keine Belohnung: Dungeons, Bosse, höchste Kartenstufe, Kämpfe, Gegner, gefallene Helden,
   Wiedergeburten, höchstes Level, Gold, Medaillen, Spielzeit; `GameState.chronik`).
 - Der Stadt-Knopf im Hub zählt Abholbares beim Händler: „Händler (2 abgebbar)“ = erfüllte Aufträge

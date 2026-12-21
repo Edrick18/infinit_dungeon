@@ -182,6 +182,12 @@ var _treffer_element := -1
 ## Rüstung, sonst als Zauber behandelt — siehe ERDE_SCHADEN.)
 var _erdzauber := false
 var _einmal_gemeldet: Dictionary = {}
+## Konzentrieren, laufende Aktion: Hauptziel ist der erste Gegner, den ein direkter Treffer der
+## Aktion trifft (das gewählte Ziel oder sein Beschützer, bei Zufallszielen der erste Getroffene).
+## Nur dort hebt der Treffer eine Sache (Rolle oder Eigenheit) auf, und nur einmal je Aktion;
+## weitere Ziele (Sprung, Durchschuss, Überschlag, andere Hiebe) und Flächen bleiben unberührt.
+var _fokus_ziel: Combatant = null
+var _fokus_getan := false
 ## Laufender Skill hat die Quelle Körper (Effekte skalieren mit VIT statt SPI)
 ## und sein bisher verursachter Schaden (für Rückschlag).
 var _skill_koerper := false
@@ -212,6 +218,7 @@ func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
 	_erschoepfen.clear()
 	vorrang.clear()
 	_pending_echoes.clear()
+	_fokus_zuruecksetzen()
 	for gegner in enemies:
 		if gegner.is_boss:
 			gegner.stand_max = STAND_PUNKTE
@@ -417,6 +424,7 @@ static func einsatz_zeile(actor: Combatant, skill: Skill) -> String:
 func _skill_wirken_innen(actor: Combatant, skill: Skill, primary_target: Combatant, entfesselt := false) -> void:
 	var form := skill.get_form()
 	_direkt_getroffen = false
+	_fokus_zuruecksetzen()
 	if not entfesselt:
 		log_line.emit(einsatz_zeile(actor, skill))
 	# Reine Anzeige: welche Fähigkeit läuft (Sonderpose der Figur auf der
@@ -750,8 +758,8 @@ func concentrate(actor: Combatant) -> void:
 
 ## Regelzeile für die Tooltips von „Konzentrieren“ (Kampfszene, Koop-Gast).
 static func fokus_regel() -> String:
-	return Loc.pick("Gilt für direkte Treffer, auch für den Direktschaden von Feuer und Gift; Brand- und Gift-Stacks bleiben unverändert. Außer bei Bossen hebt der Treffer außerdem Eigenheit und Gruppen-Rolle des Ziels auf.",
-		"Applies to direct hits, including the direct damage of fire and poison; burn and poison stacks stay unchanged. Except against bosses, the hit also cancels the target's trait and group role.")
+	return Loc.pick("Gilt für direkte Treffer, auch für den Direktschaden von Feuer und Gift; Brand- und Gift-Stacks bleiben unverändert. Außer bei Bossen hebt der Treffer beim ersten getroffenen Gegner der Aktion außerdem eine Sache auf: seine Gruppen-Rolle, hat er keine, seine Eigenheit; weitere Ziele und Flächentreffer nicht.",
+		"Applies to direct hits, including the direct damage of fire and poison; burn and poison stacks stay unchanged. Except against bosses, the hit also cancels one thing of the first enemy the action hits: its group role, or its trait if it has none; further targets and area hits do not.")
 
 
 ## Verbraucht die Konzentration nach einem Angriff mit direktem Treffer.
@@ -957,11 +965,45 @@ func ai_take_turn(actor: Combatant) -> void:
 	if not angreifen.is_empty() and rng.randf() < 0.6:
 		var skill: Skill = angreifen[rng.randi_range(0, angreifen.size() - 1)]
 		var ziel := _ki_angriffsziel(actor, skill, foes)
+		if _jaeger_waehlt(actor, skill):
+			ziel = _jaeger_ziel(foes)
 		if provokateur != null and skill.get_form() == Enums.SkillForm.SINGLE:
 			ziel = provokateur
 		use_skill(actor, skill, ziel)
 	else:
-		basic_attack(actor, provokateur if provokateur != null else foes[rng.randi_range(0, foes.size() - 1)])
+		var ziel: Combatant = provokateur
+		if ziel == null:
+			ziel = _jaeger_ziel(foes) if actor.rolle == GruppenRollen.JAEGER \
+				else foes[rng.randi_range(0, foes.size() - 1)]
+		basic_attack(actor, ziel)
+
+
+## Jäger (Gruppen-Rolle): wählt der Skill ein Ziel (Einzelform, kein Zufalls-
+## ziel), geht er auf den Schwächsten. Flächen und Zufallsziele bleiben unberührt.
+func _jaeger_waehlt(actor: Combatant, skill: Skill) -> bool:
+	return actor.rolle == GruppenRollen.JAEGER and skill.get_form() == Enums.SkillForm.SINGLE \
+		and not skill.hat(Enums.SkillModifier.ZIEL_ZUFALL)
+
+
+## Ziel des Jägers: der lebende Held mit dem kleinsten HP-Anteil, bei Gleichstand
+## zufällig. Beschwörungen zählen nicht als Helden. Provozieren, Deckung und
+## Schutzwall greifen danach wie bei jedem Angriff (Provokation in ai_take_turn,
+## Deckung/Schutz in _apply_protection).
+func _jaeger_ziel(foes: Array[Combatant]) -> Combatant:
+	var kandidaten: Array[Combatant] = []
+	var kleinster := 2.0
+	for foe in foes:
+		if foe.is_summon:
+			continue
+		var anteil := float(foe.hp) / maxf(1.0, float(foe.max_hp))
+		if anteil < kleinster - 0.000001:
+			kleinster = anteil
+			kandidaten.clear()
+		if absf(anteil - kleinster) <= 0.000001:
+			kandidaten.append(foe)
+	if kandidaten.is_empty():
+		return foes[rng.randi_range(0, foes.size() - 1)]
+	return kandidaten[rng.randi_range(0, kandidaten.size() - 1)]
 
 
 ## Gegner-KI: wofür ein Skill gut ist — „heilen“ (Heilig auf Verbündete),
@@ -2083,6 +2125,7 @@ func basic_attack(actor: Combatant, target: Combatant) -> void:
 	if wache != target:
 		raw *= GruppenRollen.LEIBWACHE_FAKTOR
 		target = wache
+	_fokus_zuruecksetzen()
 	_waffen_treffer(actor, target, raw, 0.0, false)
 	if not target.is_alive():
 		log_line.emit(Loc.pick("%s wurde besiegt!", "%s was defeated!") % target.display_name)
@@ -3180,6 +3223,7 @@ func _fire_echoes(actor: Combatant) -> void:
 		log_line.emit(Loc.pick("Das Echo von %s hallt nach!", "The echo of %s resounds!")
 			% skill.display_name)
 		var staerke: float = entry["power"]
+		_fokus_zuruecksetzen()
 		if skill.get_form() != Enums.SkillForm.AOE:
 			var wache := _rolle_umlenken(actor, target)
 			if wache != target:
@@ -3231,14 +3275,24 @@ func _treffer_arten(attacker: Combatant, axis: Enums.DamageAxis,
 ## Gegenweg: trifft ein Held einen Gegner mit der Treffer-Art aus
 ## Eigenheiten.KONTER, ist dessen Eigenheit für den Rest des Kampfes
 ## aufgehoben und der Gegner aus dem Tritt. Ein konzentrierter Treffer hebt bei
-## Nicht-Bossen Eigenheit und Gruppen-Rolle mit jeder Treffer-Art auf. Schon
-## verbrauchte Einmal-Eigenheiten bleiben, wie sie sind.
+## Nicht-Bossen mit jeder Treffer-Art EINE Sache auf: die Gruppen-Rolle, hat das
+## Ziel keine, die Eigenheit (dann auch aus dem Tritt); ein Flächentreffer hebt
+## nichts auf. Schon verbrauchte Einmal-Eigenheiten bleiben, wie sie sind.
 func _eigenheit_konter(attacker: Combatant, target: Combatant, arten: Array[StringName]) -> void:
 	if target.is_player or attacker == null or not attacker.is_player:
 		return
-	var fokus := not target.is_boss and attacker.has_status(Enums.Status.FOCUS)
-	if fokus:
+	# Der konzentrierte Treffer hebt nur beim Hauptziel der Aktion EINE Sache auf: die
+	# Gruppen-Rolle, hat es keine, die Eigenheit. Eine Fläche wählt kein Ziel und hebt
+	# nichts auf; wer sonst noch getroffen wird (Sprung, Durchschuss, weitere Zufallsziele),
+	# behält alles. Die Wucht der Konzentration gilt für jeden Treffer.
+	var fokus: bool = attacker.has_status(Enums.Status.FOCUS) and not _kontext.get("flaeche", false)
+	if fokus and _fokus_ziel == null:
+		_fokus_ziel = target
+	fokus = fokus and target == _fokus_ziel and not target.is_boss and not _fokus_getan
+	if fokus and target.rolle != &"":
+		_fokus_getan = true
 		_rolle_brechen(target)
+		fokus = false
 	if target.eigenheit == &"" or target.eigenheit_verbraucht:
 		return
 	var art := Eigenheiten.konter_treffer(target.eigenheit, arten)
@@ -3247,6 +3301,8 @@ func _eigenheit_konter(attacker: Combatant, target: Combatant, arten: Array[Stri
 	var alt := target.eigenheit
 	target.eigenheit = &""
 	target.eigenheit_aufgehoben = alt
+	if art == &"":
+		_fokus_getan = true
 	var womit := Loc.pick("Der konzentrierte Treffer", "The focused hit") if art == &"" \
 		else Eigenheiten.treffer_name(art)
 	log_line.emit(Loc.pick("%s hebt die Eigenheit „%s“ von %s auf.", "%s cancels the trait “%s” of %s.")
@@ -3258,6 +3314,11 @@ func _eigenheit_konter(attacker: Combatant, target: Combatant, arten: Array[Stri
 		log_line.emit(Loc.pick("%s lässt das Gold fallen — es ist zurück.", "%s drops the gold — it is back.")
 			% target.display_name)
 	_aus_dem_tritt(attacker, target)
+
+
+func _fokus_zuruecksetzen() -> void:
+	_fokus_ziel = null
+	_fokus_getan = false
 
 
 func _aus_dem_tritt(attacker: Combatant, target: Combatant) -> void:

@@ -6,7 +6,10 @@ extends RefCounted
 ## Wirkung zeigt sich im Kampf (Log) und steht im Lexikon. Gegenweg jeder
 ## Rolle: den Träger ausschalten (oder seine Rolle mit einem konzentrierten
 ## Treffer aufheben). Bosse und ihre Begleiter haben keine Rollen.
-## Die Wirkung steckt in Battle (_rolle_*).
+## Die Wirkung steckt in Battle (_rolle_*, beim Jäger die Zielwahl der KI).
+## Der Jäger zwingt zu Entscheidungen: sein Ziel ist vorhersehbar (der Held mit
+## dem kleinsten HP-Anteil), also lässt es sich schützen, heilen oder
+## wegprovozieren — oder man schaltet ihn zuerst aus.
 
 const LEIBWACHE := &"leibwache"  ## fängt Einzeltreffer auf jeden Verbündeten ab
 const FELDSCHER := &"feldscher"  ## heilt zu Zugbeginn den am schwersten Verletzten
@@ -14,7 +17,8 @@ const RUFER := &"rufer"          ## holt ab Runde 2 bis zu zweimal Verstärkung
 const PARIERER := &"parierer"    ## pariert dieselbe Angriffsart in Folge
 const SCHIRM := &"schirmtraeger" ## Flächenschaden gegen die Gruppe wirkt nur halb
 const TROMMLER := &"trommler"    ## stärkt zu Zugbeginn die ganze Gruppe
-const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER, RUFER, PARIERER, SCHIRM, TROMMLER]
+const JAEGER := &"jaeger"        ## gewählte Einzelziele: der Held mit dem kleinsten HP-Anteil
+const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER, RUFER, PARIERER, SCHIRM, TROMMLER, JAEGER]
 
 const AB_STUFE := 4              ## Kartenstufe, ab der Rollen vergeben werden
 const MIN_GRUPPE := 2            ## so viele Gegner braucht eine Gruppe dafür
@@ -49,6 +53,8 @@ static func name_von(rolle: StringName) -> String:
 			return Loc.pick("Schirmträger", "Screen bearer")
 		TROMMLER:
 			return Loc.pick("Trommler", "Drummer")
+		JAEGER:
+			return Loc.pick("Jäger", "Hunter")
 	return ""
 
 
