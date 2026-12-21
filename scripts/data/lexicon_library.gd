@@ -447,14 +447,14 @@ Bosses have no trait; they have their signature instead."},
 	{"cat": &"dungeon", "t_de": "Legacy-Karten", "t_en": "Legacy maps",
 	"b_de": "Eine [b]legendäre Karte[/b] trägt einen [b]Legacy-Boss[/b]; im Kartenlager steht [LEGACY] vor ihrem Namen.
 [b]Herkunft:[/b] Ab Kartenstufe 4 sind etwa 4 % der neu gewürfelten Karten legendär. Die Schatzkarte eines Kartenhüters oder einer Medaillen-Stufe ist ab Kartenstufe 4 mit 30 % Chance legendär, sonst episch.
-[b]Wirkung:[/b] Mit jedem auf dieser Karte besiegten Boss steigen ihre Bosse um +2 Stufen — samt den Begleitern, die sie mitbringen; die übrigen Gegner behalten ihre Stufe. Dazu gibt der Boss je besiegtem Boss +20 % Beute und +15 % Erfahrung, und seine Items tragen mit 20 % statt 12 % Chance einen Boss-Affix.
-[b]Deckel:[/b] Der Stufenbonus endet bei +40 (nach 20 besiegten Bossen). Der Beute- und Erfahrungsbonus wächst weiter.
+[b]Wirkung:[/b] Mit jedem auf dieser Karte besiegten Boss steigen ihre Bosse um +2 Stufen — samt den Begleitern, die sie mitbringen; die übrigen Gegner behalten ihre Stufe. Dazu gibt der Boss je besiegtem Boss +15 % Beute und +10 % Erfahrung, und seine Items tragen mit 20 % statt 12 % Chance einen Boss-Affix.
+[b]Deckel:[/b] Nach 20 besiegten Bossen wächst der Boss nicht weiter: Der Stufenbonus endet bei +40, der Beute-Bonus bei +300 % (×4), der Erfahrungs-Bonus bei +200 % (×3).
 Als legendäre Karte hat sie außerdem die Boni ihrer Seltenheit: +2 Gegnerstufen, ×2 Beute und ×1,5 Erfahrung auf allen Gegnern.
 Das Kartenlager zeigt das Level des ersten Bosses („erster Boss Lv …“) und die Zahl der besiegten Bosse.",
 	"b_en": "A [b]legendary map[/b] carries a [b]legacy boss[/b]; map storage shows [LEGACY] in front of its name.
 [b]Source:[/b] from map tier 4, about 4% of newly rolled maps are legendary. The treasure map of a map keeper or of a medal tier is legendary with a 30% chance from map tier 4, otherwise epic.
-[b]Effect:[/b] with every boss defeated on this map, its bosses rise by +2 tiers — together with the adds they bring along; the other enemies keep their tier. In addition the boss grants +20% loot and +15% experience per boss defeated, and its items carry a boss affix with a 20% chance instead of 12%.
-[b]Cap:[/b] the tier bonus ends at +40 (after 20 bosses defeated). The loot and experience bonus keeps growing.
+[b]Effect:[/b] with every boss defeated on this map, its bosses rise by +2 tiers — together with the adds they bring along; the other enemies keep their tier. In addition the boss grants +15% loot and +10% experience per boss defeated, and its items carry a boss affix with a 20% chance instead of 12%.
+[b]Cap:[/b] after 20 bosses defeated the boss stops growing: the tier bonus ends at +40, the loot bonus at +300% (×4), the experience bonus at +200% (×3).
 As a legendary map it also has the bonuses of its rarity: +2 enemy tiers, ×2 loot and ×1.5 experience on all enemies.
 Map storage shows the level of the first boss (\"first boss Lv …\") and the number of bosses defeated."},
 

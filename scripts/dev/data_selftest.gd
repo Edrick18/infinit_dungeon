@@ -728,6 +728,19 @@ func _test_lexikon_abgleich() -> void:
 			and legacy.contains(_prozent(roundi(BossBeute.CHANCE_LEGACY * 100))),
 			"%s: „Legacy-Karten“ nennt Stufe %d, %s der Karten, +%d je Boss, Deckel +%d"
 			% [sprache, CardFactory.LEGENDARY_MIN_TIER, _prozent(legendaer_prozent), legacy_je_boss, legacy_deckel])
+		# Beute und Erfahrung je besiegtem Boss und ihr gemeinsamer Deckel (DungeonCard.LEGACY_*).
+		var belohnung_deckel := DungeonCard.LEGACY_BELOHNUNG_DECKEL
+		var beute_deckel := roundi(DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * belohnung_deckel * 100)
+		var xp_deckel := roundi(DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * belohnung_deckel * 100)
+		_check(legacy.contains(Loc.pick("+%d %% Beute und +%d %% Erfahrung", "+%d%% loot and +%d%% experience")
+				% [roundi(DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * 100), roundi(DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * 100)])
+			and legacy.contains(Loc.pick("Nach %d besiegten Bossen", "after %d bosses defeated") % belohnung_deckel)
+			and legacy.contains("+%s (×%s)" % [_prozent(beute_deckel), _kurz(1.0 + beute_deckel / 100.0)])
+			and legacy.contains("+%s (×%s)" % [_prozent(xp_deckel), _kurz(1.0 + xp_deckel / 100.0)])
+			and not legacy.contains(Loc.pick("wächst weiter", "keeps growing")),
+			"%s: „Legacy-Karten“ nennt Beute +%d %%/Boss, XP +%d %%/Boss und den Deckel nach %d Bossen (+%d %%, +%d %%)"
+			% [sprache, roundi(DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * 100), roundi(DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * 100),
+			belohnung_deckel, beute_deckel, xp_deckel])
 
 		# Element-Resistenz wirkt in Prozent mit Deckel (Combatant.element_resist).
 		var elemente := _lexikon_text("Elemente & ihre Signaturen")

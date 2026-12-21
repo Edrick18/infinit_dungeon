@@ -547,6 +547,60 @@ func _test_legendary_cards() -> void:
 	_check(boss.loot_mult > normal_boss.loot_mult, "Legacy-Boss gibt mehr Beute")
 	_check(boss.xp_mult > normal_boss.xp_mult, "Legacy-Boss gibt mehr XP")
 
+	# Deckel: Beute und XP wachsen je besiegtem Boss bis LEGACY_BELOHNUNG_DECKEL,
+	# danach nicht mehr; der Stufenbonus endet beim selben Stand.
+	var deckel := DungeonCard.LEGACY_BELOHNUNG_DECKEL
+	_check(DungeonCard.LEGACY_STUFEN_PRO_ABSCHLUSS * deckel == DungeonCard.LEGACY_STUFEN_DECKEL,
+		"Beute-Deckel und Stufen-Deckel enden beim selben Stand (%d besiegte Bosse)" % deckel)
+	var faktor := {}  # besiegte Bosse » [Beute-Faktor, XP-Faktor, Stufe, Boss-Gruppe]
+	var vergleich_gleich := true
+	for abschluesse in [0, 1, 3, deckel - 1, deckel, deckel + 1, 100]:
+		var legacy_karte := _card(9, 6, Enums.Biome.CAVE)
+		legacy_karte.legendary = true
+		legacy_karte.times_completed = abschluesse
+		var gruppe := EnemyFactory.make_encounter(legacy_karte, _rng(2), true)
+		# Vergleichs-Boss: dieselbe Stufe über die Kartenstufe, aber keine Legacy-Karte.
+		var vergleich := EnemyFactory.make_encounter(
+			_card(9, 6 + legacy_karte.legacy_boss_bonus(), Enums.Biome.CAVE), _rng(2), true)[0]
+		vergleich_gleich = vergleich_gleich and vergleich.level == gruppe[0].level
+		faktor[abschluesse] = [gruppe[0].loot_mult / vergleich.loot_mult,
+			gruppe[0].xp_mult / vergleich.xp_mult, gruppe[0].level, gruppe]
+	_check(vergleich_gleich, "Vergleichs-Boss ohne Legacy hat jeweils dieselbe Stufe")
+	_check(is_equal_approx(faktor[0][0], 1.0) and is_equal_approx(faktor[0][1], 1.0),
+		"ohne besiegten Boss: Faktor 1 für Beute und XP")
+	_check(is_equal_approx(faktor[3][0], 1.0 + DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * 3)
+		and is_equal_approx(faktor[3][1], 1.0 + DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * 3),
+		"3 besiegte Bosse: Beute ×%.2f, XP ×%.2f" % [faktor[3][0], faktor[3][1]])
+	_check(is_equal_approx(faktor[deckel][0], 1.0 + DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * deckel)
+		and is_equal_approx(faktor[deckel][1], 1.0 + DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * deckel),
+		"am Deckel (%d): Beute ×%.2f, XP ×%.2f" % [deckel, faktor[deckel][0], faktor[deckel][1]])
+	_check(faktor[deckel - 1][0] < faktor[deckel][0] and faktor[deckel - 1][1] < faktor[deckel][1],
+		"bis zum Deckel wächst jeder besiegte Boss die Belohnung")
+	_check(is_equal_approx(faktor[deckel + 1][0], faktor[deckel][0]) and is_equal_approx(faktor[deckel + 1][1], faktor[deckel][1])
+		and is_equal_approx(faktor[100][0], faktor[deckel][0]) and is_equal_approx(faktor[100][1], faktor[deckel][1]),
+		"darüber bleibt der Faktor gleich (100 besiegte Bosse = %d)" % deckel)
+	_check(faktor[100][2] == faktor[deckel][2] and faktor[deckel][2] == normal_boss.level + DungeonCard.LEGACY_STUFEN_DECKEL,
+		"Stufenbonus bleibt am Deckel bei +%d (Lv %d)" % [DungeonCard.LEGACY_STUFEN_DECKEL, faktor[100][2]])
+	# Ganze Kette: dieselbe Gruppe und derselbe Würfel geben bei 100 und bei
+	# 20 besiegten Bossen dieselbe Beute und XP, bei 20 aber mehr als bei 0.
+	var beute := {}
+	var xp := {}
+	for abschluesse in [0, deckel, 100]:
+		var gruppe: Array[Combatant] = faktor[abschluesse][3]
+		var wurf := LootGenerator.roll_battle_loot(gruppe, 12, true, _rng(77), 0, true)
+		beute[abschluesse] = wurf
+		xp[abschluesse] = LootGenerator.xp_fuer(gruppe, true, [])
+	_check(beute[100]["gold"] == beute[deckel]["gold"] and beute[100]["materials"].size() == beute[deckel]["materials"].size()
+		and beute[100]["items"].size() == beute[deckel]["items"].size() and xp[100] == xp[deckel],
+		"Gold, Material, Funde und XP bei 100 = bei %d (Gold %d, XP %d)" % [deckel, beute[100]["gold"], xp[100]])
+	_check(beute[deckel]["gold"] > beute[0]["gold"] and xp[deckel] > xp[0],
+		"am Deckel mehr Gold und XP als ohne Abschluss (%d » %d Gold, %d » %d XP)"
+		% [beute[0]["gold"], beute[deckel]["gold"], xp[0], xp[deckel]])
+	var gewoehnlich := _card(9, 6, Enums.Biome.CAVE)
+	gewoehnlich.times_completed = 100
+	_check(is_equal_approx(gewoehnlich.legacy_beute_faktor(), 1.0) and is_equal_approx(gewoehnlich.legacy_xp_faktor(), 1.0)
+		and gewoehnlich.legacy_boss_bonus() == 0, "ohne Legacy-Karte kein Zuwachs, auch nicht bei vielen Abschlüssen")
+
 	# Persistenz: das Legendär-Flag übersteht den Speicher-Rundweg.
 	var restored := DungeonCard.from_dict(card.to_dict())
 	_check(restored.legendary and restored.legacy_boss_bonus() == 6,

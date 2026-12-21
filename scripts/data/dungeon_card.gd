@@ -106,11 +106,42 @@ func rarity_xp_mult() -> float:
 	return 1.0
 
 
+## Legacy-Boss: was jeder besiegte Boss der Karte (times_completed) hinzufügt.
+## Stufenbonus, Beute und Erfahrung wachsen bis zu LEGACY_BELOHNUNG_DECKEL
+## besiegten Bossen; danach bleibt der Boss, wie er ist. Ohne Deckel wüchse
+## die Belohnung weiter, während der Boss gleich stark bleibt: das ließe sich
+## endlos auf derselben Karte farmen (Messung: balance_sim LEGACY=1).
+const LEGACY_STUFEN_PRO_ABSCHLUSS := 2
+const LEGACY_STUFEN_DECKEL := 40  ## Stufenbonus, erreicht bei LEGACY_BELOHNUNG_DECKEL Bossen
+const LEGACY_BEUTE_PRO_ABSCHLUSS := 0.15
+const LEGACY_XP_PRO_ABSCHLUSS := 0.1
+const LEGACY_BELOHNUNG_DECKEL := 20
+
+
+## Besiegte Bosse, die für den Legacy-Boss zählen (höchstens LEGACY_BELOHNUNG_DECKEL).
+func legacy_abschluesse() -> int:
+	return clampi(times_completed, 0, LEGACY_BELOHNUNG_DECKEL)
+
+
 ## Effektiver Boss-Stufen-Bonus durchs Legacy-Leveln.
 func legacy_boss_bonus() -> int:
 	if not legendary:
 		return 0
-	return mini(40, 2 * times_completed)
+	return mini(LEGACY_STUFEN_DECKEL, LEGACY_STUFEN_PRO_ABSCHLUSS * times_completed)
+
+
+## Beute-Faktor des Legacy-Bosses (1,0 ohne Legacy; ab dem Deckel gleich).
+func legacy_beute_faktor() -> float:
+	if not legendary:
+		return 1.0
+	return 1.0 + LEGACY_BEUTE_PRO_ABSCHLUSS * legacy_abschluesse()
+
+
+## Erfahrungs-Faktor des Legacy-Bosses (1,0 ohne Legacy; ab dem Deckel gleich).
+func legacy_xp_faktor() -> float:
+	if not legendary:
+		return 1.0
+	return 1.0 + LEGACY_XP_PRO_ABSCHLUSS * legacy_abschluesse()
 
 
 func to_dict() -> Dictionary:

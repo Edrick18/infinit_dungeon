@@ -623,6 +623,26 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - **Karten** sind gespeicherte, wiederholbare Dungeons: Stufe = Gegnerlevel, Biom, Rarität
   (5 Stufen), 0–2 Karten-Affixe (Reich, Bevölkert, Schatz, Elitär, Uralt, Gefährlich), fester
   Seed. Legendäre Karten mit mitwachsendem Boss, Schatzkarten.
+- **Legacy-Boss (`DungeonCard.LEGACY_*`, Deckel 2026-12-21):** Jeder besiegte Boss der legendären
+  Karte (`times_completed`) macht ihre Bosse +2 Stufen stärker (`LEGACY_STUFEN_PRO_ABSCHLUSS`, Deckel
+  +40) und gibt ihm +15 % Beute (`loot_mult`: Gold, Fund- und Materialchance) und +10 % XP
+  (`LEGACY_BEUTE_PRO_ABSCHLUSS`, `LEGACY_XP_PRO_ABSCHLUSS`). Alles wächst nur bis
+  `LEGACY_BELOHNUNG_DECKEL` = 20 besiegten Bossen, dem Stand, an dem auch der Stufenbonus +40
+  erreicht (Beute ×4, XP ×3); danach bleibt der Boss, wie er ist. `legacy_beute_faktor()` und
+  `legacy_xp_faktor()` rechnen das, `EnemyFactory.make_encounter` setzt sie. Vorher (0,20 / 0,15 ohne
+  Deckel) stieg die Belohnung bei gleich starkem Boss unbegrenzt (100 Bosse: ×21 Beute, ×16 XP) und
+  ließ sich auf derselben Karte farmen. Der Beute-Deckel je Kampf (`FUND_DECKEL`) fängt das nicht ab:
+  Gold und Material wachsen mit `loot_mult` linear, und Teile mit Boss-, Regelbruch- oder
+  Wandel-Affix (`BeuteFilter.ist_besonders`) wandelt er nie in Gold um. Messung `balance_sim.gd`
+  mit `LEGACY=1` (Mittel über 24 Karten, Boss auf Ebene 3, Helden auf der Gegnerstufe): besondere
+  Teile je Boss bei 0 / 10 / 20 / 100 Bossen vorher 0,85 / 1,5 / 2,3 / 8,2, jetzt 0,85 / 1,35 / 1,9 /
+  1,9; Gold des Bosses auf Stufe 30 bei 100 Bossen vorher 80 000 (3,7 normale Kämpfe), jetzt
+  17 000 (0,8); XP-Anteil des Bosses am Abschnitt (Stufe 10) 74 % auf 47 %. Die Beute-Schritte sind
+  auf höchstens rund 2 besondere Teile je Boss am Deckel gewählt. Dass der Boss auf einer
+  niedrigen Karte schon bei 20 Bossen fast die Hälfte der Abschnitts-XP trägt, liegt am Stufenbonus
+  (+40 Stufen, XP wächst mit dem Gegnerlevel) und den Begleitern, nicht am XP-Faktor: ohne
+  ihn (gerechnet) bliebe der Anteil bei 37 %. Je Held bringt ein Boss auf dem eigenen Level am Deckel 3 bis 9 %
+  einer Stufe (Stufe 60 bis 10).
 - Nach einem Abschluss gibt es eine neue Karte (Stufe ±, steigt ~2,5 Stufen pro Lauf).
 - **Kartenlager:** 25 Plätze, gegen Gold erweiterbar (+5), Favoriten, Notizen, Archiv (15).
 - **Biome:** Wald ab 1, Höhle ab 3, Ruinen ab 5, Krypta ab 7, Höllenschlund ab 20 — alle bleiben im Pool.

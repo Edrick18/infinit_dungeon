@@ -704,10 +704,11 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		boss.loot_mult *= 1.5
 		if gross:
 			boss.loot_mult *= GROSSER_BOSS_BEUTE
-		# Legacy-Boss: pro bisherigem Abschluss +20% Beute obendrauf.
+		# Legacy-Boss: je besiegtem Boss mehr Beute und XP, bis zum Deckel
+		# (DungeonCard.LEGACY_BELOHNUNG_DECKEL, wie der Stufenbonus).
 		if card.legendary:
-			boss.loot_mult *= 1.0 + 0.2 * card.times_completed
-			boss.xp_mult *= 1.0 + 0.15 * card.times_completed
+			boss.loot_mult *= card.legacy_beute_faktor()
+			boss.xp_mult *= card.legacy_xp_faktor()
 		var schlag := boss_schaden_faktor(tier) * boss_typ_schaden(archetype.id, tier)
 		boss.stats.strength = roundi(boss.stats.strength * schlag)
 		boss.stats.intelligence = roundi(boss.stats.intelligence * schlag)

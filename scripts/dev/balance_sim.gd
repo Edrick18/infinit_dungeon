@@ -9,6 +9,7 @@ extends SceneTree
 ## BOSSDIAG=1 (Sieg-% je Boss-Typ; NACH=mods gruppiert nach Modifikatoren),
 ## KURVE=1 (Schaden Party↔Boss pro Runde je Level), SOLO=1 (Schaden je Held allein,
 ## 6 Runden inkl. Brand/Gift), SKILLS=1 (je Skill, NURBOSS=1 ohne Begleiter),
+## LEGACY=1 (Belohnung des Legacy-Bosses je Zahl besiegter Bosse, ohne Kämpfe),
 ## PARTY=1, DIAG=1, EXTREME=1. Die Helden spielen wie Spieler (_spieler_zug).
 
 const RUNS_PER_CELL := 60
@@ -54,6 +55,10 @@ func _init() -> void:
 		return
 	if OS.get_environment("TIEFE") == "1":
 		_tiefenlauf()
+		quit(0)
+		return
+	if OS.get_environment("LEGACY") == "1":
+		_legacy_belohnung()
 		quit(0)
 		return
 	if OS.get_environment("WAFFEN_PARTY") == "1":
@@ -1369,6 +1374,117 @@ func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaem
 			"%.1f" % (d["boss_lv"] / d["bosse"]) if d["bosse"] > 0 else "–",
 			100.0 * d["kampf_sieg"] / maxi(1, d["kampf"]),
 			"%d/%d" % [d["boss_sieg"], d["boss"]]])
+
+
+# --- LEGACY=1: Belohnung des Legacy-Bosses (nur Messung, keine Kämpfe) ----------
+
+## Was der Boss einer legendären Karte je Zahl besiegter Bosse an XP, Gold und
+## Material bringt, im Verhältnis zu einem normalen Kampf derselben Karte. Der
+## Boss steht jedes Mal auf derselben Ebene (der ersten Boss-Ebene), damit nur
+## der Legacy-Zuwachs wirkt. Gold = Kampfgold plus Gold der Funde über dem
+## Deckel (funde_deckeln, ohne Auto-Verkauf); XP vor der Teilung auf die Helden,
+## mit dem Level-Faktor eines Helden auf der Gegnerstufe der Ebene. „Anteil“ =
+## Anteil des Bosses an Boss plus den normalen Kämpfen der zwei Ebenen davor.
+## „Teile“ = Funde nach dem Deckel (funde_deckeln); „Besondere“ = gewürfelte Teile
+## mit Boss-, Regelbruch- oder Wandel-Affix (BeuteFilter.ist_besonders), die der
+## Deckel nie umwandelt.
+## „Lv/Held“ = Teil einer Stufe, den ein Held von der Boss-XP bekommt (vier
+## Helden teilen), auf der Gegnerstufe der Ebene und auf dem Level des Bosses.
+## Der Boss hat Begleiter (und die sind je Karte anders, bis hin zum
+## Metallschleim-Stapel mit ×12 XP): darum Mittel über KARTEN Karten derselben
+## Stufe.
+##   LEGACY=1 [STUFEN=10,30,60] [ABSCHLUESSE=0,5,10,20,40,100] [WUERFE=480] [KARTEN=24] [DETAIL=1]
+const LEGACY_NORMAL_GRUPPEN := 40  ## Gruppen, über die der normale Kampf gemittelt wird
+
+
+func _legacy_belohnung() -> void:
+	var stufen: Array = [10, 30, 60]
+	if OS.get_environment("STUFEN") != "":
+		stufen = Array(OS.get_environment("STUFEN").split(",")).map(func(t): return int(t))
+	var abschluesse: Array = [0, 5, 10, 20, 40, 100]
+	if OS.get_environment("ABSCHLUESSE") != "":
+		abschluesse = Array(OS.get_environment("ABSCHLUESSE").split(",")).map(func(t): return int(t))
+	var wuerfe := int(OS.get_environment("WUERFE")) if OS.get_environment("WUERFE") != "" else 480
+	var karten_zahl := int(OS.get_environment("KARTEN")) if OS.get_environment("KARTEN") != "" else 24
+	var je_karte := maxi(1, wuerfe / karten_zahl)
+	print("Legacy-Boss: Belohnung je besiegtem Boss (Mittel über %d Karten mit je %d Würfen), Boss auf Ebene %d, normale Kämpfe auf Ebene %d"
+		% [karten_zahl, je_karte, DungeonGenerator.BOSS_ALLE, DungeonGenerator.BOSS_ALLE - 1])
+	for stufe in stufen:
+		var karten: Array[DungeonCard] = []
+		for k in karten_zahl:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 910000 + stufe * 37 + k * 101
+			var card := CardFactory.make_card(stufe, rng)
+			card.sonderregel = &""
+			card.sonderregel_2 = &""
+			card.card_affix_ids = []
+			card.card_rarity = Enums.Rarity.LEGENDARY
+			card.legendary = true
+			card.times_completed = 0
+			karten.append(card)
+		var boss_ebene := DungeonGenerator.BOSS_ALLE - 1
+		var held_level := DungeonGenerator.gegner_stufe(karten[0], boss_ebene)
+		var normal := _legacy_messen(karten, boss_ebene - 1, false, je_karte, held_level)
+		var gruppen := float(DungeonGenerator.gruppen_auf(karten[0], boss_ebene - 1) * (DungeonGenerator.BOSS_ALLE - 1))
+		var lv_xp := float(Combatant.xp_bedarf(held_level))
+		print("")
+		print("Kartenstufe %d (legendär), Helden Lv %d, ein normaler Kampf: XP %.0f, Gold %.0f (%.0f direkt), %.1f Material, %.2f Besondere; %.0f Gruppen je Abschnitt"
+			% [stufe, held_level, normal["xp"], normal["gold"], normal["direkt"], normal["material"], normal["besonders"], gruppen])
+		print("  Abschl | Boss-Lv | Beute× |   XP× |  XP Boss | ×Normal | Anteil | Lv/Held | Lv/Held auf Boss-Lv | Gold Boss | ×Normal | Anteil | davon Überschuss | Material | Teile | Besondere")
+		for n in abschluesse:
+			for card in karten:
+				card.times_completed = n
+			var boss := _legacy_messen(karten, boss_ebene, true, je_karte, held_level)
+			if OS.get_environment("DETAIL") == "1":
+				for card in karten.slice(0, 3):
+					var detail_rng := RandomNumberGenerator.new()
+					detail_rng.seed = EnemyFactory.encounter_seed(card, boss_ebene, -1)
+					for foe in EnemyFactory.make_encounter(card, detail_rng, true, boss_ebene):
+						print("    %s: Lv %d, XP× %.2f, Beute× %.2f, Basis-XP %.1f" % [foe.display_name, foe.level, foe.xp_mult,
+							foe.loot_mult, 8 + foe.level * 4 + foe.level * foe.level / 20.0])
+			# Held auf dem Level des Bosses: ohne den Level-Faktor (+50 % bei 10 Level Abstand).
+			var xp_gleich: float = boss["xp"] / LootGenerator.xp_level_faktor(held_level, roundi(boss["level"]))
+			print("  %6d | %7d | %6.2f | %5.2f | %8.0f | %7.1f | %5.0f %% | %6.0f %% | %18.0f %% | %9.0f | %7.1f | %5.0f %% | %16.0f | %8.1f | %5.2f | %9.2f"
+				% [n, boss["level"], boss["loot_mult"], boss["xp_mult"], boss["xp"], boss["xp"] / normal["xp"],
+				100.0 * boss["xp"] / (boss["xp"] + gruppen * normal["xp"]),
+				100.0 * boss["xp"] / 4.0 / lv_xp,
+				100.0 * xp_gleich / 4.0 / float(Combatant.xp_bedarf(roundi(boss["level"]))),
+				boss["gold"], boss["gold"] / normal["gold"],
+				100.0 * boss["gold"] / (boss["gold"] + gruppen * normal["gold"]),
+				boss["ueberschuss"], boss["material"], boss["teile"], boss["besonders"]])
+
+
+## Mittel einer Begegnung dieser Ebene über alle Karten: Boss (je Karte eine feste
+## Gruppe, nur die Beute wird neu gewürfelt) oder normale Gruppen (reihum
+## LEGACY_NORMAL_GRUPPEN), je_karte Würfe.
+func _legacy_messen(karten: Array[DungeonCard], ebene: int, boss: bool, je_karte: int, held_level: int) -> Dictionary:
+	var summe := {"level": 0.0, "loot_mult": 0.0, "xp_mult": 0.0, "xp": 0.0, "gold": 0.0,
+		"direkt": 0.0, "ueberschuss": 0.0, "material": 0.0, "teile": 0.0, "besonders": 0.0}
+	for card in karten:
+		var tier := DungeonGenerator.gegner_stufe(card, ebene)
+		for i in je_karte:
+			var rng := RandomNumberGenerator.new()
+			rng.seed = EnemyFactory.encounter_seed(card, ebene, -1 if boss else i % LEGACY_NORMAL_GRUPPEN)
+			var gegner := EnemyFactory.make_encounter(card, rng, boss, ebene)
+			var wurf := RandomNumberGenerator.new()
+			wurf.seed = 5150 + i * 131
+			var beute := LootGenerator.roll_battle_loot(gegner, tier, boss, wurf, 0, boss and card.legendary)
+			var gedeckelt := LootGenerator.funde_deckeln(beute["items"], int(beute["deckel"]))
+			summe["level"] += gegner[0].level
+			summe["loot_mult"] += gegner[0].loot_mult
+			summe["xp_mult"] += gegner[0].xp_mult
+			summe["xp"] += LootGenerator.xp_fuer(gegner, boss, [], held_level)
+			summe["gold"] += int(beute["gold"]) + int(gedeckelt["gold"])
+			summe["direkt"] += int(beute["gold"])
+			summe["ueberschuss"] += int(gedeckelt["gold"])
+			summe["material"] += (beute["materials"] as Array).size()
+			summe["teile"] += (gedeckelt["items"] as Array).size()
+			for item: ItemInstance in beute["items"]:
+				if BeuteFilter.ist_besonders(item):
+					summe["besonders"] += 1
+	for schluessel in summe:
+		summe[schluessel] /= karten.size() * je_karte
+	return summe
 
 
 # --- VERSCHLEISS=1: Verschleiß über einen Abschnitt -----------------------------
