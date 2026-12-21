@@ -756,6 +756,9 @@ func _unit_data(combatant: Combatant, side: String) -> Dictionary:
 	return {"id": int(_net_ids.get(combatant, -1)), "side": side,
 		"name": combatant.display_name, "hp": combatant.hp, "maxhp": combatant.max_hp,
 		"mp": combatant.mp, "maxmp": combatant.max_mp, "alive": combatant.is_alive(),
+		# Wandel „Abwechslung“: Index des zuletzt gewirkten Skills (-1 = keiner), damit der
+		# Gast dieselben MP-Kosten rechnet wie der Host.
+		"wl": Wandel.gedaechtnis_index(combatant) if combatant.is_player else -1,
 		"tile": combatant.portrait_tile, "arch": String(combatant.archetype_id),
 		"boss": combatant.is_boss, "st": status_names,
 		"scale": combatant.sprite_scale,
@@ -922,6 +925,7 @@ func _show_actions(actor: Combatant) -> void:
 		var defend := Button.new()
 		defend.text = Loc.pick("Verteidigen", "Defend")
 		BefehlsFenster.befehl(defend, "verteidigen")
+		defend.tooltip_text = Wandel.verteidigen_text(_active)  # leer ohne Bedachtheit
 		defend.pressed.connect(func() -> void:
 			_set_plan(_active, {"kind": "defend"}))
 		_action_box.add_child(defend)

@@ -41,6 +41,7 @@ func _exit_tree() -> void:
 	var hero := Net.my_local_hero()
 	if hero != null:
 		hero.kosten_mult = 1.0
+		hero.wandel_letzter = null  # Abwechslung gilt nur im Kampf
 
 
 func _ready() -> void:
@@ -240,6 +241,7 @@ func _apply_state(data: Dictionary) -> void:
 	# Eigener Held gefallen: Menü schließen — die anderen kämpfen weiter.
 	var mine := _my_unit()
 	if not mine.is_empty():
+		Wandel.gedaechtnis_setzen(Net.my_local_hero(), int(mine.get("wl", -1)))  # Abwechslung: Kosten wie beim Host
 		if not bool(mine.get("alive", true)):
 			if not _my_down:
 				_my_down = true
@@ -490,6 +492,7 @@ func _show_command_menu() -> void:
 	var defend := Button.new()
 	defend.text = Loc.pick("Verteidigen", "Defend")
 	BefehlsFenster.befehl(defend, "verteidigen")
+	defend.tooltip_text = Wandel.verteidigen_text(hero)  # leer ohne Bedachtheit
 	defend.pressed.connect(func() -> void:
 		_send_pick({"kind": "defend"}))
 	_action_box.add_child(defend)

@@ -93,6 +93,7 @@ static func schmieden(kategorie_id: StringName, stufe: int, level: int,
 	item.base = basen[rng.randi_range(0, basen.size() - 1)]
 	item.item_level = level
 	item.rarity = roll_raritaet(stufe, rune, rng)
+	item.gemacht = true  # selbst Geschmiedetes gibt beim Zerlegen nichts
 	LootGenerator.apply_random_affixes(item, rng)
 	if rune == &"rune_regel":
 		LootGenerator.regelbruch_hinzufuegen(item, rng)
@@ -145,21 +146,262 @@ static func reroll_cost(item: ItemInstance) -> Dictionary:
 	}
 
 
+## Wie viele Affixe würfelt „Neu würfeln“ bei diesem Item tatsächlich neu? Die
+## Affix-Anzahl der Seltenheit minus den gezielt gesetzten Affix (er bleibt); ein
+## Boss-Affix liegt darüber und zählt nicht mit. 0 = der Wurf würde nichts ändern.
+static func reroll_wuerfelt(item: ItemInstance) -> int:
+	if item == null:
+		return 0
+	var bleibt := 0
+	if item.gezielt_id != &"":
+		for affix in item.affixes:
+			if affix.id == item.gezielt_id and affix.boss_id == &"":
+				bleibt = 1
+				break
+	return maxi(0, int(LootGenerator.AFFIX_COUNT.get(item.rarity, 0)) - bleibt)
+
+
 ## Würfelt die Affixe eines Items neu — Basis, Level und Rarity bleiben,
-## ein Boss-Affix (BossBeute) bleibt samt Qualitäts-Roll erhalten.
+## ein Boss-Affix (BossBeute) bleibt samt Qualitäts-Roll erhalten, ebenso der
+## mit Splittern gezielt gesetzte Affix (Item.gezielt_id): er zählt als einer der
+## Affix-Plätze, die übrigen werden neu gewürfelt.
 ## Auch die Qualitäts-Rolls werden neu gewürfelt (der eigentliche Jackpot).
 static func reroll(item: ItemInstance, rng: RandomNumberGenerator) -> void:
 	var boss_affix: Affix = null
 	var boss_roll := 1.0
+	var gezielt: Affix = null
+	var gezielt_roll := 1.0
 	for i in item.affixes.size():
 		if item.affixes[i].boss_id != &"":
 			boss_affix = item.affixes[i]
 			boss_roll = item.affix_roll(i)
+		elif item.gezielt_id != &"" and item.affixes[i].id == item.gezielt_id:
+			gezielt = item.affixes[i]
+			gezielt_roll = item.affix_roll(i)
 	var empty: Array[Affix] = []
 	var empty_rolls: Array[float] = []
 	item.affixes = empty
 	item.affix_rolls = empty_rolls
+	if gezielt != null:
+		item.affixes.append(gezielt)
+		item.affix_rolls.append(gezielt_roll)
 	LootGenerator.apply_random_affixes(item, rng)
 	if boss_affix != null:
 		item.affixes.append(boss_affix)
 		item.affix_rolls.append(boss_roll)
+
+
+# --- Affix-Splitter: Zerlegen und gezielt Setzen -----------------------------------
+# Funde lassen sich zu Splittern zerlegen (Ertrag je Affix nach dessen Seltenheit);
+# mit Splittern setzt die Schmiede einen gewählten Affix anstelle eines vorhandenen.
+# Höchstens ein gezielter Affix je Item; die Güte (Qualitäts-Roll) bleibt Zufall.
+# Selbst Geschmiedetes, Gekauftes und Graues gibt keine Splitter. Die Kosten liegen
+# beim Dreifachen des Ertrags: Zerlegen und neu Setzen lohnt nie.
+
+## Splitter je zerlegtem Affix, nach Affix.rarity (Boss- und Regel-Affixe: legendär).
+const SPLITTER_ERTRAG := {
+	Enums.Rarity.COMMON: 1,
+	Enums.Rarity.MAGIC: 2,
+	Enums.Rarity.RARE: 3,
+	Enums.Rarity.EPIC: 5,
+	Enums.Rarity.LEGENDARY: 8,
+}
+## Splitter, die ein gezielter Affix dieser Seltenheit kostet.
+const SPLITTER_KOSTEN := {
+	Enums.Rarity.COMMON: 4,
+	Enums.Rarity.MAGIC: 7,
+	Enums.Rarity.RARE: 10,
+	Enums.Rarity.EPIC: 16,
+	Enums.Rarity.LEGENDARY: 25,
+}
+
+## Gründe, warum ein gezielter Affix nicht gesetzt wird (affix_setzen); &"" = geht.
+const GRUND_TASCHEN := &"taschen"    ## das Item liegt nicht in den Taschen
+const GRUND_GEZIELT := &"gezielt"    ## das Item trägt schon einen gezielten Affix
+const GRUND_STELLE := &"stelle"      ## diese Stelle gibt es nicht oder ist Boss/Regelbruch
+const GRUND_AFFIX := &"affix"        ## der Affix passt nicht auf dieses Item
+const GRUND_GOLD := &"gold"
+const GRUND_SPLITTER := &"splitter"
+
+
+## Das Splitter-Material einer Stufe (1..5).
+static func splitter_id(stufe: int) -> StringName:
+	return MaterialLibrary.werkstoff(&"splitter", clampi(stufe, 1, 5))
+
+
+## Splitter-Stufe zu einem Item-Level: dieselben Grenzen wie bei den Werkstoffen.
+static func splitter_stufe(level: int) -> int:
+	return stufe_fuer_level(level)
+
+
+## Splitter, die dieses Teil beim Zerlegen gibt: Summe über seine Affixe, nach
+## deren Seltenheit. Selbst Gemachtes und Teile ohne Affix: 0.
+static func zerlege_ertrag(item: ItemInstance) -> int:
+	if item == null or item.gemacht:
+		return 0
+	var summe := 0
+	for affix in item.affixes:
+		summe += int(SPLITTER_ERTRAG.get(affix.rarity, 0))
+	return summe
+
+
+## Zerlegt die Teile aus den Taschen von `state` (GameState) zu Splittern der
+## Stufe ihres Item-Levels. Teile ohne Ertrag und Teile außerhalb der Taschen
+## bleiben unberührt. Danach rückt die Warteliste nach. Liefert {"teile": Zahl der
+## zerlegten Teile, "splitter": Summe, "stufen": {Stufe: Splitter}}.
+static func zerlegen(state: Node, items: Array) -> Dictionary:
+	var ergebnis := {"teile": 0, "splitter": 0, "stufen": {}}
+	for item: ItemInstance in items:
+		var ertrag := zerlege_ertrag(item)
+		if ertrag <= 0 or not state.inventory.has(item):
+			continue
+		var stufe := splitter_stufe(item.item_level)
+		state.inventory.erase(item)
+		state.add_material(splitter_id(stufe), ertrag)
+		ergebnis["teile"] = int(ergebnis["teile"]) + 1
+		ergebnis["splitter"] = int(ergebnis["splitter"]) + ertrag
+		ergebnis["stufen"][stufe] = int(ergebnis["stufen"].get(stufe, 0)) + ertrag
+	if int(ergebnis["teile"]) > 0:
+		state.warteliste_nachruecken()
+	return ergebnis
+
+
+## Splitter der Stufe `stufe_min` und höher im Vorrat von `state`.
+static func splitter_vorrat(state: Node, stufe_min: int) -> int:
+	var summe := 0
+	for s in range(clampi(stufe_min, 1, 5), 6):
+		summe += int(state.material_count(splitter_id(s)))
+	return summe
+
+
+## Zieht `anzahl` Splitter ab Stufe `stufe_min` ab, die niedrigste passende Stufe
+## zuerst. Ganz oder gar nicht.
+static func splitter_abziehen(state: Node, anzahl: int, stufe_min: int) -> bool:
+	if anzahl <= 0:
+		return true
+	if splitter_vorrat(state, stufe_min) < anzahl:
+		return false
+	var rest := anzahl
+	for s in range(clampi(stufe_min, 1, 5), 6):
+		var id := splitter_id(s)
+		var nimm := mini(rest, int(state.material_count(id)))
+		if nimm > 0 and state.pay({"materials": {id: nimm}}):
+			rest -= nimm
+		if rest <= 0:
+			break
+	return rest <= 0
+
+
+## Kann dieser Affix auf dem Item ersetzt werden? Boss-Affixe, Regelbrecher und
+## Wandel-Affixe nicht (reine Funde).
+static func ist_ersetzbar(affix: Affix) -> bool:
+	return affix.boss_id == &"" and affix.regelbruch == &"" and not affix.ist_wandel()
+
+
+## Stellen im Affix-Feld des Items, die ein gezielter Affix ersetzen darf.
+static func ersetzbare_stellen(item: ItemInstance) -> Array[int]:
+	var result: Array[int] = []
+	for i in item.affixes.size():
+		if ist_ersetzbar(item.affixes[i]):
+			result.append(i)
+	return result
+
+
+## Kann das Item einen gezielten Affix bekommen (noch keinen, mindestens eine
+## ersetzbare Stelle)?
+static func ist_zielbar(item: ItemInstance) -> bool:
+	return item != null and item.gezielt_id == &"" and not ersetzbare_stellen(item).is_empty()
+
+
+## Affixe, die anstelle von Stelle `index` gesetzt werden dürfen: der Pool des
+## Items (Level, Slot) ohne die Affixe, die es schon trägt, und ohne Konflikt mit
+## den übrigen (Affix.passt_zu). Seltenste zuerst, sonst in Pool-Reihenfolge.
+static func setzbare_affixe(item: ItemInstance, index: int) -> Array[Affix]:
+	var rest: Array[Affix] = []
+	var vorhanden := {}
+	for i in item.affixes.size():
+		vorhanden[item.affixes[i].id] = true
+		if i != index:
+			rest.append(item.affixes[i])
+	var kandidaten: Array[Affix] = []
+	for affix in LootGenerator.affix_pool(item):
+		if not vorhanden.has(affix.id) and affix.passt_zu(rest):
+			kandidaten.append(affix)
+	var stelle := {}
+	for i in kandidaten.size():
+		stelle[kandidaten[i]] = i
+	kandidaten.sort_custom(func(a: Affix, b: Affix) -> bool:
+		if a.rarity != b.rarity:
+			return a.rarity > b.rarity
+		return stelle[a] < stelle[b])
+	return kandidaten
+
+
+## Gruppe eines Affixes für die Auswahl: skill (Skill-Affixe, MP-Ersparnis),
+## element (Rider, Resistenzen), prozent oder werte (Attribute, Schaden, Rüstung,
+## Zauberkraft).
+static func affix_gruppe(affix: Affix) -> StringName:
+	if affix.ist_skill_affix() or affix.mp_cost_reduction > 0:
+		return &"skill"
+	if affix.element_damage > 0 or affix.element_resist > 0:
+		return &"element"
+	if affix.prozent_art != &"":
+		return &"prozent"
+	return &"werte"
+
+
+## Kosten eines gezielten Affixes: {"splitter": Anzahl, "stufe": niedrigste
+## nutzbare Splitter-Stufe, "gold": Neuwurf-Gold × (1 + Seltenheit des Affixes)}.
+static func setzen_kosten(item: ItemInstance, affix: Affix) -> Dictionary:
+	return {
+		"splitter": int(SPLITTER_KOSTEN.get(affix.rarity, 0)),
+		"stufe": splitter_stufe(item.item_level),
+		"gold": int(reroll_cost(item)["gold"]) * (1 + int(affix.rarity)),
+	}
+
+
+## &"" = der Affix darf anstelle von Stelle `index` gesetzt und bezahlt werden,
+## sonst der Grund (GRUND_*).
+static func setzen_pruefen(state: Node, item: ItemInstance, index: int, affix: Affix) -> StringName:
+	if item == null or not state.inventory.has(item):
+		return GRUND_TASCHEN
+	if item.gezielt_id != &"":
+		return GRUND_GEZIELT
+	if index < 0 or index >= item.affixes.size() or not ist_ersetzbar(item.affixes[index]):
+		return GRUND_STELLE
+	var passend := false
+	for kandidat in setzbare_affixe(item, index):
+		if kandidat.id == affix.id:
+			passend = true
+			break
+	if not passend:
+		return GRUND_AFFIX
+	var kosten := setzen_kosten(item, affix)
+	if int(state.gold) < int(kosten["gold"]):
+		return GRUND_GOLD
+	if splitter_vorrat(state, int(kosten["stufe"])) < int(kosten["splitter"]):
+		return GRUND_SPLITTER
+	return &""
+
+
+## Setzt `affix` anstelle von Stelle `index`: zahlt Gold und Splitter, würfelt die
+## Güte neu und merkt den Affix als gezielt. Rückgabe wie setzen_pruefen (&"" =
+## gesetzt); bei einem Grund bleibt alles unberührt.
+static func affix_setzen(state: Node, item: ItemInstance, index: int, affix: Affix,
+		rng: RandomNumberGenerator) -> StringName:
+	var grund := setzen_pruefen(state, item, index, affix)
+	if grund != &"":
+		return grund
+	var kosten := setzen_kosten(item, affix)
+	if not state.pay({"gold": int(kosten["gold"])}):
+		return GRUND_GOLD
+	if not splitter_abziehen(state, int(kosten["splitter"]), int(kosten["stufe"])):
+		state.gold += int(kosten["gold"])  # Vorrat reichte doch nicht: Gold zurück
+		return GRUND_SPLITTER
+	while item.affix_rolls.size() < item.affixes.size():
+		item.affix_rolls.append(1.0)
+	item.affixes[index] = affix
+	item.affix_rolls[index] = snappedf(rng.randf_range(LootGenerator.AFFIX_ROLL_MIN,
+		LootGenerator.AFFIX_ROLL_MAX), 0.01) if affix.rollt() else 1.0
+	item.gezielt_id = affix.id
+	return &""

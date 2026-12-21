@@ -7,7 +7,7 @@ extends RefCounted
 ##  • seine Stufe liegt mindestens N Stufen unter dem schwächsten aktiven Helden
 ##    (N = 0: egal),
 ##  • es trägt keinen der Werte aus der Behalten-Liste (Stärke, Schaden, Rüstung …),
-##  • es ist nicht besonders (Boss-Effekt, Regelbrecher), solange „behalten“ an ist.
+##  • es ist nicht besonders (Boss-Effekt, Regelbrecher, Wandel), solange „behalten“ an ist.
 ## „an“ schaltet nur den Verkauf beim Aufnehmen der Beute; „Jetzt verkaufen“ im
 ## Inventar wendet dieselben Regeln auch bei „aus“ an. Standard: aus, keine
 ## Seltenheit angehakt — erst der Spieler stellt etwas ein.
@@ -150,10 +150,11 @@ static func werte_von(item: ItemInstance) -> Array[StringName]:
 	return gefunden
 
 
-## Besondere Teile: ein Affix mit Boss-Effekt oder Regelbruch.
+## Besondere Teile: ein Affix mit Boss-Effekt, Regelbruch oder Wandel.
 static func ist_besonders(item: ItemInstance) -> bool:
 	for affix in item.affixes:
-		if affix.regelbruch != &"" or affix.boss_id != &"" or affix.boss_effekt != &"":
+		if affix.regelbruch != &"" or affix.boss_id != &"" or affix.boss_effekt != &"" \
+				or affix.ist_wandel():
 			return true
 	return false
 

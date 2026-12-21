@@ -10,7 +10,7 @@ extends RefCounted
 ## (seltener Boss-Drop) garantieren beim Schmieden eine Mindest-Rarität.
 
 ## id » {name, name_en, art, stufe, weight (Drop-Gewicht innerhalb der Art)}
-## art: kraut | erz | leder | kristall | rune
+## art: kraut | erz | leder | kristall | rune | splitter
 const MATERIALS := {
 	# Alchemie (Händler kauft/verkauft, Tränke brauen)
 	&"heilkraut": {"name": "Heilkraut", "name_en": "Healing Herb", "art": &"kraut", "stufe": 1, "weight": 4},
@@ -39,6 +39,13 @@ const MATERIALS := {
 	&"rune_episch": {"name": "Rune der Pracht", "name_en": "Rune of Splendor", "art": &"rune", "stufe": 2},
 	&"rune_legendaer": {"name": "Rune der Legenden", "name_en": "Rune of Legends", "art": &"rune", "stufe": 3},
 	&"rune_regel": {"name": "Rune der Regelbrecher", "name_en": "Rule-breaker Rune", "art": &"rune", "stufe": 4},
+	# Affix-Splitter: entstehen nur beim Zerlegen von Funden (Smith.zerlegen), droppen nie.
+	# Die Stufe folgt dem Item-Level des zerlegten Teils.
+	&"splitter_1": {"name": "Eisensplitter", "name_en": "Iron Shard", "art": &"splitter", "stufe": 1},
+	&"splitter_2": {"name": "Stahlsplitter", "name_en": "Steel Shard", "art": &"splitter", "stufe": 2},
+	&"splitter_3": {"name": "Mithrilsplitter", "name_en": "Mithril Shard", "art": &"splitter", "stufe": 3},
+	&"splitter_4": {"name": "Adamantsplitter", "name_en": "Adamant Shard", "art": &"splitter", "stufe": 4},
+	&"splitter_5": {"name": "Sternensplitter", "name_en": "Star Shard", "art": &"splitter", "stufe": 5},
 }
 
 ## Ab dieser KARTENSTUFE droppt die Werkstoff-Stufe 1..5.
@@ -162,10 +169,11 @@ static func roll_rune(rng: RandomNumberGenerator) -> StringName:
 
 
 ## Materialien, die Aufträge verlangen und der Händler verkauft (Kräuter +
-## Werkstoffe der Stufe 1) — edlere gibt es nur als Beute.
+## Werkstoffe der Stufe 1) — edlere gibt es nur als Beute. Runen und Splitter
+## gehören nie dazu (Aufträge, Belohnungen).
 static func basis_ids() -> Array[StringName]:
 	var result: Array[StringName] = []
 	for id in MATERIALS:
-		if MATERIALS[id]["art"] != &"rune" and int(MATERIALS[id]["stufe"]) == 1:
+		if MATERIALS[id]["art"] not in [&"rune", &"splitter"] and int(MATERIALS[id]["stufe"]) == 1:
 			result.append(id)
 	return result

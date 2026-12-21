@@ -2,17 +2,33 @@ extends Control
 ## Schmiede (Lutz 2026-10-14): Reiter je Gegenstandsart. Man wählt nur die
 ## Werkstoff-Stufe, das Item-Level und optional eine Rune — welche Basis,
 ## Rarität und welche Affixe herauskommen, entscheidet der Amboss.
-## Dazu ein Reiter „Neu würfeln“ für die Affixe vorhandener Items.
+## Dazu ein Reiter „Neu würfeln“ für die Affixe vorhandener Items und zwei
+## Reiter für Affix-Splitter: „Zerlegen“ (Funde zu Splittern) und „Affix setzen“
+## (mit Splittern gezielt einen Affix setzen, Fenster AffixWahlFenster).
 
 const NEU_WUERFELN := &"neu_wuerfeln"
+const ZERLEGEN := &"zerlegen"
+const AFFIX_SETZEN := &"affix_setzen"
 const SMITH_SCENE := "res://scenes/hub/smith.tscn"
 ## Icon vor jeder möglichen Basis („Kann werden“).
 const BASIS_ICON := 26
 ## Icon je Eintrag in der Auswahlliste „Neu würfeln“.
 const REROLL_ICON := 24
+## Icon je Zeile im Reiter „Zerlegen“ und je Splitter-Stufe im Vorrat.
+const ZERLEGE_ICON := 32
+const SPLITTER_ICON := 26
+## Höchstens so viele Teile als Einzelzeilen im Reiter „Zerlegen“; die Sammelknöpfe
+## nehmen auch den Rest.
+const ZERLEGEN_ZEILEN := 100
+## Seltenheiten der Sammelknöpfe (Episch und höher nur einzeln).
+const SAMMEL_SELTENHEITEN := [Enums.Rarity.MAGIC, Enums.Rarity.RARE]
+## Ein bestätigender Druck kürzer als das nach dem Erscheinen der Rückfrage zählt nicht
+## (ein Doppelklick soll die Rückfrage nicht überspringen).
+const DOPPELKLICK_MS := 400
 
 var _gold_label: Label
-var _tab_leiste: HBoxContainer
+var _splitter_label: Label
+var _tab_leiste: HFlowContainer
 var _tabs: Dictionary = {}           ## Kategorie-ID » Button
 var _links: VBoxContainer            ## Auftrag (Stufe, Level, Rune, Kosten)
 var _rechts: VBoxContainer           ## Chancen + Ergebnis
@@ -25,6 +41,16 @@ var _ergebnis: ItemInstance = null
 var _ergebnis_text := ""
 var _reroll_item: ItemInstance = null
 var _studio: PortraitStudio  ## rendert die Ausrüstungs-Icons
+## Reiter „Zerlegen“: Meldung der letzten Aktion, Schlüssel der offenen Rückfrage
+## (ein zweiter Druck auf denselben Knopf führt aus), Platz der Vorschau-Karte.
+var _zerlege_text := ""
+var _fragt := ""
+var _fragt_ms := 0  ## Zeitpunkt (Time.get_ticks_msec), zu dem die Rückfrage erschien
+var _karte_box: VBoxContainer
+## Reiter „Affix setzen“: Ziel-Item und die Stelle, die ersetzt wird (−1 = noch keine).
+var _setzen_item: ItemInstance = null
+var _setzen_stelle := -1
+var _wahl_knopf: Button  ## „Affix wählen …“ (Fokus nach dem Schließen des Fensters)
 
 
 func _ready() -> void:
@@ -51,15 +77,24 @@ func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Schmiede", "Smithy"), &"schmiede",
 		func() -> void: StadtSzene.zurueck(get_tree(), &"schmiede"), Loc.pick("Stadt", "Town"))
 	_gold_label = b.info("")
+	_splitter_label = b.info("", UiTheme.WERKSTOFF)
 	b.setze_untertitel(Loc.pick("Art, Werkstoff und Level sind wählbar, das Ergebnis ist Zufall. Edlere Werkstoffe: höhere Level und bessere Chancen. Runen garantieren eine Mindest-Rarität.",
 		"Type, material and level are your choice, the result is luck. Finer materials: higher levels and better odds. Runes guarantee a minimum rarity."))
 
-	_tab_leiste = HBoxContainer.new()
-	_tab_leiste.add_theme_constant_override("separation", 6)
-	b.inhalt.add_child(_tab_leiste)
+	# Neun Reiter passen nicht in eine Zeile: die Leiste bricht um.
+	_tab_leiste = HFlowContainer.new()
+	_tab_leiste.add_theme_constant_override("h_separation", 6)
+	_tab_leiste.add_theme_constant_override("v_separation", 6)
+	# Fest über der scrollenden Seite: bei großer Oberfläche rutscht die Leiste so nie
+	# aus dem Bild (der Start-Fokus liegt auf einem Reiter, bevor das Layout steht).
+	_tab_leiste.theme = UiTheme.innen_theme()
+	b.wurzel.add_child(_tab_leiste)
+	b.wurzel.move_child(_tab_leiste, b.seite.get_index())
 	for k in Smith.KATEGORIEN:
 		_tab(k["id"], Smith.kategorie_name(k))
 	_tab(NEU_WUERFELN, Loc.pick("Neu würfeln", "Reroll"))
+	_tab(ZERLEGEN, Loc.pick("Zerlegen", "Dismantle"))
+	_tab(AFFIX_SETZEN, Loc.pick("Affix setzen", "Set affix"))
 
 	var spalten := HBoxContainer.new()
 	spalten.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -91,24 +126,38 @@ func _tab(id: StringName, text: String) -> void:
 	button.pressed.connect(func() -> void:
 		_kategorie = id
 		_ergebnis = null
+		_zerlege_text = ""
+		_fragt = ""
 		_refresh())
 	_tab_leiste.add_child(button)
 	_tabs[id] = button
 
 
+## Ist der gewählte Reiter einer ohne Schmiede-Auftrag (keine Basis-Vorschau)?
+func _ist_werkbank() -> bool:
+	return _kategorie in [NEU_WUERFELN, ZERLEGEN, AFFIX_SETZEN]
+
+
 func _refresh() -> void:
 	UiTheme.fokus_retten(self)  # Neuaufbau: Tastatur-Fokus bleibt an seinem Platz
 	_gold_label.text = "Gold: %d" % GameState.gold
+	_splitter_label.text = Loc.pick("Splitter: %d", "Shards: %d") % Smith.splitter_vorrat(GameState, 1)
 	for id in _tabs:
 		UiTheme.als_aktiv(_tabs[id], id == _kategorie)
 	for child in _links.get_children():
 		child.queue_free()
 	for child in _rechts.get_children():
 		child.queue_free()
-	# Mit Ergebnis (oder beim Neu-Würfeln) braucht die Tafel den Platz.
-	_vorschau.visible = _kategorie != NEU_WUERFELN and _ergebnis == null
+	_karte_box = null
+	_wahl_knopf = null
+	# Mit Ergebnis (oder beim Neu-Würfeln, Zerlegen, Setzen) braucht die Tafel den Platz.
+	_vorschau.visible = not _ist_werkbank() and _ergebnis == null
 	if _kategorie == NEU_WUERFELN:
 		_baue_neu_wuerfeln()
+	elif _kategorie == ZERLEGEN:
+		_baue_zerlegen()
+	elif _kategorie == AFFIX_SETZEN:
+		_baue_affix_setzen()
 	else:
 		_baue_auftrag()
 		_baue_chancen()
@@ -315,8 +364,8 @@ func _schmieden() -> void:
 
 func _baue_neu_wuerfeln() -> void:
 	_links.add_child(Bildschirm.ueberschrift(Loc.pick("Affixe neu würfeln", "Reroll affixes")))
-	_links.add_child(_hinweis(Loc.pick("Basis, Level und Rarität bleiben — Affixe und ihre Qualität werden neu ausgewürfelt.",
-		"Base, level and rarity stay — affixes and their quality are rerolled.")))
+	_links.add_child(_hinweis(Loc.pick("Basis, Level und Rarität bleiben — Affixe und ihre Qualität werden neu ausgewürfelt. Ein gezielt gesetzter Affix und ein Boss-Affix bleiben.",
+		"Base, level and rarity stay — affixes and their quality are rerolled. A targeted affix and a boss affix stay.")))
 	var auswahl := OptionButton.new()
 	var kandidaten: Array[ItemInstance] = []
 	for item in GameState.inventory:
@@ -340,20 +389,36 @@ func _baue_neu_wuerfeln() -> void:
 	_studio.bauen_verzoegern = false
 	auswahl.item_selected.connect(func(index: int) -> void:
 		_reroll_item = auswahl.get_item_metadata(index)
+		_ergebnis = null  # die Tafel zeigt wieder den gewählten Gegenstand
 		_refresh())
 	_links.add_child(auswahl)
+	# Marke: welcher Affix gezielt gesetzt ist (er bleibt beim Neuwürfeln).
+	if _reroll_item != null and _reroll_item.gezielt_id != &"":
+		for i in _reroll_item.affixes.size():
+			if _reroll_item.affixes[i].id == _reroll_item.gezielt_id:
+				var marke := _hinweis(Loc.pick("Gezielt gesetzt (bleibt): %s", "Targeted (stays): %s")
+					% ItemInfo.affix_zeile(_reroll_item, i))
+				marke.add_theme_color_override("font_color", UiTheme.WERKSTOFF)
+				marke.modulate = Color.WHITE
+				_links.add_child(marke)
+				break
 	var knopf := Button.new()
 	knopf.custom_minimum_size = Vector2(0, 44)
 	if _reroll_item == null:
 		knopf.text = Loc.pick("Kein Gegenstand mit Affixen im Inventar", "No item with affixes in the inventory")
 		knopf.disabled = true
 		auswahl.disabled = true
+	elif Smith.reroll_wuerfelt(_reroll_item) <= 0:
+		# Nichts zu würfeln (nur der gezielte Affix): Gold und Kristall wären umsonst.
+		knopf.text = Loc.pick("Nichts neu zu würfeln — der gezielte Affix bleibt",
+			"Nothing to reroll — the targeted affix stays")
+		knopf.disabled = true
 	else:
 		var kosten := Smith.reroll_cost(_reroll_item)
 		knopf.text = Loc.pick("Neu würfeln  —  %s", "Reroll  —  %s") % _kosten_text(kosten)
 		knopf.disabled = not GameState.can_pay(kosten)
 		knopf.pressed.connect(func() -> void:
-			if not GameState.pay(Smith.reroll_cost(_reroll_item)):
+			if Smith.reroll_wuerfelt(_reroll_item) <= 0 or not GameState.pay(Smith.reroll_cost(_reroll_item)):
 				Sfx.play(&"fehler")
 				return
 			var rng := RandomNumberGenerator.new()
@@ -364,6 +429,7 @@ func _baue_neu_wuerfeln() -> void:
 			_ergebnis = _reroll_item
 			_ergebnis_text = Loc.pick("Neu gewürfelt!", "Rerolled!")
 			_refresh())
+	if _reroll_item != null:
 		_rechts.add_child(Bildschirm.ueberschrift(Loc.pick("Aktuell", "Current")))
 		if _ergebnis != _reroll_item:
 			_rechts.add_child(ItemInfo.karte(_reroll_item, null, false, _studio, true))
@@ -381,6 +447,408 @@ func _baue_ergebnis() -> void:
 	var karte := ItemInfo.karte(_ergebnis, null, false, _studio, true)
 	Bewegung.beim_einhaengen(karte)
 	_rechts.add_child(karte)
+
+
+# --- Zerlegen ------------------------------------------------------------------
+
+## Teile in den Taschen, die beim Zerlegen etwas geben, die meisten Splitter zuerst
+## (bei Gleichstand in Taschen-Reihenfolge).
+func _zerlegbar() -> Array[ItemInstance]:
+	var liste: Array[ItemInstance] = []
+	for item in GameState.inventory:
+		if Smith.zerlege_ertrag(item) > 0:
+			liste.append(item)
+	var stelle := {}
+	for i in liste.size():
+		stelle[liste[i]] = i
+	liste.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool:
+		var ertrag_a := Smith.zerlege_ertrag(a)
+		var ertrag_b := Smith.zerlege_ertrag(b)
+		if ertrag_a != ertrag_b:
+			return ertrag_a > ertrag_b
+		return stelle[a] < stelle[b])
+	return liste
+
+
+## Teile dieser Seltenheit, die ein Sammelknopf nimmt: ohne besondere Teile (Boss-
+## Affix, Regelbruch, Wandel), ohne gezielt gesetzten Affix und ohne das, was die
+## Behalten-Liste des Auto-Verkaufs schützt (auch bei ausgeschaltetem Auto-Verkauf).
+func _sammel_teile(seltenheit: Enums.Rarity) -> Array[ItemInstance]:
+	var behalten: Array = GameState.beute_filter()["werte"]
+	var liste: Array[ItemInstance] = []
+	for item in GameState.inventory:
+		if item.rarity == seltenheit and Smith.zerlege_ertrag(item) > 0 \
+				and item.gezielt_id == &"" and not BeuteFilter.ist_besonders(item) \
+				and not _traegt_behalten_wert(item, behalten):
+			liste.append(item)
+	return liste
+
+
+## Trägt das Teil einen Wert aus der Behalten-Liste? (BeuteFilter.behaelt gilt nur bei
+## eingeschaltetem Auto-Verkauf; die Sammelknöpfe schützen die Liste immer.)
+static func _traegt_behalten_wert(item: ItemInstance, behalten: Array) -> bool:
+	for wert in BeuteFilter.werte_von(item):
+		if behalten.has(String(wert)):
+			return true
+	return false
+
+
+## Stellt die Rückfrage zu `schluessel` und merkt den Zeitpunkt (Doppelklick-Schutz).
+func _frage_stellen(schluessel: String) -> void:
+	_fragt = schluessel
+	_fragt_ms = Time.get_ticks_msec()
+	_refresh()
+
+
+## Ist die Rückfrage erst eben erschienen? Dann zählt ein weiterer Druck nicht.
+func _frage_zu_frisch() -> bool:
+	return Time.get_ticks_msec() - _fragt_ms < DOPPELKLICK_MS
+
+
+func _baue_zerlegen() -> void:
+	var e: Dictionary = Smith.SPLITTER_ERTRAG
+	_links.add_child(Bildschirm.ueberschrift(Loc.pick("Zerlegen", "Dismantle")))
+	_links.add_child(_hinweis(Loc.pick(
+		"Ein Fund wird zu Affix-Splittern. Ertrag je Affix: gewöhnlich %d, magisch %d, selten %d, episch %d, legendär %d. Die Stufe der Splitter folgt dem Item-Level. Graues, selbst Geschmiedetes und Gekauftes gibt keine Splitter.",
+		"A find becomes affix shards. Yield per affix: common %d, magic %d, rare %d, epic %d, legendary %d. The shards' tier follows the item level. Gray items and anything forged or bought yield no shards.")
+		% [e[Enums.Rarity.COMMON], e[Enums.Rarity.MAGIC], e[Enums.Rarity.RARE], e[Enums.Rarity.EPIC],
+		e[Enums.Rarity.LEGENDARY]]))
+
+	# Sammelknöpfe: alle Teile einer Seltenheit auf einmal, nach einer Rückfrage.
+	var sammel := HFlowContainer.new()
+	sammel.add_theme_constant_override("h_separation", 8)
+	sammel.add_theme_constant_override("v_separation", 6)
+	_links.add_child(sammel)
+	for seltenheit in SAMMEL_SELTENHEITEN:
+		var teile := _sammel_teile(seltenheit)
+		var summe := 0
+		for teil in teile:
+			summe += Smith.zerlege_ertrag(teil)
+		var schluessel := "sammel:%d" % int(seltenheit)
+		var knopf := Button.new()
+		knopf.custom_minimum_size = Vector2(0, 36)
+		var namen := Loc.pick("magischen Teile", "magic items") if seltenheit == Enums.Rarity.MAGIC \
+			else Loc.pick("seltenen Teile", "rare items")
+		if _fragt == schluessel:
+			knopf.text = Loc.pick("Wirklich %d zerlegen für %d Splitter?", "Really dismantle %d for %d shards?") \
+				% [teile.size(), summe]
+		else:
+			knopf.text = Loc.pick("Alle %s zerlegen (%d Teile, +%d Splitter)",
+				"Dismantle all %s (%d items, +%d shards)") % [namen, teile.size(), summe]
+		knopf.disabled = teile.is_empty()
+		knopf.pressed.connect(func() -> void:
+			if _fragt != schluessel:
+				_frage_stellen(schluessel)
+				return
+			if _frage_zu_frisch():
+				return
+			_zerlegen_ausfuehren(teile))
+		sammel.add_child(knopf)
+
+	var liste := _zerlegbar()
+	var ohne := GameState.inventory.size() - liste.size()
+	if ohne > 0:
+		_links.add_child(_hinweis(Loc.pick("%d Teile ohne Ertrag (Graues, Geschmiedetes, Gekauftes) stehen nicht in der Liste.",
+			"%d items without yield (gray, forged, bought) are not listed.") % ohne))
+	if liste.is_empty():
+		_links.add_child(_hinweis(Loc.pick("Keine Teile in den Taschen, die Splitter geben.",
+			"No items in the bags that yield shards.")))
+		_links.add_child(_luecke())
+	else:
+		var scroll_liste := Bildschirm.scroll_liste(6)
+		var scroll: ScrollContainer = scroll_liste[0]
+		scroll.custom_minimum_size.y = 140
+		_links.add_child(scroll)
+		_studio.bauen_verzoegern = true
+		for item in liste.slice(0, ZERLEGEN_ZEILEN):
+			(scroll_liste[1] as VBoxContainer).add_child(_zerlege_zeile(item))
+		_studio.bauen_verzoegern = false
+		if liste.size() > ZERLEGEN_ZEILEN:
+			(scroll_liste[1] as VBoxContainer).add_child(_hinweis(Loc.pick("+%d weitere (Sammelknöpfe oben)",
+				"+%d more (collective buttons above)") % (liste.size() - ZERLEGEN_ZEILEN)))
+
+	# Rechts: Vorrat je Stufe, Meldung der letzten Aktion, Karte des gewählten Teils.
+	_baue_splitter_vorrat()
+	if not _zerlege_text.is_empty():
+		var meldung := _hinweis(_zerlege_text)
+		meldung.add_theme_color_override("font_color", UiTheme.WERKSTOFF)
+		meldung.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_UNTER)
+		meldung.modulate = Color.WHITE
+		_rechts.add_child(meldung)
+	_karte_box = VBoxContainer.new()
+	_rechts.add_child(_karte_box)
+	if not liste.is_empty():
+		_zeige_karte(liste[0])
+
+
+## Eine Zeile der Liste: Icon, Name, Angaben und der Knopf „Zerlegen“. Ab Episch und
+## bei besonderen Teilen (Boss-Affix, Regelbruch) erst der zweite Druck.
+func _zerlege_zeile(item: ItemInstance) -> Control:
+	var ertrag := Smith.zerlege_ertrag(item)
+	var stufe := Smith.splitter_stufe(item.item_level)
+	var besonders := BeuteFilter.ist_besonders(item)
+	var gezielt := item.gezielt_id != &""
+	var fragen := besonders or gezielt or item.rarity >= Enums.Rarity.EPIC
+	var schluessel := "teil:%d" % item.get_instance_id()
+	var fach := PanelContainer.new()
+	var zeile := HBoxContainer.new()
+	zeile.add_theme_constant_override("separation", 8)
+	fach.add_child(zeile)
+	zeile.add_child(UiHolz.icon(GegenstandIcons.textur_item(_studio, item), ZERLEGE_ICON))
+	var spalte := VBoxContainer.new()
+	spalte.add_theme_constant_override("separation", 0)
+	spalte.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	zeile.add_child(spalte)
+	var name_label := Label.new()
+	name_label.text = item.get_display_name()
+	name_label.add_theme_color_override("font_color", LootGenerator.RARITY_COLORS[item.rarity])
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	spalte.add_child(name_label)
+	var teile: Array[String] = [Loc.pick("Lv %d", "Lv %d") % item.item_level,
+		LootGenerator.rarity_name(item.rarity)]
+	if besonders:
+		teile.append(Loc.pick("besonderer Affix", "special affix"))
+	if gezielt:
+		teile.append(Loc.pick("gezielter Affix", "targeted affix"))
+	var marken := BeuteMarken.zeile(BeuteMarken.marken(item, GameState.eigene_helden()))
+	if not marken.is_empty():
+		teile.append(marken.strip_edges())
+	var info := _hinweis("  ·  ".join(teile))
+	info.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
+	spalte.add_child(info)
+	var knopf := Button.new()
+	knopf.custom_minimum_size = Vector2(150, 34)
+	knopf.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var stufen_name := MaterialLibrary.display_name(Smith.splitter_id(stufe))
+	if _fragt == schluessel:
+		knopf.text = Loc.pick("Wirklich? (+%d)", "Really? (+%d)") % ertrag
+	else:
+		knopf.text = Loc.pick("Zerlegen (+%d)", "Dismantle (+%d)") % ertrag
+	knopf.tooltip_text = "+%d %s" % [ertrag, stufen_name]
+	knopf.pressed.connect(func() -> void:
+		if fragen and _fragt != schluessel:
+			_frage_stellen(schluessel)
+			return
+		if fragen and _frage_zu_frisch():
+			return
+		_zerlegen_ausfuehren([item]))
+	knopf.focus_entered.connect(func() -> void: _zeige_karte(item))
+	knopf.mouse_entered.connect(func() -> void: _zeige_karte(item))
+	zeile.add_child(knopf)
+	return fach
+
+
+## Zerlegt die Teile, speichert und zeigt, was herauskam.
+func _zerlegen_ausfuehren(teile: Array) -> void:
+	_fragt = ""
+	var ergebnis := Smith.zerlegen(GameState, teile)
+	if int(ergebnis["teile"]) <= 0:
+		Sfx.play(&"fehler")
+		_refresh()
+		return
+	GameState.save_game()
+	Sfx.play(&"schmiede")
+	var stufen: Dictionary = ergebnis["stufen"]
+	var stufen_keys := stufen.keys()
+	stufen_keys.sort()
+	var nach_stufe: Array[String] = []
+	for s in stufen_keys:
+		nach_stufe.append("%d %s" % [int(stufen[s]), MaterialLibrary.display_name(Smith.splitter_id(int(s)))])
+	_zerlege_text = Loc.pick("Zerlegt: %d Teile, +%d Splitter (%s).", "Dismantled: %d items, +%d shards (%s).") \
+		% [int(ergebnis["teile"]), int(ergebnis["splitter"]), ", ".join(nach_stufe)]
+	_refresh()
+	_taschen_pruefen()
+
+
+## Karte des Teils im rechten Feld (ersetzt die bisherige).
+func _zeige_karte(item: ItemInstance) -> void:
+	if _karte_box == null or not is_instance_valid(_karte_box) or not _karte_box.is_inside_tree():
+		return
+	for kind in _karte_box.get_children():
+		kind.queue_free()
+	_karte_box.add_child(ItemInfo.karte(item, null, false, _studio, true))
+
+
+## Vorrat je Splitter-Stufe, eine Zeile (bricht um), mit der Level-Grenze je Stufe.
+func _baue_splitter_vorrat() -> void:
+	_rechts.add_child(_zwischentitel(Loc.pick("Splitter-Vorrat", "Shard stock")))
+	var fluss := HFlowContainer.new()
+	fluss.add_theme_constant_override("h_separation", 14)
+	fluss.add_theme_constant_override("v_separation", 4)
+	_rechts.add_child(fluss)
+	for s in range(1, 6):
+		var id := Smith.splitter_id(s)
+		var anzahl := GameState.material_count(id)
+		var label := Label.new()
+		label.text = "%s  ×%d" % [MaterialLibrary.stufen_name(s), anzahl]
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		var grenze: int = MaterialLibrary.STUFE_MAX_LEVEL[s - 1]
+		label.tooltip_text = "%s — %s" % [MaterialLibrary.display_name(id),
+			Loc.pick("bis Level %s", "up to level %s") % (str(grenze) if grenze > 0 else "∞")]
+		label.mouse_filter = Control.MOUSE_FILTER_PASS
+		if anzahl <= 0:
+			label.add_theme_color_override("font_color", UiTheme.TEXT_DIM)
+		fluss.add_child(label)
+		UiHolz.icon_im_text(label, SPLITTER_ICON).texture = VorratIcons.material(_studio, id)
+	_rechts.add_child(_hinweis(Loc.pick("Stufe nach Item-Level: Eisen bis Lv %d, Stahl bis %d, Mithril bis %d, Adamant bis %d, Stern darüber. Edlere Splitter ersetzen niedrigere.",
+		"Tier by item level: iron up to Lv %d, steel up to %d, mithril up to %d, adamant up to %d, star above. Finer shards replace lower ones.")
+		% [MaterialLibrary.STUFE_MAX_LEVEL[0], MaterialLibrary.STUFE_MAX_LEVEL[1],
+		MaterialLibrary.STUFE_MAX_LEVEL[2], MaterialLibrary.STUFE_MAX_LEVEL[3]]))
+
+
+# --- Affix setzen ---------------------------------------------------------------
+
+func _baue_affix_setzen() -> void:
+	_links.add_child(Bildschirm.ueberschrift(Loc.pick("Affix setzen", "Set affix")))
+	_links.add_child(_hinweis(Loc.pick(
+		"Setzt einen gewählten Affix anstelle eines vorhandenen. Höchstens ein gezielter Affix je Gegenstand, seine Güte wird neu gewürfelt. Boss-Affixe, Regelbrecher und Wandel-Affixe lassen sich weder ersetzen noch setzen. Kosten: Splitter ab der Stufe des Item-Levels und Gold.",
+		"Sets a chosen affix in place of an existing one. At most one targeted affix per item, its quality is rolled anew. Boss affixes, rule breakers and transformation affixes can neither be replaced nor set. Cost: shards of the item level's tier or better, and gold.")))
+	var kandidaten: Array[ItemInstance] = []
+	for item in GameState.inventory:
+		if Smith.ist_zielbar(item):
+			kandidaten.append(item)
+	if not kandidaten.has(_setzen_item):
+		_setzen_item = kandidaten[0] if not kandidaten.is_empty() else null
+		_setzen_stelle = -1
+	_links.add_child(_zwischentitel(Loc.pick("Gegenstand", "Item")))
+	if _setzen_item == null:
+		_links.add_child(_hinweis(Loc.pick("Kein Gegenstand in den Taschen, der einen gezielten Affix bekommen kann (mit ersetzbarem Affix, ohne gezielten Affix).",
+			"No item in the bags can take a targeted affix (needs a replaceable affix and no targeted affix yet).")))
+		_links.add_child(_luecke())
+		_baue_splitter_vorrat()
+		return
+	_links.add_child(_item_auswahl(kandidaten, _setzen_item, func(item: ItemInstance) -> void:
+		_setzen_item = item
+		_setzen_stelle = -1
+		_ergebnis = null  # die Tafel zeigt wieder den gewählten Gegenstand
+		_refresh()))
+
+	# Welcher Affix weicht? Ein Knopf je Affix; Boss-Affixe und Regelbrecher sind gesperrt.
+	_links.add_child(_zwischentitel(Loc.pick("Ersetzen", "Replace")))
+	var stellen := Smith.ersetzbare_stellen(_setzen_item)
+	if not stellen.has(_setzen_stelle):
+		_setzen_stelle = stellen[0]
+	for i in _setzen_item.affixes.size():
+		var knopf := Button.new()
+		knopf.text = ItemInfo.affix_zeile(_setzen_item, i)
+		knopf.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		knopf.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		knopf.custom_minimum_size = Vector2(0, 32)
+		if Smith.ist_ersetzbar(_setzen_item.affixes[i]):
+			UiTheme.als_aktiv(knopf, i == _setzen_stelle)
+			var stelle := i
+			knopf.pressed.connect(func() -> void:
+				_setzen_stelle = stelle
+				_ergebnis = null
+				_refresh())
+		else:
+			knopf.text += Loc.pick("  (nicht ersetzbar)", "  (cannot be replaced)")
+			knopf.disabled = true
+		_links.add_child(knopf)
+
+	# Kosten je Seltenheit des neuen Affixes und der Vorrat, der dafür zählt.
+	var stufe := Smith.splitter_stufe(_setzen_item.item_level)
+	var preise: Array[String] = []
+	for r in [Enums.Rarity.COMMON, Enums.Rarity.MAGIC, Enums.Rarity.RARE, Enums.Rarity.EPIC,
+			Enums.Rarity.LEGENDARY]:
+		var probe := Affix.new()
+		probe.rarity = r
+		var kosten := Smith.setzen_kosten(_setzen_item, probe)
+		preise.append("%s %d + %d G" % [LootGenerator.rarity_name(r), int(kosten["splitter"]), int(kosten["gold"])])
+	_links.add_child(_hinweis(Loc.pick("Kosten je Seltenheit des neuen Affixes (Splitter + Gold): %s",
+		"Cost by rarity of the new affix (shards + gold): %s") % "  ·  ".join(preise)))
+	_links.add_child(_hinweis(Loc.pick("Vorrat: %d Splitter ab Stufe %s", "In stock: %d shards of tier %s or better")
+		% [Smith.splitter_vorrat(GameState, stufe), MaterialLibrary.stufen_name(stufe)]))
+	_links.add_child(_luecke())
+	_wahl_knopf = Button.new()
+	_wahl_knopf.text = Loc.pick("Affix wählen …", "Choose affix …")
+	_wahl_knopf.custom_minimum_size = Vector2(0, 44)
+	_wahl_knopf.pressed.connect(_affix_waehlen)
+	_links.add_child(_wahl_knopf)
+
+	_baue_splitter_vorrat()
+	if _ergebnis == null:  # mit Ergebnis zeigt die Tafel darunter den Gegenstand
+		_rechts.add_child(Bildschirm.ueberschrift(Loc.pick("Aktuell", "Current")))
+		_rechts.add_child(ItemInfo.karte(_setzen_item, null, false, _studio, true))
+
+
+## Öffnet das Auswahlfenster für die gewählte Stelle.
+func _affix_waehlen() -> void:
+	if _setzen_item == null or _setzen_stelle < 0:
+		Sfx.play(&"fehler")
+		return
+	AffixWahlFenster.oeffnen(self, _setzen_item, _setzen_stelle, _affix_gesetzt, _fenster_zu)
+
+
+## Das Fenster hat `affix` gesetzt: Ergebnis rechts zeigen.
+func _affix_gesetzt(affix: Affix) -> void:
+	var bezeichnung := ItemInstance.affix_name(affix)
+	if affix.is_prefix:
+		bezeichnung = ItemInstance.praefix_fuer(bezeichnung, _setzen_item.base)
+	_ergebnis = _setzen_item
+	_ergebnis_text = Loc.pick("Gesetzt: %s", "Set: %s") % bezeichnung
+
+
+func _fenster_zu() -> void:
+	_refresh()
+	_fokus_nach_fenster.call_deferred()
+
+
+## Nach dem Schließen des Fensters: der Fokus kehrt auf den Knopf zurück, der es
+## geöffnet hat (oder, gibt es ihn nicht mehr, auf den ersten bedienbaren Knopf links).
+func _fokus_nach_fenster() -> void:
+	if not is_inside_tree():
+		return
+	# Der Fokus im schließenden Fenster zählt nicht (es wird gleich freigegeben).
+	var besitzer := get_viewport().gui_get_focus_owner()
+	var ahn: Node = besitzer
+	while ahn != null:
+		if ahn.is_queued_for_deletion():
+			besitzer = null
+			break
+		ahn = ahn.get_parent()
+	if besitzer != null:
+		return
+	if _wahl_knopf != null and is_instance_valid(_wahl_knopf) and not _wahl_knopf.disabled:
+		_wahl_knopf.grab_focus()
+		return
+	for knoten in _links.find_children("*", "BaseButton", true, false):
+		var knopf := knoten as BaseButton
+		if not knopf.disabled and knopf.is_visible_in_tree() and not knopf.is_queued_for_deletion():
+			knopf.grab_focus()
+			return
+	# Links ist nichts mehr bedienbar (das letzte Ziel wurde gesetzt): ein Reiter.
+	for id in _tabs:
+		var reiter: Button = _tabs[id]
+		if not reiter.disabled and reiter.is_visible_in_tree() and not reiter.is_queued_for_deletion():
+			reiter.grab_focus()
+			return
+
+
+## Auswahlliste von Taschen-Items mit Icon vor jedem Eintrag; `bei_wahl(item)` wird
+## nach der Wahl gerufen.
+func _item_auswahl(kandidaten: Array[ItemInstance], gewaehlt: ItemInstance, bei_wahl: Callable) -> OptionButton:
+	var auswahl := OptionButton.new()
+	auswahl.add_theme_constant_override("icon_max_width", REROLL_ICON)
+	auswahl.texture_filter = UiHolz.ICON_FILTER
+	auswahl.get_popup().add_theme_constant_override("icon_max_width", REROLL_ICON)
+	_studio.bauen_verzoegern = true
+	for item in kandidaten:
+		auswahl.add_icon_item(GegenstandIcons.textur_item(_studio, item),
+			"%s (Lv %d, %s)" % [item.get_display_name(), item.item_level, ItemInfo.raritaet_name(item.rarity)])
+		auswahl.set_item_metadata(auswahl.item_count - 1, item)
+		if item == gewaehlt:
+			auswahl.select(auswahl.item_count - 1)
+	_studio.bauen_verzoegern = false
+	auswahl.item_selected.connect(func(index: int) -> void:
+		bei_wahl.call(auswahl.get_item_metadata(index)))
+	return auswahl
+
+
+static func _luecke() -> Control:
+	var luecke := Control.new()
+	luecke.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	return luecke
 
 
 # --- Helfer --------------------------------------------------------------------

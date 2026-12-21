@@ -17,6 +17,13 @@ extends Resource
 ## neu, gelten nur die neuen.
 var unbekannte_affixe: Array[Dictionary] = []
 var _affix_ids_geladen: Array = []
+## Affix, den die Schmiede mit Splittern gezielt gesetzt hat (&"" = keiner).
+## Höchstens einer je Item; das Neuwürfeln lässt ihn stehen. Gespeichert nur,
+## wenn gesetzt (Smith.affix_setzen).
+var gezielt_id: StringName = &""
+## Selbst Geschmiedetes, Gekauftes und Medaillen-Tausch: kein Fund, es gibt
+## beim Zerlegen keine Splitter. Gespeichert nur bei true.
+var gemacht := false
 
 
 ## Qualitäts-Roll eines Affixes (1,0 wenn keiner gespeichert — alte Saves).
@@ -232,13 +239,19 @@ func to_dict() -> Dictionary:
 			var stelle := mini(int(roh["stelle"]), affix_ids.size())
 			affix_ids.insert(stelle, roh["id"])
 			rolls.insert(stelle, roh["roll"])
-	return {
+	var daten := {
 		"base_id": String(base.id),
 		"affix_ids": affix_ids,
 		"affix_rolls": rolls,
 		"rarity": rarity,
 		"item_level": item_level,
 	}
+	# Nur wenn gesetzt: Teile ohne Schmiede-Spuren behalten das alte Format.
+	if gezielt_id != &"":
+		daten["gezielt"] = String(gezielt_id)
+	if gemacht:
+		daten["gemacht"] = true
+	return daten
 
 
 ## Kennt dieses Spiel das Basis-Item eines gespeicherten Gegenstands?
@@ -269,4 +282,8 @@ static func from_dict(data: Dictionary) -> ItemInstance:
 		index += 1
 	item.rarity = int(data.get("rarity", Enums.Rarity.COMMON))
 	item.item_level = int(data.get("item_level", 1))
+	var gezielt: Variant = data.get("gezielt", "")
+	item.gezielt_id = StringName(gezielt) if gezielt is String else &""
+	var gemacht: Variant = data.get("gemacht", false)
+	item.gemacht = gemacht is bool and gemacht
 	return item

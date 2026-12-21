@@ -82,7 +82,9 @@ static func eigenschaften(item: ItemInstance) -> Array[String]:
 			parts.append(Loc.pick("+%d %s-Schaden", "+%d %s damage") % [riders[element], block.display_name])
 	for i in item.affixes.size():
 		var affix: Affix = item.affixes[i]
-		if affix.regelbruch != &"" or affix.ist_skill_affix():
+		if affix.ist_wandel():
+			parts.append(Wandel.kurz(affix.klotz_wirkung, item.affix_wert(i), affix.preis_wert))
+		elif affix.regelbruch != &"" or affix.ist_skill_affix():
 			parts.append(affix_text(item, i))
 		if affix.boss_id != &"":
 			parts.append(BossBeute.eigenschaft_text(item, i))
@@ -166,6 +168,16 @@ static func bezug_name(bezug: StringName) -> String:
 				if block is FormBlock and int(block.form) == int(Skill.BEZUG_FORM.get(wert, -1)):
 					name = block.display_name
 			return Loc.pick("Skills mit Form „%s“", "skills with form “%s”") % name
+		"wandel":
+			match wert:
+				"alle":
+					return Loc.pick("alle Skills", "all skills")
+				"einzel":
+					return Loc.pick("Skills auf ein Ziel", "single-target skills")
+				"heilung":
+					return Loc.pick("Heilzauber", "healing spells")
+				"bedacht":
+					return Loc.pick("Verteidigen", "defending")
 	return String(bezug)
 
 
@@ -181,6 +193,8 @@ static func affix_text(item: ItemInstance, i: int) -> String:
 		&"waffenfrei":
 			return Loc.pick("Regelbruch: Waffen-Techniken mit jeder Waffe",
 				"Rule break: weapon techniques with any weapon")
+	if affix.ist_wandel():
+		return Wandel.text(item, i)  # Wirkung und fester Preis
 	if affix.ist_skill_affix():
 		var t: Array = SKILL_WIRKUNG.get(affix.klotz_wirkung, ["%d %s", "%d %s"])
 		return Loc.pick(t[0], t[1]) % [item.affix_wert(i), bezug_name(affix.klotz_bezug)]
@@ -266,8 +280,13 @@ static func skill_boni_text(held: Combatant, skill: Skill) -> String:
 		return ""
 	var teile: Array[String] = []
 	for eintrag in held.skill_boni(skill):
-		var t: Array = BONUS_KURZ.get(eintrag["wirkung"], ["%d", "%d"])
 		var item: ItemInstance = eintrag["item"]
+		var affix: Affix = eintrag["affix"]
+		if affix.ist_wandel():
+			teile.append("%s (%s)" % [Wandel.kurz(affix.klotz_wirkung, roundi(eintrag["wert"]),
+				affix.preis_wert), item.get_display_name()])
+			continue
+		var t: Array = BONUS_KURZ.get(eintrag["wirkung"], ["%d", "%d"])
 		teile.append("%s (%s)" % [Loc.pick(t[0], t[1]) % roundi(eintrag["wert"]), item.get_display_name()])
 	if teile.is_empty():
 		return ""

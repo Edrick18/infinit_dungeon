@@ -41,7 +41,8 @@ const MAX_GUESTS := 3  # Party-Größe 4 = eigener Held + bis zu 3 Gäste
 ## 2: Präsenz mit Ort (Stadt), Blick, Ausrüstung, Gebäude
 ## 3: Helden-Inventare — der Gast-Held bringt sein Inventar mit ("items" im
 ##    Helden-Paket), der Host nimmt Kampf-Items nur noch daraus
-const PROTOCOL_VERSION := 3
+## 4: Wandel-Affixe (neue Affix-IDs „wandel_…“ auf der Ausrüstung der Helden)
+const PROTOCOL_VERSION := 4
 
 ## Ortskennung der Präsenz ("floor"): >= 0 Dungeon-Ebene, -1 = weg,
 ## ORT_STADT = auf dem Stadtplatz. Stadt-Positionen gehen in Welteinheiten

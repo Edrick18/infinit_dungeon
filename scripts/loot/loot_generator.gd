@@ -104,6 +104,13 @@ static func wert_spanne(basis: float) -> Vector2:
 ## Anteil der Affix-Plätze, die ein Skill-Affix werden (falls einer passt).
 const SKILL_AFFIX_ANTEIL := 1.0 / 3.0
 
+## Anteil der Affix-Plätze, die ein Wandel-Affix werden (Wandel): nur Selten und
+## besser, höchstens einer je Item, nur wenn einer zu Stufe und Platz passt. Der
+## Wurf fällt vor dem Skill-Wurf und nur dann, wenn der Wandel-Pool nicht leer ist
+## (Gewöhnlich/Magisch und niedrige Stufen würfeln wie bisher). Ergibt ~3,5 %
+## aller Funde (6 % je Platz × 2–4 Plätze, ab Selten).
+const WANDEL_ANTEIL := 0.06
+
 
 ## Würfelt die zur Rarity passende Affix-Anzahl auf ein Item. Pro Platz zuerst
 ## die Art: mit SKILL_AFFIX_ANTEIL ein Skill-Affix, sonst ein Werte-Affix
@@ -116,6 +123,9 @@ static func apply_random_affixes(item: ItemInstance, rng: RandomNumberGenerator)
 	var prefixes := _pool_for_slot(ItemLibrary.affixes_for_tier(tier, true), item.base.slot)
 	var suffixes := _pool_for_slot(ItemLibrary.affixes_for_tier(tier, false), item.base.slot)
 	var skill_pool := _pool_for_slot(ItemLibrary.skill_affixes_for_tier(tier), item.base.slot)
+	var wandel_pool: Array[Affix] = []
+	if item.rarity >= Enums.Rarity.RARE:
+		wandel_pool = _pool_for_slot(ItemLibrary.wandel_affixes_for_tier(tier), item.base.slot)
 	var gewaehlt: Array[Affix] = item.affixes.duplicate()
 	var want: int = AFFIX_COUNT[item.rarity]
 	var take_prefix := rng.randf() < 0.5
@@ -123,11 +133,14 @@ static func apply_random_affixes(item: ItemInstance, rng: RandomNumberGenerator)
 		prefixes = _ohne_konflikt(prefixes, gewaehlt)
 		suffixes = _ohne_konflikt(suffixes, gewaehlt)
 		skill_pool = _ohne_konflikt(skill_pool, gewaehlt)
+		wandel_pool = _ohne_konflikt(wandel_pool, gewaehlt)
 		if prefixes.is_empty() and suffixes.is_empty() and skill_pool.is_empty():
 			break
 		var pool: Array[Affix]
-		var skill_wurf := rng.randf() < SKILL_AFFIX_ANTEIL
-		if (skill_wurf and not skill_pool.is_empty()) or (prefixes.is_empty() and suffixes.is_empty()):
+		if not wandel_pool.is_empty() and rng.randf() < WANDEL_ANTEIL:
+			pool = wandel_pool
+		elif (rng.randf() < SKILL_AFFIX_ANTEIL and not skill_pool.is_empty()) \
+				or (prefixes.is_empty() and suffixes.is_empty()):
 			pool = skill_pool
 		else:
 			pool = prefixes if (take_prefix and not prefixes.is_empty()) else suffixes
@@ -151,7 +164,9 @@ static func _ohne_konflikt(pool: Array[Affix], gewaehlt: Array[Affix]) -> Array[
 		return pool
 	var result: Array[Affix] = []
 	for affix in pool:
-		if affix.passt_zu(gewaehlt):
+		# Schon vorhandene (vorbelegter gezielter Affix beim Neuwürfeln) nie doppelt,
+		# verglichen nach id (nicht nach Objekt).
+		if affix.passt_zu(gewaehlt) and not gewaehlt.any(func(a: Affix) -> bool: return a.id == affix.id):
 			result.append(affix)
 	return result
 
@@ -180,6 +195,20 @@ static func _pick_weighted(pool: Array[Affix], rng: RandomNumberGenerator) -> in
 		if roll <= 0:
 			return i
 	return pool.size() - 1
+
+
+## Alle Affixe, die auf diesem Item würfeln dürften (Kartenstufe = Item-Level,
+## Slot-Bindung): Werte-, Prozent- und Skill-Affixe. Ohne Boss-Affixe, Regelbrecher
+## und Wandel-Affixe: die bleiben reine Funde und lassen sich nicht gezielt setzen.
+## Die Schmiede („Affix setzen“) wählt daraus; Konflikte mit den übrigen Affixen des
+## Items prüft der Aufrufer.
+static func affix_pool(item: ItemInstance) -> Array[Affix]:
+	var tier := item.item_level
+	var result: Array[Affix] = []
+	result.append_array(_pool_for_slot(ItemLibrary.affixes_for_tier(tier, true), item.base.slot))
+	result.append_array(_pool_for_slot(ItemLibrary.affixes_for_tier(tier, false), item.base.slot))
+	result.append_array(_pool_for_slot(ItemLibrary.skill_affixes_for_tier(tier), item.base.slot))
+	return result
 
 
 ## Affixe mit Slot-Bindung (Element-Rider nur auf Waffen, Resistenzen nur

@@ -714,6 +714,9 @@ const HEILIGSTAB_HEILUNG := 1.5    ## Heiligstab: Heilung +50 %
 const SCHILD_BLOCK := 25           ## % Chance, physischen Schaden zu halbieren
 
 var duel_target: Combatant = null  ## zuletzt selbst getroffenes Ziel (Duellstoß)
+## Zuletzt gewirkter Skill in diesem Kampf (Wandel „Abwechslung“); null außerhalb
+## des Kampfs. Battle.use_skill setzt ihn, Battle.start und das Kampfende leeren ihn.
+var wandel_letzter: Skill = null
 var mercy_used := false      ## Heiligstab: 1×/Kampf tödlichen Schaden überleben
 var mercy_just := false      ## fürs Kampf-Log
 var armor_shred := 0         ## Stumpf und Erde: %-Rüstungs-Abriss (auf dem ZIEL, ein gemeinsamer Zähler)
@@ -1021,6 +1024,11 @@ func skill_boni(skill: Skill) -> Array[Dictionary]:
 			continue
 		for i in item.affixes.size():
 			var affix: Affix = item.affixes[i]
+			# Wandel: höchstens zwei Arten wirken, jede Art nur mit ihrem besten Stück.
+			if affix.ist_wandel():
+				var beste := Wandel.eintrag(self, affix.klotz_wirkung)
+				if beste.is_empty() or beste["item"] != item or int(beste["index"]) != i:
+					continue
 			if affix.ist_skill_affix() and skill.passt_bezug(affix.klotz_bezug):
 				result.append({"item": item, "index": i, "affix": affix,
 					"wirkung": affix.klotz_wirkung, "wert": float(item.affix_value(i, affix.klotz_wert))})
@@ -1089,6 +1097,7 @@ const BLEIBENDE_DOTS: Array[Enums.Status] = [Enums.Status.BURN, Enums.Status.POI
 
 func reset_for_battle(full_heal := true) -> void:
 	kontroll_resistenz = 0.0
+	wandel_letzter = null
 	duel_target = null
 	mercy_used = false
 	mercy_just = false
@@ -1453,5 +1462,6 @@ func add_status(status: Enums.Status, turns: int, potency: int) -> void:
 		statuses.append({"status": status, "turns": turns, "potency": potency})
 	else:
 		existing.erase("trommel")  # nicht mehr allein von der Trommel
+		existing.erase("fest")  # fester Betrag des Wandels „Aufschub“ weicht der Prozent-Regeneration
 		existing["turns"] = maxi(existing["turns"], turns)
 		existing["potency"] = maxi(existing["potency"], potency)

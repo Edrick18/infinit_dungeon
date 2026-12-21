@@ -38,5 +38,6 @@ static func ausruestung_kaufen(kategorie_id: StringName, party_schnitt: int,
 	item.base = basen[rng.randi_range(0, basen.size() - 1)]
 	item.item_level = level
 	item.rarity = maxi(int(LootGenerator.roll_rarity(rng)), int(Enums.Rarity.MAGIC)) as Enums.Rarity
+	item.gemacht = true  # Gekauftes gibt beim Zerlegen keine Splitter
 	LootGenerator.apply_random_affixes(item, rng)
 	return item

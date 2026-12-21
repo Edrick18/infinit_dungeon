@@ -126,6 +126,10 @@ func _test_pools() -> void:
 	_check(ab_10 == ItemLibrary.PROZENT_AFFIXE.size(), "ab Stufe 10 je Größe ein Prozent-Affix (%d)" % ab_10)
 	var skill_alle := ItemLibrary.skill_affixes_for_tier(9999)
 	_check(skill_alle.size() >= 15 and skill_alle.size() <= 25, "%d Skill-Affixe (15–25)" % skill_alle.size())
+	var ohne_wandel := true
+	for affix in skill_alle:
+		ohne_wandel = ohne_wandel and not affix.ist_wandel()
+	_check(ohne_wandel, "Wandel-Affixe haben einen eigenen Pool (nicht bei den Skill-Affixen)")
 	var normal_ohne_skill := true
 	for affix in ItemLibrary.affixes_for_tier(9999, true) + ItemLibrary.affixes_for_tier(9999, false):
 		normal_ohne_skill = normal_ohne_skill and not affix.ist_skill_affix()
@@ -189,8 +193,8 @@ func _test_wuerfeln() -> void:
 		var item := LootGenerator.roll_item_with_rarity(60, Enums.Rarity.RARE, rng)
 		for a in item.affixes.size():
 			var affix: Affix = item.affixes[a]
-			if affix.regelbruch != &"":
-				continue
+			if affix.regelbruch != &"" or affix.ist_wandel():
+				continue  # Wandel würfeln mit eigenem Anteil (wandel_selftest)
 			gesamt += 1
 			if affix.ist_skill_affix():
 				skill_zahl += 1

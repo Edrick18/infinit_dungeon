@@ -735,7 +735,27 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Stufe nach Kartenstufe (ab 1/8/18/32/50); Kräuter; Runen (Boss, 25 %) garantieren beim Schmieden
   Selten/Episch/Legendär.
 - **Schmiede:** Werkstoff + Item-Level + optionale Rune; Basis, Rarität, Affixe sind Zufall.
-  Affixe neu würfeln.
+  Affixe neu würfeln (der gezielt gesetzte Affix bleibt, Boss-Affixe auch). Neun Reiter (Arten, Neu würfeln,
+  Zerlegen, Affix setzen); die Leiste bricht um.
+- **Affix-Splitter (2026-12-21):** Funde werden in der Schmiede zu Splittern zerlegt, mit denen sie gezielt
+  einen Affix setzt, damit kein Fund tot ist. Material `splitter_1..5` (Eisen bis Sternen, Stufe wie die
+  Werkstoffe nach Item-Level des zerlegten Teils: bis 12/26/42/62/darüber) in `materials`, nie Beute, nie in
+  Aufträgen. Ertrag je Affix nach `Affix.rarity`: 1/2/3/5/8 (gewöhnlich bis legendär, Boss-Affix und
+  Regelbrecher legendär). Graues, selbst Geschmiedetes, Gekauftes und Medaillen-Tausch geben 0
+  (`ItemInstance.gemacht`, nur bei true gespeichert). Setzen: freie Wahl des zu ersetzenden Affixes (Boss-Affix,
+  Regelbrecher und Wandel-Affixe nicht ersetzbar und nicht setzbar), Pool = Werte-, Prozent- und Skill-Affixe
+  für Level und Slot ohne Konflikt (Wandel-Affixe bleiben reine Funde, `LootGenerator.affix_pool`); höchstens
+  ein gezielter Affix je Item (`ItemInstance.gezielt_id`, nur bei
+  gesetzt gespeichert), Güte neu gewürfelt. Kosten: 4/7/10/16/25 Splitter ab der Stufe des Item-Levels (edlere
+  ersetzen niedrigere, die niedrigste passende zuerst) plus Neuwurf-Gold × (1 + Seltenheit). Kosten = Dreifaches
+  des Ertrags: Zerlegen und neu Setzen behält höchstens ein Drittel. Messung Lv 20: 3,2 Splitter je Fund mit
+  Affix, ein epischer Affix = 5 Funde. Beute-Deckel, Überschuss-Gold und Auto-Verkauf sind unverändert; der
+  Filter verkauft weiterhin vor dem Zerlegen. Fenster `AffixWahlFenster` (WASD + E, Esc, zweiter Druck setzt; ein Druck unter 0,4 s nach der
+  Rückfrage zählt nicht, ebenso beim Zerlegen). Zerlegen: Episch, besondere (Boss-Affix, Regelbrecher, Wandel)
+  und gezielt gesetzte Teile erst nach Rückfrage; die Sammelknöpfe (magisch, selten) lassen diese Teile und die
+  Behalten-Liste des Auto-Verkaufs aus, auch bei ausgeschaltetem Auto-Verkauf. Neu würfeln lässt den gezielten
+  Affix stehen (`Smith.reroll_wuerfelt`); gibt es nichts zu würfeln, ist der Knopf gesperrt.
+  Spielstand: kein Versionssprung; ältere Spiele verlören nur die beiden Markierungen. Co-op: lokal je Spieler.
 - **Händler & Alchemist:** Tränke, Kräuter, Eisen-Werkstoffe, Ausrüstung gegen Gold (Art wählbar),
   Brauen, 3 wechselnde Aufträge (Liefern, Jagen, Biom säubern; seit 2026-11-02 auch Grundtyp jagen,
   Elite mit Merkmal, Eigenheit auslösen, bestimmter Boss eines Bioms ab Stufe N — Ziele aus den Biomen
@@ -743,16 +763,16 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 - **Funde je Kampf (2026-12-20, `LootGenerator.funde_deckeln`):** in der Regel bleiben höchstens
   2 Teile Gegenstände, 3 bei Champion, güldenem Gegner oder Boss (die seltensten). Alle übrigen werden
   zum vollen Verkaufspreis Gold; Gewöhnliches ab Itemstufe 10 direkt. Nie umgewandelt werden
-  Boss-Affixe, Regelbrecher und, bei eingeschaltetem Filter, Teile mit einem Wert aus seiner
+  Boss-Affixe, Regelbrecher, Wandel-Affixe und, bei eingeschaltetem Filter, Teile mit einem Wert aus seiner
   Behalten-Liste (auch gewöhnliche). Sie belegen die Plätze zuerst (mehr als der Deckel: alle
   bleiben); das seltenste andere Teil bleibt zusätzlich, wenn es seltener ist als jedes geschützte.
   Was der Filter trifft, verkauft er und zählt nicht zum Deckel; im Koop deckelt jeder mit seinem
   eigenen Filter. Die Drop-Würfe bleiben, so hebt die Tiefe die
   Qualität der gezeigten Funde. Truhen (je ein Teil) sind unverändert.
-- **Fund-Marken (`BeuteMarken`):** „Neu“ = Basis, Boss-Affix oder Regelbrecher noch nie gefunden
+- **Fund-Marken (`BeuteMarken`):** „Neu“ = Basis, Boss-Affix, Regelbrecher oder Wandel-Affix noch nie gefunden
   (Spielstand-Feld `funde`; Stände ohne das Feld kennen nur ihren Besitz beim Laden; automatisch
-  Verkauftes und Umgewandeltes zählt nicht als gefunden). „Besser für X“ nur bei gleicher Basis und
-  nirgends weniger. Sieg-Fenster: Funde mit W/S anwählbar, daneben die Item-Karte mit Vergleich
+  Verkauftes und Umgewandeltes zählt nicht als gefunden). „Besser für X“ nur bei gleicher Basis,
+  gleichen Wandel-Affixen (sie zählen nicht in der Wertung) und nirgends weniger. Sieg-Fenster: Funde mit W/S anwählbar, daneben die Item-Karte mit Vergleich
   (`BeuteZeile`); Truhen: Marken auf dem Namensschild, Karte 6 s am linken Rand.
 - **Boss-Mindestbeute:** alle Teile mindestens Magisch, eines mindestens Selten, beim großen Boss
   eines mindestens Episch (`LootGenerator.boss_mindestens`).
@@ -779,6 +799,26 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Würfeln: je Platz mit 1/3 ein Skill-Affix. Pro Item entweder fest oder % derselben Größe
   (`Affix.konflikt`). Item-% addieren sich mit Trainings-% und wirken einmal. Item-Karte zeigt je
   Affix Spanne und Güte des Wurfs.
+- **Wandel-Affixe (2026-12-21, `Wandel`, Katalog `ItemLibrary.WANDEL_AFFIXE`):** „Funde, die Skills
+  verändern“. Sechs Stück, jeder mit festem Preis, nur die Zahl der Wirkung rollt (×1,0–1,6): der
+  Weitergabe (Verlangsamung geht beim Tod weiter auf einen Nicht-Boss; Preis: Skills mit Verlangsamen
+  1 Runde kürzer), der Bedachtheit (Verteidigen +100 % Konzentration, hebt wie Konzentrieren beim ersten
+  Ziel Rolle oder Eigenheit auf; Preis: Tempo −15 % bis zur nächsten Runde, Haltung mindert nur 35 %), der Abwechslung (anderer Skill als zuletzt −15–24 % MP;
+  Preis: derselbe Skill zweimal +25 % MP), des Aufschubs (Heilzauber als Regeneration über 3 Runden mit
+  +20–32 % Menge; Preis: keine Sofortheilung; Entzaubern und Bannwelle heben die Regeneration auf), des Verglühens
+  (Beschwörung bei Ablauf oder Tod: alle Gegner 150–240 % des höheren Angriffswerts der Beschwörung als Magieschaden; Preis: 1 Zug kürzer, −25 % HP),
+  des Streifschusses (zweiter Gegner mit 30–48 % des Schadens; Preis: +15 % MP). Skill-Affixe mit
+  Wandel-ID als `klotz_wirkung` (`Affix.ist_wandel`, Preis in `preis_art`/`preis_wert`), Bezüge
+  `wandel:alle|einzel|heilung|bedacht` (`Skill.wandel_bezug`). Würfeln: ab Selten, 6 % je Platz
+  (`LootGenerator.WANDEL_ANTEIL`, eigener Wurf vor dem Skill-Wurf), ab Kartenstufe 10, Verlangsamen
+  ab 20, Beschwörung ab 32; höchstens ein Wandel je Item (`Affix.konflikt`), höchstens zwei Arten
+  wirken je Held (`Wandel.wirksame`; bei mehr: die ersten nach der Reihenfolge der Ausrüstungsplätze,
+  gleiche Art einmal mit dem besten Wurf; die Item-Karte zeigt keine Zusatzmarke). Nur Helden: Gegner, Bosse und Beschwörungen erben nichts.
+  Ein Wandel löst keinen Wandel aus (wen er tötet, markiert `Battle._wandel_opfer`; gleichzeitige
+  andere Tode laufen normal), Zusatzschaden geht nur über
+  `take_damage` und `_stand_schaden` (Bosse verlieren keine Standfestigkeit), das Echo bekommt keine
+  Wandel. Besondere Teile (der Deckel wandelt sie nie um; der Auto-Verkauf lässt sie stehen, solange
+  „Besondere Teile behalten“ an ist), nicht per Splitter setzbar, Neuwürfeln würfelt sie mit neu.
 
 ---
 

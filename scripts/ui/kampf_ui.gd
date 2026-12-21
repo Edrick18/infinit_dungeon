@@ -952,6 +952,9 @@ static func skill_knopf(skill: Skill, held: Combatant, mp: int, hp := -1) -> But
 			% BlockLibrary.families_label(skill.required_weapon_families())
 	button.disabled = not bezahlbar or wrong_weapon or not grund.is_empty()
 	button.tooltip_text = grund if not grund.is_empty() else skill_tooltip(skill, richtwert)
+	var wandel_text := Wandel.tooltip(held, skill)  # Wandel-Affixe, die auf diesen Skill wirken
+	if grund.is_empty() and not wandel_text.is_empty():
+		button.tooltip_text += "\n" + wandel_text
 	return button
 
 

@@ -1,11 +1,12 @@
 class_name BeuteMarken
 extends RefCounted
 ## Marken an frischen Funden, nur bei eindeutigen Fällen:
-##  • „Neu“: Basis, Boss-Affix oder Regelbrecher noch nie gefunden
+##  • „Neu“: Basis, Boss-Affix, Regelbrecher oder Wandel noch nie gefunden
 ##    (GameState.funde).
 ##  • „Besser für X“: gleiche Basis wie das Getragene, kein Wert und keine
-##    Eigenschaft kleiner, mindestens eine größer. Ein freier Platz zählt nur
-##    bei Rüstung und Schmuck.
+##    Eigenschaft kleiner, mindestens eine größer, gleiche Wandel-Affixe (ein
+##    Wandel zählt nicht in der Wertung; wer einen anderen trägt, ist nie
+##    „besser“). Ein freier Platz zählt nur bei Rüstung und Schmuck.
 ## Reine Logik (keine Autoloads, keine Oberfläche).
 
 ## Von GameState beim Aufnehmen an ein erstmals gefundenes Teil gehängt.
@@ -20,7 +21,7 @@ const _LEER_ZAEHLT: Array[Enums.EquipSlot] = [Enums.EquipSlot.HELMET, Enums.Equi
 static func schluessel(item: ItemInstance) -> Array[String]:
 	var result: Array[String] = ["basis:%s" % item.base.id]
 	for affix in item.affixes:
-		if affix.boss_id != &"" or affix.regelbruch != &"":
+		if affix.boss_id != &"" or affix.regelbruch != &"" or affix.ist_wandel():
 			result.append("affix:%s" % affix.id)
 	return result
 
@@ -51,7 +52,7 @@ static func _profil(item: ItemInstance) -> Dictionary:
 			_dazu(profil, "prozent:%s" % affix.prozent_art, item.affix_value(i, affix.prozent_wert))
 		if affix.element_resist > 0:
 			_dazu(profil, "resist:%d" % affix.element, item.affix_value(i, affix.element_resist))
-		if affix.ist_skill_affix():
+		if affix.ist_skill_affix() and not affix.ist_wandel():  # Wandel stehen nicht in der Wertung
 			_dazu(profil, "skill:%s:%s" % [affix.klotz_bezug, affix.klotz_wirkung], item.affix_wert(i))
 		if affix.boss_effekt != &"":
 			_dazu(profil, "boss:%s" % affix.boss_effekt, item.affix_value(i, affix.boss_wert))
@@ -64,9 +65,20 @@ static func _dazu(profil: Dictionary, key: String, wert: int) -> void:
 	profil[key] = int(profil.get(key, 0)) + wert
 
 
-## Gleiche Basis, nirgends weniger, irgendwo mehr.
+## Die Wandel-Affixe eines Teils (Kennungen, sortiert). Ein Wandel verändert, wie
+## Skills wirken, und lässt sich nicht gegen Werte aufwiegen.
+static func _wandel_von(item: ItemInstance) -> Array[String]:
+	var ids: Array[String] = []
+	for affix in item.affixes:
+		if affix.ist_wandel():
+			ids.append(String(affix.id))
+	ids.sort()
+	return ids
+
+
+## Gleiche Basis, gleiche Wandel, nirgends weniger, irgendwo mehr.
 static func dominiert(neu: ItemInstance, alt: ItemInstance) -> bool:
-	if neu.base.id != alt.base.id:
+	if neu.base.id != alt.base.id or _wandel_von(neu) != _wandel_von(alt):
 		return false
 	var a := _profil(neu)
 	var b := _profil(alt)

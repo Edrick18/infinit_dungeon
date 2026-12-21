@@ -103,12 +103,24 @@ static func affixes_for_tier(tier: int, prefixes: bool) -> Array[Affix]:
 
 
 ## Skill-Affixe bis zu dieser Kartenstufe (eigener Pool, LootGenerator zieht
-## sie mit SKILL_AFFIX_ANTEIL).
+## sie mit SKILL_AFFIX_ANTEIL). Wandel-Affixe gehören nicht dazu: sie haben
+## einen eigenen Pool und Würfel (wandel_affixes_for_tier).
 static func skill_affixes_for_tier(tier: int) -> Array[Affix]:
 	_ensure_built()
 	var result: Array[Affix] = []
 	for affix in _affixes:
-		if affix.tier <= tier and affix.ist_skill_affix():
+		if affix.tier <= tier and affix.ist_skill_affix() and not affix.ist_wandel():
+			result.append(affix)
+	return result
+
+
+## Wandel-Affixe bis zu dieser Kartenstufe (LootGenerator würfelt sie mit
+## WANDEL_ANTEIL je Platz, ab Selten).
+static func wandel_affixes_for_tier(tier: int) -> Array[Affix]:
+	_ensure_built()
+	var result: Array[Affix] = []
+	for affix in _affixes:
+		if affix.tier <= tier and affix.ist_wandel():
 			result.append(affix)
 	return result
 
@@ -304,6 +316,21 @@ static func _ensure_built() -> void:
 		affix.klotz_wirkung = eintrag[4]
 		affix.klotz_wert = eintrag[5]
 
+	# --- Wandel-Affixe: ändern, wie die Skills des Trägers wirken, mit festem
+	# Preis. Skill-Affixe mit Wandel-ID als Wirkung (Wandel, WANDEL_AFFIXE).
+	for eintrag in WANDEL_AFFIXE:
+		var affix := _affix(eintrag[0], false, Loc.pick(eintrag[1], eintrag[2]), null, 0, 0,
+			eintrag[7], eintrag[8])
+		affix.klotz_bezug = eintrag[3]
+		affix.klotz_wirkung = eintrag[0]
+		affix.klotz_wert = eintrag[4]
+		affix.preis_art = eintrag[5]
+		affix.preis_wert = eintrag[6]
+		var slots: Array[Enums.EquipSlot] = []
+		for slot in eintrag[9]:
+			slots.append(slot)
+		affix.allowed_slots = slots
+
 	# --- Regelbrecher (nur Legendär: Regelrune oder seltener Glückswurf) -----
 	for regel in [[&"baumeister", Loc.pick("des Baumeisters", "of the Builder"), &"sockel"],
 			[&"doppelkern", Loc.pick("des Doppelkerns", "of the Twin Core"), &"doppelkern"],
@@ -390,6 +417,27 @@ const SKILL_AFFIXE := [
 		Enums.Rarity.MAGIC],
 	[&"s_flut", "der Flut", "of the Tide", &"element:wasser", &"schaden", 10, 6, Enums.Rarity.MAGIC],
 	[&"s_gestein", "des Gesteins", "of Bedrock", &"element:erde", &"schaden", 10, 12, Enums.Rarity.MAGIC],
+]
+
+
+## Wandel-Affixe (Lutz 2026-12-21, scripts/loot/wandel.gd): [id (= Wirkung), DE, EN,
+## Bezug, Wirkwert (rollt; 0 = fest), Preis-Art, Preis-Wert (fest), Kartenstufe,
+## Rarität, Plätze]. Wandel mit späten Klötzen fallen erst ab deren Freischaltlevel
+## (Verlangsamen 20, Beschwörung 32), alle übrigen ab Kartenstufe 10. Die Bezüge
+## „wandel:…“ erklärt Skill.passt_bezug. Preis-Arten und Zahlen: Wandel.
+const WANDEL_AFFIXE := [
+	[&"wandel_weitergabe", "der Weitergabe", "of Passing-On", &"gruppe:verlangsamen", 0,
+		&"dauer", 1, 20, Enums.Rarity.RARE, _ANGRIFF],
+	[&"wandel_bedacht", "der Bedachtheit", "of Deliberation", &"wandel:bedacht", 0,
+		&"tempo", 15, 10, Enums.Rarity.RARE, _OHNE_WAFFE],
+	[&"wandel_abwechslung", "der Abwechslung", "of Variety", &"wandel:alle", 15,
+		&"wiederholung", 25, 10, Enums.Rarity.MAGIC, _ANGRIFF],
+	[&"wandel_aufschub", "des Aufschubs", "of Deferral", &"wandel:heilung", 20,
+		&"verzoegert", 3, 10, Enums.Rarity.RARE, _ZAUBER],
+	[&"wandel_verglueht", "des Verglühens", "of Burning Out", &"form:summon", 150,
+		&"beschwoerung", 25, 32, Enums.Rarity.EPIC, _ZAUBER],
+	[&"wandel_streifschuss", "des Streifschusses", "of the Graze", &"wandel:einzel", 30,
+		&"mp", 15, 10, Enums.Rarity.RARE, _ANGRIFF],
 ]
 
 

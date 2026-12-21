@@ -200,6 +200,7 @@ func _refresh() -> void:
 			rng.randomize()
 			var item := LootGenerator.roll_item_with_rarity(
 				GameState.average_party_level(), Enums.Rarity.EPIC, rng)
+			item.gemacht = true  # Medaillen-Tausch: kein Fund, keine Splitter
 			var drin := GameState.item_aufnehmen(item)
 			return "%s (%s)%s" % [item.get_display_name(), LootGenerator.rarity_name(item.rarity),
 				"" if drin else Loc.pick(" — Taschen voll, wartet", " — bags full, waiting")]))

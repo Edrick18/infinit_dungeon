@@ -907,16 +907,24 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 		_check(gold_icon, "Gold-Zeile hat das Gold-Icon")
 		# Funde: W vom Knopf erreicht sie, ihre Karte steht im Bild neben dem Fenster.
 		var funde := fenster.find_children("*", "BeuteZeile", true, false)
-		_check(funde.size() == 2, "Deckel: 2 anwählbare Funde (%d)" % funde.size())
+		# Besondere Teile (Boss-Affix, Regelbrecher, Wandel) wandelt der Deckel nie in
+		# Gold um; bei dieser 8-fachen Beute auf hoher Stufe fallen einige davon mit.
+		var normale := funde.filter(func(z: Node) -> bool: return not BeuteFilter.ist_besonders(z.gegenstand))
+		var besondere := funde.size() - normale.size()
+		var frei := maxi(0, 2 - besondere)  # besondere Teile belegen die Plätze zuerst
+		_check(normale.size() == frei or (besondere >= 2 and normale.size() == 1),
+			"Deckel: 2 Plätze, besondere Teile zuerst (%d besondere, %d gewöhnliche)" % [besondere, normale.size()])
 		var start := root.gui_get_focus_owner()
 		_check(start is Button, "Startfokus auf dem Knopf, nicht auf einem Fund")
-		if funde.size() == 2 and start is Button:
+		if funde.size() >= 2 and start is Button:
+			var letzte = funde[funde.size() - 1]
+			var vorletzte = funde[funde.size() - 2]
 			var oben: Control = start.find_valid_focus_neighbor(SIDE_TOP)
-			_check(oben == funde[1] and oben.find_valid_focus_neighbor(SIDE_TOP) == funde[0]
+			_check(oben == letzte and oben.find_valid_focus_neighbor(SIDE_TOP) == vorletzte
 				and oben.find_valid_focus_neighbor(SIDE_BOTTOM) == start, "W/S läuft durch die Funde und zurück")
 			oben.grab_focus()
 			await _bilder(4)
-			var karte: Control = funde[1]._karte
+			var karte: Control = letzte._karte
 			var tafel_rect := (fenster.get_child(0) as Control).get_global_rect()
 			_check(karte != null and karte.is_visible_in_tree()
 				and root.get_visible_rect().grow(1.0).encloses(karte.get_global_rect())
@@ -929,7 +937,7 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 			await _bilder(4)
 			oben.grab_focus()
 			await _bilder(4)
-			var gross: Control = funde[1]._karte
+			var gross: Control = letzte._karte
 			var gross_rect := Rect2(gross.global_position, gross.size * gross.scale) if gross != null else Rect2()
 			_check(gross != null and root.get_visible_rect().grow(1.0).encloses(gross_rect)
 				and not gross_rect.intersects((fenster.get_child(0) as Control).get_global_rect().grow(-1.0)),
@@ -938,7 +946,7 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 			await _bilder(3)
 			(start as Button).grab_focus()
 			await _bilder(2)
-			_check(not funde[1].karte_offen(), "Fokus weg: Karte weg")
+			_check(not letzte.karte_offen(), "Fokus weg: Karte weg")
 		var weiter: Button = null
 		for b in fenster.find_children("*", "Button", true, false):
 			if (b as Button).is_visible_in_tree() and (b as Button).text == Loc.pick("Weiter »", "Next »"):
@@ -1395,8 +1403,7 @@ func _test_haendler_schmiede_icons() -> void:
 	var mit_icon := 0
 	for k in Smith.KATEGORIEN:
 		for b in shop.find_children("*", "Button", true, false):
-			if (b as Button).text.begins_with(Smith.kategorie_name(k) + "
-") and (b as Button).icon != null:
+			if (b as Button).text.begins_with(Smith.kategorie_name(k) + "\n") and (b as Button).icon != null:
 				mit_icon += 1
 	_check(mit_icon == Smith.KATEGORIEN.size(), "Ausrüstungs-Knöpfe mit Icon (%d/%d)" % [mit_icon, Smith.KATEGORIEN.size()])
 	shop._gekauft = LootGenerator.roll_item_with_rarity(20, Enums.Rarity.EPIC, _rng)

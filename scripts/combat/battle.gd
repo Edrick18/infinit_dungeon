@@ -196,6 +196,11 @@ var _skill_summe := 0
 ## Effekte, +% Stacks für Brand/Gift/Blutung — 0 außerhalb eines Skills.
 var _bonus_dauer := 0
 var _bonus_stacks := 0.0
+## Wandel „Weitergabe“: Der laufende Skill markiert seine Verlangsamung als weitergabefähig.
+var _weitergabe := false
+## Vom Zusatzschaden eines Wandels (Streifschuss, Verglühen) Gefallene: ihr Tod löst
+## keinen weiteren Wandel aus. Gleichzeitige andere Tode laufen ganz normal weiter.
+var _wandel_opfer: Dictionary = {}
 var _zug_serial := 0  ## zählt die Züge; damit gilt „je Aktion“ statt je Treffer
 
 
@@ -219,6 +224,10 @@ func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
 	vorrang.clear()
 	_pending_echoes.clear()
 	_fokus_zuruecksetzen()
+	_wandel_opfer.clear()
+	_weitergabe = false
+	for held in players:
+		held.wandel_letzter = null  # Abwechslung: im neuen Kampf noch nichts gewirkt
 	for gegner in enemies:
 		if gegner.is_boss:
 			gegner.stand_max = STAND_PUNKTE
@@ -258,6 +267,9 @@ func next_turn(nur_laufende_runde := false) -> Combatant:
 			actor.summon_turns_left -= 1
 			if actor.summon_turns_left < 0:
 				_remove_summon(actor, Loc.pick("löst sich auf", "dissolves"))
+				Wandel.verglueht(self, actor)  # Wandel „Verglühen“ (nur beim Ablauf, nicht beim Ersetzen)
+				if _check_battle_end():
+					return null
 				continue
 		var stunned := _process_turn_start(actor)
 		if _check_battle_end():
@@ -307,6 +319,8 @@ func use_skill(actor: Combatant, skill: Skill, primary_target: Combatant) -> boo
 			log_line.emit(Loc.pick("%s hat nicht genug MP für %s.", "%s does not have enough MP for %s.") % [actor.display_name, skill.display_name])
 			return false
 		actor.mp -= cost
+	if actor.is_player:
+		actor.wandel_letzter = skill  # Wandel „Abwechslung“ merkt sich den letzten Skill
 	# Vorab gestellter Rundenschutz dieses Skills ist damit bezahlt.
 	if _schutz_offen.has(actor) and _schutz_offen[actor]["skill"] == skill:
 		_schutz_offen.erase(actor)
@@ -406,13 +420,20 @@ func _skill_wirken(actor: Combatant, skill: Skill, primary_target: Combatant, en
 
 ## Skill-Affix-Boni für Effekt-Dauer und Stacks des laufenden Skills
 ## (null = zurücksetzen).
-func _skill_boni_setzen(actor: Combatant, skill: Skill) -> void:
+func _skill_boni_setzen(actor: Combatant, skill: Skill, mit_wandel := true) -> void:
 	if actor == null or skill == null:
 		_bonus_dauer = 0
 		_bonus_stacks = 0.0
+		_weitergabe = false
 		return
 	_bonus_dauer = roundi(actor.skill_bonus(skill, &"dauer"))
 	_bonus_stacks = actor.skill_bonus(skill, &"stacks")
+	_weitergabe = false
+	# Wandel „Weitergabe“: Verlangsamen wirkt kürzer und ist weitergabefähig.
+	# Das Echo (mit_wandel = false) bekommt keine Wandel.
+	if mit_wandel:
+		_bonus_dauer -= Wandel.dauer_abzug(actor, skill)
+		_weitergabe = Wandel.weitergabe_gilt(actor, skill)
 
 
 ## Logzeile „X setzt Y ein!“ — auch die Werkstatt-Probe erkennt sie hieran
@@ -472,6 +493,8 @@ func _skill_wirken_innen(actor: Combatant, skill: Skill, primary_target: Combata
 		_schirm_setzen(actor, skill)
 		last_target = _offensiv_treffer(actor, skill, primary_target, power_mult)
 		_schirm = null
+		# Wandel „Streifschuss“: ein zweiter Gegner (einmal je Aktion) erleidet einen Teil.
+		Wandel.streifschuss(self, actor, skill, primary_target, last_target, _skill_summe)
 
 	_gezielte_effekte(actor, skill)
 	_axt_erschoepfung(actor)
@@ -773,10 +796,13 @@ func _consume_focus(actor: Combatant) -> void:
 func defend(actor: Combatant) -> void:
 	if is_over:
 		return
-	actor.add_status(Enums.Status.GUARD, 1, 50)
+	var bedacht := Wandel.aktiv(actor, Wandel.BEDACHT)  # Wandel „Bedachtheit“
+	actor.add_status(Enums.Status.GUARD, 1, Wandel.BEDACHT_SCHUTZ if bedacht else 50)
 	# Rückmeldung an der Figur (Schild-Zeichen, Klang) — sonst blieb der Befehl stumm.
 	_fx(&"status", actor, actor, {"status": Enums.Status.GUARD})
 	log_line.emit(Loc.pick("%s geht in Verteidigungshaltung.", "%s takes a defensive stance.") % actor.display_name)
+	if bedacht:
+		Wandel.verteidigen(self, actor)
 
 
 ## Anzeige-Label eines Status-EINTRAGS: Stack-Statuseffekte (Brand/Gift/
@@ -1821,6 +1847,8 @@ func _process_turn_start(actor: Combatant) -> bool:
 					continue
 				# Prozent der Max-HP — bleibt auf jeder Stufe relevant.
 				var hp_plus := maxi(1, roundi(actor.max_hp * int(entry["potency"]) / 100.0))
+				if entry.has("fest"):  # Wandel „Aufschub“: fester Betrag je Zug
+					hp_plus = maxi(1, int(entry["fest"]))
 				actor.heal(hp_plus)
 				_fx(&"heilung", null, actor)
 				log_line.emit(Loc.pick("%s regeneriert %d HP.", "%s regenerates %d HP.") % [actor.display_name, hp_plus])
@@ -1959,12 +1987,13 @@ func _summon(actor: Combatant, skill: Skill) -> void:
 		summon.add_status(effect.status, maxi(effect.duration_turns, SUMMON_DURATION),
 			_effekt_potenz(actor, effect, summon))
 
+	Wandel.beschwoerung(actor, skill, summon)  # Wandel „Verglühen“: 1 Zug kürzer, weniger HP
 	allies_of(actor).append(summon)
 	_queue.append(summon)  # handelt noch in dieser Runde
 	combatant_added.emit(summon)
 	log_line.emit(Loc.pick("%s erscheint (%d HP, %s)!", "%s appears (%d HP, %s)!")
 		% [summon.display_name, summon.max_hp,
-		Loc.anzahl(SUMMON_DURATION, "Zug", "Züge", "turn", "turns")])
+		Loc.anzahl(summon.summon_turns_left, "Zug", "Züge", "turn", "turns")])
 
 
 func _remove_summon(summon: Combatant, reason: String) -> void:
@@ -2359,6 +2388,9 @@ const UEBERHEIL_DECKEL_PROZENT := 50.0
 
 ## Heilung mit Überheilung (Überschuss wird zu Schild-HP, wenn der Skill sie hat).
 func _heilen(actor: Combatant, skill: Skill, target: Combatant, heal: int) -> void:
+	# Wandel „Aufschub“: die Heilung kommt als Regeneration statt sofort.
+	if Wandel.aufschub(self, actor, skill, target, heal):
+		return
 	_fx(&"heilung", actor, target)
 	var missing := target.max_hp - target.hp
 	target.heal(heal)
@@ -2393,7 +2425,8 @@ func _effekt_anwenden(actor: Combatant, effect: EffectBlock, target: Combatant, 
 	if not target.is_alive() and effect.status != Enums.Status.REVIVE:
 		return
 	# Skill-Affix „+1 Runde“: verlängert Effekte mit fester Dauer.
-	var dauer := effect.duration_turns + _bonus_dauer if effect.duration_turns > 0 else effect.duration_turns
+	# Mindestens 1 Runde (Preis der Weitergabe: −1 Runde).
+	var dauer := maxi(1, effect.duration_turns + _bonus_dauer) if effect.duration_turns > 0 else effect.duration_turns
 	match effect.status:
 		Enums.Status.LIFESTEAL:
 			var healed := roundi(total_dealt * effect.potency / 100.0)
@@ -2499,6 +2532,8 @@ func _effekt_anwenden(actor: Combatant, effect: EffectBlock, target: Combatant, 
 				var stufe := target.stufen_status_setzen(effect.status, dauer,
 					_effekt_potenz(actor, effect, target),
 					element if effect.status == Enums.Status.ELEMENT_SCHWAECHE else -1)
+				if _weitergabe and effect.status == Enums.Status.SLOW and not target.is_player:
+					target.get_status(Enums.Status.SLOW)["weitergabe"] = true  # Wandel „Weitergabe“
 				_fx(&"status", actor, target, {"status": effect.status})
 				log_line.emit(Loc.pick("%s: %s Stufe %d/%d (%s).", "%s: %s stage %d/%d (%s).")
 					% [target.display_name, status_display_name(effect.status), stufe,
@@ -3018,6 +3053,7 @@ func _check_battle_end() -> bool:
 ## im Dungeon weiter (Lutz 2026-11-09). Gefallene verlieren alles.
 func _kampfende_aufraeumen() -> void:
 	for held in players:
+		held.wandel_letzter = null  # Abwechslung gilt nur im Kampf
 		if held.is_alive():
 			for e in held.statuses.duplicate():
 				if not e["status"] in Combatant.BLEIBENDE_DOTS:
@@ -3229,7 +3265,7 @@ func _fire_echoes(actor: Combatant) -> void:
 			if wache != target:
 				staerke *= GruppenRollen.LEIBWACHE_FAKTOR
 				target = wache
-		_skill_boni_setzen(actor, skill)
+		_skill_boni_setzen(actor, skill, false)  # das Echo bekommt keine Wandel
 		_schirm_setzen(actor, skill)
 		_apply_skill_hit(actor, skill, target, staerke)
 		_schirm = null
@@ -3769,6 +3805,8 @@ func _eigenheit_tode() -> void:
 		if c.is_alive() or _tot_gemeldet.has(c):
 			continue
 		_tot_gemeldet[c] = true
+		var vom_wandel := _wandel_opfer.has(c)  # vom Zusatzschaden eines Wandels gefallen
+		_wandel_opfer.erase(c)
 		if c.eigenheit == &"wiederkehr" and not c.eigenheit_verbraucht:
 			var letzter: Dictionary = _letzter_treffer.get(c, {})
 			c.eigenheit_verbraucht = true
@@ -3799,6 +3837,7 @@ func _eigenheit_tode() -> void:
 			log_line.emit(Loc.pick("%s steht mit letzter Kraft wieder auf!", "%s rises again with its last strength!")
 				% c.display_name)
 			continue
+		Wandel.tod(self, c, vom_wandel)  # Weitergabe (Gegner) und Verglühen (Beschwörung), einmal je Tod
 		if c.rolle == GruppenRollen.TROMMLER:
 			_trommel_verstummt()
 		if Merkmale.hat(c, Merkmale.RACHSUECHTIG) and not c.is_player:

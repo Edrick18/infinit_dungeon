@@ -428,7 +428,10 @@ func get_mp_cost(user: Combatant = null) -> int:
 	if user != null:
 		cost *= 1.0 - user.training_mp_percent() / 100.0
 		cost *= 1.0 - user.mp_cost_reduction() / 100.0
-		cost *= 1.0 - user.skill_bonus(self, &"mp") / 100.0  # Skill-Affixe
+		# Skill-Affixe; die Abwechslung (Wandel) zählt in denselben Deckel.
+		cost *= 1.0 - minf(user.skill_bonus(self, &"mp") + Wandel.rabatt(user, self),
+			float(Combatant.SKILL_BONUS_DECKEL[&"mp"])) / 100.0
+		cost *= Wandel.kosten_faktor(user, self)
 		cost *= user.kosten_mult
 	return maxi(1, roundi(cost))
 
@@ -470,6 +473,27 @@ func passt_bezug(bezug: StringName) -> bool:
 			return element != null and BEZUG_ELEMENT.has(wert) and element.element == BEZUG_ELEMENT[wert]
 		"form":
 			return get_form_block() != null and BEZUG_FORM.has(wert) and get_form() == BEZUG_FORM[wert]
+		"wandel":
+			return wandel_bezug(wert)
+	return false
+
+
+## Bezüge der Wandel-Affixe (Wandel): „alle“ = jeder Skill, „einzel“ = Angriff auf
+## ein gewähltes Ziel (Form Einzelziel, kein Zufalls-/Wechselziel; keine Fläche,
+## keine Beschwörung), „heilung“ = Heilig-Zauber auf Verbündete ohne
+## Vollheilung. „bedacht“ gehört zu keinem Skill (Verteidigen).
+func wandel_bezug(art: String) -> bool:
+	match art:
+		"alle":
+			return true
+		"einzel":
+			return get_form() == Enums.SkillForm.SINGLE and not get_sources().is_empty() \
+				and not hat(Enums.SkillModifier.ZIEL_ZUFALL) and not hat(Enums.SkillModifier.ZIEL_WECHSEL)
+		"heilung":
+			var element := get_element()
+			return element != null and element.element == Enums.Element.HOLY \
+				and get_form() in [Enums.SkillForm.ALLY, Enums.SkillForm.AURA, Enums.SkillForm.SELF] \
+				and has_source(Enums.SkillSource.SPELL) and not hat(Enums.SkillModifier.VOLLHEILUNG)
 	return false
 
 

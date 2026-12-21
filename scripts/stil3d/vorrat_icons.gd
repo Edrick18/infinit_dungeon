@@ -290,6 +290,7 @@ static func material_bauen(id: StringName) -> Node3D:
 		&"leder": _leder(n, _p(LEDER_FARBE[stufe]), stufe)
 		&"kristall": _kristalle(n, _p(KRISTALL_FARBE[stufe]), stufe)
 		&"rune": _rune(n, id)
+		&"splitter": _splitter(n, _p(ERZ_FARBE[stufe]), stufe)
 		_: Stil3D.teil(n, Stil3D.kugel(0.3), _p("stein"), Vector3(0, 0.3, 0))
 	match MaterialLibrary.art(id):
 		&"erz":
@@ -393,6 +394,25 @@ static func _kristalle(n: Node3D, farbe: Color, stufe: int) -> void:
 		Stil3D.teil(k, Stil3D.zylinder(r, r, laenge * 0.72, 6), farbe, Vector3(0, laenge * 0.36, 0),
 			Vector3.ZERO, true, leuchten)
 		Stil3D.teil(k, Stil3D.kegel(r, laenge * 0.28, 6), farbe.lightened(0.15), Vector3(0, laenge * 0.86, 0),
+			Vector3.ZERO, true, leuchten)
+
+
+## Affix-Splitter: drei kantige Scherben (vierseitige Spitzen) auf einem flachen
+## Stein, Farbe der Stufe wie beim Erz — ohne den Fächer der Kristalle.
+static func _splitter(n: Node3D, farbe: Color, stufe: int) -> void:
+	Stil3D.teil(n, Stil3D.zylinder(0.34, 0.4, 0.1, 8), _p("stein_dunkel"), Vector3(0, 0.05, 0))
+	var leuchten := farbe * (0.22 + 0.08 * stufe)
+	# Fuß, Neigung, Radius, Länge — eine große Scherbe und zwei kleinere.
+	for l in [[Vector3(0.0, 0.1, 0.0), Vector3(0, 25, -5), 0.16, 0.8],
+			[Vector3(0.22, 0.1, 0.06), Vector3(0, 0, -42), 0.11, 0.52],
+			[Vector3(-0.2, 0.1, 0.05), Vector3(0, 40, 38), 0.1, 0.46]]:
+		var fuss: Vector3 = l[0]
+		var laenge: float = l[3]
+		var spitze := Node3D.new()
+		spitze.position = fuss
+		spitze.rotation_degrees = l[1]
+		n.add_child(spitze)
+		Stil3D.teil(spitze, Stil3D.kegel(l[2], laenge, 4), farbe, Vector3(0, laenge * 0.5, 0),
 			Vector3.ZERO, true, leuchten)
 
 

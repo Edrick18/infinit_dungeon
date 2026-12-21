@@ -118,8 +118,8 @@ static func _bauen(layer: CanvasLayer, box: VBoxContainer) -> void:
 		werte.add_child(knopf)
 
 	var besonderes := CheckButton.new()
-	besonderes.text = Loc.pick("Besondere Teile behalten (Boss-Effekt, Regelbruch)",
-		"Keep special items (boss effect, rule breaker)")
+	besonderes.text = Loc.pick("Besondere Teile behalten (Boss-Effekt, Regelbruch, Wandel)",
+		"Keep special items (boss effect, rule breaker, transformation)")
 	besonderes.button_pressed = bool(filter["besonderes"])
 	besonderes.toggled.connect(func(gedrueckt: bool) -> void:
 		filter["besonderes"] = gedrueckt

@@ -66,6 +66,15 @@ extends Resource
 @export var klotz_wirkung: StringName = &""
 @export var klotz_wert: int = 0
 
+## Wandel-Affix (scripts/loot/wandel.gd): ein Skill-Affix, dessen klotz_wirkung
+## eine Wandel-ID ist („wandel_…“). Er ändert, WIE die Skills des Trägers wirken,
+## und trägt einen festen Preis (preis_art/preis_wert). Nur klotz_wert rollt
+## (Qualitäts-Roll); der Preis bleibt fest. klotz_wert 0 = Wandel ohne Zahl,
+## dann rollt nichts. Als Skill-Affix teilt er Pool-Regeln, Anzeige und
+## Beute-Marken, hat aber einen eigenen Würfel (LootGenerator.WANDEL_ANTEIL).
+@export var preis_art: StringName = &""
+@export var preis_wert: int = 0
+
 ## Auf welchen Slots dieser Affix rollen darf (leer = überall).
 ## Element-Rider gehören auf Waffen, Resistenzen auf Rüstung/Schmuck.
 @export var allowed_slots: Array[Enums.EquipSlot] = []
@@ -103,6 +112,9 @@ func gruppen() -> Array[StringName]:
 ## anderen Affix derselben Größe (fest oder prozentual), Skill-Affixe keinen
 ## mit demselben Bezug. Feste Affixe untereinander bleiben kombinierbar.
 func konflikt(andere: Affix) -> bool:
+	# Höchstens ein Wandel-Affix je Item.
+	if ist_wandel() and andere.ist_wandel():
+		return true
 	if prozent_art == &"" and andere.prozent_art == &"" and not ist_skill_affix() \
 			and not andere.ist_skill_affix():
 		return false
@@ -123,12 +135,19 @@ func passt_zu(gewaehlt: Array[Affix]) -> bool:
 ## Würfelt der Affix einen Qualitäts-Roll? Regelbrecher und „+1 Runde“
 ## sind feste Werte (Roll 1,0).
 func rollt() -> bool:
+	if ist_wandel() and klotz_wert == 0:
+		return false
 	return regelbruch == &"" and klotz_wirkung != &"dauer"
 
 
 ## Ist es ein Skill-Affix (wirkt auf gebaute Skills)?
 func ist_skill_affix() -> bool:
 	return klotz_bezug != &"" and klotz_wirkung != &""
+
+
+## Ist es ein Wandel-Affix? (Ein Skill-Affix mit Wandel-ID, siehe Wandel.)
+func ist_wandel() -> bool:
+	return klotz_bezug != &"" and String(klotz_wirkung).begins_with("wandel_")
 
 
 ## Grundwert für Anzeige und Spanne: der erste von null verschiedene

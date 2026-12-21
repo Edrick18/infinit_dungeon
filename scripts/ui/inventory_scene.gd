@@ -1107,7 +1107,8 @@ func _refresh_material() -> void:
 		[&"erz", Loc.pick("Erz (Schmiede)", "Ore (smithy)")],
 		[&"leder", Loc.pick("Leder (Schmiede)", "Leather (smithy)")],
 		[&"kristall", Loc.pick("Kristall (Schmiede)", "Crystal (smithy)")],
-		[&"rune", Loc.pick("Runen (Schmiede, garantieren Mindest-Rarität)", "Runes (smithy, guarantee a minimum rarity)")]]
+		[&"rune", Loc.pick("Runen (Schmiede, garantieren Mindest-Rarität)", "Runes (smithy, guarantee a minimum rarity)")],
+		[&"splitter", Loc.pick("Affix-Splitter (Schmiede, aus zerlegten Funden)", "Affix shards (smithy, from dismantled finds)")]]
 	var irgendwas := false
 	for art in arten:
 		var zeilen: Array = []  # [Material-ID, Text]
