@@ -881,7 +881,7 @@ func _test_zusatzereignisse() -> void:
 	var sprache := Loc.language
 	for code in ["de", "en"]:
 		Loc.language = code
-		for art in neue_arten:
+		for art in neue_arten + [DungeonGenerator.EventType.RISK_CHEST]:
 			var hinweis := DungeonGenerator.ereignis_hinweis(art, "E")
 			_check(hinweis.contains("[E]") and hinweis.length() > 30, "Hinweis (%s) für Art %d" % [code, art])
 	Loc.language = sprache

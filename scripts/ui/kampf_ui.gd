@@ -40,7 +40,7 @@ const HAUPT_BREITE := 300.0
 ## wenn die Reihe so in die Bildbreite passt, sonst gelten die Sollbreiten:
 ## Ab 6 schöbe die breitere Reihe breite Figuren über den Bildrand, und die
 ## Bühne müsste sie verkleinern.
-const SCHILD_WUNSCH := 190.0
+const SCHILD_WUNSCH := 204.0
 const SCHILD_WUNSCH_BIS := 5
 ## Luft zwischen Figur-Platzhalter und Schild (Anteil der Figurgröße): Durch
 ## den Blick von schräg oben ragen die Füße unter den Platz — ohne Luft
@@ -514,6 +514,50 @@ static func verkauft_zeile(anzahl: int, gold: int) -> Label:
 	return zeile
 
 
+## Sieg-Fenster: unter den Funden, wo man sie anlegt.
+static func anlegen_zeile() -> Label:
+	var zeile := Label.new()
+	zeile.text = Loc.pick("Anlegen im Inventar (Taste %s)", "Equip in the inventory (key %s)") \
+		% Settings.key_name(&"open_inventory")
+	zeile.modulate = UiTheme.INFO
+	zeile.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return zeile
+
+
+## Sieg-Fenster: Level-Aufstieg eines Helden, darunter alles, was er bringt.
+## HP und MP füllt Combatant.gain_xp.
+static func aufstieg_zeile(name: String, level: int, statuspunkte: int, skillpunkte: int, neue_slots := 0) -> Label:
+	var teile: Array[String] = [Loc.pick("+%d Statuspunkte", "+%d stat points") % statuspunkte,
+		Loc.pick("+%d Skillpunkte (Waffen-Training)", "+%d skill points (weapon training)") % skillpunkte]
+	if neue_slots > 0:
+		teile.append("+" + Loc.anzahl(neue_slots, "Skill-Slot", "Skill-Slots", "skill slot", "skill slots"))
+	teile.append(Loc.pick("HP und MP voll", "HP and MP full"))
+	var zeile := Label.new()
+	zeile.text = Loc.pick("%s erreicht Level %d!", "%s reaches level %d!") % [name, level] + "\n" + " · ".join(teile)
+	zeile.modulate = UiTheme.GUT
+	zeile.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return zeile
+
+
+## Niederlage gegen einen Boss: Zahlen dieses Kampfs aus Battle.bilanz bzw. dem
+## Netzfeld "bilanz". Aufladungen stehen nur da, wenn es welche gab: Der erste
+## Boss lädt nie auf. null ohne Zahlen (kein Bosskampf).
+static func bilanz_zeile(wert: Variant) -> Label:
+	if not wert is Dictionary or (wert as Dictionary).is_empty():
+		return null
+	var daten: Dictionary = wert
+	var zeile := Label.new()
+	zeile.text = Loc.pick("Brüche: %d", "Breaks: %d") % zahl(daten.get("brueche"))
+	var aufladungen := zahl(daten.get("aufladungen"))
+	if aufladungen > 0:
+		zeile.text += Loc.pick(" · Aufladungen: %d, davon verhindert: %d", " · Charge-ups: %d, prevented: %d") \
+			% [aufladungen, zahl(daten.get("verhindert"))]
+	zeile.modulate = UiTheme.INFO
+	zeile.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return zeile
+
+
 ## Sieg-Fenster: erster Sieg über einen großen Boss samt einmaliger Belohnung
 ## (GameState.erstsieg_texte), schon gutgeschrieben. Je Zeile [Label, Symbol,
 ## Material-ID]; ohne Erstsieg leer.
@@ -872,13 +916,13 @@ static func abwehr_texte(zahlen: Dictionary) -> Dictionary:
 		var gut: Array[String] = []
 		for art: int in zahlen["arten"]:
 			gut.append(Enums.physical_subtype_name(art))
-		ruestung = Loc.pick("Rüstung −%d-%d %%", "Armor −%d-%d%%") % [int(zahlen["tief"]), int(zahlen["hoch"])]
+		ruestung = Loc.pick("Rüstung −%d bis −%d %%", "Armor −%d to −%d%%") % [int(zahlen["tief"]), int(zahlen["hoch"])]
 		luecke = "/".join(gut)
 	return {"ruestung": ruestung, "magie": Loc.pick("Magie −%d %%", "Magic −%d%%") % int(zahlen["magie"]),
 		"luecke": luecke}
 
 
-## Dieselben Texte für den Tooltip: „Rüstung −4-8 % (Stich ▲)“ und darunter
+## Dieselben Texte für den Tooltip: „Rüstung −4 bis −8 % (Stich ▲)“ und darunter
 ## „Magie −17 %“.
 static func abwehr_tooltip(werte: Dictionary) -> String:
 	var text: String = werte["ruestung"]
@@ -1024,6 +1068,25 @@ static func boss_tod_abwarten(buehne: KampfBuehne3D, fenster: Control) -> void:
 		await baum.process_frame
 
 
+## Ergebnisfenster: Es liegt über Schadenszahlen und Bannern (z_index 41 bis 50)
+## und wartet, bis der letzte Schlag gezeigt ist, danach noch LUFT Sekunden.
+## LETZTER_SCHLAG: so lange dauert das etwa (Verzug der Klänge), FRIST: länger
+## wartet es nie.
+const BANNER_GRUPPE := &"kampf_banner"
+const ERGEBNIS_EBENE := 60
+const LETZTER_SCHLAG := 0.9
+const LETZTER_SCHLAG_LUFT := 0.4
+const LETZTER_SCHLAG_FRIST_MS := 4000
+
+
+## Räumt stehende Banner weg (ihre Ränder schauten sonst neben dem
+## Ergebnisfenster hervor).
+static func banner_weg(eltern: Control) -> void:
+	for knoten in eltern.get_children():
+		if knoten.is_in_group(BANNER_GRUPPE):
+			knoten.queue_free()
+
+
 ## Verzug des Banner-Klangs, wenn im selben Bild schon ein anderer Klang
 ## beginnt (Kampfbeginn).
 const BANNER_KLANG_NACH := 0.3
@@ -1049,6 +1112,7 @@ static func banner(eltern: Control, text: String, farbe: Color, klang := &"", kl
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.z_index = 50
 	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	label.add_to_group(BANNER_GRUPPE)
 	eltern.add_child(label)
 	var tween := label.create_tween()
 	tween.tween_interval(1.4)
@@ -1073,8 +1137,9 @@ const LETTERBOX_HOEHE := 96.0
 const BANNER_REIN := 0.35
 const BANNER_STEHT := 2.4
 const BANNER_RAUS := 0.45
-## Auftritt eines großen Bosses: länger zu lesen, dafür in Echtzeit. So lange
-## (ms) wartet das eigene Befehlsmenü höchstens auf ihn.
+## Auftritt eines großen Bosses: Er steht, bis ihn eine Taste oder ein Klick
+## beendet. Nur wo niemand drückt, geht er von selbst: in Tests nach
+## AUFTRITT_STEHT Sekunden Echtzeit, mit der KI-Brücke nach AUFTRITT_FRIST_MS.
 const AUFTRITT_STEHT := 2.5
 const AUFTRITT_FRIST_MS := 3500
 ## Mindestkontrast einer Leitfarbe auf den dunklen Leisten.
@@ -1100,26 +1165,29 @@ static func kontrast(a: Color, b: Color) -> float:
 
 
 ## Auftritt eines großen Bosses (Host + Co-op-Gast): Name, Titel und Regel in
-## der eigenen Sprache.
-static func grosser_auftritt(eltern: Control, id: StringName, buehne: KampfBuehne3D) -> Control:
+## der eigenen Sprache. `bleibt`: Er steht, bis boss_banner_ende ihn abräumt.
+static func grosser_auftritt(eltern: Control, id: StringName, buehne: KampfBuehne3D, bleibt := false) -> Control:
 	return boss_banner(eltern, GrosseBosse.anzeige_name(id), GrosseBosse.regel_text(id), buehne,
-		GrosseBosse.titel(id), leitfarbe(id), true)
+		GrosseBosse.titel(id), leitfarbe(id), true, bleibt)
 
 
-## Wartet, bis der Auftritt vorbei ist oder abgeräumt wurde.
+## Wartet, bis der Auftritt abgeräumt wurde. Die KI-Brücke drückt dafür keine
+## Taste, mit ihr endet er nach der Frist.
 static func auftritt_abwarten(ebene: Control) -> void:
 	var baum := ebene.get_tree()
 	# Erst wenn das Banner anläuft (_banner_ablauf): Das erste Bild einer neuen
 	# Szene dauert und soll ihm keine Zeit nehmen.
 	await baum.process_frame
 	await baum.process_frame
+	var bruecke := baum.root.get_node_or_null(^"KiBruecke")
+	var mit_frist: bool = bruecke != null and bruecke.get(&"aktiv") == true
 	var frist := Time.get_ticks_msec() + AUFTRITT_FRIST_MS
 	while is_instance_valid(ebene) and not ebene.is_queued_for_deletion() and ebene.is_inside_tree() \
-			and Time.get_ticks_msec() < frist:
+			and not (mit_frist and Time.get_ticks_msec() >= frist):
 		await baum.process_frame
 
 
-## Überspringt diese Eingabe den Auftritt? Bestätigen, Abbrechen oder Klick,
+## Beendet diese Eingabe den Auftritt? Bestätigen, Abbrechen oder Klick,
 ## und nur ein frischer Druck: Eine schon gehaltene Taste schickt bloß Echos.
 static func auftritt_abbruch(event: InputEvent) -> bool:
 	if event is InputEventMouseButton:
@@ -1128,7 +1196,7 @@ static func auftritt_abbruch(event: InputEvent) -> bool:
 	return event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"ui_cancel")
 
 
-## Banner sofort abräumen (übersprungen, Frist um, Kampf vorbei). Untypisiert:
+## Banner sofort abräumen (Taste, Frist um, Kampf vorbei). Untypisiert:
 ## Es kann schon freigegeben sein.
 static func boss_banner_ende(ebene: Variant, buehne: Variant) -> void:
 	if is_instance_valid(ebene):
@@ -1145,10 +1213,11 @@ static func boss_banner_ende(ebene: Variant, buehne: Variant) -> void:
 ## buehne (optional): solange die obere Leiste steht, rahmt die Bühne den Boss
 ## darunter (KampfBuehne3D.rahmen_oben) — Krone, Hörner und Geweih bleiben frei.
 ## Große Bosse: `titel` steht unter dem Namen, `farbe` ersetzt das Boss-Rot,
-## und mit `echtzeit` macht das Kampftempo das Banner nicht kürzer. Liefert die
-## Ebene des Banners (auftritt_abwarten, boss_banner_ende).
+## und mit `echtzeit` macht das Kampftempo das Banner nicht kürzer. Mit `bleibt`
+## geht es nicht von selbst, unten steht dann die Taste dafür. Liefert die Ebene
+## des Banners (auftritt_abwarten, boss_banner_ende).
 static func boss_banner(eltern: Control, name: String, hinweis: String, buehne: KampfBuehne3D = null,
-		titel := "", farbe: Color = Stil3D.PAL["boss_siegel"], echtzeit := false) -> Control:
+		titel := "", farbe: Color = Stil3D.PAL["boss_siegel"], echtzeit := false, bleibt := false) -> Control:
 	var ebene := Control.new()
 	ebene.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ebene.z_index = 50
@@ -1186,6 +1255,15 @@ static func boss_banner(eltern: Control, name: String, hinweis: String, buehne: 
 				zeile.autowrap_mode = TextServer.AUTOWRAP_OFF
 				kopf.add_child(zeile)
 			leiste.add_child(kopf)
+		elif bleibt and not oben:
+			var fuss := VBoxContainer.new()
+			fuss.add_theme_constant_override("separation", 2)
+			fuss.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			fuss.add_child(label)
+			fuss.add_child(_banner_label(Loc.pick("[%s] Weiter", "[%s] Continue") % Settings.key_name(&"interact"),
+				UiTheme.SCHRIFT_UNTER, UiTheme.TEXT_HELL, 4))
+			leiste.add_child(fuss)
 		else:
 			leiste.add_child(label)
 		ebene.add_child(leiste)
@@ -1197,7 +1275,7 @@ static func boss_banner(eltern: Control, name: String, hinweis: String, buehne: 
 	if buehne != null:
 		# Gleich ab dem ersten Bild gerahmt (die Figur erscheint nicht erst groß).
 		buehne.rahmen_oben = eltern.get_global_rect().position.y + LETTERBOX_HOEHE
-	_banner_ablauf(ebene, leisten, buehne, echtzeit)
+	_banner_ablauf(ebene, leisten, buehne, echtzeit, bleibt)
 	return ebene
 
 
@@ -1215,7 +1293,8 @@ static func _banner_label(text: String, groesse: int, farbe: Color, kontur: int)
 	return label
 
 
-static func _banner_ablauf(ebene: Control, leisten: Array[Control], buehne: KampfBuehne3D, echtzeit: bool) -> void:
+static func _banner_ablauf(ebene: Control, leisten: Array[Control], buehne: KampfBuehne3D, echtzeit: bool,
+		bleibt: bool) -> void:
 	# Baum vorher merken: verlässt die Szene den Baum in diesen zwei Bildern
 	# (Kampf sofort vorbei), wäre die Ebene beim zweiten Zugriff schon frei.
 	var baum := ebene.get_tree()
@@ -1234,17 +1313,22 @@ static func _banner_ablauf(ebene: Control, leisten: Array[Control], buehne: Kamp
 		var t := leiste.create_tween().set_ignore_time_scale(echtzeit)
 		t.tween_property(leiste, "position:y", ziel, BANNER_REIN).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		t.parallel().tween_property(leiste, "modulate:a", 1.0, 0.25)
+		if i == 0 and is_instance_valid(buehne):
+			buehne.rahmen_oben = leiste.get_global_rect().end.y - weg  # Endlage (steht noch oben draußen)
+		if bleibt:
+			continue
 		t.tween_interval(steht)
 		t.tween_property(leiste, "position:y", ziel + weg, BANNER_RAUS).set_trans(Tween.TRANS_CUBIC) \
 			.set_ease(Tween.EASE_IN)
 		t.parallel().tween_property(leiste, "modulate:a", 0.0, BANNER_RAUS)
 		if i == 0 and is_instance_valid(buehne):
-			buehne.rahmen_oben = leiste.get_global_rect().end.y - weg  # Endlage (steht noch oben draußen)
 			# Mit der Leiste hinaus: der Boss richtet sich zu voller Größe auf.
 			var r := buehne.create_tween().set_ignore_time_scale(echtzeit)
 			r.tween_interval(BANNER_REIN + steht)
 			r.tween_property(buehne, "rahmen_oben", 0.0, BANNER_RAUS).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 			ebene.set_meta(&"rahmen_tween", r)
+	if bleibt:
+		return
 	var ende := ebene.create_tween().set_ignore_time_scale(echtzeit)
 	ende.tween_interval(BANNER_REIN + steht + BANNER_RAUS + 0.1)
 	ende.tween_callback(func() -> void: boss_banner_ende(ebene, buehne))
@@ -1257,6 +1341,17 @@ static func aktiv_setzen(karte: Control, aktiv: bool) -> void:
 		karte.remove_theme_stylebox_override("panel")
 		return
 	karte.add_theme_stylebox_override("panel", UiHolz.box("tafel_aktiv"))
+
+
+## Tooltip von „Verteidigen“ (Host + Co-op-Gast), Regel: Battle.defend. Mit
+## Wandel „Bedachtheit“ schützt die Haltung weniger, dessen Zeile folgt darunter.
+static func verteidigen_tooltip(held: Combatant) -> String:
+	var dauer := Loc.pick("vom eigenen Zug bis zum nächsten", "from the hero's own turn until the next one")
+	var bedacht := Wandel.verteidigen_text(held)
+	if bedacht.is_empty():
+		return Loc.pick("Halbiert erlittenen Schaden, %s.", "Halves damage taken, %s.") % dauer
+	return Loc.pick("Senkt erlittenen Schaden um %d %%, %s.", "Reduces damage taken by %d%%, %s.") \
+		% [Wandel.BEDACHT_SCHUTZ, dauer] + "\n" + bedacht
 
 
 ## Knopf im Skill-Untermenü (Host + Co-op-Gast): Name und MP-Kosten, Sperr-

@@ -368,6 +368,11 @@ func _test_encounters() -> void:
 			if enemy.display_name.begins_with("Waldwolf") or enemy.display_name.begins_with("Urwaldbär"):
 				biome_ok = false
 	_check(biome_ok, "Krypta-Encounter enthalten keine Wald-Gegner")
+	var bock := EnemyFactory._compose_name(EnemyLibrary.get_archetype(&"verfluchtbock"), [], "Wald-",
+		Enums.Element.NONE, {"name": "Gift"})
+	_check(bock == "Verfluchter Wald-Bock-Gift", "zweiteiliger Name: Region vor dem zweiten Wort (%s)" % bock)
+	var wolf := EnemyFactory._compose_name(EnemyLibrary.get_archetype(&"wolf"), [], "Wald-")
+	_check(wolf == "Wald-Wolf", "einteiliger Name: Region vorn (%s)" % wolf)
 
 	var elite_found := false
 	for i in 40:

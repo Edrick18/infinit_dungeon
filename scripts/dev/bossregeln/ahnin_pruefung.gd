@@ -9,6 +9,10 @@ const Ahnin := preload("res://scripts/combat/bossregeln/ahnin.gd")
 func pruefe(t) -> void:
 	_test_ablauf(t)
 	_test_vorschau(t)
+	_test_stand(t)
+	_test_aufladung(t)
+	_test_skills(t)
+	_test_text(t)
 	_test_taumeln(t)
 	_test_phasen(t)
 	_test_tod(t)
@@ -119,6 +123,75 @@ func _test_vorschau(t) -> void:
 		"Ebbe zu Flut wie eingestellt (%s)" % Loc.zahl(verhaeltnis, 2))
 
 
+## Standfestigkeit verliert sie nur in der Ebbe, dort doppelt.
+func _test_stand(t) -> void:
+	var b := _kampf(t, 1)
+	var boss := b.enemies[0]
+	var held := b.players[0]
+	boss.stand_max = 1000
+	boss.stand = 1000
+	for i in Ahnin.EBBE_RUNDEN + Ahnin.FLUT_RUNDEN:
+		var soll := _soll(i + 1)
+		var verlust := {}
+		t.runde(b, func(wer: Combatant) -> void:
+			var vorher := boss.stand
+			b.basic_attack(wer, boss)
+			verlust["treffer"] = vorher - boss.stand)
+		var erwartet := held.weapon_hit_count() * (2 if soll[0] == &"ebbe" else 0)
+		t.pruefe(verlust.get("treffer", -1) == erwartet, "Runde %d (%s): ein Grundangriff nimmt %d Standfestigkeit"
+			% [i + 1, soll[0], erwartet])
+
+
+## Die Aufladung trifft in Ebbe und Flut gleich hart und hinterlässt keinen Zustand.
+func _test_aufladung(t) -> void:
+	var b := _kampf(t, 1)
+	var boss := b.enemies[0]
+	var held := b.players[0]
+	boss.innate_spell_damage = 5000
+	var schaden: Array[int] = []
+	for runde in [1, Ahnin.EBBE_RUNDEN + 1]:
+		b.round_number = runde
+		var hp := held.hp
+		b._unleash_charge(boss)
+		schaden.append(hp - held.hp)
+	t.pruefe(schaden[0] > 0 and schaden[0] == schaden[1], "Aufladung: Ebbe %d = Flut %d Schaden" % schaden)
+	t.pruefe(b.regel.schaden_faktor(boss, held, false) == Ahnin.FLUT_SCHADEN, "danach gelten für sie wieder die Gezeiten")
+
+
+## Alle Skills der Kristallkönigin, nur der Prismenstrahl ist schwächer. Die Vorlage bleibt, wie sie ist.
+func _test_skills(t) -> void:
+	var stufe := 60
+	var vorlagen: Array[Skill] = []
+	vorlagen.append_array(EnemyLibrary.get_archetype(&"kristallkoenigin").skill_pool)
+	vorlagen.append_array(EnemyLibrary.kombos_fuer(&"kristallkoenigin", stufe))
+	var eigene: Array[Skill] = GrosseBosse.regel_fuer(&"ahnin").skills(stufe)
+	var gleich := eigene.size() == vorlagen.size()
+	var schwaecher := 0
+	for i in mini(eigene.size(), vorlagen.size()):
+		gleich = gleich and eigene[i].display_name == vorlagen[i].display_name \
+			and eigene[i].blocks.size() == vorlagen[i].blocks.size() and eigene[i].is_valid() == vorlagen[i].is_valid()
+		if not is_equal_approx(eigene[i].schaden_faktor(), vorlagen[i].schaden_faktor()):
+			schwaecher += 1
+			gleich = gleich and eigene[i].get_meta(&"fx_id") == "Prismenstrahl" and is_equal_approx(eigene[i].schaden_faktor(),
+				vorlagen[i].schaden_faktor() * Ahnin.STRAHL_SCHADEN)
+	t.pruefe(gleich and schwaecher == 1, "%d Skills wie der Grundtyp, einer davon schwächer (%d)" % [eigene.size(), schwaecher])
+	var boss: Combatant = t.gruppe(&"ahnin")[0]
+	t.pruefe(boss.skills.size() >= 3, "die Ahnin im Kampf trägt sie (%d)" % boss.skills.size())
+
+
+## Die Zahlen im Regeltext stehen dort von Hand.
+func _test_text(t) -> void:
+	for paar: Array in [[Ahnin.EBBE_SCHADEN - 1.0, "+"], [1.0 - Ahnin.FLUT_SCHADEN, "−"]]:
+		var prozent := roundi(float(paar[0]) * 100.0)
+		var texte: Array = GrosseBosse.BOSSE[&"ahnin"]["regel"]
+		t.pruefe(String(texte[0]).contains("%s%d %% Schaden" % [paar[1], prozent])
+			and String(texte[1]).contains("%s%d%% damage" % [paar[1], prozent]), "Regeltext nennt %s%d %%" % [paar[1], prozent])
+	var regel: Array = GrosseBosse.BOSSE[&"ahnin"]["regel"]
+	t.pruefe(String(regel[0]).contains("direkten Treffer") and String(regel[1]).contains("direct hits"),
+		"Regeltext: nur direkte Treffer (Gift, Brand, Blutung und Konter bleiben gleich)")
+	t.pruefe(Ahnin.EBBE_STAND == 2 and Ahnin.FLUT_STAND == 0, "Regeltext und Log: doppelt Standfestigkeit in der Ebbe, keine in der Flut")
+
+
 ## Taumeln verschiebt die Gezeiten nicht, beide Faktoren gelten zusammen.
 func _test_taumeln(t) -> void:
 	var b := _kampf(t, 1)
@@ -170,7 +243,7 @@ func _test_sim(t) -> void:
 	var held := b.players[0]
 	for i in Ahnin.EBBE_RUNDEN + Ahnin.FLUT_RUNDEN:
 		var soll := _soll(i + 1)
-		var sammeln: bool = soll[0] == &"flut" and int(soll[1]) == 1  # nur die letzte Runde der Flut
+		var sammeln: bool = soll[0] == &"flut"
 		t.pruefe(b.regel.sim_zurueckhalten(held) == sammeln, "Sim vor Runde %d: %s" % [i + 1, "sammeln" if sammeln else "zuschlagen"])
 		var im_zug: Array[bool] = []
 		t.runde(b, func(wer: Combatant) -> void:

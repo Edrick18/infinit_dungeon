@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_einstieg()
 	_test_boss_fortschritt()
 	_test_erstsieg()
+	_test_erstsieg_teil()
 	_test_naechster_grosser_boss()
 	_test_gast_gutschrift()
 	_test_recruiting()
@@ -252,6 +253,95 @@ func _test_erstsieg() -> void:
 			and state.erstsieg_texte(ergebnis["erstsieg"]).size() == 3 and state.erstsieg_texte({}).is_empty(),
 			"%s: Zeilen fürs Ergebnisfenster %s" % [sprache, zeilen])
 	Loc.set_language("de")
+	state.free()
+
+
+func _wandel_teile(items: Array) -> Array:
+	return items.filter(func(item: ItemInstance) -> bool:
+		return item.affixes.any(func(a: Affix) -> bool: return a.ist_wandel()))
+
+
+## GameState mit eigenem Auto-Verkauf-Filter: Settings gibt es in diesem Test nicht.
+func _zustand_mit_filter() -> Node:
+	var skript := GDScript.new()
+	skript.source_code = "extends \"res://autoload/game_state.gd\"\nvar probe_filter := BeuteFilter.standard()\n" \
+		+ "func beute_filter() -> Dictionary:\n\treturn probe_filter\n"
+	skript.reload()
+	return skript.new()
+
+
+## Die Ahnin gibt beim ersten Sieg ein seltenes Teil mit Wandel, genau einmal je
+## Stand. Es liegt in den Funden des Siegs (beute_deckeln).
+func _test_erstsieg_teil() -> void:
+	print("Blinde Ahnin: Teil aus dem ersten Sieg:")
+	var neu := func() -> Node:
+		var state := _zustand_mit_filter()
+		state.party = TestContent.make_party()
+		state.tiefste_ebene = 12
+		state.start_run(12, 1)
+		_bis_ebene(state, 14)
+		return state
+	var state: Node = neu.call()
+	# Mehr Funde als der Deckel.
+	var funde: Array[ItemInstance] = []
+	for i in 6:
+		var fund := ItemLibrary.make_item(&"schwert", 1)
+		fund.rarity = Enums.Rarity.EPIC
+		funde.append(fund)
+	state.boss_besiegt(14)
+	var ergebnis: Dictionary = state.beute_deckeln(funde, 3)
+	var teile: Array = ergebnis["items"]
+	_check(teile.size() == 4 and _wandel_teile(teile) == [teile[0]] and int(ergebnis["anzahl"]) == 3,
+		"liegt vorn bei den Funden und zählt nicht zum Deckel (%d Teile)" % teile.size())
+	var teil: ItemInstance = teile[0]
+	_check(teil.rarity == Enums.Rarity.RARE and teil.item_level >= HauptDungeon.stufe(14), "selten, Stufe %d" % teil.item_level)
+	# Alles verkaufen, auch Besonderes; volle Taschen: Das Teil wartet.
+	state.probe_filter["an"] = true
+	state.probe_filter["besonderes"] = false
+	state.probe_filter["seltenheit"] = [0, 1, 2, 3, 4]
+	_check(BeuteFilter.trifft(teil, state.beute_filter(), state.schwaechste_stufe()), "der Auto-Verkauf ist so eingestellt, dass er es nähme")
+	for i in state.TASCHEN_LIMIT:
+		state.inventory.append(ItemLibrary.make_item(&"schwert", 1))
+	var gold: int = state.gold
+	_check(state.beute_aufnehmen(teil) == state.BeuteWeg.WARTET and state.gold == gold
+		and state.beute_warteliste == ([teil] as Array[ItemInstance]), "volle Taschen: es wartet, der Auto-Verkauf nimmt es nicht")
+	state.probe_filter = BeuteFilter.standard()
+	_check(_wandel_teile(state.beute_deckeln([] as Array[ItemInstance], 3)["items"]).is_empty(), "nur einmal ausgegeben")
+	state.boss_besiegt(14)
+	_check((state.beute_deckeln([] as Array[ItemInstance], 3)["items"] as Array).is_empty(), "zweiter Sieg: keines mehr")
+	# Alter Stand mit besiegter Ahnin.
+	var stand: Dictionary = state.to_save_dict()
+	var alt := _zustand_mit_filter()
+	alt.apply_save_dict(stand)
+	_check(alt.grosse_bosse.has(&"ahnin") and (alt.beute_deckeln([] as Array[ItemInstance], 3)["items"] as Array).is_empty(),
+		"Stand mit besiegter Ahnin: nichts nachträglich")
+	alt.start_run(12, 1)
+	_bis_ebene(alt, 14)
+	alt.boss_besiegt(14)
+	_check((alt.beute_deckeln([] as Array[ItemInstance], 3)["items"] as Array).is_empty(), "auch nicht beim nächsten Sieg")
+	alt.free()
+	state.free()
+	# Andere große Bosse geben keines; ein Neubeginn verwirft ein offenes.
+	state = neu.call()
+	state.tiefste_ebene = 27
+	state.start_run(27, 1)
+	_bis_ebene(state, 29)
+	_check(state.boss_besiegt(29)["erstsieg"].get("id", &"") == &"koenig"
+		and (state.beute_deckeln([] as Array[ItemInstance], 3)["items"] as Array).is_empty(), "anderer großer Boss: keines")
+	state.free()
+	state = neu.call()
+	state.boss_besiegt(14)
+	state.reset_to_new_game()
+	_check((state.beute_deckeln([] as Array[ItemInstance], 3)["items"] as Array).is_empty(), "neues Spiel: keines aus dem alten")
+	state.free()
+	# Koop-Gast: sein eigener erster Sieg.
+	state = _zustand_mit_filter()
+	state.party = TestContent.make_party()
+	state.tiefste_ebene = 15
+	state.erstsieg_als_gast(14, 7)
+	_check(_wandel_teile(state.beute_deckeln([] as Array[ItemInstance], 3)["items"]).size() == 1, "Koop-Gast: eigenes Teil")
+	state.erstsieg_als_gast(14, 7)
+	_check((state.beute_deckeln([] as Array[ItemInstance], 3)["items"] as Array).is_empty(), "Koop-Gast: genau einmal")
 	state.free()
 
 

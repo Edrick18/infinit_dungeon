@@ -33,6 +33,7 @@ func _initialize() -> void:
 		await _test_haupt_ebene(gs)
 		await _test_portal(gs)
 		await _test_boss_ebenen(gs)
+		await _test_risiko_truhe(gs)
 		_aufraeumen(gs)
 	failures += waechter.fehler_melden()
 	if failures == 0:
@@ -429,3 +430,59 @@ func _test_boss_ebenen(gs: Node) -> void:
 	daten = _zustand()["dungeon"]
 	_check(dungeon != null and daten["ort"] == "haupt" and daten["ebene"] == str(PORTAL_EBENE + 1)
 		and gs.gold == gold_vorher + int(praemie["gold"]), "danach Haupt-Ebene %d, die Prämie ist gebucht" % (PORTAL_EBENE + 1))
+
+
+# --- Risiko-Truhe --------------------------------------------------------------------------
+
+## Risiko-Truhen öffnen nur per [E]: Der Autopilot läuft über eine hinweg, ohne
+## etwas auszulösen, und bleibt an der angesteuerten stehen.
+func _test_risiko_truhe(gs: Node) -> void:
+	print("Risiko-Truhe: ansteuern und mit „interagieren“ öffnen:")
+	gs.clear_run()
+	gs.start_run(PORTAL_EBENE, 1)
+	var dungeon: Node = await _dungeon_laden()
+	_check(dungeon != null, "die Dungeon-Szene lädt")
+	if dungeon == null:
+		return
+	# Ziel 8 Schritte weiter, auf halbem Weg eine zweite Truhe.
+	var start: Vector2i = dungeon._pos_to_cell(dungeon.player_pos)
+	var weg: Dictionary = dungeon.map.distances_from(start)
+	var ziel := Vector2i(-1, -1)
+	for feld: Vector2i in weg:
+		if int(weg[feld]) == 8 and dungeon._explored_cells.has(feld):
+			ziel = feld
+			break
+	_check(ziel.x >= 0, "ein sichtbares Feld liegt 8 Schritte entfernt")
+	if ziel.x < 0:
+		return
+	var halb := ziel
+	while int(weg[halb]) > 4:
+		for schritt: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+			if int(weg.get(halb + schritt, 99)) == int(weg[halb]) - 1:
+				halb += schritt
+				break
+	var typ := DungeonGenerator.EventType.RISK_CHEST
+	var truhe := {"id": 990, "type": typ, "pos": DungeonMap.cell_center_px(ziel)}
+	var andere := {"id": 991, "type": typ, "pos": DungeonMap.cell_center_px(halb)}
+	dungeon._chests.clear()
+	dungeon._events.assign([truhe, andere])
+	var gesperrt: Dictionary = _ki._ausloese_felder(dungeon, Vector2i(-1, -1))
+	_check(not gesperrt.has(ziel) and not gesperrt.has(halb), "der Autopilot meidet Risiko-Truhen nicht mehr")
+	var gold: int = gs.gold
+	_check(_aktion({"art": "gehe", "ziel": "ereignis", "id": 990}).begins_with("ok:"), "„gehe ereignis“ läuft los")
+	await _ankommen()
+	var nah: Dictionary = _zustand()["dungeon"].get("ereignis_nah", {})
+	_check(current_scene == dungeon and dungeon._pos_to_cell(dungeon.player_pos) == ziel, "der Held steht an der Truhe")
+	_check(dungeon._events.size() == 2 and gs.gold == gold, "Ankommen und Vorbeilaufen öffnen keine der beiden")
+	_check(nah.get("typ", "") == "RISK_CHEST" and String(nah.get("text", "")).contains("Mimic"),
+		"ereignis_nah nennt sie samt Risiko („%s“)" % nah.get("text", ""))
+	for s in 200:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = s
+		if rng.randf() >= DungeonGenerator.RISIKO_MIMIC:
+			dungeon._zufall_seed = s  # Beute statt Mimic
+			break
+	_check(_aktion({"art": "taste", "taste": "interagieren"}) == "ok", "„interagieren“ geht durch")
+	await _bilder(3)
+	_check(current_scene == dungeon and dungeon._events == [andere] and gs.gold > gold, "die Truhe ist offen (+%d Gold), die andere bleibt zu" % (gs.gold - gold))
+	gs.clear_run()

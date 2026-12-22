@@ -1,5 +1,5 @@
 extends Control
-## Waffen-Training (DQ9-Stil): Skillpunkte (+3 pro Level-Up) pro Held in
+## Waffen-Training (DQ9-Stil): Skillpunkte (Combatant.SKILL_POINTS_PER_LEVEL) pro Held in
 ## Waffengattungen investieren — Schwellen schalten Technik-Bausteine für
 ## die Skill-Werkstatt frei. Investieren ist unumkehrbar (wie in DQ9).
 ##

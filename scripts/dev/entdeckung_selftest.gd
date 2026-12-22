@@ -226,11 +226,18 @@ func _test_xp_formel() -> void:
 	var foe := Combatant.create("Probe", _stats(5), false)
 	foe.level = 5
 	var xp := LootGenerator.xp_fuer([foe] as Array[Combatant], false, [])
-	# Normale Gegner: × Dichte-Ausgleich (weniger Gegner pro Ebene), Bosse nicht.
+	# Normale Gegner: × Dichte-Ausgleich (weniger Gegner pro Ebene), im Bosskampf
+	# hat nur der Boss selbst einen Faktor (boss_xp_faktor), seine Begleiter keinen.
 	var grund := 8 + 5 * 4 + 25 / 20.0
 	_check(xp == roundi(grund * DungeonGenerator.beute_faktor(5)), "Level 5: %d XP (mit Dichte-Ausgleich)" % xp)
 	_check(LootGenerator.xp_fuer([foe] as Array[Combatant], true, [&"uralt"]) == roundi(roundi(grund) * 3 * 1.25),
-		"Boss ×3, uralt ×1.25 (ohne Dichte-Ausgleich)")
+		"Bosskampf ×3, uralt ×1.25 (Begleiter ohne Dichte-Ausgleich)")
+	var chef := Combatant.create("Chef", _stats(5), false)
+	chef.level = 5
+	chef.ist_bossgegner = true
+	_check(LootGenerator.xp_fuer([chef, foe] as Array[Combatant], true, [])
+		== (roundi(grund * DungeonGenerator.beute_faktor(5)) + roundi(grund)) * 3,
+		"der Boss selbst dazu × %.2f" % LootGenerator.boss_xp_faktor(5))
 	var gruppe := [foe] as Array[Combatant]
 	_check(LootGenerator.xp_anteil(gruppe, false, [], 5, 4) == roundi(xp / 4.0),
 		"XP wird geteilt: 4 Helden bekommen je ein Viertel")

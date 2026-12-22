@@ -355,9 +355,10 @@ func _ebene_lesen(ebene: int) -> Dictionary:
 
 
 ## Letzte Ebene, die ein Auftrag verlangen darf: der Abschnitt des passenden
-## Einstiegs und drei weitere.
+## Einstiegs und drei weitere, bis Party-Schnitt 5 höchstens Ebene 6.
 func _grenze(schnitt: int, tiefste: int) -> int:
-	return mini(HauptDungeon.ebene_fuer_stufe(schnitt), tiefste) + 4 * DungeonGenerator.BOSS_ALLE - 1
+	var grenze := mini(HauptDungeon.ebene_fuer_stufe(schnitt), tiefste) + 4 * DungeonGenerator.BOSS_ALLE - 1
+	return mini(grenze, 5) if schnitt <= 5 else grenze
 
 
 ## Lässt sich der Auftrag bis zur Ebene `bis` erfüllen? Eigene Rechnung aus der

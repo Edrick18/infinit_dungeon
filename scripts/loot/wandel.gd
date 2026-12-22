@@ -159,6 +159,21 @@ static func eintrag_fuer(c: Combatant, id: StringName, skill: Skill) -> Dictiona
 	return beste
 
 
+## Hätte der Held mit seinen jetzigen Skills etwas von diesem Wandel? Bedachtheit
+## hängt an keinem Skill; Abwechslung braucht zwei, mit einem bliebe nur der Preis.
+static func nutzbar(held: Combatant, affix: Affix) -> bool:
+	if affix.klotz_wirkung == BEDACHT:
+		return true
+	if held == null:
+		return false
+	var passende := 0
+	for skill in held.skills:
+		if skill != null and not skill.blocks.is_empty() and skill.passt_bezug(affix.klotz_bezug) \
+				and (affix.klotz_wirkung != STREIFSCHUSS or streif_gilt(held, skill)):
+			passende += 1
+	return passende >= (2 if affix.klotz_wirkung == ABWECHSLUNG else 1)
+
+
 # --- Kosten (Skill.get_mp_cost) ---------------------------------------------------
 
 ## Streifschuss gilt nicht für Waffenangriffe mit der Armbrust (eigener Durchschuss).

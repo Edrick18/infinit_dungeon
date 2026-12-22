@@ -968,8 +968,8 @@ func autopilot_richtung(dungeon: Variant) -> Vector2:
 	return richtung
 
 
-## Felder, deren Berührung etwas auslöst (Treppe, Boss, Truhen, Risiko-Truhen,
-## Tresor) — außer dem Ziel selbst.
+## Felder, deren Berührung etwas auslöst (Treppe, Boss, Truhen, Tresor) —
+## außer dem Ziel selbst.
 func _ausloese_felder(dungeon: Variant, ziel: Vector2i) -> Dictionary:
 	var map: DungeonMap = dungeon.map
 	var felder := {}
@@ -979,9 +979,6 @@ func _ausloese_felder(dungeon: Variant, ziel: Vector2i) -> Dictionary:
 		felder[map.boss_cell] = true
 	for truhe: Dictionary in dungeon._chests:
 		felder[dungeon._pos_to_cell(truhe["pos"])] = true
-	for ereignis: Dictionary in dungeon._events:
-		if int(ereignis["type"]) == DungeonGenerator.EventType.RISK_CHEST:
-			felder[dungeon._pos_to_cell(ereignis["pos"])] = true
 	if not dungeon._tresor.is_empty():
 		felder[dungeon._pos_to_cell(dungeon._tresor["pos"])] = true
 	felder.erase(ziel)

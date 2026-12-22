@@ -16,6 +16,8 @@ var _round := 1
 var _my_down := false  ## eigener Held kampfunfähig » Menü zu
 ## Letztes Beute-Paket vom Host (kommt VOR battle_ended) — fürs Sieg-Panel.
 var _last_gains: Dictionary = {}
+## Zahlen des Bosskampfs vom Host (KampfUi.bilanz_zeile), ohne Boss leer.
+var _bilanz: Dictionary = {}
 ## Das Ergebnis-Overlay (Sieg/Beute) — muss bei einem neuen Kampf weg.
 var _result_overlay: Control
 ## Rücknahme der Tastatur-Sperre (UiTheme.fokus_einsperren) des Ergebnis-Fensters.
@@ -133,6 +135,7 @@ func _on_new_battle(data: Dictionary) -> void:
 	_round = 1
 	_my_down = false
 	_last_gains = {}
+	_bilanz = {}
 	_zeiger.clear()  # die Netz-IDs des alten Kampfs gelten nicht mehr
 	if _ergebnis_freigeben.is_valid():
 		_ergebnis_freigeben.call()  # Tastatur-Sperre des Ergebnis-Fensters aufheben
@@ -183,6 +186,8 @@ func _manaflut_setzen() -> void:
 ## Zustand aller Kämpfer übernehmen: Panels anlegen/aktualisieren/entfernen.
 func _apply_state(data: Dictionary) -> void:
 	_round = maxi(_round, int(data.get("round", 0)))
+	if data.get("bilanz") is Dictionary:
+		_bilanz = data["bilanz"]
 	_refresh_info()
 	var seen := {}
 	# Erst alle übernehmen: Ob ein Boss-Körper als letzter fällt (Zwillinge),
@@ -259,7 +264,12 @@ func _apply_state(data: Dictionary) -> void:
 			_panels[id].get("spalte", _panels[id]["root"]).queue_free()
 			_panels.erase(id)
 			_units.erase(id)
-	_apply_order(data.get("order", []), int(data.get("active", -1)))
+	var am_zug := int(data.get("active", -1))
+	_apply_order(data.get("order", []), am_zug)
+	if am_zug >= 0 and _auftritt_laeuft:
+		# Die Runde läuft schon (der Host hat für den eigenen Helden gewählt).
+		_menue_wartet = false
+		_auftritt_beenden()
 	_boss_stimmung()
 	# Eigener Held gefallen: Menü schließen — die anderen kämpfen weiter.
 	var mine := _my_unit()
@@ -326,6 +336,7 @@ func _on_battle_ended(data: Dictionary) -> void:
 	var fenster := Bildschirm.fenster(self)
 	var center: CenterContainer = fenster["mitte"]
 	_result_overlay = center
+	center.z_index = KampfUi.ERGEBNIS_EBENE  # über Schadenszahlen und Bannern
 	var panel: PanelContainer = fenster["tafel"]
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
@@ -343,6 +354,9 @@ func _on_battle_ended(data: Dictionary) -> void:
 	# die Stadt und beendet ihn. Die Pakete früherer Siege liegen schon im
 	# eigenen Spielstand.
 	if not victory and not fled:
+		var bilanz_label := KampfUi.bilanz_zeile(_bilanz)
+		if bilanz_label != null:
+			box.add_child(bilanz_label)
 		var bleibt := Label.new()
 		bleibt.text = Loc.pick("Der Besuch endet, wenn der Host in die Stadt zurückkehrt. XP und Beute bleiben.",
 			"The visit ends when the host returns to town. XP and loot are kept.")
@@ -385,6 +399,8 @@ func _on_battle_ended(data: Dictionary) -> void:
 			if i < marken.size():
 				zeile.marken_zeigen(marken[i])
 			fund_zeilen.append(zeile)
+		if not fund_zeilen.is_empty():
+			box.add_child(KampfUi.anlegen_zeile())
 		if int(_last_gains.get("verkauft_anzahl", 0)) > 0:
 			box.add_child(KampfUi.verkauft_zeile(int(_last_gains["verkauft_anzahl"]),
 				int(_last_gains.get("verkauft_gold", 0))))
@@ -414,17 +430,10 @@ func _on_battle_ended(data: Dictionary) -> void:
 		levels = int(_last_gains.get("levels_gained", 0))
 		var local_hero := Net.my_local_hero()
 		if levels > 0:
-			var level_label := Label.new()
-			level_label.text = Loc.pick("%s erreicht Level %d! (+%d Statuspunkte, +%d Skillpunkte)",
-				"%s reaches level %d! (+%d stat points, +%d skill points)") \
-				% [_my_name, int(_last_gains.get("hero_level", 0)),
-				levels * (local_hero.stat_points_per_level() if local_hero != null \
-					else Combatant.POINTS_PER_LEVEL),
-				Combatant.skill_punkte_bis(int(_last_gains.get("hero_level", 1)))
-					- Combatant.skill_punkte_bis(int(_last_gains.get("hero_level", 1)) - levels)]
-			level_label.modulate = UiTheme.GUT
-			level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			box.add_child(level_label)
+			var level := int(_last_gains.get("hero_level", 1))
+			box.add_child(KampfUi.aufstieg_zeile(_my_name, level,
+				levels * (local_hero.stat_points_per_level() if local_hero != null else Combatant.POINTS_PER_LEVEL),
+				Combatant.skill_punkte_bis(level) - Combatant.skill_punkte_bis(level - levels)))
 		# Statuspunkte DIREKT hier verteilen — ohne dass im Dungeon des
 		# Hosts der nächste Gegner dazwischenfunkt.
 		var hero := Net.my_local_hero()
@@ -452,6 +461,7 @@ func _on_battle_ended(data: Dictionary) -> void:
 		if not is_instance_valid(center) or center.is_queued_for_deletion() or not is_inside_tree():
 			return
 		center.visible = true
+	KampfUi.banner_weg(self)
 	if not fled:
 		Music.play(&"sieg" if victory else &"niederlage", 0.25)
 	if victory and not _last_gains.is_empty():
@@ -528,7 +538,7 @@ func _show_command_menu() -> void:
 	var defend := Button.new()
 	defend.text = Loc.pick("Verteidigen", "Defend")
 	BefehlsFenster.befehl(defend, "verteidigen")
-	defend.tooltip_text = Wandel.verteidigen_text(hero)  # leer ohne Bedachtheit
+	defend.tooltip_text = KampfUi.verteidigen_tooltip(hero)
 	defend.pressed.connect(func() -> void:
 		_send_pick({"kind": "defend"}))
 	_action_box.add_child(defend)
@@ -814,7 +824,7 @@ func _ziel_reihenfolge(side: String) -> Array:
 	return ids
 
 
-## Läuft vor den Knöpfen: überspringt den Auftritt eines großen Bosses und
+## Läuft vor den Knöpfen: beendet den Auftritt eines großen Bosses und
 ## schluckt die Bestätigen-Taste kurz danach.
 func _input(event: InputEvent) -> void:
 	if _auftritt_laeuft:
@@ -1050,8 +1060,8 @@ func _boss_stimmung() -> void:
 		_boss_gezeigt = true
 		var boss_id := _boss_id(unit)
 		if boss_id != &"":
-			_auftritt_banner = KampfUi.grosser_auftritt(self, boss_id, _buehne)
 			_auftritt_laeuft = not Blende.sofort  # Tests und headless warten nicht
+			_auftritt_banner = KampfUi.grosser_auftritt(self, boss_id, _buehne, _auftritt_laeuft)
 			if _auftritt_laeuft:
 				_auftritt_abwarten(_auftritt_banner)
 		for i in 3:
@@ -1069,8 +1079,8 @@ func _auftritt_abwarten(banner: Control) -> void:
 		_auftritt_beenden()
 
 
-## Auftritt vorbei oder übersprungen: Banner weg, das Befehlsmenü öffnet, wenn
-## der Host schon gefragt hat.
+## Auftritt vorbei: Banner weg, das Befehlsmenü öffnet, wenn der Host schon
+## gefragt hat.
 func _auftritt_beenden() -> void:
 	if not _auftritt_laeuft:
 		return

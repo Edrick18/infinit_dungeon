@@ -1,0 +1,911 @@
+{
+  "laeufe": {
+    "ebene_1": {
+      "bilanz": {
+        "gold": 345,
+        "items": {
+          "2": 1
+        },
+        "kaempfe": 5,
+        "level_auf": 0,
+        "materialien": 0,
+        "medaillen": 0,
+        "portale": 0,
+        "start_s": 0.0,
+        "teilweise": false,
+        "xp": 678
+      },
+      "blessing": "segen_kraft",
+      "boss_defeated": false,
+      "defeated": [
+        0
+      ],
+      "ebenen_version": 3,
+      "einstieg": 0,
+      "events_used": [
+        0
+      ],
+      "explored_by_floor": {
+        "0": [
+          [
+            10,
+            18
+          ],
+          [
+            24,
+            18
+          ]
+        ]
+      },
+      "floor": 0,
+      "gegner_by_floor": {
+        "0": [
+          [
+            1,
+            31,
+            26
+          ],
+          [
+            2,
+            34,
+            6
+          ]
+        ]
+      },
+      "haendler_genutzt": {
+        "2": [
+          0
+        ]
+      },
+      "hinweise": [
+        0
+      ],
+      "opened": [
+        0
+      ],
+      "player_pos": [
+        336.0,
+        592.0
+      ],
+      "run_seed": 124,
+      "schluessel": [
+        0
+      ],
+      "serie": 2,
+      "tresore": [
+        0
+      ]
+    },
+    "ebene_14": {
+      "bilanz": {
+        "gold": 345,
+        "items": {
+          "2": 1
+        },
+        "kaempfe": 5,
+        "level_auf": 0,
+        "materialien": 0,
+        "medaillen": 0,
+        "portale": 0,
+        "start_s": 0.0,
+        "teilweise": false,
+        "xp": 678
+      },
+      "blessing": "segen_kraft",
+      "boss_defeated": false,
+      "defeated": [
+        13000
+      ],
+      "ebenen_version": 3,
+      "einstieg": 12,
+      "events_used": [
+        13000
+      ],
+      "explored_by_floor": {
+        "13": [
+          [
+            7,
+            30
+          ],
+          [
+            29,
+            23
+          ]
+        ]
+      },
+      "floor": 13,
+      "gegner_by_floor": {
+        "13": [
+          [
+            1,
+            14,
+            24
+          ],
+          [
+            2,
+            49,
+            19
+          ],
+          [
+            3,
+            9,
+            31
+          ],
+          [
+            4,
+            39,
+            15
+          ]
+        ]
+      },
+      "haendler_genutzt": {
+        "13002": [
+          0
+        ]
+      },
+      "hinweise": [
+        13
+      ],
+      "opened": [
+        13000
+      ],
+      "player_pos": [
+        240.0,
+        976.0
+      ],
+      "run_seed": 124,
+      "schluessel": [
+        13
+      ],
+      "serie": 2,
+      "tresore": [
+        13
+      ]
+    },
+    "ebene_5": {
+      "bilanz": {
+        "gold": 345,
+        "items": {
+          "2": 1
+        },
+        "kaempfe": 5,
+        "level_auf": 0,
+        "materialien": 0,
+        "medaillen": 0,
+        "portale": 0,
+        "start_s": 0.0,
+        "teilweise": false,
+        "xp": 678
+      },
+      "blessing": "segen_kraft",
+      "boss_defeated": false,
+      "defeated": [
+        4000
+      ],
+      "ebenen_version": 3,
+      "einstieg": 3,
+      "events_used": [
+        4000
+      ],
+      "explored_by_floor": {
+        "4": [
+          [
+            31,
+            15
+          ],
+          [
+            24,
+            18
+          ]
+        ]
+      },
+      "floor": 4,
+      "gegner_by_floor": {
+        "4": [
+          [
+            1,
+            40,
+            32
+          ],
+          [
+            2,
+            37,
+            1
+          ],
+          [
+            3,
+            40,
+            19
+          ]
+        ]
+      },
+      "haendler_genutzt": {
+        "4002": [
+          0
+        ]
+      },
+      "hinweise": [
+        4
+      ],
+      "opened": [
+        4000
+      ],
+      "player_pos": [
+        1008.0,
+        496.0
+      ],
+      "run_seed": 124,
+      "schluessel": [
+        4
+      ],
+      "serie": 2,
+      "tresore": [
+        4
+      ]
+    },
+    "ebene_6": {
+      "bilanz": {
+        "gold": 345,
+        "items": {
+          "2": 1
+        },
+        "kaempfe": 5,
+        "level_auf": 0,
+        "materialien": 0,
+        "medaillen": 0,
+        "portale": 0,
+        "start_s": 0.0,
+        "teilweise": false,
+        "xp": 678
+      },
+      "blessing": "segen_kraft",
+      "boss_defeated": false,
+      "defeated": [],
+      "ebenen_version": 3,
+      "einstieg": 3,
+      "events_used": [],
+      "explored_by_floor": {
+        "5": [
+          [
+            31,
+            2
+          ],
+          [
+            3,
+            16
+          ]
+        ]
+      },
+      "floor": 5,
+      "gegner_by_floor": {
+        "5": []
+      },
+      "haendler_genutzt": {
+        "5002": [
+          0
+        ]
+      },
+      "hinweise": [
+        5
+      ],
+      "opened": [],
+      "player_pos": [
+        1008.0,
+        80.0
+      ],
+      "run_seed": 124,
+      "schluessel": [
+        5
+      ],
+      "serie": 2,
+      "tresore": [
+        5
+      ]
+    },
+    "ebene_8": {
+      "bilanz": {
+        "gold": 345,
+        "items": {
+          "2": 1
+        },
+        "kaempfe": 5,
+        "level_auf": 0,
+        "materialien": 0,
+        "medaillen": 0,
+        "portale": 0,
+        "start_s": 0.0,
+        "teilweise": false,
+        "xp": 678
+      },
+      "blessing": "segen_kraft",
+      "boss_defeated": false,
+      "defeated": [
+        7000
+      ],
+      "ebenen_version": 3,
+      "einstieg": 6,
+      "events_used": [
+        7000
+      ],
+      "explored_by_floor": {
+        "7": [
+          [
+            23,
+            11
+          ],
+          [
+            24,
+            18
+          ]
+        ]
+      },
+      "floor": 7,
+      "gegner_by_floor": {
+        "7": [
+          [
+            1,
+            28,
+            12
+          ],
+          [
+            2,
+            35,
+            34
+          ],
+          [
+            3,
+            19,
+            21
+          ]
+        ]
+      },
+      "haendler_genutzt": {
+        "7002": [
+          0
+        ]
+      },
+      "hinweise": [
+        7
+      ],
+      "opened": [
+        7000
+      ],
+      "player_pos": [
+        752.0,
+        368.0
+      ],
+      "run_seed": 124,
+      "schluessel": [
+        7
+      ],
+      "serie": 2,
+      "tresore": [
+        7
+      ]
+    },
+    "portal_ab_ebene_14": {
+      "bilanz": {
+        "gold": 352,
+        "items": {
+          "2": 1
+        },
+        "kaempfe": 5,
+        "level_auf": 0,
+        "materialien": 0,
+        "medaillen": 0,
+        "portale": 0,
+        "start_s": 0.0,
+        "teilweise": false,
+        "xp": 678
+      },
+      "blessing": "segen_kraft",
+      "boss_defeated": false,
+      "defeated": [
+        1
+      ],
+      "ebenen_version": 3,
+      "events_used": [],
+      "explored_by_floor": {},
+      "floor": 0,
+      "opened": [],
+      "player_pos": [
+        321.0,
+        123.0
+      ],
+      "portal": {
+        "bilanz_start": {
+          "gold": 345,
+          "items": {
+            "2": 1
+          },
+          "kaempfe": 5,
+          "level_auf": 0,
+          "materialien": 0,
+          "medaillen": 0,
+          "portale": 0,
+          "start_s": 0.0,
+          "teilweise": false,
+          "xp": 678
+        },
+        "ebene": 13,
+        "event_id": 13005,
+        "karte": {
+          "biome": 2,
+          "card_affix_ids": [],
+          "card_rarity": 1,
+          "display_name": "Zerklüfteter Turm der Finsternis",
+          "grundriss_version": 1,
+          "legendary": false,
+          "modifier_ids": [
+            "bannertraeger",
+            "kolossal"
+          ],
+          "name_teile": [
+            1,
+            1,
+            7
+          ],
+          "portal_ebenen": 1,
+          "seed": 1356482791,
+          "sonder_element": -1,
+          "sonderregel": "",
+          "sonderregel_2": "",
+          "tier": 9,
+          "times_completed": 0
+        },
+        "ort_id": 13
+      },
+      "run_seed": 124,
+      "serie": 2,
+      "stapel": [
+        {
+          "bilanz": {
+            "gold": 352,
+            "items": {
+              "2": 1
+            },
+            "kaempfe": 5,
+            "level_auf": 0,
+            "materialien": 0,
+            "medaillen": 0,
+            "portale": 0,
+            "start_s": 0.0,
+            "teilweise": false,
+            "xp": 678
+          },
+          "boss_defeated": false,
+          "defeated": [
+            13000
+          ],
+          "ebenen_version": 3,
+          "einstieg": 12,
+          "events_used": [
+            13000
+          ],
+          "explored_by_floor": {
+            "13": [
+              [
+                7,
+                30
+              ],
+              [
+                29,
+                23
+              ]
+            ]
+          },
+          "floor": 13,
+          "gegner_by_floor": {
+            "13": [
+              [
+                1,
+                14,
+                24
+              ],
+              [
+                2,
+                49,
+                19
+              ],
+              [
+                3,
+                9,
+                31
+              ],
+              [
+                4,
+                39,
+                15
+              ]
+            ]
+          },
+          "haendler_genutzt": {
+            "13002": [
+              0
+            ]
+          },
+          "hinweise": [
+            13
+          ],
+          "opened": [
+            13000
+          ],
+          "player_pos": [
+            240.0,
+            976.0
+          ],
+          "run_seed": 124,
+          "schluessel": [
+            13
+          ],
+          "serie": 2,
+          "tresore": [
+            13
+          ]
+        }
+      ]
+    },
+    "portal_ab_ebene_5": {
+      "bilanz": {
+        "gold": 352,
+        "items": {
+          "2": 1
+        },
+        "kaempfe": 5,
+        "level_auf": 0,
+        "materialien": 0,
+        "medaillen": 0,
+        "portale": 0,
+        "start_s": 0.0,
+        "teilweise": false,
+        "xp": 678
+      },
+      "blessing": "segen_kraft",
+      "boss_defeated": false,
+      "defeated": [
+        1
+      ],
+      "ebenen_version": 3,
+      "events_used": [],
+      "explored_by_floor": {},
+      "floor": 0,
+      "opened": [],
+      "player_pos": [
+        321.0,
+        123.0
+      ],
+      "portal": {
+        "bilanz_start": {
+          "gold": 345,
+          "items": {
+            "2": 1
+          },
+          "kaempfe": 5,
+          "level_auf": 0,
+          "materialien": 0,
+          "medaillen": 0,
+          "portale": 0,
+          "start_s": 0.0,
+          "teilweise": false,
+          "xp": 678
+        },
+        "ebene": 4,
+        "event_id": 4003,
+        "karte": {
+          "biome": 1,
+          "card_affix_ids": [
+            "uralt"
+          ],
+          "card_rarity": 1,
+          "display_name": "Verfluchter Stollen der Qual",
+          "grundriss_version": 1,
+          "legendary": false,
+          "modifier_ids": [],
+          "name_teile": [
+            7,
+            0,
+            1
+          ],
+          "portal_ebenen": 1,
+          "seed": 2184618244,
+          "sonder_element": -1,
+          "sonderregel": "",
+          "sonderregel_2": "",
+          "tier": 2,
+          "times_completed": 0
+        },
+        "ort_id": 4
+      },
+      "run_seed": 124,
+      "serie": 2,
+      "stapel": [
+        {
+          "bilanz": {
+            "gold": 352,
+            "items": {
+              "2": 1
+            },
+            "kaempfe": 5,
+            "level_auf": 0,
+            "materialien": 0,
+            "medaillen": 0,
+            "portale": 0,
+            "start_s": 0.0,
+            "teilweise": false,
+            "xp": 678
+          },
+          "boss_defeated": false,
+          "defeated": [
+            4000
+          ],
+          "ebenen_version": 3,
+          "einstieg": 3,
+          "events_used": [
+            4000
+          ],
+          "explored_by_floor": {
+            "4": [
+              [
+                31,
+                15
+              ],
+              [
+                24,
+                18
+              ]
+            ]
+          },
+          "floor": 4,
+          "gegner_by_floor": {
+            "4": [
+              [
+                1,
+                40,
+                32
+              ],
+              [
+                2,
+                37,
+                1
+              ],
+              [
+                3,
+                40,
+                19
+              ]
+            ]
+          },
+          "haendler_genutzt": {
+            "4002": [
+              0
+            ]
+          },
+          "hinweise": [
+            4
+          ],
+          "opened": [
+            4000
+          ],
+          "player_pos": [
+            1008.0,
+            496.0
+          ],
+          "run_seed": 124,
+          "schluessel": [
+            4
+          ],
+          "serie": 2,
+          "tresore": [
+            4
+          ]
+        }
+      ]
+    }
+  },
+  "stand": {
+    "bestiarium_stufen": 0,
+    "bestiary": {},
+    "beute_warteliste": [],
+    "chronik": {
+      "gold": 1739,
+      "hoechste_ebene": 14
+    },
+    "consumables": {},
+    "echo": {},
+    "eigenheit_wissen": [],
+    "element_wissen": {},
+    "farben_frei": [],
+    "funde": [
+      "basis:schwert",
+      "basis:schild",
+      "basis:offensivstab",
+      "basis:relikt"
+    ],
+    "gold": 1234,
+    "grosse_bosse": {},
+    "hints_seen": [],
+    "inventory": [],
+    "karten_alt": [],
+    "karten_alt_archiv": [],
+    "language": "de",
+    "materials": {},
+    "medaillen_gesamt": 0,
+    "medaillen_stufen": 0,
+    "medals": 0,
+    "merchant_orders": [
+      {
+        "biome": -1,
+        "count": 6,
+        "material": "manabluete",
+        "min_tier": 0,
+        "progress": 0,
+        "reward": {
+          "kind": "materials",
+          "materials": {
+            "lederreste": 2,
+            "manabluete": 2
+          }
+        },
+        "type": "deliver"
+      },
+      {
+        "biome": -1,
+        "count": 4,
+        "material": "kristallstaub",
+        "min_tier": 0,
+        "progress": 0,
+        "reward": {
+          "kind": "materials",
+          "materials": {
+            "eisenerz": 2,
+            "lederreste": 2
+          }
+        },
+        "type": "deliver"
+      },
+      {
+        "biome": -1,
+        "count": 3,
+        "eigenheit": "regeneration",
+        "min_tier": 0,
+        "progress": 0,
+        "reward": {
+          "gold": 198,
+          "kind": "gold"
+        },
+        "type": "eigenheit"
+      }
+    ],
+    "party": [
+      {
+        "active_weapon_set": 0,
+        "armor": 0,
+        "equipment": [
+          {
+            "item": {
+              "affix_ids": [],
+              "affix_rolls": [],
+              "base_id": "schwert",
+              "item_level": 1,
+              "rarity": 0
+            },
+            "slot": 0
+          },
+          {
+            "item": {
+              "affix_ids": [],
+              "affix_rolls": [],
+              "base_id": "schild",
+              "item_level": 1,
+              "rarity": 0
+            },
+            "slot": 1
+          }
+        ],
+        "gepackt": [],
+        "hp": 17,
+        "items": [],
+        "leiden": [],
+        "level": 6,
+        "magic_resist": 0,
+        "meisterschaft": "",
+        "mp": 40,
+        "name": "Aldric",
+        "peak_level": 1,
+        "portrait_tile": -1,
+        "rebirths": 0,
+        "rezeptbuch": [],
+        "skill_points": 0,
+        "skills": [
+          {
+            "block_ids": [
+              "src_weapon"
+            ],
+            "name": "Waffenhieb",
+            "name_key": "kit:schwert_schild"
+          }
+        ],
+        "stat_points": 0,
+        "stats": {
+          "agility": 5,
+          "intelligence": 5,
+          "luck": 5,
+          "spirit": 5,
+          "strength": 5,
+          "vitality": 5
+        },
+        "weapon_invest": {},
+        "weapon_set_b": [],
+        "xp": 0
+      },
+      {
+        "active_weapon_set": 0,
+        "armor": 0,
+        "equipment": [
+          {
+            "item": {
+              "affix_ids": [],
+              "affix_rolls": [],
+              "base_id": "offensivstab",
+              "item_level": 1,
+              "rarity": 0
+            },
+            "slot": 0
+          },
+          {
+            "item": {
+              "affix_ids": [],
+              "affix_rolls": [],
+              "base_id": "relikt",
+              "item_level": 1,
+              "rarity": 0
+            },
+            "slot": 1
+          }
+        ],
+        "gepackt": [],
+        "hp": 68,
+        "items": [],
+        "leiden": [],
+        "level": 6,
+        "magic_resist": 0,
+        "meisterschaft": "",
+        "mp": 40,
+        "name": "Mira",
+        "peak_level": 1,
+        "portrait_tile": -1,
+        "rebirths": 0,
+        "rezeptbuch": [],
+        "skill_points": 0,
+        "skills": [
+          {
+            "block_ids": [
+              "src_spell",
+              "elem_fire"
+            ],
+            "name": "Feuerball",
+            "name_key": "kit:feuerstab"
+          }
+        ],
+        "stat_points": 0,
+        "stats": {
+          "agility": 5,
+          "intelligence": 5,
+          "luck": 5,
+          "spirit": 5,
+          "strength": 5,
+          "vitality": 5
+        },
+        "weapon_invest": {},
+        "weapon_set_b": [],
+        "xp": 0
+      }
+    ],
+    "playtime_s": 0.0,
+    "researched": [],
+    "reserve": [],
+    "saved_at": "2026-12-22 20:09:18",
+    "tiefste_ebene": 12,
+    "version": 3
+  }
+}

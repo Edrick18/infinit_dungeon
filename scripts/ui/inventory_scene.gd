@@ -1075,11 +1075,10 @@ func _refresh_aktionen() -> void:
 
 func _refresh_traenke() -> void:
 	# Die Zeilen werden neu gebaut: der Fokus bleibt auf dem gedrückten Knopf
-	# (mehrmals E heilt mehrmals, statt dass der Fokus verloren geht). Nach
-	# einer Trank-Aktion ändert sich die Zahl der Plätze davor — dann bestimmt
-	# _trank_fokus das Ziel.
-	if _trank_fokus.is_empty():
-		UiTheme.fokus_retten(_inventory_list)
+	# (mehrmals E heilt mehrmals, statt dass der Fokus verloren geht) und im
+	# Bild. Nach einer Trank-Aktion ändert sich die Zahl der Plätze davor —
+	# dann bestimmt danach _trank_fokus das Ziel.
+	UiTheme.fokus_retten(_inventory_list)
 	# Ausblenden: Die alten Zeilen leben bis zum Ende des Bilds — ihre Knöpfe
 	# dürfen bis dahin weder Fokus noch Druck bekommen.
 	for child in _inventory_list.get_children():

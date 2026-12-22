@@ -20,7 +20,11 @@ const TROMMLER := &"trommler"    ## stärkt zu Zugbeginn die ganze Gruppe
 const JAEGER := &"jaeger"        ## gewählte Einzelziele: der Held mit dem kleinsten HP-Anteil
 const ALLE: Array[StringName] = [LEIBWACHE, FELDSCHER, RUFER, PARIERER, SCHIRM, TROMMLER, JAEGER]
 
+## Die ersten Rollen: Ihr Gegenweg (Träger zuerst, Angriffsart wechseln) braucht keine gebauten Skills.
+const EINSTIEG: Array[StringName] = [LEIBWACHE, PARIERER]
+
 const AB_STUFE := 4              ## Kartenstufe, ab der Rollen vergeben werden
+const ALLE_AB_STUFE := 5         ## darunter nur EINSTIEG
 const MIN_GRUPPE := 2            ## so viele Gegner braucht eine Gruppe dafür
 const CHANCE := 0.65             ## Anteil der passenden Gruppen mit Rolle
 const BEUTE := 1.2               ## Beute-Faktor des Rollenträgers
@@ -63,7 +67,9 @@ static func name_von(rolle: StringName) -> String:
 ## bestehender Karten bleiben also dieselben.
 static func vergeben(gruppe: Array[Combatant], tier: int, zustand: int,
 		rollen: Array[StringName] = ALLE) -> void:
-	if tier < AB_STUFE or gruppe.size() < MIN_GRUPPE:
+	if tier < ALLE_AB_STUFE:
+		rollen = rollen.filter(func(r: StringName) -> bool: return r in EINSTIEG)
+	if tier < AB_STUFE or gruppe.size() < MIN_GRUPPE or rollen.is_empty():
 		return
 	var w := RandomNumberGenerator.new()
 	w.seed = WeltHash.mische([zustand, "gruppen_rolle"])

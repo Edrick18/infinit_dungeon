@@ -159,6 +159,17 @@ static func gruppen_auf(card: DungeonCard, floor_index: int) -> int:
 	return gegner_gruppen(card.tier) + extra
 
 
+## So viele der Gruppen verteilt eine Ebene dieser Art wirklich. Die Arena hat
+## stattdessen ihre Wellen (EbenenArten.WELLEN_GRUPPEN).
+static func gruppen_nach_art(gruppen: int, art: int) -> int:
+	match art:
+		EbenenArt.SCHATZ:
+			return maxi(1, gruppen / SCHATZ_GRUPPEN_TEILER)
+		EbenenArt.LABYRINTH:
+			return maxi(2, gruppen / LABYRINTH_GRUPPEN_TEILER)
+	return gruppen
+
+
 ## Zusätzlicher XP-/Beute-Faktor, damit der Auftakt gleich viel abwirft.
 static func auftakt_faktor(card: DungeonCard, floor_index: int) -> float:
 	if not ist_auftakt(card, floor_index):
@@ -179,9 +190,12 @@ const LABYRINTH_GRUPPEN_TEILER := 2
 
 ## Art der Ebene: NORMAL auf Boss-Ebenen und vor Ebene 4, sonst mit der
 ## Chance eine der vier besonderen Arten. Beide Würfe werden immer gezogen.
+## Im Haupt-Dungeon geht eine Vorgabe (HauptDungeon.VORGABEN) dem Wurf vor.
 static func ebenen_art(card: DungeonCard, floor_index: int) -> int:
 	if card == null or floor_index < EBENEN_ART_AB or ist_boss_ebene(card, floor_index):
 		return EbenenArt.NORMAL
+	if card.haupt_ebene >= 0 and HauptDungeon.vorgabe_art(floor_index) >= 0:
+		return HauptDungeon.vorgabe_art(floor_index)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = WeltHash.mische([card.seed, floor_index, "ebenenart"])
 	var wurf := rng.randf()
@@ -402,11 +416,9 @@ static func generate(card: DungeonCard, floor_index := 0,
 
 	# Besondere Ebenen verschieben die Verteilung: Schatzebene viele Truhen und
 	# wenige Gegner, Labyrinth wenige Gegner (und seine große Truhe unten).
+	enemy_count = gruppen_nach_art(enemy_count, art)
 	if art == EbenenArt.SCHATZ:
-		enemy_count = maxi(1, enemy_count / SCHATZ_GRUPPEN_TEILER)
 		chest_count *= SCHATZ_TRUHEN_FAKTOR
-	elif art == EbenenArt.LABYRINTH:
-		enemy_count = maxi(2, enemy_count / LABYRINTH_GRUPPEN_TEILER)
 
 	_place_enemies(map, rng, dist, enemy_count)
 	_place_chests(map, rng, dist, gegner_stufe(card, floor_index), chest_count, floor_index, card)
@@ -807,9 +819,12 @@ static func _place_chests(map: DungeonMap, rng: RandomNumberGenerator,
 	# Events bestehender Karten gleich bleiben.
 	var karten_rng := RandomNumberGenerator.new()
 	var karten_bonus := 0
+	var deckel := int(Enums.Rarity.LEGENDARY)
 	if card != null:
 		karten_rng.seed = WeltHash.mische([card.seed, floor_index, "truhen"])
 		karten_bonus = int(card.card_rarity)
+		if card.haupt_ebene >= 0:
+			deckel = HauptDungeon.truhen_max(floor_index)
 	var used: Array[Vector2i] = [map.boss_cell, map.stairs_cell]
 	for enemy in map.enemies:
 		used.append(enemy["cell"])
@@ -840,7 +855,8 @@ static func _place_chests(map: DungeonMap, rng: RandomNumberGenerator,
 			"id": next_id, "cell": cell,
 			# Gold wächst mit der Welt-Kurve wie Kampfgold (Spieltest 2026-10-23).
 			"gold": roundi((20 + tier * 10 + rng.randi_range(0, 15)) * Scaling.factor(tier)),
-			"rarity": rarity,
+			# Vorgabe erst nach allen Würfen: Sie verschiebt nichts anderes.
+			"rarity": mini(rarity, deckel),
 		})
 		next_id += 1
 
@@ -898,6 +914,7 @@ const OPFER_ANTEIL := 0.15          ## Opferstein: Anteil der Max-HP pro Held
 const SEGEN_KRAFT := 25             ## Kraftschrein: Angriff +% im nächsten Kampf
 const SEGEN_SCHUTZ := 30            ## Schutzschrein: Rüstung +% im nächsten Kampf
 const SEGEN_RUNDEN := 3
+const RISIKO_MIMIC := 0.5           ## Risiko-Truhe: Chance auf den Mimic statt der Beute
 
 
 static func _prozent(anteil: float) -> int:
@@ -957,6 +974,11 @@ static func ereignis_hinweis(typ: int, taste: String) -> String:
 			return Loc.pick("Schutzschrein [%s]: Der nächste Kampf beginnt mit %s (%s).",
 				"Ward shrine [%s]: the next battle starts with %s (%s).") \
 				% [taste, segen_wirkung(&"segen_schutz"), _segen_runden()]
+		EventType.RISK_CHEST:
+			# (30 + 15 je Stufe) × 2 gegen 20 + 10 je Stufe einer gewöhnlichen Truhe.
+			return Loc.pick("Risiko-Truhe [%s]: %d %% rund dreifaches Truhen-Gold, ein Gegenstand und Materialien, %d %% Kampf gegen einen Mimic.",
+				"Risk chest [%s]: %d%% about triple chest gold, an item and materials, %d%% a fight against a mimic.") \
+				% [taste, _prozent(1.0 - RISIKO_MIMIC), _prozent(RISIKO_MIMIC)]
 		EventType.HAENDLER:
 			return Loc.pick("Fahrender Händler [%s]: tauscht Materialien gegen andere Materialien und Tränke.",
 				"Travelling merchant [%s]: trades materials for other materials and potions.") % taste

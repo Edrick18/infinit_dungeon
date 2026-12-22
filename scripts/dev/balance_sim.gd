@@ -3,13 +3,15 @@ extends SceneTree
 ## (Party Level L gegen Stufe T) und druckt eine Ergebnistabelle.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
 ## Kein Test (kein OK/FEHLER) — ein Werkzeug, um Skalierungs-Schrauben zu prüfen.
-## Zwei Welten: VERSCHLEISS, URSACHE, PFAD und ECHO spielen die echten Ebenen
+## Zwei Welten: VERSCHLEISS, URSACHE, PFAD, ANFANG und ECHO spielen die echten Ebenen
 ## des Haupt-Dungeons (HauptDungeon.karte_fuer). Alle Einzelkampf-Tabellen
 ## (BOSS, BOSSDIAG, KURVE …) würfeln breit gestreute Karten einer Stufe mit
 ## Seltenheit und Affixen (CardFactory.make_card), wie Portale sie haben: Sie
 ## vergleichen Kämpfe, keine Ebenen.
 ## Env-Schalter: PFAD=1 (Abstieg von Ebene 1 an: Level der Party gegen die
-## Stufen-Kurve), PORTAL=1 (Portal-Karten gegen Haupt-Abschnitte), ECHO=1
+## Stufen-Kurve), ANFANG=1 (neues Spiel von Ebene 1 bis zum Boss auf Ebene 15 mit
+## echter Beute, echtem Gold und Einkauf; TYP=kenner|neuling, HELDEN=1 bis 4),
+## PORTAL=1 (Portal-Karten gegen Haupt-Abschnitte), ECHO=1
 ## (Belohnung und Härte eines Bosses je früherem Sieg), GROSS=1 (Sieg-% gegen
 ## die zehn großen Bosse mit Namen), VERSCHLEISS=1
 ## (Verschleiß über einen Abschnitt mit Tränken, Schreinen und Feldzaubern;
@@ -70,6 +72,10 @@ func _init() -> void:
 		return
 	if OS.get_environment("PFAD") == "1":
 		_pfad()
+		quit(0)
+		return
+	if OS.get_environment("ANFANG") == "1":
+		_anfang()
 		quit(0)
 		return
 	if OS.get_environment("PORTAL") == "1":
@@ -1487,6 +1493,1004 @@ func _stadt(z: Dictionary, ausstattung: String, gear: int, rng: RandomNumberGene
 		held.reset_for_battle(true)
 
 
+# --- ANFANG=1: ein neues Spiel von Ebene 1 bis zum Boss auf Ebene 15 -----------------
+
+## Letzte Ebene (Index) der Messung: der Boss auf Ebene 15, der erste große mit Namen.
+const ANFANG_ZIEL := 14
+## So oft bricht die Party aus der Stadt auf, bevor der Lauf als festgefahren gilt.
+const ANFANG_ABSTIEGE := 60
+## Starter-Kits in der Reihenfolge des Anheuerns (KITS=… ändert sie) und die
+## Stelle des passenden Builds in PARTY_BAU.
+const ANFANG_KITS := {&"schwert_schild": 0, &"axt": 1, &"feuerstab": 2, &"heiligstab": 3}
+const ANFANG_FAMILIE := {&"schwert_schild": &"schwert", &"axt": &"axt",
+	&"feuerstab": &"offensivstab", &"heiligstab": &"heiligstab"}
+## Was die Helden anlegen: eigene Waffe und Nebenhand, dazu diese Rüstung.
+const ANFANG_HAENDE := {&"schwert_schild": [&"schwert", &"schild"], &"axt": [&"axt", &"zweihandaxt", &"schild"],
+	&"feuerstab": [&"offensivstab", &"relikt", &"zauberbuch", &"kristallfokus"],
+	&"heiligstab": [&"heiligstab", &"heiligkreuz", &"zauberbuch", &"kristallfokus"]}
+const ANFANG_KAEMPFER := [&"ruestung_leicht", &"ruestung_mittel", &"ruestung_schwer"]
+const ANFANG_ZAUBERER := [&"robe_schaden", &"robe_heil", &"robe_kampf"]
+const ANFANG_TEILE := [&"helm_leicht", &"helm_schwer", &"handschuhe_leicht", &"handschuhe_schwer",
+	&"stiefel_leicht", &"stiefel_schwer", &"ring", &"amulett"]
+## Was der Kenner anders macht als der Neuling (KANN=… gibt ihm davon einzelnes).
+const ANFANG_KANN := ["punkte", "skills", "ausruestung", "einkauf", "wissen"]
+## Kenner: Skillpunkte der Reihe nach bis zu dieser Zahl. PARTY_BAU füllt immer
+## einen Baum ganz, das käme auf diesen Leveln nie zu Schutzwall UND Duellstoß.
+const ANFANG_TRAINING := {&"schwert_schild": [[&"schild", 3], [&"schwert", 6], [&"schild", 100]],
+	&"axt": [[&"axt", 100]], &"feuerstab": [[&"offensivstab", 100]], &"heiligstab": [[&"heiligstab", 100]]}
+## Kenner: Gewicht von Schlagkraft, Überleben und MP beim Vergleich zweier Teile.
+const ANFANG_WERTUNG := {&"schwert_schild": [0.35, 0.6, 0.05], &"axt": [0.6, 0.35, 0.05],
+	&"feuerstab": [0.6, 0.25, 0.15], &"heiligstab": [0.35, 0.35, 0.3]}
+## Neuling: [ab Level, Klötze]. Der Start-Skill, dazu ein oder zwei Klötze, die
+## er mit den ersten Leveln bekommt. Zauberer bauen damit einen zweiten Skill.
+const ANFANG_NEULING := {
+	&"schwert_schild": [[1, [&"src_weapon", &"mod_treffer", &"mod_praezision"]]],
+	&"axt": [[1, [&"src_weapon", &"mod_treffer", &"mod_praezision"]]],
+	&"feuerstab": [[1, [&"src_spell", &"elem_fire"]], [4, [&"src_spell", &"elem_fire", &"form_aoe"]]],
+	&"heiligstab": [[2, [&"src_spell", &"elem_holy", &"form_ally"]]],
+}
+## So viele Gegengifte trägt jeder Held des Kenners.
+const ANFANG_KUREN := 2
+## Rastlager: So steht die Party mindestens, damit sie „Weiter hinab“ wählt.
+const ANFANG_WEITER_HP := 0.6
+const ANFANG_WEITER_MP := 0.4
+## Risiko (Risiko-Truhe, Wächter, Opferstein) geht der Kenner erst ab diesem HP-Stand ein.
+const ANFANG_RISIKO_HP := 0.7
+## Trivial: in höchstens so vielen Runden gewonnen, dabei weniger HP verloren.
+const ANFANG_TRIVIAL_RUNDEN := 2
+const ANFANG_TRIVIAL_HP := 0.05
+
+var _anfang_ebenen := {}  ## Ebene » Stationen (_anfang_plan), die Welt steht fest
+
+
+## Ein neuer Spielstand mit echter Wirtschaft: Helden aus der Taverne
+## (HeroLibrary.create_hero), 150 Gold, 3 Heiltränke und 1 Manatrank beim ersten
+## Helden, 2 Heilkraut (GameState.recruit, reset_to_new_game). Danach zählt nur,
+## was die Party wirklich findet, verdient und bezahlt. Gebucht wird mit dem Code
+## des Spiels (GameState, LootGenerator, Haendler, MerchantOrders, Raststaette).
+##   ANFANG=1 [TYP=kenner|neuling] [HELDEN=4] [LAEUFE=20] [KITS=axt,heiligstab]
+##       [STADT=1] (nach jedem Boss in die Stadt, 0: nie; sonst nach Zustand)
+##       [EINSTIEG=tief] (auch nach einer Niederlage am tiefsten Einstieg)
+##       [KANN=skills,einkauf] (der Neuling macht nur das wie der Kenner: punkte,
+##       skills, ausruestung, einkauf, wissen = Risiko abwägen und Bossregeln)
+##       [VERLAUF=1] (Käufe, Ausrüstung, Gold und jede Ebene einzeln)
+## Ablauf: Die Party bricht in der Stadt auf und spielt jede Ebene leer: Gruppen,
+## Truhen, Risiko-Truhen (Mimics), Opferstein, bewachte Truhe, Schreine, Tresor,
+## Arena, Raststätte (brauen). Kämpfe wie bei VERSCHLEISS=1 (_spieler_zug,
+## Tränke, Feldzauber). Nach einem Boss entscheidet der Zustand (ANFANG_WEITER_*):
+## „Weiter hinab“ (Serie, keine Heilung, kein Händler) oder Stadt, danach geht es
+## am tiefsten Einstieg weiter. Nach einer Niederlage beginnt die Party am Einstieg,
+## den das Spiel vorwählt (GameState.einstieg_vorgabe). Der Lauf endet mit dem
+## ersten Sieg über den Boss auf Ebene 15 oder nach ANFANG_ABSTIEGE Aufbrüchen.
+## Kenner: Werte, Skills und Bäume wie PARTY_BAU, legt jedes Teil an, das den Helden
+##   nach seiner Rolle stärker macht, verkauft den Rest, braut und kauft Heil- und
+##   Manatränke, Gegengift, Belebungselixiere und vom Überschuss Ausrüstung.
+## Neuling: Werte nach DungeonEreignisse.GEWICHTE, Skillpunkte in die eigene
+##   Waffe, Start-Skill mit ein bis zwei Klötzen, legt an, was die höhere
+##   Item-Stufe hat, verkauft nur Gewöhnliches, kauft nur Heiltränke. Die Regel des
+##   großen Bosses kennt er erst ab dem zweiten Versuch.
+## Nicht abgebildet: Portale, fahrender Händler, Gefangene, Wunschbrunnen,
+## nachrückende Gegner, Umwege um Gruppen, Erstschlag und Hinterhalt (außer Mimic),
+## Flucht, Verlassen des Dungeons, Schmiede, Bank, Zeit in Menüs und Stadt. Beide
+## Typen kämpfen mit derselben Sim-KI: Ein echter Neuling spielt schlechter.
+func _anfang() -> void:
+	var laeufe := _zahl("LAEUFE", 20)
+	var kenner := OS.get_environment("TYP") != "neuling"
+	var kann := ANFANG_KANN if kenner else Array(OS.get_environment("KANN").split(",", false))
+	var kits: Array[StringName] = []
+	for id in (OS.get_environment("KITS").split(",", false) if OS.get_environment("KITS") != ""
+			else PackedStringArray(ANFANG_KITS.keys())):
+		if ANFANG_KITS.has(StringName(id)):
+			kits.append(StringName(id))
+	kits.assign(kits.slice(0, clampi(_zahl("HELDEN", 4), 1, HeroLibrary.MAX_PARTY_SIZE)))
+	print("Neues Spiel, Ebene 1 bis %d: %d Läufe, Typ %s, %d Helden (%s)" % [ANFANG_ZIEL + 1, laeufe,
+		("Kenner" if kenner else "Neuling") + ("" if kenner or kann.is_empty() else " mit Können: %s" % ", ".join(kann)),
+		kits.size(), ", ".join(kits)])
+	print("Nach dem Boss: %s. Nach einer Niederlage: %s." % [
+		{"1": "immer Stadt", "0": "immer weiter hinab"}.get(OS.get_environment("STADT"), "weiter hinab oder Stadt nach Zustand"),
+		"tiefster Einstieg" if OS.get_environment("EINSTIEG") == "tief" else "vorgewählter Einstieg"])
+	var summe := {}   ## Ebene » {"erst": Summen des ersten Besuchs, "alle": aller Besuche, "tode", "tote_laeufe"}
+	var bosse := {}   ## Ebene » {"n", "erst_sieg", "siege", "versuche", "level", "hp", "mp"}
+	var enden: Array[Dictionary] = []
+	for lauf in laeufe:
+		enden.append(_anfang_lauf(lauf, kits, kann, summe, bosse))
+	_anfang_drucken(summe, bosse, enden)
+
+
+func _anfang_lauf(lauf: int, kits: Array[StringName], kann: Array, summe: Dictionary, bosse: Dictionary) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6100000 + lauf * 7919
+	var spiel: Node = load("res://autoload/game_state.gd").new()
+	spiel.reset_to_new_game()
+	for i in kits.size():
+		spiel.recruit(HeroLibrary.HERO_NAMES[i], kits[i])
+	var party: Array[Combatant] = spiel.party
+	var z := _zustand(party, "leer")
+	(z["lager"] as Node).free()
+	z["lager"] = spiel
+	z["abschnitt"] = 1  # keine Zähler des ersten Abschnitts
+	z["lauf"] = lauf
+	z["kits"] = kits
+	z["kann"] = kann
+	z["rng"] = rng
+	z["konto"] = {}     # Quelle » Gold (Einnahmen +, Ausgaben −)
+	z["kaeufe"] = {}    # Ware » Zahl
+	z["verloren"] = {}  # „Ebene 7: Gegner“ » Niederlagen
+	z["versuche"] = {}  # Boss-Ebene » Versuche bis zum ersten Sieg
+	z["erst_gold"] = {}
+	z["start_skill"] = party.map(func(held: Combatant) -> Skill: return held.skills[0])
+	for held in party:
+		_anfang_skills(z, held)
+	var tote := {}      # Ebenen, auf denen dieser Lauf mindestens einmal endete
+	var besucht := {}
+	var aufbrueche := 0
+	var niederlagen := 0
+	var geschafft := false
+	var besiegt := false
+	var minuten_ab := {}
+	while not geschafft and aufbrueche < ANFANG_ABSTIEGE:
+		aufbrueche += 1
+		z["wurf"] = aufbrueche
+		_anfang_stadt(z)
+		var einstiege: Array[int] = spiel.einstiegs_ebenen()
+		var ebene: int = spiel.einstieg_vorgabe() if besiegt and OS.get_environment("EINSTIEG") != "tief" else einstiege.back()
+		spiel.heal_party()
+		z["segen"] = &""
+		spiel.current_run = spiel.lauf_dict_neu(ebene, rng.randi_range(1, 0xFFFFFFFF))
+		_anfang_log(z, "Aufbruch %d ab Ebene %d: Lv %.1f, %d Gold, %d Tränke" % [aufbrueche, ebene + 1,
+			_level_schnitt(party), spiel.gold, _traenke(party)])
+		besiegt = false
+		while true:
+			var e := _anfang_besuch(z, ebene)
+			var s: Dictionary = summe.get_or_add(ebene, {"erst": {}, "alle": {}, "tode": 0, "tote_laeufe": 0})
+			if not besucht.has(ebene):
+				besucht[ebene] = true
+				_anfang_summieren(s["erst"], e)
+			_anfang_summieren(s["alle"], e)
+			_anfang_boss_merken(z, ebene, e, bosse)
+			if e["geschafft"] == 0:
+				besiegt = true
+				niederlagen += 1
+				s["tode"] += 1
+				if not tote.has(ebene):
+					tote[ebene] = true
+					s["tote_laeufe"] += 1
+				spiel.clear_run("niederlage")
+				break
+			if DungeonGenerator.ist_boss_ebene(spiel.current_run["card"], ebene):
+				if not minuten_ab.has(ebene):
+					minuten_ab[ebene] = float(z["zeit"]) / 60.0
+				if ebene >= ANFANG_ZIEL:
+					geschafft = true
+					spiel.clear_run()
+					break
+				if not _anfang_weiter(z):
+					spiel.clear_run()
+					break
+			spiel.ebene_wechseln(ebene + 1)
+			ebene += 1
+	# Gold-Probe: Startgold und alle gebuchten Bewegungen ergeben den Bestand.
+	var soll := 150
+	for quelle in z["konto"]:
+		soll += int(z["konto"][quelle])
+	var ende := {"geschafft": geschafft, "level": _level_schnitt(party), "minuten": float(z["zeit"]) / 60.0,
+		"kaempfe": z["kaempfe"], "aufbrueche": aufbrueche, "niederlagen": niederlagen, "gold": spiel.gold,
+		"probe": spiel.gold - soll, "konto": z["konto"], "kaeufe": z["kaeufe"], "minuten_ab": minuten_ab,
+		"verloren": z["verloren"],
+		"materialien": spiel.materials.duplicate(), "taschen": spiel.inventory.size(),
+		"ausruestung": party.map(func(held: Combatant) -> String: return _anfang_getragen(held))}
+	spiel.free()
+	return ende
+
+
+func _anfang_log(z: Dictionary, text: String) -> void:
+	if OS.get_environment("VERLAUF") == "1":
+		print("    [%d] %s" % [z["lauf"], text])
+
+
+## Bucht die Änderung des Goldbestands seit `vorher` unter `quelle`.
+func _anfang_buchen(z: Dictionary, quelle: String, vorher: int) -> void:
+	z["konto"][quelle] = int(z["konto"].get(quelle, 0)) + int((z["lager"] as Node).gold) - vorher
+
+
+func _anfang_gold(z: Dictionary, quelle: String, betrag: int) -> void:
+	var spiel: Node = z["lager"]
+	var vorher: int = spiel.gold
+	spiel.gold += betrag
+	_anfang_buchen(z, quelle, vorher)
+
+
+# --- ANFANG: Ebenen und Kämpfe
+
+## Stationen einer normalen Ebene in Laufreihenfolge (immer die nächste zuerst,
+## aus der echten Karte), Sekunden bis zum Ausgang und ob eine Raststätte steht.
+## In einer Arena kommen erst die Wellen, dann ihre Truhe. Der Tresor liegt am
+## Ende: Sein Schlüsselträger ist dann besiegt.
+func _anfang_plan(card: DungeonCard, ebene: int) -> Dictionary:
+	if _anfang_ebenen.has(ebene):
+		return _anfang_ebenen[ebene]
+	var map := DungeonGenerator.generate(card, ebene)
+	var plan := {"stationen": [], "ziel": 0.0, "rast": false}
+	var ort := map.spawn
+	var ziel := map.boss_cell if map.has_boss else map.stairs_cell
+	var etappen: Array = []
+	if map.ebenen_art == DungeonGenerator.EbenenArt.ARENA:
+		ziel = map.arena_treppe
+		for welle: Array in map.arena_wellen:
+			etappen.append(welle.map(func(g: Dictionary) -> Dictionary: return {"art": "gruppe", "id": g["id"], "cell": g["cell"]}))
+		etappen.append([{"art": "truhe", "id": map.arena_truhe["id"], "cell": map.arena_truhe["cell"],
+			"gold": map.arena_truhe["gold"], "rarity": map.arena_truhe["rarity"]}])
+	elif not map.has_boss:
+		var offen: Array = map.enemies.map(func(g: Dictionary) -> Dictionary:
+			return {"art": "gruppe", "id": g["id"], "cell": g["cell"]})
+		for truhe: Dictionary in map.chests:
+			offen.append({"art": "truhe", "id": truhe["id"], "cell": truhe["cell"], "gold": truhe["gold"], "rarity": truhe["rarity"]})
+		for ereignis: Dictionary in map.events:
+			if int(ereignis["type"]) in SCHREIN_ARTEN + [DungeonGenerator.EventType.RISK_CHEST,
+					DungeonGenerator.EventType.SACRIFICE, DungeonGenerator.EventType.WAECHTER_TRUHE]:
+				offen.append({"art": "ereignis", "id": ereignis["id"], "cell": ereignis["cell"], "typ": int(ereignis["type"])})
+		etappen.append(offen)
+		if map.tresor_cell.x >= 0:
+			etappen.append([{"art": "tresor", "id": 0, "cell": map.tresor_cell}])
+	for ereignis: Dictionary in map.events:
+		plan["rast"] = plan["rast"] or int(ereignis["type"]) == DungeonGenerator.EventType.RASTSTAETTE
+	for etappe: Array in etappen:
+		while not etappe.is_empty():
+			var dist := map.distances_from(ort)
+			var naechste: Dictionary = etappe[0]
+			for station: Dictionary in etappe:
+				if int(dist.get(station["cell"], 1 << 30)) < int(dist.get(naechste["cell"], 1 << 30)):
+					naechste = station
+			naechste["sek"] = _laufzeit(int(dist.get(naechste["cell"], 0)))
+			(plan["stationen"] as Array).append(naechste)
+			ort = naechste["cell"]
+			etappe.erase(naechste)
+	plan["ziel"] = _laufzeit(int(map.distances_from(ort).get(ziel, 0)))
+	if OS.get_environment("VERLAUF") == "1":
+		var zahl := {}
+		for ereignis: Dictionary in map.events:
+			var name: String = DungeonGenerator.EventType.keys()[int(ereignis["type"])]
+			zahl[name] = int(zahl.get(name, 0)) + 1
+		print("    Welt, Ebene %d: Stufe %d, Art %d, %d Gruppen, %d Truhen, Tresor %s, Ereignisse %s, Merkmale %s, Regeln „%s“" % [
+			ebene + 1, DungeonGenerator.gegner_stufe(card, ebene), map.ebenen_art,
+			(plan["stationen"] as Array).filter(func(s: Dictionary) -> bool: return s["art"] == "gruppe").size(),
+			map.chests.size(), "ja" if map.tresor_cell.x >= 0 else "nein", zahl, card.modifier_ids, Sonderregeln.name_von(card)])
+	_anfang_ebenen[ebene] = plan
+	return plan
+
+
+## Eine Ebene des laufenden Abstiegs spielen. Liefert die Kennzahlen des Besuchs;
+## "geschafft" 0 = die Party wurde hier besiegt.
+func _anfang_besuch(z: Dictionary, ebene: int) -> Dictionary:
+	var spiel: Node = z["lager"]
+	var party: Array[Combatant] = z["party"]
+	var card: DungeonCard = spiel.current_run["card"]
+	var e := {"n": 1, "geschafft": 0, "level": _level_schnitt(party), "stufe": DungeonGenerator.gegner_stufe(card, ebene),
+		"kaempfe": 0, "runden": 0, "sofort": 0, "trivial": 0, "zeit": 0.0, "gefallene": 0, "gefunden": 0, "angelegt": 0,
+		"traenke": 0, "hp": 0.0, "mp": 0.0, "gold": 0, "hp_tief": 1.0, "hp_weg": 0.0, "boss_hp": 0.0, "boss_mp": 0.0}
+	z["e"] = e
+	var zeit: float = z["zeit"]
+	var traenke := _traenke(party) + _anfang_vorrat(spiel)
+	var gebraut: int = z["gebraut"]
+	var plan := _anfang_plan(card, ebene)
+	var am_weg: Array = []
+	var boss := DungeonGenerator.ist_boss_ebene(card, ebene)
+	var vor_boss := DungeonGenerator.ist_boss_ebene(card, ebene + 1)
+	var lebt := true
+	for station: Dictionary in plan["stationen"]:
+		_anfang_gehen(z, float(station["sek"]))
+		if not _anfang_station(z, ebene, station, am_weg, vor_boss):
+			lebt = false
+			break
+	if lebt:
+		_anfang_gehen(z, float(plan["ziel"]))
+		_schreine_nutzen(z, am_weg, vor_boss, true)
+		if boss:
+			_versorgen(party, VERSORGUNG_HP_BOSS, VERSORGUNG_MP_BOSS)
+			e["boss_hp"] = _stand(party, true)
+			e["boss_mp"] = _stand(party, false)
+			var rng := RandomNumberGenerator.new()
+			rng.seed = EnemyFactory.encounter_seed(card, ebene, -1)
+			lebt = _anfang_kampf(z, EnemyFactory.make_encounter(card, rng, true, ebene), ebene, -1, true)
+			if lebt:
+				_nach_kampf(party)
+		elif plan["rast"]:
+			if "einkauf" in z["kann"]:
+				# Kenner: Gegengift aus Reinigungssalz. Gift läuft auf dem Weg weiter.
+				for held in party:
+					while held.item_anzahl(&"gegengift") < ANFANG_KUREN and held.is_alive() \
+							and Raststaette.brauen(ConsumableLibrary.get_def(&"gegengift"), held, spiel):
+						z["gebraut"] += 1
+			_rast_brauen(z)
+	e["geschafft"] = 1 if lebt else 0
+	e["zeit"] = float(z["zeit"]) - zeit
+	e["traenke"] = traenke + int(z["gebraut"]) - gebraut - _traenke(party) - _anfang_vorrat(spiel)
+	if lebt:
+		e["hp"] = _stand(party, true)
+		e["mp"] = _stand(party, false)
+	e["gold"] = spiel.gold
+	_anfang_log(z, "  Ebene %2d (Stufe %d): %s, Lv %.1f » %.1f, %d Kämpfe (%d trivial, %d kampflos), %d Runden, tiefster HP-Stand %.0f %%, Ende HP %.0f %% MP %.0f %%, %d Gefallene, %d Tränke, %d Funde, %d angelegt, %d Gold" % [
+		ebene + 1, e["stufe"], "geschafft" if lebt else "BESIEGT", e["level"], _level_schnitt(party), e["kaempfe"], e["trivial"],
+		e["sofort"], e["runden"], 100.0 * e["hp_tief"], 100.0 * e["hp"], 100.0 * e["mp"], e["gefallene"], e["traenke"], e["gefunden"],
+		e["angelegt"], e["gold"]])
+	return e
+
+
+## _laufen, zählt dabei die HP, die Gift, Brand und Blutung unterwegs kosten.
+func _anfang_gehen(z: Dictionary, sekunden: float) -> void:
+	var vorher := _stand(z["party"], true)
+	_laufen(z, sekunden)
+	z["e"]["hp_weg"] += vorher - _stand(z["party"], true)
+
+
+static func _anfang_vorrat(spiel: Node) -> int:
+	var zahl := 0
+	for id in spiel.consumables:
+		zahl += int(spiel.consumables[id])
+	return zahl
+
+
+## Eine Station (_anfang_plan). false = die Party wurde besiegt.
+func _anfang_station(z: Dictionary, ebene: int, station: Dictionary, am_weg: Array, vor_boss: bool) -> bool:
+	var spiel: Node = z["lager"]
+	var party: Array[Combatant] = z["party"]
+	var card: DungeonCard = spiel.current_run["card"]
+	var stufe := DungeonGenerator.gegner_stufe(card, ebene)
+	var rng: RandomNumberGenerator = z["rng"]
+	var id := int(station["id"])
+	var gegner_rng := RandomNumberGenerator.new()
+	var mutig: bool = not "wissen" in z["kann"] or _stand(party, true) >= ANFANG_RISIKO_HP
+	match String(station["art"]):
+		"gruppe":
+			_versorgen(party, VERSORGUNG_HP, VERSORGUNG_MP)
+			_schreine_nutzen(z, am_weg, vor_boss, false)
+			gegner_rng.seed = EnemyFactory.encounter_seed(card, ebene, id)
+			if not _anfang_kampf(z, EnemyFactory.make_encounter(card, gegner_rng, false, ebene), ebene, id, false):
+				return false
+			_nach_kampf(party)
+		"truhe":
+			if rng.randf() < Sonderregeln.mimic_chance(card):
+				return _anfang_mimic(z, ebene, 5000 + id)
+			_anfang_gold(z, "Truhen", _anfang_serien_gold(z, int(station["gold"])))
+			_anfang_fund(z, LootGenerator.roll_item_with_rarity(stufe, station["rarity"], rng), "Truhe")
+			if rng.randf() < 0.12:
+				_anfang_medaille(z, stufe)
+			if rng.randf() < 0.5:
+				spiel.add_material(MaterialLibrary.roll(rng, stufe), rng.randi_range(1, 2))
+		"tresor":
+			var rarity := Enums.Rarity.LEGENDARY if rng.randf() < 0.2 else Enums.Rarity.EPIC
+			_anfang_fund(z, LootGenerator.roll_item_with_rarity(stufe, rarity, rng), "Tresor")
+			_anfang_gold(z, "Tresor", _anfang_serien_gold(z, roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * 5 * Scaling.factor(stufe))))
+			_anfang_medaille(z, stufe)
+		"ereignis":
+			match int(station["typ"]):
+				DungeonGenerator.EventType.RISK_CHEST:
+					if not mutig:
+						return true
+					if rng.randf() < 0.5:
+						return _anfang_mimic(z, ebene, id)
+					_anfang_gold(z, "Ereignisse", _anfang_serien_gold(z,
+						roundi((30 + stufe * 15 + rng.randi_range(0, 20)) * 2.0 * Scaling.factor(stufe))))
+					_anfang_fund(z, LootGenerator.roll_item(stufe, rng), "Risiko-Truhe")
+					spiel.add_material(MaterialLibrary.roll(rng, stufe), 2)
+					_anfang_medaille(z, stufe)
+				DungeonGenerator.EventType.SACRIFICE:
+					if _stand(party, true) < ANFANG_RISIKO_HP:
+						return true
+					for held in party:
+						if held.is_alive():
+							held.hp = maxi(1, held.hp - roundi(held.max_hp * DungeonGenerator.OPFER_ANTEIL))
+					_anfang_gold(z, "Ereignisse", _anfang_serien_gold(z,
+						roundi((40 + stufe * 12 + rng.randi_range(0, 25)) * Scaling.factor(stufe))))
+					spiel.add_material(MaterialLibrary.roll(rng, stufe), 2)
+					spiel.add_material(MaterialLibrary.roll(rng, stufe), 1)
+				DungeonGenerator.EventType.WAECHTER_TRUHE:
+					if not mutig:
+						return true
+					_versorgen(party, VERSORGUNG_HP, VERSORGUNG_MP)
+					gegner_rng.seed = EnemyFactory.encounter_seed(card, ebene, 700 + id)
+					if not _anfang_kampf(z, EnemyFactory.make_encounter(card, gegner_rng, false, ebene), ebene, 700 + id, false):
+						return false
+					_nach_kampf(party)
+					_anfang_gold(z, "Ereignisse", _anfang_serien_gold(z, DungeonEreignisse.truhe_gold(stufe, rng)))
+					_anfang_fund(z, LootGenerator.roll_item_with_rarity(stufe, DungeonEreignisse.truhe_seltenheit(rng), rng), "bewachte Truhe")
+					spiel.add_material(MaterialLibrary.roll(rng, stufe), DungeonEreignisse.TRUHE_MATERIAL)
+				_:
+					am_weg.append(int(station["typ"]))
+	return true
+
+
+func _anfang_serien_gold(z: Dictionary, gold: int) -> int:
+	return roundi(gold * DungeonGenerator.serien_faktor((z["lager"] as Node).serie()))
+
+
+func _anfang_medaille(z: Dictionary, stufe: int) -> void:
+	var spiel: Node = z["lager"]
+	if not spiel.partei_ueberlegen(stufe):
+		spiel.medaille()
+
+
+## Mimic wie dungeon_scene._start_mimic_battle: eine Stufe höher, aus dem Hinterhalt.
+func _anfang_mimic(z: Dictionary, ebene: int, id: int) -> bool:
+	var card: DungeonCard = (z["lager"] as Node).current_run["card"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = card.seed + ebene * 31337 + (id + 500) * 7919
+	var mimic := EnemyFactory.build(EnemyLibrary.get_archetype(&"mimic"), DungeonGenerator.gegner_stufe(card, ebene) + 1, rng)
+	mimic.loot_mult = 2.5
+	var gegner: Array[Combatant] = [mimic]
+	_anfang_log(z, "    Mimic!")
+	if not _anfang_kampf(z, gegner, ebene, 900000 + id, false, Battle.HINTERHALT):
+		return false
+	_nach_kampf(z["party"])
+	return true
+
+
+## Ein Kampf samt Belohnung in der Reihenfolge der Kampfszene
+## (battle_scene._show_result): Diebesgold, Aufträge, Boss-Sieg, XP, Beute.
+func _anfang_kampf(z: Dictionary, gegner: Array[Combatant], ebene: int, id: int, boss: bool,
+		ueberraschung := Battle.KEINE_UEBERRASCHUNG) -> bool:
+	var spiel: Node = z["lager"]
+	var party: Array[Combatant] = z["party"]
+	var e: Dictionary = z["e"]
+	var card: DungeonCard = spiel.current_run["card"]
+	var stufe := DungeonGenerator.gegner_stufe(card, ebene)
+	var serie := DungeonGenerator.serien_faktor(spiel.serie())
+	var beute_rng := RandomNumberGenerator.new()
+	beute_rng.seed = hash([z["lauf"], z["wurf"], ebene, id, "beute"])
+	# Weit überlegen: Die Gruppe gibt kampflos auf (dungeon_scene._sofortsieg).
+	if not boss and id < 700 and ueberlegen(party, stufe):
+		e["sofort"] += 1
+		_anfang_gold(z, "Kämpfe", roundi(LootGenerator.roll_battle_loot(gegner, stufe, false, beute_rng, 0, false, serie)["gold"]
+			* SOFORTSIEG_ANTEIL))
+		spiel.note_kills(gegner.size())
+		for foe in gegner:
+			spiel.record_kill(foe.archetype_id)
+		_anfang_xp(z, gegner, false, serie, SOFORTSIEG_ANTEIL)
+		return true
+	var auftraege: Array[Dictionary] = spiel.merchant_orders
+	var vorbereiten := func(battle: Battle) -> void:
+		battle.ueberraschung = ueberraschung
+		battle.eigenheit_ausgeloest.connect(func(_wer: Combatant, eigenheit: StringName) -> void:
+			MerchantOrders.eigenheit_zaehlen(auftraege, eigenheit))
+	var gruppe := "Ebene %d: %s" % [ebene + 1, ", ".join(gegner.map(func(foe: Combatant) -> String: return foe.display_name))]
+	_kennt_regel = "wissen" in z["kann"] or int(z["versuche"].get(ebene, 0)) > 0
+	var lebend := _lebende(party)
+	var hp_vorher := _stand(party, true)
+	var kampf := _verschleiss_kampf(party, gegner, hash([z["lauf"], z["wurf"], ebene, id, "kampf"]), z["segen"], vorbereiten)
+	_kennt_regel = true
+	z["segen"] = &""
+	var battle: Battle = kampf["battle"]
+	z["kaempfe"] += 1
+	z["zeit"] += ZEIT_KAMPF + int(kampf["zuege"]) * ZEIT_ZUG + battle.round_number * (ZEIT_RUNDE + ZEIT_BEFEHLE)
+	var verlust := hp_vorher - _stand(party, true)
+	e["kaempfe"] += 1
+	e["runden"] += battle.round_number
+	e["gefallene"] += maxi(0, lebend - _lebende(party))
+	e["hp_tief"] = minf(e["hp_tief"], _stand(party, true))
+	_anfang_gold(z, "gestohlen", -battle.gestohlenes_gold(spiel.gold))
+	if not kampf["won"]:
+		z["verloren"][gruppe] = int(z["verloren"].get(gruppe, 0)) + 1
+		return false
+	if battle.round_number <= ANFANG_TRIVIAL_RUNDEN and verlust < ANFANG_TRIVIAL_HP and _lebende(party) >= lebend:
+		e["trivial"] += 1
+	var echte: Array[Combatant] = []
+	var gefallene: Array = []
+	for foe in battle.enemies:
+		if not foe.is_summon:
+			echte.append(foe)
+			spiel.record_kill(foe.archetype_id)
+			if not foe.is_alive():
+				gefallene.append(foe)
+	spiel.note_kills(echte.size())
+	MerchantOrders.kampf_zaehlen(auftraege, gefallene, boss, card, stufe)
+	var medaille: bool = boss and not spiel.partei_ueberlegen(stufe)
+	if boss:
+		spiel.serien_boss_merken(party)
+		spiel.current_run["boss_defeated"] = true
+		var vorher: int = spiel.gold
+		spiel.boss_besiegt(ebene)
+		_anfang_buchen(z, "Erstsieg", vorher)
+		spiel.note_boss_cleared(card.biome, stufe)
+	_anfang_xp(z, echte, boss, serie, 1.0)
+	var glueck := 0
+	for held in party:
+		glueck += held.stat(&"luck")
+	var beute := LootGenerator.roll_battle_loot(echte, stufe, boss, beute_rng, glueck / maxi(1, party.size()), card.legendary,
+		serie, boss and DungeonGenerator.ist_grosser_boss(ebene))
+	var gedeckelt := LootGenerator.funde_deckeln(beute["items"], int(beute["deckel"]))
+	_anfang_gold(z, "Bosse" if boss else "Kämpfe", int(beute["gold"]) + battle.blitzsieg_gold(int(beute["gold"])))
+	_anfang_gold(z, "Funde über dem Deckel", int(gedeckelt["gold"]))
+	for item: ItemInstance in gedeckelt["items"]:
+		_anfang_fund(z, item, "Boss" if boss else "Kampf")
+	if medaille and beute_rng.randf() < 0.3:
+		spiel.medaille()
+	for material: StringName in beute["materials"]:
+		spiel.add_material(material)
+	return true
+
+
+func _anfang_xp(z: Dictionary, gegner: Array[Combatant], boss: bool, serie: float, anteil: float) -> void:
+	var party: Array[Combatant] = z["party"]
+	var card: DungeonCard = (z["lager"] as Node).current_run["card"]
+	var xp := LootGenerator.xp_fuer_helden(gegner, boss, card.card_affix_ids, party, serie)
+	for held in party:
+		if held.gain_xp(roundi(int(xp[held]) * anteil)) > 0:
+			_anfang_aufstieg(z, held)
+
+
+## Rastlager nach dem Boss: weiter hinab (true) oder zurück in die Stadt?
+func _anfang_weiter(z: Dictionary) -> bool:
+	if OS.get_environment("STADT") in ["0", "1"]:
+		return OS.get_environment("STADT") == "0"
+	var party: Array[Combatant] = z["party"]
+	return _lebende(party) == party.size() and _stand(party, true) >= ANFANG_WEITER_HP \
+		and _stand(party, false) >= ANFANG_WEITER_MP and _traenke(party) >= party.size()
+
+
+# --- ANFANG: Punkte, Skills, Ausrüstung
+
+static func _anfang_kit(z: Dictionary, held: Combatant) -> StringName:
+	return z["kits"][(z["party"] as Array).find(held)]
+
+
+## Punkte und Klötze eines Aufstiegs sofort verteilen (geht im Spiel auch im
+## Dungeon). Der Aufstieg selbst hat schon voll geheilt.
+func _anfang_aufstieg(z: Dictionary, held: Combatant) -> void:
+	var kit := _anfang_kit(z, held)
+	var gewichte := {}
+	if "punkte" in z["kann"]:
+		gewichte = PARTY_BAU[ANFANG_KITS[kit]]["gewichte"]
+	else:
+		for i in StatBlock.STAT_NAMES.size():
+			if int(DungeonEreignisse.GEWICHTE[kit][i]) > 0:
+				gewichte[StatBlock.STAT_NAMES[i]] = float(DungeonEreignisse.GEWICHTE[kit][i])
+	# Jeder Punkt geht an den Wert, der seinem Anteil am weitesten hinterherhinkt.
+	while held.stat_points > 0:
+		var bester: StringName = gewichte.keys()[0]
+		for stat: StringName in gewichte:
+			if (int(held.stats.get(stat)) - 5) / float(gewichte[stat]) < (int(held.stats.get(bester)) - 5) / float(gewichte[bester]):
+				bester = stat
+		held.spend_stat_point(bester)
+	for ziel: Array in (ANFANG_TRAINING[kit] if "punkte" in z["kann"] else [[ANFANG_FAMILIE[kit], 100]]):
+		held.invest_point(ziel[0], mini(int(ziel[1]) - held.invested(ziel[0]), held.skill_points))
+	_anfang_skills(z, held)
+
+
+## Kenner: Heiler behalten den Start-Skill (die Aura gibt es als Klotz erst ab
+## Level 16), dann die Rezepte aus PARTY_BAU; ein Skill, dessen Klötze alle schon
+## in einem anderen stecken, fällt weg. Neuling: ANFANG_NEULING.
+func _anfang_skills(z: Dictionary, held: Combatant) -> void:
+	var kit := _anfang_kit(z, held)
+	var start: Skill = z["start_skill"][(z["party"] as Array).find(held)]
+	var neu: Array[Skill] = []
+	if kit == &"heiligstab":
+		neu.append(start)
+	if "skills" in z["kann"]:
+		for rezept: Array in PARTY_BAU[ANFANG_KITS[kit]]["rezepte"]:
+			for skill in _skills(held, [rezept]):
+				if neu.size() < held.skill_slots() and not neu.any(_anfang_enthalten.bind(skill)):
+					neu.append(skill)
+	else:
+		for eintrag: Array in ANFANG_NEULING[kit]:
+			if held.level >= int(eintrag[0]) and neu.size() < held.skill_slots():
+				neu.append_array(_skills(held, [eintrag[1]]))
+	if neu.is_empty():
+		neu.append(start)
+	held.skills = neu
+
+
+static func _anfang_enthalten(alt: Skill, neu: Skill) -> bool:
+	return neu.blocks.all(func(block: SkillBlock) -> bool:
+		return alt.blocks.any(func(b: SkillBlock) -> bool: return b.id == block.id))
+
+
+## Ein Fund wandert in die Taschen; die Party legt sofort an, was besser ist.
+func _anfang_fund(z: Dictionary, item: ItemInstance, woher: String) -> void:
+	(z["lager"] as Node).item_aufnehmen(item)
+	z["e"]["gefunden"] += 1
+	z["e"]["angelegt"] += _anfang_anlegen(z, woher, [item])
+
+
+static func _anfang_passt(kit: StringName, base: ItemBase, kenner: bool) -> bool:
+	if base.id in ANFANG_HAENDE[kit]:
+		return kenner or base.id != &"zweihandaxt"
+	return base.id in ANFANG_TEILE \
+		or base.id in (ANFANG_ZAUBERER if kit in [&"feuerstab", &"heiligstab"] else ANFANG_KAEMPFER)
+
+
+## Legt aus `kandidaten` (Teile in den Taschen) an, bis nichts mehr besser ist: der
+## Kenner nach dem Wert für die Rolle, der Neuling nach Item-Stufe und Seltenheit.
+## Abgelegtes kommt zurück in die Taschen und wird den anderen Helden angeboten.
+## Heilt nicht. Liefert die Zahl der angelegten Teile.
+func _anfang_anlegen(z: Dictionary, woher: String, kandidaten: Array) -> int:
+	var spiel: Node = z["lager"]
+	var party: Array[Combatant] = z["party"]
+	var angelegt := 0
+	for schritt in 60:
+		var bestes := {}
+		for item: ItemInstance in kandidaten:
+			for held in party:
+				if not _anfang_passt(_anfang_kit(z, held), item.base, "ausruestung" in z["kann"]):
+					continue
+				var gewinn := _anfang_gewinn(z, held, item)
+				if gewinn > (float(bestes["gewinn"]) if not bestes.is_empty() else 0.005):
+					bestes = {"gewinn": gewinn, "held": held, "item": item}
+		if bestes.is_empty():
+			break
+		var held: Combatant = bestes["held"]
+		var item: ItemInstance = bestes["item"]
+		var hp := held.hp
+		var mp := held.mp
+		spiel.inventory.erase(item)
+		kandidaten.erase(item)
+		var alt := _anfang_ausruesten(held, item)
+		held.hp = mini(hp, held.max_hp)
+		held.mp = mini(mp, held.max_mp)
+		spiel.inventory.append_array(alt)
+		kandidaten.append_array(alt)
+		angelegt += 1
+		_anfang_log(z, "    %s legt an: %s (Lv %d, %s, aus: %s) statt %s" % [held.display_name, item.get_display_name(),
+			item.item_level, LootGenerator.rarity_name(item.rarity), woher,
+			", ".join(alt.map(func(a: ItemInstance) -> String: return "%s (Lv %d)" % [a.get_display_name(), a.item_level]))
+			if not alt.is_empty() else "nichts"])
+	return angelegt
+
+
+## Anlegen; sind beide Ringplätze belegt, weicht der schwächere Ring.
+static func _anfang_ausruesten(held: Combatant, item: ItemInstance) -> Array[ItemInstance]:
+	var eins: ItemInstance = held.equipment.get(Enums.EquipSlot.RING_1)
+	var zwei: ItemInstance = held.equipment.get(Enums.EquipSlot.RING_2)
+	if item.base.slot == Enums.EquipSlot.RING_1 and eins != null and zwei != null and _anfang_guete(zwei) < _anfang_guete(eins):
+		held.equipment[Enums.EquipSlot.RING_1] = zwei
+		held.equipment[Enums.EquipSlot.RING_2] = eins
+	return held.equip(item)
+
+
+## Item-Stufe, bei Gleichstand die Seltenheit (so vergleicht der Neuling).
+static func _anfang_guete(item: ItemInstance) -> float:
+	return 0.0 if item == null else item.item_level + 0.1 * int(item.rarity)
+
+
+## Was das Teil dem Helden bringt (über 0 = besser). Kenner: Anstieg von
+## _anfang_wert beim Anprobieren. Neuling: Unterschied der Item-Stufe zum
+## schwächsten Teil auf diesem Platz.
+func _anfang_gewinn(z: Dictionary, held: Combatant, item: ItemInstance) -> float:
+	if not "ausruestung" in z["kann"]:
+		var alt := _anfang_guete(held.equipment.get(item.base.slot))
+		if item.base.slot == Enums.EquipSlot.RING_1:
+			alt = minf(alt, _anfang_guete(held.equipment.get(Enums.EquipSlot.RING_2)))
+		return _anfang_guete(item) - alt
+	var kit := _anfang_kit(z, held)
+	var ausruestung := held.equipment.duplicate()
+	var hp := held.hp
+	var mp := held.mp
+	var vorher := _anfang_wert(held, kit)
+	_anfang_ausruesten(held, item)
+	var nachher := _anfang_wert(held, kit)
+	held.equipment.clear()
+	held.equipment.merge(ausruestung)
+	held.recompute_derived()
+	held.hp = hp
+	held.mp = mp
+	return nachher / vorher - 1.0
+
+
+## Wert eines Helden für seine Rolle: Schlagkraft, Überleben (HP nach Rüstung
+## und Magieschutz gegen Gegner auf eigenem Level) und MP, gewichtet.
+static func _anfang_wert(held: Combatant, kit: StringName) -> float:
+	var kraft := 0.0
+	if kit in [&"feuerstab", &"heiligstab"]:
+		kraft = (held.spell_damage() + held.stat(&"intelligence")) * held.training_spell_mult()
+		if kit == &"heiligstab":
+			kraft *= Battle.geist_prozent_faktor(held)
+	else:
+		kraft = (Battle.BASIC_ATTACK_BASE + held.weapon_damage() + held.stat(&"strength")) * held.training_weapon_mult() \
+			* held.weapon_hit_count()
+		for element in held.element_riders():
+			kraft += held.element_riders()[element]
+	kraft *= 1.0 + 0.003 * held.stat(&"luck")
+	var koerper := 0.0
+	for art in [Enums.PhysicalSubtype.SLASH, Enums.PhysicalSubtype.PIERCE, Enums.PhysicalSubtype.BLUNT]:
+		koerper += Combatant.minderung(held.armor_against(art), held.level) / 3.0
+	var schutz := 0.6 * (1.0 - koerper) + 0.4 * (1.0 - Combatant.minderung(held.total_magic_resist(), held.level))
+	var g: Array = ANFANG_WERTUNG[kit]
+	return pow(maxf(1.0, kraft), g[0]) * pow(held.max_hp / maxf(0.05, schutz), g[1]) * pow(maxf(1.0, held.max_mp), g[2]) \
+		* pow(20.0 + held.stat(&"agility"), 0.1)
+
+
+static func _anfang_getragen(held: Combatant) -> String:
+	var teile: Array[String] = []
+	var stufen := 0
+	for slot in held.equipment:
+		var item: ItemInstance = held.equipment[slot]
+		stufen += item.item_level
+		teile.append("%s %d%s" % [item.base.id, item.item_level, ["g", "m", "s", "e", "l"][int(item.rarity)]])
+	var skills: Array[String] = []
+	for skill in held.skills:
+		skills.append("+".join(skill.blocks.map(func(b: SkillBlock) -> String: return String(b.id))))
+	return "%s Lv %d, HP %d, MP %d, %d Teile (Ø Lv %.1f): %s | Skills: %s | Bäume: %s" % [held.display_name, held.level, held.max_hp,
+		held.max_mp, teile.size(), float(stufen) / maxi(1, teile.size()), ", ".join(teile), " / ".join(skills), held.weapon_invest]
+
+
+# --- ANFANG: Stadt
+
+## Besuch in der Stadt vor jedem Aufbruch. Alles kostet echtes Gold zu den Preisen
+## des Händlers (GameState.buy, Haendler) und liegt erst im Vorrat, dann in den
+## Inventaren der Helden (GameState.in_inventar_legen).
+func _anfang_stadt(z: Dictionary) -> void:
+	var spiel: Node = z["lager"]
+	var party: Array[Combatant] = z["party"]
+	var rng: RandomNumberGenerator = z["rng"]
+	var einkauf: bool = "einkauf" in z["kann"]
+	z["e"] = {"gefunden": 0, "angelegt": 0}  # Käufe zählen zu keiner Ebene
+	# Händler: Aufträge abgeben, Stufen und Medaillen einlösen.
+	for auftrag: Dictionary in spiel.merchant_orders.duplicate():
+		if not MerchantOrders.is_complete(auftrag, spiel):
+			continue
+		if auftrag["type"] == "deliver" and not spiel.pay({"materials": {auftrag["material"]: auftrag["count"]}}):
+			continue
+		var lohn: Dictionary = auftrag["reward"]
+		if lohn["kind"] == "gold":
+			_anfang_gold(z, "Aufträge", int(lohn["gold"]))
+		else:
+			for id in lohn["materials"]:
+				spiel.add_material(id, int(lohn["materials"][id]))
+		spiel.merchant_orders.erase(auftrag)
+	while spiel.merchant_orders.size() < MerchantOrders.ORDER_SLOTS:
+		spiel.merchant_orders.append(MerchantOrders.make_order(spiel.average_party_level(), rng, spiel))
+	var vorher: int = spiel.gold
+	while MedaillenStufen.abholen(spiel) != "" or BestiariumStufen.abholen(spiel) != "":
+		pass
+	_anfang_buchen(z, "Stufen", vorher)
+	while spiel.medals >= 8:
+		spiel.medals -= 8
+		_anfang_fund(z, LootGenerator.roll_item_with_rarity(spiel.average_party_level(), Enums.Rarity.EPIC, rng), "Medaillen")
+	_anfang_anlegen(z, "Taschen", spiel.inventory.duplicate())
+	# Verkauf: der Neuling nur über den Knopf „Gewöhnliche verkaufen“, alles erst,
+	# wenn die Taschen fast voll sind.
+	vorher = spiel.gold
+	if einkauf or spiel.inventory.size() > spiel.TASCHEN_LIMIT - 60:
+		for item: ItemInstance in spiel.inventory:
+			spiel.gold += LootGenerator.sell_price(item)
+		spiel.inventory.clear()
+	else:
+		spiel.gewoehnliche_verkaufen()
+	_anfang_buchen(z, "Verkauf", vorher)
+	if einkauf:
+		# Alchemist: Kräuter zu Tränken, große zuerst.
+		for rezept: Array in RAST_REZEPTE:
+			for id: StringName in [rezept[0], rezept[1]]:
+				while _anfang_platz(z, id) != null and spiel.craft(ConsumableLibrary.get_def(id)):
+					spiel.in_inventar_legen(_anfang_platz(z, id), id)
+					z["kaeufe"]["gebraut " + id] = int(z["kaeufe"].get("gebraut " + id, 0)) + 1
+		for held in party:
+			while held.item_anzahl(&"gegengift") < ANFANG_KUREN and held.items_frei() > 0 \
+					and spiel.craft(ConsumableLibrary.get_def(&"gegengift")):
+				spiel.in_inventar_legen(held, &"gegengift")
+				z["kaeufe"]["gebraut gegengift"] = int(z["kaeufe"].get("gebraut gegengift", 0)) + 1
+	for runde in range(1, 4):
+		for held in party:
+			_anfang_trank_kaufen(z, held, &"heiltrank", &"grosser_heiltrank", runde)
+			if einkauf and runde <= (2 if _anfang_kit(z, held) in [&"feuerstab", &"heiligstab"] else 1):
+				_anfang_trank_kaufen(z, held, &"manatrank", &"grosser_manatrank", runde)
+	if not einkauf:
+		return
+	# Gegengift und höchstens zwei Belebungselixiere für die Party, nur vom Überschuss.
+	var reserve: int = 4 * spiel.trank_preis(ConsumableLibrary.get_def(&"heiltrank"))
+	for held in party:
+		if held.item_anzahl(&"gegengift") == 0 and held.items_frei() > 0 \
+				and spiel.gold >= spiel.trank_preis(ConsumableLibrary.get_def(&"gegengift")) + reserve:
+			_anfang_kaufen(z, held, &"gegengift")
+	for i in mini(2, party.size()):
+		if party[i].item_anzahl(&"belebungselixier") == 0 \
+				and spiel.gold >= spiel.trank_preis(ConsumableLibrary.get_def(&"belebungselixier")) + reserve:
+			_anfang_kaufen(z, party[i], &"belebungselixier")
+	# Ausrüstung vom Rest, bis das Gold ausgeht oder drei Käufe nichts bringen.
+	var fehlkaeufe := 0
+	while fehlkaeufe < 3:
+		var schnitt: int = spiel.average_party_level()
+		var preis := Haendler.ausruestung_preis(schnitt)
+		if spiel.gold < preis + reserve:
+			break
+		var item := Haendler.ausruestung_kaufen(_anfang_kategorie(z, schnitt), schnitt, rng)
+		if item == null:
+			break
+		_anfang_gold(z, "Ausrüstung", -preis)
+		z["kaeufe"]["Ausrüstung"] = int(z["kaeufe"].get("Ausrüstung", 0)) + 1
+		_anfang_log(z, "  Kauf: %s (Lv %d) für %d, bleiben %d Gold" % [item.get_display_name(), item.item_level, preis, spiel.gold])
+		spiel.item_aufnehmen(item)
+		var angelegt := _anfang_anlegen(z, "Händler", [item])
+		z["kaeufe"]["davon angelegt"] = int(z["kaeufe"].get("davon angelegt", 0)) + angelegt
+		fehlkaeufe = 0 if angelegt > 0 else fehlkaeufe + 1
+
+
+## Kategorie des Händlers, deren Plätze bei der Party am weitesten hinter dem
+## Party-Level liegen (leer = Level 0).
+static func _anfang_kategorie(z: Dictionary, schnitt: int) -> StringName:
+	var rueckstand := {&"schmuck": [], &"ruestung": [], &"nebenhand": [], &"nahkampf": [], &"staebe": []}
+	for held: Combatant in z["party"]:
+		for slot: Enums.EquipSlot in [Enums.EquipSlot.WEAPON, Enums.EquipSlot.OFF_HAND, Enums.EquipSlot.HELMET,
+				Enums.EquipSlot.ARMOR, Enums.EquipSlot.GLOVES, Enums.EquipSlot.BOOTS, Enums.EquipSlot.AMULET,
+				Enums.EquipSlot.RING_1, Enums.EquipSlot.RING_2]:
+			var item: ItemInstance = held.equipment.get(slot)
+			var kategorie := &"ruestung"
+			match slot:
+				Enums.EquipSlot.WEAPON:
+					kategorie = &"staebe" if _anfang_kit(z, held) in [&"feuerstab", &"heiligstab"] else &"nahkampf"
+				Enums.EquipSlot.OFF_HAND:
+					kategorie = &"nebenhand"
+					var waffe: ItemInstance = held.equipment.get(Enums.EquipSlot.WEAPON)
+					if waffe != null and waffe.base.two_handed:
+						continue
+				Enums.EquipSlot.AMULET, Enums.EquipSlot.RING_1, Enums.EquipSlot.RING_2:
+					kategorie = &"schmuck"
+			(rueckstand[kategorie] as Array).append(schnitt - (item.item_level if item != null else 0))
+	var beste := &"schmuck"
+	var weiteste := -INF
+	for kategorie: StringName in rueckstand:
+		var werte: Array = rueckstand[kategorie]
+		if werte.is_empty():
+			continue
+		var mittel := float(werte.reduce(func(a: int, b: int) -> int: return a + b)) / werte.size()
+		if mittel > weiteste:
+			weiteste = mittel
+			beste = kategorie
+	return beste
+
+
+## Kauft dem Helden einen Trank, wenn er weniger als `soll` dieser Art trägt.
+func _anfang_trank_kaufen(z: Dictionary, held: Combatant, klein: StringName, gross: StringName, soll: int) -> void:
+	if held.item_anzahl(klein) + held.item_anzahl(gross) < soll and held.items_frei() > 0:
+		_anfang_kaufen(z, held, klein)
+
+
+func _anfang_kaufen(z: Dictionary, held: Combatant, id: StringName) -> void:
+	var spiel: Node = z["lager"]
+	var vorher: int = spiel.gold
+	if not spiel.buy(ConsumableLibrary.get_def(id)):
+		return
+	_anfang_buchen(z, "Tränke", vorher)
+	spiel.in_inventar_legen(held, id)
+	z["kaeufe"][String(id)] = int(z["kaeufe"].get(String(id), 0)) + 1
+	_anfang_log(z, "  Kauf: %s für %s, %d Gold, bleiben %d" % [id, held.display_name, vorher - int(spiel.gold), spiel.gold])
+
+
+## Der Held mit den wenigsten Tränken dieser Art, der noch Platz hat (null: keiner,
+## oder jeder trägt schon vier).
+static func _anfang_platz(z: Dictionary, id: StringName) -> Combatant:
+	var bester: Combatant = null
+	for held: Combatant in z["party"]:
+		if held.items_frei() > 0 and held.item_anzahl(id) < 4 \
+				and (bester == null or held.item_anzahl(id) < bester.item_anzahl(id)):
+			bester = held
+	return bester
+
+
+# --- ANFANG: Auswertung
+
+static func _anfang_summieren(summe: Dictionary, e: Dictionary) -> void:
+	for schluessel: String in e:
+		summe[schluessel] = summe.get(schluessel, 0) + e[schluessel]
+
+
+## Boss-Versuche eines Laufs bis zum ersten Sieg; spätere Siege (nach einer
+## Niederlage tiefer unten, dann mit Echo) zählen nicht mehr.
+func _anfang_boss_merken(z: Dictionary, ebene: int, e: Dictionary, bosse: Dictionary) -> void:
+	if float(e["boss_hp"]) <= 0.0 or z["erst_gold"].has(ebene):
+		return
+	var b: Dictionary = bosse.get_or_add(ebene, {"n": 0, "erst_sieg": 0, "siege": 0, "versuche": 0, "level": 0.0,
+		"hp": 0.0, "mp": 0.0, "runden": 0, "level_sieg": 0.0})
+	z["versuche"][ebene] = int(z["versuche"].get(ebene, 0)) + 1
+	if int(z["versuche"][ebene]) == 1:
+		b["n"] += 1
+		b["erst_sieg"] += e["geschafft"]
+		b["level"] += e["level"]
+		b["hp"] += e["boss_hp"]
+		b["mp"] += e["boss_mp"]
+		b["runden"] += e["runden"]
+	if e["geschafft"] == 1:
+		z["erst_gold"][ebene] = e["gold"]
+		b["siege"] += 1
+		b["versuche"] += z["versuche"][ebene]
+		b["level_sieg"] += e["level"]
+
+
+func _anfang_drucken(summe: Dictionary, bosse: Dictionary, enden: Array[Dictionary]) -> void:
+	var laeufe := enden.size()
+	print("")
+	print("Erster Besuch jeder Ebene (Mittel über die Läufe, die sie erreichen; HP und MP am Ende nur, wer sie schafft)")
+	print("Ebene | Stufe | Läufe | Party-Lv | Kämpfe | trivial | kampflos | Runden/Kampf | Minuten | tiefster HP-Stand nach einem Kampf | HP-Verlust beim Laufen | HP / MP am Ende | Gefallene | gefunden / angelegt | Tränke | Gold danach")
+	for ebene in ANFANG_ZIEL + 1:
+		if not summe.has(ebene):
+			continue
+		var s: Dictionary = summe[ebene]["erst"]
+		var n := float(s["n"])
+		var fertig := maxf(1.0, s["geschafft"])
+		print("%5d | %5.0f | %5d | %8.1f | %6.1f | %5.0f %% | %8.1f | %12.1f | %7.1f | %32.0f %% | %20.0f %% | %5.0f / %3.0f %%   | %9.1f | %8.1f / %-8.1f | %6.1f | %6.0f" % [
+			ebene + 1, s["stufe"] / n, s["n"], s["level"] / n, s["kaempfe"] / n, 100.0 * s["trivial"] / maxf(1.0, s["kaempfe"]),
+			s["sofort"] / n, float(s["runden"]) / maxf(1.0, s["kaempfe"]), s["zeit"] / n / 60.0, 100.0 * s["hp_tief"] / n,
+			100.0 * s["hp_weg"] / n, 100.0 * s["hp"] / fertig, 100.0 * s["mp"] / fertig, s["gefallene"] / n, s["gefunden"] / n, s["angelegt"] / n,
+			s["traenke"] / n, s["gold"] / n])
+	print("")
+	print("Alle Besuche (je Lauf) und Niederlagen")
+	print("Ebene | Besuche | Kämpfe | Minuten | stirbt dort beim ersten Besuch | Läufe, die dort sterben | Niederlagen je Lauf")
+	for ebene in ANFANG_ZIEL + 1:
+		if not summe.has(ebene):
+			continue
+		var s: Dictionary = summe[ebene]
+		var erst: Dictionary = s["erst"]
+		print("%5d | %7.1f | %6.1f | %7.1f | %28.0f %% | %21.0f %% | %6.2f" % [ebene + 1, float(s["alle"]["n"]) / laeufe,
+			float(s["alle"]["kaempfe"]) / laeufe, s["alle"]["zeit"] / laeufe / 60.0,
+			100.0 * (erst["n"] - erst["geschafft"]) / erst["n"], 100.0 * s["tote_laeufe"] / laeufe, float(s["tode"]) / laeufe])
+	print("")
+	print("Bosse bis zum ersten Sieg")
+	print("Ebene | Boss                 | Stufe | erreicht | Party-Lv | HP / MP beim Start | Runden | Sieg im ersten Versuch | Versuche bis zum Sieg | Party-Lv beim Sieg | Spielminute")
+	for ebene in range(DungeonGenerator.BOSS_ALLE - 1, ANFANG_ZIEL + 1, DungeonGenerator.BOSS_ALLE):
+		if not bosse.has(ebene):
+			continue
+		var b: Dictionary = bosse[ebene]
+		var n := float(b["n"])
+		var siege := maxf(1.0, b["siege"])
+		var minute := 0.0
+		for ende in enden:
+			minute += float(ende["minuten_ab"].get(ebene, 0.0))
+		print("%5d | %-20s | %5d | %3d / %-3d | %8.1f | %8.0f / %3.0f %%   | %6.1f | %20.0f %% | %21.2f | %18.1f | %8.0f" % [ebene + 1,
+			GrosseBosse.anzeige_name(GrosseBosse.auf_ebene(ebene)) if GrosseBosse.auf_ebene(ebene) != &"" \
+				else String(HauptDungeon.boss_figur_id(ebene)), HauptDungeon.stufe(ebene), b["n"], laeufe, b["level"] / n, 100.0 * b["hp"] / n,
+			100.0 * b["mp"] / n, b["runden"] / n, 100.0 * b["erst_sieg"] / n, b["versuche"] / siege, b["level_sieg"] / siege, minute / siege])
+	print("")
+	var fertige := enden.filter(func(e: Dictionary) -> bool: return e["geschafft"])
+	var minuten: Array = fertige.map(func(e: Dictionary) -> float: return e["minuten"])
+	minuten.sort()
+	print("Boss auf Ebene %d besiegt: %d von %d Läufen (sonst nach %d Aufbrüchen festgefahren)" % [ANFANG_ZIEL + 1, fertige.size(), laeufe, ANFANG_ABSTIEGE])
+	if not fertige.is_empty():
+		var m := {"minuten": 0.0, "kaempfe": 0.0, "aufbrueche": 0.0, "niederlagen": 0.0, "level": 0.0}
+		for ende in fertige:
+			for schluessel: String in m:
+				m[schluessel] += float(ende[schluessel]) / fertige.size()
+		print("Bis dahin: %.0f Minuten im Mittel (%.0f bis %.0f, Median %.0f), %.0f Kämpfe, %.1f Aufbrüche, %.1f Niederlagen, Party-Lv %.1f" % [
+			m["minuten"], minuten[0], minuten[-1], minuten[minuten.size() / 2], m["kaempfe"], m["aufbrueche"], m["niederlagen"], m["level"]])
+	var trivial := 0
+	var kaempfe := 0
+	var kampflos := 0
+	for ebene in summe:
+		trivial += int(summe[ebene]["alle"]["trivial"])
+		kaempfe += int(summe[ebene]["alle"]["kaempfe"])
+		kampflos += int(summe[ebene]["alle"]["sofort"])
+	print("Triviale Kämpfe (höchstens %d Runden, unter %.0f %% HP-Verlust): %.0f %% von %d, dazu %d kampflose Siege" % [
+		ANFANG_TRIVIAL_RUNDEN, ANFANG_TRIVIAL_HP * 100.0, 100.0 * trivial / maxf(1.0, kaempfe), kaempfe, kampflos])
+	var konto := {}
+	var kaeufe := {}
+	var verloren := {}
+	var rest := 0.0
+	var probe := 0
+	var taschen := 0.0
+	for ende in enden:
+		_anfang_summieren(konto, ende["konto"])
+		_anfang_summieren(kaeufe, ende["kaeufe"])
+		_anfang_summieren(verloren, ende["verloren"])
+		rest += float(ende["gold"]) / laeufe
+		taschen += float(ende["taschen"]) / laeufe
+		probe += absi(int(ende["probe"]))
+	print("Gold je Lauf: Start 150, %s, Rest %.0f (Probe: Abweichung %d)" % [_anfang_liste(konto, laeufe, "%+.0f"), rest, probe])
+	print("Käufe und Gebrautes je Lauf: %s. Teile übrig in den Taschen: %.1f" % [_anfang_liste(kaeufe, laeufe, "%.1f"), taschen])
+	var gruppen: Array = verloren.keys()
+	gruppen.sort_custom(func(a: String, b: String) -> bool: return verloren[a] > verloren[b])
+	print("Niederlagen je Lauf nach Gruppe: %s" % "; ".join(gruppen.slice(0, 8).map(func(g: String) -> String:
+		return "%s (%.2f)" % [g, float(verloren[g]) / laeufe])))
+	if not enden.is_empty():
+		print("Lauf 0 am Ende: Materialien %s" % enden[0]["materialien"])
+		for zeile: String in enden[0]["ausruestung"]:
+			print("  " + zeile)
+
+
+static func _anfang_liste(werte: Dictionary, laeufe: int, form: String) -> String:
+	var teile: Array[String] = []
+	for schluessel in werte:
+		teile.append(("%s " + form) % [schluessel, float(werte[schluessel]) / laeufe])
+	return ", ".join(teile)
+
+
 # --- PORTAL=1: Portal-Karten gegen Haupt-Abschnitte -----------------------------------
 
 ## Portal-Karten (PortalKarte.fuer_portal, wie im Spiel gewürfelt) je Zuschlag
@@ -2486,9 +3490,10 @@ static func serien_boss_zaehlt(party: Array, gegner_stufe: int) -> bool:
 
 ## Kampf mit dem Stand, den die Party mitbringt (wie battle_scene._ready:
 ## Wunden und Brand/Gift/Blutung bleiben, der Schrein-Segen wirkt auf diesen
-## Kampf), dazu Tränke aus dem eigenen Inventar.
+## Kampf), dazu Tränke aus dem eigenen Inventar. vorbereiten (optional) bekommt
+## den Battle vor dem Start (ANFANG=1: Hinterhalt, Aufträge).
 func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_value: int,
-		segen: StringName) -> Dictionary:
+		segen: StringName, vorbereiten := Callable()) -> Dictionary:
 	var battle := Battle.new()
 	battle.rng.seed = seed_value
 	for held in party:
@@ -2500,6 +3505,8 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 				held.add_status(wirkung[0], DungeonGenerator.SEGEN_RUNDEN, wirkung[1])
 	if _kampf_log:
 		battle.log_line.connect(func(text: String) -> void: print("      | " + text))
+	if vorbereiten.is_valid():
+		vorbereiten.call(battle)
 	battle.start(party, gegner)
 	battle.effekt.connect(_bruch_zaehlen)
 	_spur = {"r1": 0.0, "oneshot": 0, "flaeche": 0, "kontrolle": 0, "tote_r2": 0, "heiler_r2": 0, "aufbau": 0, "zuege": 0}

@@ -72,6 +72,16 @@ static func moegliche_basen(kategorie_id: StringName, level: int) -> Array[ItemB
 	return result
 
 
+## Kleinstes Level, auf dem es von dieser Kategorie etwas gibt (Fernkampf: 2).
+static func kleinstes_level(kategorie_id: StringName) -> int:
+	var kleinstes := 0
+	for base_id in kategorie(kategorie_id).get("bases", []):
+		var base := ItemLibrary.get_base(base_id)
+		if base != null and (kleinstes == 0 or base.min_tier < kleinstes):
+			kleinstes = base.min_tier
+	return maxi(1, kleinstes)
+
+
 ## Kosten: Gold wächst mit dem Item-Level (Welt-Kurve), Materialien nach
 ## Rezept in der gewählten Werkstoff-Stufe.
 static func kosten(kategorie_id: StringName, stufe: int, level: int) -> Dictionary:

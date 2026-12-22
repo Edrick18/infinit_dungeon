@@ -272,8 +272,13 @@ static func boss_ruf_id(archetype_id: StringName, escort_pool: Array[EnemyArchet
 	w.seed = WeltHash.mische([card_seed, archetype_id, &"ruf"])
 	return passend[w.randi_range(0, passend.size() - 1)]
 const STONE_ARMOR_BONUS := 8  ## Golem-Steinpanzer, bis Stumpf ihn bricht
-## Ab dieser Kartenstufe haben Bosse ihre Mechaniken (Stufe 1-2: sanfter Einstieg).
+## Lern-Treppe der Bosse: Standfestigkeit ab Stufe 1, dazu die Aufladung ab
+## BOSS_AUFLADUNG_AB, alles Übrige (Phasen, Ruf, Signatur, Besonderheit, vernichtende
+## Treffer) ab BOSS_MECHANICS_MIN_TIER. Die Stufe zählt samt Echo.
+const BOSS_AUFLADUNG_AB := 2
 const BOSS_MECHANICS_MIN_TIER := 3
+const BOSS_ERSTE_AUFLADUNG := 4        ## in diesem eigenen Zug holt ein Boss zum ersten Mal aus
+const BOSS_ERSTE_AUFLADUNG_FRUEH := 2  ## unter BOSS_MECHANICS_MIN_TIER: die Kämpfe sind kürzer
 
 ## Champion-Rarität: seltene, deutlich stärkere Einzelgegner mit
 ## zwei Modifikatoren und fetter Beute (ab Stufe 5).
@@ -625,6 +630,10 @@ static func boss_archetyp(card: DungeonCard, ebene: int,
 	var gross := GrosseBosse.auf_karte(card, ebene)
 	if gross != &"":
 		return EnemyLibrary.get_archetype(GrosseBosse.BOSSE[gross]["basis"])
+	# Ebenso der von Hand gesetzte Boss einer Ebene des Haupt-Dungeons (nie in Portalen).
+	var vorgabe := HauptDungeon.vorgabe_boss(ebene) if card.haupt_ebene >= 0 else &""
+	if vorgabe != &"":
+		return EnemyLibrary.get_archetype(vorgabe)
 	return gewuerfelt
 
 
@@ -781,12 +790,16 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		boss.stats.strength = roundi(boss.stats.strength * schlag)
 		boss.stats.intelligence = roundi(boss.stats.intelligence * schlag)
 		var escort_pool := EnemyLibrary.archetypes_for_biome(card.biome, false, grundstufe)
+		boss.is_boss = true
+		if tier < BOSS_MECHANICS_MIN_TIER:
+			boss.set_meta(Battle.BOSS_UMFANG,
+				Battle.BOSS_MIT_AUFLADUNG if tier >= BOSS_AUFLADUNG_AB else Battle.BOSS_NUR_STAND)
+			boss.charge_cooldown = BOSS_ERSTE_AUFLADUNG_FRUEH
 		# Boss-Mechaniken (ab Stufe 3): Phasen + Aufladung + Signature + Adds.
-		if tier >= BOSS_MECHANICS_MIN_TIER:
-			boss.is_boss = true
+		else:
 			boss.boss_signature = BOSS_SIGNATURES.get(archetype.id, &"")
 			boss.boss_besonderheit = BossBesonderheiten.waehlen(card.seed, ebene, archetype.id, tier)
-			boss.charge_cooldown = 4  # erster Spezialangriff nach ein paar Zügen
+			boss.charge_cooldown = BOSS_ERSTE_AUFLADUNG
 			boss.boss_add_id = escort_pool[rng.randi_range(0, escort_pool.size() - 1)].id
 			# Passender Ruf statt Zufall (eigener Würfel, der Haupt-Würfel oben
 			# bleibt gleich — bestehende Karten behalten ihre Begegnungen).
@@ -1094,7 +1107,10 @@ static func _compose_name(archetype: EnemyArchetype, modifiers: Array[EnemyModif
 			base_name = "%s-%s" % [base_name, variant["name"]]
 		else:
 			base_name = variant["name"] + base_name.to_lower()
-	var name := region_prefix + base_name
+	# Bei Namen aus zwei Wörtern gehört die Region vor das zweite
+	# („Verfluchter Wald-Bock“); die englische ist selbst ein Wort und bleibt vorn.
+	var luecke := base_name.rfind(" ") + 1 if region_prefix.ends_with("-") else 0
+	var name := base_name.insert(luecke, region_prefix)
 	if element != Enums.Element.NONE:
 		var element_block := _element_block_for(element)
 		if element_block != null:

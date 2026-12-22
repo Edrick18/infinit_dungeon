@@ -39,7 +39,8 @@ const ERWEITERUNG_AUFSCHLAG := 50
 const ZUGANG_UEBER_PARTY := 5
 
 ## "ebenen_version" eines Laufs: Karten-Lauf mit endlosen Ebenen bzw. Lauf im
-## Haupt-Dungeon (GameState.EBENEN_VERSION). Ältere zählten die Ebenen anders.
+## Haupt-Dungeon. Ältere zählten die Ebenen anders. Neuere als LAUF_HAUPT
+## (GameState.EBENEN_VERSION) laden genauso, 4 = feste Vorgaben für Ebene 5 und 14.
 const LAUF_KARTE := 2
 const LAUF_HAUPT := 3
 

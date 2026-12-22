@@ -18,11 +18,11 @@ const REIHE: Array[StringName] = [&"ahnin", &"koenig", &"schmied", &"wurm", &"gl
 ## Schlüssel aus Stil3D.PAL. `rune`: zusätzliche Belohnung beim ersten Sieg.
 const BOSSE := {
 	&"ahnin": {"ebene": 14, "basis": &"kristallkoenigin", "farbe": "kristall",
-		"hp": 4.4, "schaden": 3.7, "rune": &"",
+		"hp": 6.6, "schaden": 2.45, "rune": &"",
 		"name": ["Die Blinde Ahnin", "The Blind Ancestress"],
 		"titel": ["Mutter der stillen Wasser", "Mother of the Still Waters"],
-		"regel": ["Gezeiten: Zwei Runden Ebbe, zwei Runden Flut. In der Ebbe richten alle mehr Schaden an, in der Flut weniger.",
-			"Tides: two rounds of ebb, two rounds of flood. During ebb everyone deals more damage, during flood less."]},
+		"regel": ["Gezeiten: Zwei Runden Ebbe, alle direkten Treffer +30 % Schaden und doppelter Verlust an Standfestigkeit. Dann zwei Runden Flut, −25 % Schaden und kein Verlust. Ihre Aufladung ist ausgenommen.",
+			"Tides: two rounds of ebb, all direct hits +30% damage and double poise loss. Then two rounds of flood, −25% damage and no poise loss. Her charge-up is exempt."]},
 	&"koenig": {"ebene": 29, "basis": &"nekromant", "farbe": "gold",
 		"hp": 3.7, "schaden": 5.5, "rune": &"",
 		"name": ["Der Leere König", "The Hollow King"],

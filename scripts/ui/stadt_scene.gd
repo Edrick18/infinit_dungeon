@@ -99,15 +99,19 @@ func _ready() -> void:
 	# Autosave: jeder Aufenthalt in der Stadt sichert den Fortschritt — nur
 	# wenn sich etwas geändert hat (Start und Laden schreiben nichts).
 	GameState.autosave()
-	# Onboarding: der Spiel-Loop in einem Absatz (einmal pro Spielstand). Gibt es
-	# vom Laden etwas zu melden, kommt er erst beim nächsten Besuch: Zwei
-	# Hinweise lägen übereinander.
+	# Onboarding: Bedienung und Orte (einmal pro Spielstand). Gibt es vom Laden
+	# etwas zu melden, kommt er erst beim nächsten Besuch: Zwei Hinweise lägen
+	# übereinander.
 	if GameState.lade_hinweis_text().is_empty() and GameState.first_time("menu"):
 		UiTheme.show_hint(self, Loc.pick("Willkommen in Mapbound Depths!",
-			"Welcome to Mapbound Depths!"), Loc.pick(
-			"Dein Loop: Am DUNGEON-TOR den Dungeon betreten, drinnen kämpfen und looten, jede dritte Ebene ist eine Boss-Ebene. Nach jedem Boss gibt es die Wahl: weiter hinab oder zurück in die Stadt — der Dungeon ist endlos tief. Der tiefste besiegte Boss bestimmt, bis zu welcher Ebene der Einstieg möglich ist. Auf manchen Ebenen steht ein PORTAL in eine eigene Portal-Karte.\n\nZwischendurch: In TAVERNE, beim HÄNDLER und in der SCHMIEDE Helden anheuern, einkaufen und schmieden, am LAGERFEUER Skills aus Bausteinen bauen und Ausrüstung anlegen. Esc öffnet das Stadt-Menü (Lexikon, Speichern, Hauptmenü).",
-			"Your loop: enter the dungeon at the DUNGEON GATE, fight and loot inside, every third floor is a boss floor. After each boss you get the choice: descend further or return to town — the dungeon is endlessly deep. The deepest boss defeated determines up to which floor you can enter. On some floors a PORTAL leads to a portal map of its own.\n\nIn between: recruit heroes at the TAVERN, shop at the MERCHANT and forge at the SMITHY, build skills from blocks and equip loot at the CAMPFIRE. Esc opens the town menu (encyclopedia, save, main menu)."))
+			"Welcome to Mapbound Depths!"), willkommen_text())
 	_lade_hinweis_zeigen()
+
+
+static func willkommen_text() -> String:
+	return Loc.pick("WASD oder Pfeiltasten: laufen  ·  [%s]: betreten\n\nDUNGEON-TOR: in den Dungeon hinab\nTAVERNE: Helden anheuern\nHÄNDLER: Tränke, Material und Ausrüstung kaufen\nSCHMIEDE: Ausrüstung schmieden\nLAGERFEUER: Skills bauen, Ausrüstung anlegen, Tränke einpacken\n\nJede dritte Ebene ist eine Boss-Ebene.\nEsc: Stadt-Menü mit Lexikon und Speichern.",
+		"WASD or arrow keys: walk  ·  [%s]: enter\n\nDUNGEON GATE: down into the dungeon\nTAVERN: recruit heroes\nMERCHANT: buy potions, material and equipment\nSMITHY: forge equipment\nCAMPFIRE: build skills, equip gear, pack potions\n\nEvery third floor is a boss floor.\nEsc: town menu with encyclopedia and saving.") \
+		% Settings.key_name(&"interact")
 
 
 ## Meldung vom Laden (Sicherung geladen / Datei unlesbar), einmal anzeigen.
@@ -446,7 +450,7 @@ func _portal() -> void:
 	_einstieg_zeigen()
 
 
-## Einstiegsfenster: tiefster Boss, offene große Bosse, letzter Lauf, darunter
+## Einstiegsfenster: tiefster Boss, offene große Bosse, Tränke, letzter Lauf, darunter
 ## der Start-Knopf mit der gewählten Ebene. A/D auf ihm (oder ‹ ›) geht einen
 ## Abschnitt weiter, die beiden Knöpfe darunter springen an die Enden. Ohne
 ## besiegten Boss gibt es nur Ebene 1. Die Zeilen stehen in einer Scroll-Liste:
@@ -456,6 +460,7 @@ func _einstieg_zeigen() -> void:
 	var zeilen: Array[String] = [Loc.pick("Noch kein Boss besiegt.", "No boss defeated yet.") if tiefste <= 0
 		else Loc.pick("Tiefster besiegter Boss: Ebene %d", "Deepest boss defeated: floor %d") % tiefste]
 	zeilen.append_array(grosse_bosse_zeilen())
+	zeilen.append(traenke_zeile())
 	zeilen.append_array(portal_zeilen())
 	var box := wahl_zeigen(ort_name(&"portal"), [[einstieg_knopf_text(0), _einstieg_starten]], zeilen)
 	var liste := Bildschirm.liste_einbauen(box)
@@ -583,6 +588,23 @@ static func grosse_bosse_zeilen() -> Array[String]:
 	return zeilen
 
 
+## „Tränke im Inventar: Aldric 4 · Mira 0 · Vorrat: 6“: was in den Dungeon mitkommt
+## und was in der Stadt bleibt. Es zählen die eigenen Helden, bei einem Co-op-Gast nur
+## der, den er zum Host mitgebracht hat.
+static func traenke_zeile() -> String:
+	var helden := GameState.eigene_helden()
+	if Net.is_guest() and Net.mein_held() != null:
+		helden = [Net.mein_held()]
+	var teile: Array[String] = []
+	for held in helden:
+		teile.append("%s\u00a0%d" % [held.display_name, held.items.size()])  # Name und Zahl nie getrennt umbrechen
+	var vorrat := 0
+	for id in GameState.consumables:
+		vorrat += GameState.consumable_count(id)
+	teile.append(Loc.pick("Vorrat:\u00a0%d", "Stock:\u00a0%d") % vorrat)
+	return Loc.pick("Tränke im Inventar: ", "Potions in inventory: ") + "  ·  ".join(teile)
+
+
 ## Zeilen zum letzten Lauf mit Ausgang und Bilanz (leer, wenn es noch keinen
 ## gab). Läufe aus der Zeit der Karten nennen keinen Einstieg.
 static func portal_zeilen() -> Array[String]:
@@ -643,7 +665,7 @@ func _gast_portal() -> void:
 				fenster_schliessen()
 				herkunft = &"portal"
 				Net.request_dungeon_join()],
-	], [ebene_text])
+	], [ebene_text, traenke_zeile()])
 
 
 ## In ein Menü wechseln; zurück steht der Held wieder vor `von`.

@@ -57,6 +57,7 @@ func _initialize() -> void:
 	await _test_party_zustand()
 	await _test_fokus_tafel()
 	await _test_ui_groesse()
+	await _test_liste_kommt_zur_ruhe()
 	await _test_fensterbewegung()
 	failures += waechter.fehler_melden()
 	_ende()
@@ -1073,6 +1074,194 @@ func _test_reste_paket5() -> void:
 	_check(not normal.text.contains("\n"), "normale Labels bleiben unberührt")
 	tip.queue_free()
 	normal.queue_free()
+	await _bilder(1)
+
+
+## HoehenListe an ihren Kippstellen: ein Text, der je nach Breite in eine oder
+## zwei Zeilen passt, und Inhalte knapp unter und über der Höchsthöhe, dazu ein
+## umbrechender Text außerhalb der Liste, bei allen Größen der Oberfläche. Jede
+## kommt mit wenigen Schritten zur Ruhe. Bis 2026-12-22 schaukelten sich Breite
+## und Höhe endlos auf (Absturz im Sieg-Fenster).
+func _test_liste_kommt_zur_ruhe() -> void:
+	print("Scroll-Liste kommt an den Kippstellen zur Ruhe:")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var breite := int(ThemeDB.fallback_font.get_string_size(KIPP_TEXT, HORIZONTAL_ALIGNMENT_LEFT, -1, ui_theme.SCHRIFT_TEXT).x)
+	var faktor_vorher := root.content_scale_factor
+	var bild_vorher := root.size
+	root.size = Vector2i(1280, 720)
+	for groesse: float in [1.0, 1.15, 1.3]:
+		root.content_scale_factor = groesse
+		await _bilder(2)
+		var probe := _kipp_fenster(breite + 30, 120)
+		await _bilder(3)
+		var grenze := int(probe["liste"].hoechsthoehe())
+		probe["szene"].queue_free()
+		# [Zeilenbreite, Füllhöhe, Seitenwechsel, Text unter der Liste]. Beim
+		# Wechsel kommt die Liste erst nach einer breiteren Seite ins Bild.
+		var faelle: Array = []
+		for b in range(breite - 24, breite + 25, 4):
+			for wechsel: bool in [false, true]:
+				faelle.append([b, 120, wechsel, false])
+				faelle.append([b, 120, wechsel, true])
+		# Bei breite - 28 bricht der Text unter der Liste nur ohne Balken um: Der
+		# Balken macht das Fenster breiter und damit die Höchsthöhe größer.
+		for b in [breite - 28, breite - 6, breite + 6]:
+			for h in range(grenze - 76, grenze + 13, 8):
+				faelle.append([b, h, false, true])
+				faelle.append([b, h, true, true])
+		var meiste := 0
+		var gescrollt := 0
+		var gehalten := 0
+		var fehler: Array[String] = []
+		for fall: Array in faelle:
+			var f := _kipp_fenster(fall[0], fall[1], fall[3], breite + 60 if fall[2] else 0)
+			await _bilder(3)
+			if fall[2]:
+				(f["davor"] as Control).visible = false
+				(f["seite"] as Control).visible = true
+				await _bilder(3)
+			var bis_hier: int = f["schritte"][0]
+			await _bilder(2)
+			var liste: ScrollContainer = f["liste"]
+			var schritte: int = f["schritte"][0]
+			meiste = maxi(meiste, schritte)
+			gescrollt += 1 if liste.laeuft_ueber() else 0
+			gehalten += 1 if liste._grenze_an < INF else 0
+			var was := _liste_maengel(f)
+			if schritte > liste.SCHRITTE_JE_BILD or schritte != bis_hier:
+				was += " keine Ruhe (%d)" % schritte
+			if not was.is_empty():
+				fehler.append("%d×%d %s:%s" % [fall[0], fall[1], "nach Wechsel" if fall[2] else "frisch", was])
+			f["szene"].queue_free()
+		_check(fehler.is_empty() and gescrollt >= 4 and gescrollt <= faelle.size() - 20,
+			"%d %%: %d Größen, höchstens %d Anpassungen, %d mit Balken, davon %d gehalten %s"
+			% [roundi(groesse * 100.0), faelle.size(), meiste, gescrollt, gehalten, fehler.slice(0, 4)])
+	root.content_scale_factor = faktor_vorher
+	root.size = bild_vorher
+	await _bilder(2)
+	await _test_liste_waechst_und_schrumpft()
+	await _test_liste_sicherung()
+
+
+const KIPP_TEXT := "Neuer Klotz: Blitz — trifft das Ziel und springt auf einen zweiten Gegner über"
+
+
+## Fenster mit einer Liste (Füllfläche und umbrechender Text), auf Wunsch mit
+## demselben Text darunter (aussen) und hinter einer Seite "davor" dieser Breite.
+## "schritte" zählt die Änderungen ihrer Mindestgröße.
+func _kipp_fenster(breite: int, hoehe: int, aussen := true, davor := 0) -> Dictionary:
+	var bildschirm = load("res://scripts/ui/bildschirm.gd")
+	var szene := Control.new()
+	szene.theme = load("res://scripts/ui/ui_theme.gd").get_theme()
+	szene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(szene)
+	var fenster: Dictionary = bildschirm.fenster(szene)
+	var seite := VBoxContainer.new()
+	(fenster["tafel"] as PanelContainer).add_child(seite)
+	var erste := Control.new()
+	erste.custom_minimum_size = Vector2(davor, 300)
+	erste.visible = davor > 0
+	(fenster["tafel"] as PanelContainer).add_child(erste)
+	seite.visible = davor == 0
+	seite.add_child(bildschirm.fenster_titel("Aufstieg"))
+	var block := Control.new()
+	block.custom_minimum_size = Vector2(breite, hoehe)
+	seite.add_child(block)
+	var texte: Array[Label] = []
+	var liste: ScrollContainer = null
+	for i in 2 if aussen else 1:
+		var label := Label.new()
+		label.text = KIPP_TEXT
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		seite.add_child(label)
+		texte.append(label)
+		if i == 0:
+			liste = bildschirm.liste_einbauen(seite)
+	var schritte := [0]
+	liste.minimum_size_changed.connect(func() -> void:
+		schritte[0] += 1
+		if schritte[0] == 400:  # sonst hinge der Test hier fest
+			for label in texte:
+				label.text = "")
+	return {"szene": szene, "tafel": fenster["tafel"], "seite": seite, "liste": liste, "texte": texte,
+		"block": block, "schritte": schritte, "davor": erste}
+
+
+## Balken und sein Platz genau bei Überlauf, sonst steht der ganze Inhalt da;
+## kein Text abgeschnitten, das Fenster im Bild. Leer, wenn alles stimmt.
+func _liste_maengel(f: Dictionary) -> String:
+	var liste: ScrollContainer = f["liste"]
+	var was := ""
+	var ueber: bool = liste.laeuft_ueber()
+	var inhalt: float = liste.liste.get_combined_minimum_size().y
+	if liste.get_v_scroll_bar().visible != ueber:
+		was += " Balken %s bei Überlauf %s" % [not ueber, ueber]
+	if (liste._rand.get_theme_constant("margin_right") > liste.POLSTER) != ueber:
+		was += " Balkenplatz falsch"
+	if not ueber and inhalt > liste.size.y + 0.5:
+		was += " Inhalt %d in %d" % [int(inhalt), int(liste.size.y)]
+	for label: Label in f["texte"]:
+		if is_instance_valid(label) and label.is_visible_in_tree() and label.size.y + 0.5 < label.get_minimum_size().y:
+			was += " Text abgeschnitten"
+	if not root.get_visible_rect().encloses((f["tafel"] as Control).get_global_rect()):
+		was += " Fenster ragt hinaus"
+	return was
+
+
+## Zeilen kommen dazu, gehen weg, die Seite wechselt; der Fokus scrollt mit.
+func _test_liste_waechst_und_schrumpft() -> void:
+	var f := _kipp_fenster(500, 100)
+	var liste: ScrollContainer = f["liste"]
+	await _bilder(3)
+	var klein := liste.size.y
+	_check(not liste.laeuft_ueber() and _liste_maengel(f).is_empty(), "kurze Liste: kein Balken%s" % _liste_maengel(f))
+	var knoepfe: Array[Button] = []
+	for i in 30:
+		var knopf := Button.new()
+		knopf.text = "Zeile %d" % i
+		liste.liste.add_child(knopf)
+		knoepfe.append(knopf)
+	await _bilder(3)
+	_check(liste.laeuft_ueber() and _liste_maengel(f).is_empty(), "30 Zeilen dazu: Balken da%s" % _liste_maengel(f))
+	knoepfe[29].grab_focus()
+	await _bilder(2)
+	_check(liste.get_global_rect().grow(1.0).encloses(knoepfe[29].get_global_rect()) and liste.scroll_vertical > 0,
+		"der Fokus auf der letzten Zeile scrollt sie ins Bild")
+	knoepfe[0].grab_focus()
+	await _bilder(2)
+	_check(liste.get_global_rect().grow(1.0).encloses(knoepfe[0].get_global_rect()), "und zurück zur ersten")
+	(f["seite"] as Control).visible = false
+	await _bilder(2)
+	(f["seite"] as Control).visible = true
+	await _bilder(2)
+	_check(liste.laeuft_ueber() and _liste_maengel(f).is_empty(), "Seite weg und wieder da: wie vorher%s" % _liste_maengel(f))
+	for knopf in knoepfe:
+		knopf.queue_free()
+	await _bilder(3)
+	_check(not liste.laeuft_ueber() and is_equal_approx(liste.size.y, klein) and _liste_maengel(f).is_empty(),
+		"Zeilen wieder weg: so hoch wie am Anfang (%d px), Balken und sein Platz weg%s" % [int(liste.size.y), _liste_maengel(f)])
+	f["szene"].queue_free()
+	await _bilder(1)
+
+
+## Inhalt, der auf jede Änderung der Liste selbst die Höhe wechselt: Nach
+## SCHRITTE_JE_BILD Anpassungen bleibt die größere Höhe stehen.
+func _test_liste_sicherung() -> void:
+	var f := _kipp_fenster(500, 100)
+	var liste: ScrollContainer = f["liste"]
+	var block: Control = f["block"]
+	await _bilder(3)
+	var rufe := [0]
+	liste.minimum_size_changed.connect(func() -> void:
+		rufe[0] += 1
+		if rufe[0] < 400:
+			block.custom_minimum_size.y = 100.0 if block.custom_minimum_size.y > 125.0 else 150.0)
+	block.custom_minimum_size.y = 150.0
+	var gross: float = liste.liste.get_combined_minimum_size().y
+	await _bilder(3)
+	_check(rufe[0] <= liste.SCHRITTE_JE_BILD + 2 and is_equal_approx(liste.size.y, gross),
+		"Sicherung: nach %d Anpassungen ist Schluss, die größere Höhe bleibt (%d px)" % [rufe[0], int(liste.size.y)])
+	f["szene"].queue_free()
 	await _bilder(1)
 
 

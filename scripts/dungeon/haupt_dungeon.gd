@@ -9,7 +9,7 @@ extends RefCounted
 ## Parameter als flüchtige DungeonCard (karte_fuer); gespeichert wird sie nie.
 ## Das Echo besiegter Bosse setzt GameState nachträglich auf die Karte.
 ##
-## Wer WELT_SEED, KURVE, WeltHash oder eine Konstante des Generators ändert,
+## Wer WELT_SEED, KURVE, VORGABEN, WeltHash oder eine Konstante des Generators ändert,
 ## verändert die Welt aller Spieler: neue Prüfsumme im Test und
 ## Net.PROTOCOL_VERSION + 1.
 
@@ -32,8 +32,21 @@ const BIOME_ANFANG: Array[Enums.Biome] = [Enums.Biome.FOREST, Enums.Biome.CAVE,
 ## endlosem Rechnen bei unsinnigen Ebenen aus Spielstand oder Netz.
 const BLOCK_DECKEL := 100000
 
-## Ebenen der Welt-Prüfsumme: Anfang, erste Bosse, Blockgrenzen, Tiefe.
-const PRUEFSUMME_EBENEN := [0, 1, 2, 5, 8, 9, 10, 14, 29, 30, 59, 100, 299]
+## Von Hand gesetzte Ebenen: Index » was dort fest steht. Nur das Genannte
+## weicht vom Wurf ab, die Würfe selbst laufen weiter; alle übrigen Ebenen
+## bleiben dadurch, wie sie sind. Gilt nie für Portal-Karten.
+##   "art"        DungeonGenerator.EbenenArt der Ebene (nie auf Boss-Ebenen)
+##   "boss"       Grundtyp des Bosses (nie auf den Ebenen der GrosseBosse)
+##   "truhen_max" höchste Seltenheit der gewöhnlichen Truhen
+const VORGABEN := {
+	0: {"truhen_max": Enums.Rarity.RARE},                # Ebene 1
+	4: {"art": DungeonGenerator.EbenenArt.LABYRINTH},    # Ebene 5
+	5: {"boss": &"verfluchtbock"},                       # Ebene 6
+	13: {"art": DungeonGenerator.EbenenArt.ARENA},       # Ebene 14
+}
+
+## Ebenen der Welt-Prüfsumme: Anfang samt Vorgaben, erste Bosse, Blockgrenzen, Tiefe.
+const PRUEFSUMME_EBENEN := [0, 1, 2, 4, 5, 8, 9, 10, 13, 14, 29, 30, 59, 100, 299]
 
 static var _biome: Array[Enums.Biome] = []  ## Biom je Block, wächst bei Bedarf
 static var _pruefsumme := -1
@@ -84,6 +97,23 @@ static func abschnitt_fuer_stufe(s: int) -> int:
 ## Einstiegsebene zu einer Stufe: Anfang des Abschnitts, ein Vielfaches von 3.
 static func ebene_fuer_stufe(s: int) -> int:
 	return DungeonGenerator.BOSS_ALLE * abschnitt_fuer_stufe(s)
+
+
+# --- Vorgaben einzelner Ebenen --------------------------------------------------------
+
+## Fester Boss-Grundtyp dieser Ebene, &"" = keine Vorgabe (es gilt der Wurf).
+static func vorgabe_boss(ebene: int) -> StringName:
+	return (VORGABEN.get(ebene, {}) as Dictionary).get("boss", &"")
+
+
+## Feste Art dieser Ebene (DungeonGenerator.EbenenArt), -1 = keine Vorgabe.
+static func vorgabe_art(ebene: int) -> int:
+	return int((VORGABEN.get(ebene, {}) as Dictionary).get("art", -1))
+
+
+## Höchste Seltenheit der gewöhnlichen Truhen dieser Ebene (ohne Vorgabe Legendär).
+static func truhen_max(ebene: int) -> int:
+	return int((VORGABEN.get(ebene, {}) as Dictionary).get("truhen_max", Enums.Rarity.LEGENDARY))
 
 
 # --- Blöcke und Biome ---------------------------------------------------------------
@@ -169,8 +199,8 @@ static func ist_einstieg(ebene: int, tiefste_ebene: int) -> bool:
 # --- Welt-Prüfsumme -----------------------------------------------------------------
 
 ## Prüfsumme über Kurve und Beispiel-Ebenen (ohne Portale): Host und Gast
-## vergleichen sie beim Verbinden. Erzeugt beim ersten Aufruf 13 Ebenen (sechs
-## davon normal, die übrigen sind Boss-Gänge) und merkt sich das Ergebnis.
+## vergleichen sie beim Verbinden. Erzeugt beim ersten Aufruf 15 Ebenen (sieben
+## davon Boss-Gänge) und merkt sich das Ergebnis.
 static func pruefsumme() -> int:
 	if _pruefsumme >= 0:
 		return _pruefsumme

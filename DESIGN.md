@@ -329,7 +329,8 @@ Effekte addieren flach, Eigenschaften multiplizieren und tragen einen Schadensfa
 
 ### Freischaltung
 - **49 universelle Klötze** über das Charakter-Level — Level 1 das Fundament (Waffenangriff,
-  Zauber, Selbst, Zusatztreffer, Feuer, Heilig), Level 2–20 jedes Level einer, danach alle 1–4
+  Zauber, Selbst, Zusatztreffer, Feuer, Heilig), Level 2–20 jedes Level einer (außer Level 10: dort der vierte
+  Skill-Platz, Blitz kommt seit 2026-12-22 schon auf Level 8), danach alle 1–4
   Level bis Blutpreis auf 40. Reinigen (29) und Beschwörung (32) liegen seit „Beute und Fortschritt“
   dazwischen (vorher 50 und 60). Der Level-up nennt sie.
 - **81 Waffen-Klötze** über das Waffen-Training (s. o.).
@@ -494,7 +495,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   und ihre Begleiter sind nicht betroffen.
 - **Gruppen-Rollen (`scripts/combat/gruppen_rollen.gd`, Stand „Kampf, zweiter Teil“):** ab Stufe 4 hat
   eine normale Gruppe ab 2 Gegnern mit 65 % Chance genau ein Mitglied mit Rolle (steht im Namen,
-  ×1,2 Beute). Gegenweg jeder Rolle: den Träger ausschalten (auch mit dem einfachen Angriff) oder die
+  ×1,2 Beute). Auf Stufe 4 (Ebene 7 bis 9) sind es nur Leibwache und Parierer, ab Stufe 5 alle. Gegenweg jeder Rolle: den Träger ausschalten (auch mit dem einfachen Angriff) oder die
   Rolle mit einem konzentrierten Treffer aufheben.
   - Leibwache: fängt mit 60 % einen Einzeltreffer auf jeden anderen Verbündeten ab (ohne
     HP-Schwelle); ein abgefangener Treffer richtet nur 50 % an. Flächen werden nicht umgelenkt.
@@ -590,6 +591,12 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   eine Stärke aus dem Baukasten, fest aus Seed und Boss-Art: vierte Phase (15 %), Kombo aus dem Biom, zweite
   Signatur-Stufe oder Aufladung alle 3 Züge. Sim (N=200, gleiches Level): 50 » 87→86 %,
   100 » 73→67 %, 150 » 64→58 %, 200 » 80→74 %; unter 50 unverändert.
+- **Lern-Treppe (Lutz 2026-12-22):** Jeder Boss hat Auftritt, Standfestigkeit und Bosswerte (`is_boss`), die übrigen
+  Mechaniken kommen nacheinander: Stufe 1 (Ebene 3) nur Standfestigkeit, Stufe 2 (Ebene 6) dazu die Aufladung, ab
+  Stufe 3 (Ebene 9) auch Phasen, Ruf, Signatur, Krit-Bonus und das Zeitfenster nach der Aufladung. Das gilt genauso
+  in Portalen. Auf Ebene 6 steht fest der Verfluchte Bock (`HauptDungeon.VORGABEN`): Feuer ist dort nicht mehr die
+  beste Wahl. **Messstand** (Sieg im ersten Versuch, vier Neulinge mit ein bis zwei gebauten Klötzen): Ebene 3 und 6
+  100 %, Ebene 9 95 %, Ebene 12 84 %; reine Startpakete schaffen Ebene 12 zu 41 %.
 - **Brechen und entladen (Lutz 2026-12-20):** Ein Bosskampf soll Entscheidungen verlangen, nicht nur
   dauern; nur auf die Aufladung zu verteidigen ist Reagieren, keine Strategie, und kein Boss darf
   neue Skills voraussetzen. Jeder Boss hat **Standfestigkeit** (`Battle.STAND_PUNKTE` = 12): jeder
@@ -599,8 +606,10 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Leiste wieder voll. Weil das Fenster erst mit der nächsten Runde beginnt, steht es beim Befehlen
   fest und gibt jedem Helden genau einen Zug. **Konzentrieren** gibt dafür +100 % je Zug (bis +200 %,
   vorher +50 %). Die Entscheidung je Runde: brechen, ansparen oder heilen.
-- **Aufladung:** alle 4 eigenen Züge ein angekündigter Flächenangriff (×1,25), Betäuben oder Brechen
-  verhindert ihn.
+- **Aufladung:** alle 4 eigenen Züge ein angekündigter Flächenangriff; Betäuben, Einfrieren oder Brechen verhindert
+  ihn. Wucht (seit 2026-12-22): ×2 bis Stufe 7, danach auslaufend (1,75 auf Stufe 8 bis 1,25 ab Stufe 15), so lädt kein
+  Boss mit wachsender Stufe oder Echo spürbar schwächer auf (Test: höchstens 3 % Rückgang je Stufe). Große Bosse immer
+  ×1,25. Auf Stufe 2 kritisiert sie nie. Magier und Heiler kann sie ab Ebene 9 aus voller HP fällen.
 - **Bannwelle** ab Stufe 20: hebt Helden-Buffs auf und Boss-Debuffs ab, sobald sich das lohnt.
   Konzentration lässt sie stehen und zählt nicht als Anlass.
 - **Vernichtende Treffer:** +10 % Krit, Krit ×2. Kontrolle: halbe Chance, +50 % Resistenz je Erfolg.
@@ -641,9 +650,20 @@ zusätzlichen Merkmalen.
 - **Messstand 2026-12-22** (100 bis 140 Kämpfe je Boss, Schwankung rund ±10 Punkte): 33–42 % Siege, 10–13 Runden, 2,3–2,9 Gefallene
   je Kampf; mit drei Leveln mehr 45–83 %. Im ganzen Abstieg (`PFAD=1`, 4 Läufe, Ebene 1–150, mit Portalen) fielen
   16 von 38 im ersten Versuch, im Schnitt 1,05–1,75 Versuche je Abschnitt.
+- **Die Blinde Ahnin** ist der erste große Boss und lehrt das Lesen einer Regel (neu eingestellt 2026-12-22): zwei
+  Runden Ebbe (direkte Treffer +30 % auf beiden Seiten, Treffer nehmen ihr doppelt Standfestigkeit), zwei Runden Flut
+  (−25 %, kein Verlust an Standfestigkeit), ihre Aufladung ist ausgenommen. Vier Bedingungen gelten zusammen, wer an ihr
+  dreht, misst sie neu: (a) kein Treffer ohne Krit fällt einen vollen Tank mit seltener Ausrüstung auf Level 9
+  (höchster 98 %); (b) die Regel zu befolgen bringt mindestens 10 Punkte mehr Siege, als sie zu ignorieren (+14 auf
+  Level 9, +12 auf Level 11); (c) Kenner gewinnen 30 bis 40 % im ersten Versuch (`ANFANG=1`: 41 % bei 200 Läufen, ±7);
+  (d) rund 13 Runden. Neulinge verlieren den ersten Versuch immer und brauchen im Schnitt 6. **Offen:** Bei Schmied, Glocke, Wurzelvater, Hirsch
+  und Torwächter bringt das Befolgen der Regel in der Simulation keinen messbaren Vorteil (eigenes Paket).
+- **Bilanz:** Nach einer Niederlage gegen einen Boss nennt das Fenster Brüche, Aufladungen und verhinderte Aufladungen
+  (`Battle.bilanz`), nur Zahlen, kein Tipp.
 - **Erster Sieg** (`GameState.boss_besiegt`, genau einmal je Boss, auch bei überlegener Party): Gold
   `Scaling.gold_preis(600, Boss-Stufe)` (Ebene 15 rund 1 900, Ebene 150 rund 66 000), auf Ebene 75 und 150 dazu
-  eine Rune, und die Trophäe in der Stadt. Gebucht wird sofort im Kampf, nicht erst im Rastlager. Bosse in
+  eine Rune, und die Trophäe in der Stadt. Die Ahnin gibt zusätzlich einmalig ein seltenes Teil mit sicherem
+  Wandel-Affix, passend zu einem Helden der Party (sonst erst ab Itemstufe 10). Gebucht wird sofort im Kampf, nicht erst im Rastlager. Bosse in
   Portal-Karten sind nie dabei.
 - **Alte Spielstände:** Auch bei tiefem Einstieg gilt keiner der zehn als besiegt. Ein schon vorhandenes Echo
   bleibt gespeichert, wirkt aber erst nach dem ersten Sieg (`GameState.echo_wirksam`).
@@ -698,7 +718,7 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
   (STIL-3D.md 5b), der Ort im Namen neigt den Grundriss.
 - **Gleiche Welt überall:** Seeds im Weltinhalt gehen über `WeltHash` (nie Godots `hash()`), die
   Zufallsströme bleiben `RandomNumberGenerator`. `HauptDungeon.pruefsumme()` fasst Kurve und
-  13 Beispiel-Ebenen zusammen. **Regel:** Wer `WELT_SEED`, `KURVE`, `WeltHash` oder eine Konstante des
+  15 Beispiel-Ebenen zusammen. **Regel:** Wer `WELT_SEED`, `KURVE`, `WeltHash` oder eine Konstante des
   Generators oder die Tabelle der großen Bosse ändert, verändert die Welt aller Spieler — neue Prüfsumme im Test und
   `Net.PROTOCOL_VERSION` + 1.
 
@@ -726,6 +746,10 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
   sichern die Serie; mit hoher Serie lässt sich auf einer Ebene beliebig lange weiterkämpfen (Nachschub).
 
 ### Ebenen
+- **Feste Vorgaben am Anfang (Lutz 2026-12-22, `HauptDungeon.VORGABEN`):** Ebene 1 höchstens seltene Truhen, Ebene 5
+  Labyrinth, Ebene 6 Verfluchter Bock, Ebene 14 Arena als Probe vor der Ahnin. Die Würfel werden trotzdem gezogen, die
+  übrige Welt bleibt gleich. Ein Lauf, der davor mitten auf Ebene 5 oder 14 gespeichert wurde, beginnt diese Ebene neu
+  (`GameState.EBENEN_VERSION` 4). Der Test hält zusätzlich die Gegnergruppen von Ebene 1 bis 15 fest (`GRUPPEN_SOLL`).
 - **Aufbau:** Jede dritte Ebene ist eine **Boss-Ebene**, jeder fünfte Boss (Ebene 15, 30 …) ein **großer
   Boss** (Abschnitt 5) mit doppelter Beute. Normale Ebenen haben 3 Layouts (Höhlen,
   Räume, Tunnel), Größe 48×36, alle 5 Stufen +10 in beide Richtungen bis 88×76.
@@ -742,7 +766,8 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
   Gold und Drop-Chancen normaler Gegner steigen dafür so (`DungeonGenerator.beute_faktor`), dass eine
   Ebene so viel abwirft wie früher mit 6 + Stufe + 2 je Größenstufe Gruppen, mindestens wie mit 8 + 2
   je Größenstufe (Faktor ×2 auf Stufe 1, ×2,9 auf 10, ×7,6 ab 54). Drop-Chancen über 100 % geben
-  mehrere Drops. Bosse unverändert. Die normalen Kämpfe sind dafür zäher (Abschnitt 5).
+  mehrere Drops. Bosse bekommen bei Gold und XP bis Stufe 7 denselben Zuschlag, danach läuft er aus (Gold ab Stufe 19,
+  XP ab Stufe 22 keiner mehr); ihre Funde bleiben unverändert. Die normalen Kämpfe sind dafür zäher (Abschnitt 5).
 - **Erste Stufen:** Auf Stufe 1–2 gibt es weder Eliten noch Boss-Merkmale noch Mimics.
 - **Tiefe:** Alle 10 Ebenen beginnt eine neue Tiefe: dunkleres Licht und ab Tiefe 1 eine Kampfregel aus
   Seed und Tiefe (`Sonderregeln.tiefen_regel_fuer`), nur Regeln mit erreichter Mindeststufe — im
@@ -765,7 +790,7 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
 ### Ereignisse
 - **Ereignisse:** 4 Schreine (Heilung, Mana, Kraft, Schutz), Opferstein (15 % HP je Held für Beute) — alle per [E];
   Heil-/Manaschrein wirken nur, wenn jemandem HP/MP fehlen, sonst bleiben sie stehen,
-  Risiko-Truhe (50 % Beute + Medaille, 50 % Mimic).
+  Risiko-Truhe (seit 2026-12-22 ebenfalls per [E], nicht mehr bei Berührung: 50 % Beute + Medaille, 50 % Mimic).
 - **Seltene Ereignisse (2026-11-02, `scripts/dungeon/dungeon_ereignisse.gd`):** eigener Würfel je Ebene.
   Fahrender Händler (ab Gegnerstufe 3, 18 % je Ebene): 3–4 Tauschangebote nach Biom und Gegnerstufe
   (Werkstoff 3:2, Veredeln 4:1, Kräuter gegen Tränke, ab 10 manchmal Belebungselixier), je eines
@@ -909,10 +934,11 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
   Behalten-Liste des Auto-Verkaufs aus, auch bei ausgeschaltetem Auto-Verkauf. Neu würfeln lässt den gezielten
   Affix stehen (`Smith.reroll_wuerfelt`); gibt es nichts zu würfeln, ist der Knopf gesperrt.
   Spielstand: kein Versionssprung; ältere Spiele verlören nur die beiden Markierungen. Co-op: lokal je Spieler.
-- **Händler & Alchemist:** Tränke, Kräuter, Eisen-Werkstoffe, Ausrüstung gegen Gold (Art wählbar),
+- **Händler & Alchemist:** Tränke (einzeln oder 5×), Kräuter, Eisen-Werkstoffe, Ausrüstung gegen Gold (Art wählbar,
+  Preis `gold_preis(110, Level)`); die Schmiede kauft fehlendes Material auf Knopfdruck zum Händlerpreis,
   Brauen, 3 wechselnde Aufträge (Liefern, Jagen, Boss eines Bioms ab Stufe N; seit 2026-11-02 auch Grundtyp jagen,
   Elite mit Merkmal, Eigenheit auslösen, bestimmter Boss eines Bioms ab Stufe N — Ziele aus den Biomen
-  um den Party-Schnitt). Bosse zählen im Haupt-Dungeon und in Portal-Karten. Belohnung: 60 % Gold,
+  um den Party-Schnitt; bis Party-Level 5 nur Ziele, die bis Ebene 6 stehen). Bosse zählen im Haupt-Dungeon und in Portal-Karten. Belohnung: 60 % Gold,
   40 % Materialien.
 - **Funde je Kampf (2026-12-20, `LootGenerator.funde_deckeln`):** in der Regel bleiben höchstens
   2 Teile Gegenstände, 3 bei Champion, güldenem Gegner oder Boss (die seltensten). Alle übrigen werden

@@ -31,6 +31,9 @@ const AWARENESS_RANGE := {
 	Enums.Temperament.TERRITORIAL: 150.0,
 	Enums.Temperament.SKITTISH: 220.0,
 }
+## Felder zwischen einer neuen Arena-Welle und jedem Spieler: weiter, als
+## Gegner sehen (AWARENESS_RANGE, höchstens 8 Felder).
+const WELLEN_ABSTAND := 10
 ## Verfolgung: Gegner geben auf, wenn der Spieler weiter als Wahrnehmung ×
 ## AUFGEBEN_FAKTOR weg ist oder nach Sichtverlust die letzte bekannte
 ## Position abgesucht ist (SUCH_DAUER). Hysterese: anspringen erst wieder,
@@ -126,7 +129,7 @@ var _kehrt_zurueck := false  ## Rückkehr aus dem Portal läuft (gegen Doppeldru
 ## Kampf aus, solange der Held bei _ruhe_ort steht (_portal_ruhe_beginnen).
 var _ruhe_zeit := 0.0
 var _ruhe_ort := Vector2.ZERO
-## Nur Tests: fester Zufall für bewachte Truhe und Wunschbrunnen (-1 = echter Zufall).
+## Nur Tests: fester Zufall für Risiko-Truhe, bewachte Truhe und Wunschbrunnen (-1 = echter Zufall).
 var _zufall_seed := -1
 var _held_steht := true  ## dieser Frame ohne Bewegung (KI-Denkpause)
 ## Offenes Taschen-voll-Fenster (TaschenVoll) oder null.
@@ -204,8 +207,7 @@ func _ready() -> void:
 	_nachschub_timer = GegnerNachschub.nachschub_zeit(_nachschub_rng)
 	var bestand := GegnerNachschub.bestand(GameState.current_run, map, floor_index, FLOOR_ID_OFFSET)
 	# Arena: die nächste Welle rückt nach (der Host; Gäste bekommen den Bestand von ihm).
-	if not GameState.coop_guest_run and EbenenArten.nachruecken(map, bestand, GameState.current_run["defeated"],
-			floor_index, FLOOR_ID_OFFSET):
+	if not GameState.coop_guest_run and _welle_nachruecken(bestand):
 		_notify_coop_state()
 	for eintrag in bestand:
 		_gegner_hinzufuegen(int(eintrag[0]), Vector2i(int(eintrag[1]), int(eintrag[2])))
@@ -271,8 +273,9 @@ func _ready() -> void:
 	# Onboarding: Steuerung + Ziel beim allerersten Dungeon-Besuch.
 	if not GameState.coop_guest_run and GameState.first_time("dungeon"):
 		UiTheme.show_hint(self, Loc.pick("Dein erster Dungeon", "Your first dungeon"),
-			Loc.pick("Laufen mit WASD oder den Pfeiltasten, Mausrad zoomt. Gegner berühren startet den Kampf, Truhen sammelst du im Vorbeigehen ein.\n\nGegner sehen nur nach vorn: Erwischst du einen von HINTEN, bekommt deine Party eine freie Runde (Erstschlag). Erwischt dich ein Verfolger von hinten, schlägt er zuerst zu (Hinterhalt).\n\nDie Treppe führt eine Ebene tiefer — jede dritte Ebene ist eine Boss-Ebene, danach geht es endlos weiter. Fallen gibt es nicht. Eine Niederlage beendet den Lauf; XP und Beute bleiben.\n\n[%s] öffnet Tränke und Feldzauber." % Settings.key_name(&"open_feld"),
-			"Move with WASD or the arrow keys, mouse wheel zooms. Touching an enemy starts a battle; chests are collected as you walk by.\n\nEnemies only look ahead: catch one from BEHIND and your party gets a free round (preemptive strike). If a pursuer catches you from behind, it strikes first (ambush).\n\nThe stairs lead one floor down — every third floor is a boss floor, and after it the dungeon goes on endlessly. There are no traps. A defeat ends the run; XP and loot are kept.\n\n[%s] opens potions and field spells." % Settings.key_name(&"open_feld")))
+			Loc.pick("Laufen mit WASD oder den Pfeiltasten. Gegner berühren startet den Kampf, Truhen öffnen sich im Vorbeigehen. Schreine und andere Orte benutzt du mit [%s]. Die Treppe führt eine Ebene tiefer.\n\nGegner sehen nur nach vorn. Wer den anderen von hinten erwischt, schlägt zuerst zu (Erstschlag oder Hinterhalt).\n\nNach einem Kampf bleiben HP und MP, wie sie sind; ein Levelaufstieg füllt beide. Eine Niederlage beendet den Lauf, XP und Beute bleiben.",
+			"Move with WASD or the arrow keys. Touching an enemy starts a battle, chests open in passing. [%s] uses shrines and other places. The stairs lead one floor down.\n\nEnemies only look ahead. Whoever catches the other from behind strikes first (preemptive strike or ambush).\n\nAfter a battle HP and MP stay as they are; a level-up fills both. A defeat ends the run, XP and loot are kept.")
+			% Settings.key_name(&"interact"))
 
 	var style := DungeonWelt3D.karten_stil(card)
 	DungeonGenerator.tiefen_licht_anwenden(style, DungeonGenerator.tiefe(floor_index))
@@ -297,6 +300,11 @@ func _ready() -> void:
 	_gefangene_pruefen()
 	_bewachte_truhe_pruefen()
 	_arena_melden()
+	# Sofortsieg über die letzte Gruppe der Arena: seine Meldung überlebt das Neuladen.
+	var mitgebracht := String(GameState.current_run.get("meldung_nach_laden", ""))
+	GameState.current_run.erase("meldung_nach_laden")
+	if not mitgebracht.is_empty():
+		_show_message(mitgebracht)
 	var schluessel := _schluessel_text()
 	if not schluessel.is_empty():
 		Sfx.play(&"seltener_fund")
@@ -427,8 +435,15 @@ func _ebenen_chip() -> String:
 ## Arena: beim Wellenwechsel (und nach dem Sieg) eine kurze Meldung; die erste
 ## Welle steht schon im Hinweis beim Betreten der Ebene.
 func _arena_melden() -> void:
+	var text := _arena_meldung()
+	if not text.is_empty():
+		_show_message(text)
+
+
+## Der Text dazu, einmal je Wechsel (leer: nichts Neues).
+func _arena_meldung() -> String:
 	if map.ebenen_art != DungeonGenerator.EbenenArt.ARENA:
-		return
+		return ""
 	var defeated: Array = GameState.current_run["defeated"]
 	var aktuelle := EbenenArten.welle(map, defeated, floor_index, FLOOR_ID_OFFSET)
 	if not GameState.current_run.has("arena_gemeldet"):
@@ -437,9 +452,65 @@ func _arena_melden() -> void:
 	var schluessel := str(floor_index)
 	var zuletzt := int(gemeldet.get(schluessel, 0))
 	if aktuelle == zuletzt:
-		return
+		return ""
 	gemeldet[schluessel] = aktuelle
-	_show_message(EbenenArten.wellen_meldung(map, defeated, floor_index, FLOOR_ID_OFFSET))
+	return EbenenArten.wellen_meldung(map, defeated, floor_index, FLOOR_ID_OFFSET)
+
+
+## Host: Ist eine Welle besiegt, kommt die nächste in den Bestand, mit Abstand zu
+## allen Spielern auf der Ebene. true = etwas kam dazu.
+func _welle_nachruecken(bestand: Array) -> bool:
+	var spieler: Array[Vector2i] = [_pos_to_cell(player_pos)]
+	for wer in Net.remote_players:
+		if int(Net.remote_players[wer]["floor"]) == ort_id():
+			spieler.append(_pos_to_cell(Net.remote_players[wer]["pos"]))
+	var standen := bestand.size()
+	if not EbenenArten.nachruecken(map, bestand, GameState.current_run["defeated"], floor_index, FLOOR_ID_OFFSET):
+		return false
+	for i in range(standen, bestand.size()):
+		var cell := _wellen_platz(Vector2i(int(bestand[i][1]), int(bestand[i][2])), bestand, i, spieler)
+		bestand[i][1] = cell.x
+		bestand[i][2] = cell.y
+	return true
+
+
+## Feld für Gruppe `nr` einer neuen Welle: das aus dem Generator oder das nächste
+## daran mit WELLEN_ABSTAND zu allen Spielern (geht das nirgends: das fernste).
+## Zu anderen Gruppen und zur Treppe gilt der Abstand des Generators.
+func _wellen_platz(wunsch: Vector2i, bestand: Array, nr: int, spieler: Array[Vector2i]) -> Vector2i:
+	var bestes := wunsch
+	var bester_wert := -INF
+	for feld in map.floor_cells():
+		if absi(feld.x - map.arena_treppe.x) + absi(feld.y - map.arena_treppe.y) < 5:
+			continue
+		var frei := true
+		for i in bestand.size():
+			if i != nr and Vector2(feld - Vector2i(int(bestand[i][1]), int(bestand[i][2]))).length() < DungeonGenerator.ARENA_ABSTAND:
+				frei = false
+				break
+		if not frei:
+			continue
+		var abstand := INF
+		for stelle in spieler:
+			abstand = minf(abstand, Vector2(feld - stelle).length())
+		var wert := minf(abstand, WELLEN_ABSTAND) * 100.0 - Vector2(feld - wunsch).length()
+		if wert > bester_wert:
+			bester_wert = wert
+			bestes = feld
+	return bestes
+
+
+## Arena geschafft, und die Szene steht schon: Treppe und Beute-Truhe baut nur
+## _ready, also neu laden. true = sie lädt neu.
+func _arena_ausgang_laden() -> bool:
+	if map.stairs_cell == map.arena_treppe \
+			or not EbenenArten.geschafft(map, GameState.current_run["defeated"], floor_index, FLOOR_ID_OFFSET):
+		return false
+	_entering_battle = true
+	FeldFenster.schliessen(_feld_fenster)  # Co-op: die Welt läuft weiter
+	GameState.current_run["player_pos"] = player_pos
+	Blende.neu_laden(Blende.Art.ORT)
+	return true
 
 
 ## Chip für den Schrein-Segen, der auf den nächsten Kampf wartet (leer:
@@ -517,19 +588,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			# zuerst ihre Antwort.
 			_verlassen_fragen()
 	elif event.is_action_pressed(&"open_inventory"):
-		if _abstimmung_sperrt():
-			return
-		# Inventar mitten im Dungeon öffnen — zurück geht es an dieselbe Stelle.
-		GameState.current_run["player_pos"] = player_pos
-		GameState.ui_return_scene = DUNGEON_SCENE_PATH
-		Blende.zu(INVENTORY_SCENE, Blende.Art.MENUE)
+		_menue_oeffnen(INVENTORY_SCENE)
 	elif event.is_action_pressed(&"open_workshop") and not GameState.coop_guest_run:
-		if _abstimmung_sperrt():
-			return
-		# Skills umbauen geht überall außer im Kampf — auch mitten im Dungeon.
-		GameState.current_run["player_pos"] = player_pos
-		GameState.ui_return_scene = DUNGEON_SCENE_PATH
-		Blende.zu(WORKSHOP_SCENE, Blende.Art.MENUE)
+		_menue_oeffnen(WORKSHOP_SCENE)
 	elif event.is_action_pressed(&"open_feld"):
 		get_viewport().set_input_as_handled()
 		_feld_oeffnen()
@@ -540,6 +601,25 @@ func _unhandled_input(event: InputEvent) -> void:
 			_hinweis_zeigen()
 		else:
 			ereignis_benutzen()
+
+
+## Inventar oder Werkstatt mitten im Dungeon (auch aus dem Rastlager); zurück
+## geht es an dieselbe Stelle. Skills umbauen geht überall außer im Kampf.
+func _menue_oeffnen(pfad: String) -> void:
+	if _abstimmung_sperrt():
+		return
+	GameState.current_run["player_pos"] = player_pos
+	GameState.ui_return_scene = DUNGEON_SCENE_PATH
+	_abwesend_melden("menue")
+	Blende.zu(pfad, Blende.Art.MENUE)
+
+
+## Host: Er geht in ein Menü oder einen Kampf, sein Held bleibt auf der Ebene.
+## Gäste sehen daran, dass er gerade keinen Kampf annimmt (_truhe_ohne_host).
+## Zurück in der Szene meldet ihn _process wieder ohne Grund.
+func _abwesend_melden(grund: String) -> void:
+	if Net.role == Net.Role.HOST:
+		Net.update_presence(player_pos, ort_id(), 0.0, grund)
 
 
 func _fenster_vor_der_welt() -> bool:
@@ -831,6 +911,20 @@ func _treppe_ohne_host() -> bool:
 	return true
 
 
+## Risiko-Truhe eines Gasts: Ein Mimic wird beim Host gekämpft. Ist der nicht hier
+## oder gerade in einem Menü oder Kampf, bleibt sie zu (true, mit Meldung).
+func _truhe_ohne_host() -> bool:
+	if _treppe_ohne_host():
+		return true
+	if not GameState.coop_guest_run or not Net.remote_players.values().any(func(info: Dictionary) -> bool:
+			return bool(info["daten"].get("host", false)) and info["drin"] != ""):
+		return false
+	Sfx.play(&"fehler")
+	_show_message(Loc.pick("Der Host ist in einem Menü oder im Kampf. Die Truhe bleibt zu.",
+		"The host is in a menu or in battle. The chest stays closed."))
+	return true
+
+
 ## Treppe nehmen: im Koop stimmen alle ab, sonst geht es sofort hinab.
 func _treppe_nehmen() -> void:
 	if _treppe_ohne_host():
@@ -897,37 +991,51 @@ func _lokale_kontakte() -> bool:
 			_show_message(Loc.pick("Der Tresor ist verschlossen. Ein Gegner dieser Ebene trägt den Schlüssel.",
 				"The vault is locked. An enemy on this floor carries the key."))
 	_tresor_nah = am_tresor
-	# Dungeon-Events: Risiko-Truhen lösen bei Berührung aus. Opferstein und
-	# Schreine verlangen [E] (Spieltest 2026-10-22: im Vorbeigehen verbrauchte
-	# Mana-Schreine bei voller MP).
+	# Dungeon-Events: alle verlangen [E] (Spieltest 2026-10-22: im Vorbeigehen
+	# verbrauchte Mana-Schreine bei voller MP), auch die Risiko-Truhe: ihr
+	# Hinweis nennt das Risiko, bevor sie sich öffnet.
 	var nah: Dictionary = {}
 	var nah_abstand := EREIGNIS_DIST  # bei mehreren in Reichweite gilt das nächste
-	for event in _events.duplicate():
+	for event in _events:
 		var abstand := player_pos.distance_to(event["pos"])
-		if event["type"] == DungeonGenerator.EventType.RISK_CHEST:
-			if abstand < CONTACT_DIST:
-				_open_risk_chest(event)
-				if _entering_battle:
-					return true
-		elif abstand < nah_abstand:
+		if abstand < nah_abstand:
 			nah = event
 			nah_abstand = abstand
 	if nah != _ereignis_nah:
 		_hinweis_faellig = true
 	_ereignis_nah = nah
-	# Der Hinweis wartet, bis eine andere Meldung abgelaufen ist (sonst war ein
-	# Ergebnis wie „Die Taverne ist voll“ sofort weg). Einen Hinweis ersetzt er sofort.
-	if nah.is_empty():
-		_hinweis_faellig = false
-	elif _hinweis_faellig and _hud.meldung() in ["", _hinweis_text] and not _fenster_vor_der_welt():
-		_hinweis_zeigen()
+	_hinweis_pflegen()
 	return false
 
 
+## Der Hinweis steht, solange der Held in Reichweite ist. Er wartet, bis eine
+## andere Meldung abgelaufen ist (sonst war ein Ergebnis wie „Die Taverne ist
+## voll“ sofort weg), und kommt danach wieder; einen Hinweis ersetzt er sofort.
+## Hinter einem offenen Fenster steht er nicht.
+func _hinweis_pflegen() -> void:
+	if _ereignis_nah.is_empty():
+		_hinweis_faellig = false
+	if _ereignis_nah.is_empty() or _fenster_vor_der_welt():
+		if _hinweis_steht():
+			_hud.meldung_zeigen("")
+	elif _hud.meldung() == "" or (_hinweis_faellig and _hinweis_steht()):
+		_hinweis_zeigen()
+
+
+## Ohne Zeitgeber: _hinweis_pflegen räumt ihn ab, wenn der Held weggeht.
 func _hinweis_zeigen() -> void:
+	var neu := _hinweis_faellig
 	_hinweis_faellig = false
 	_hinweis_text = ereignis_text(_ereignis_nah)
-	_show_message(_hinweis_text)
+	_meldung_nr += 1  # der Zeitgeber einer früheren Meldung lässt ihn stehen
+	_hud.meldung_zeigen(_hinweis_text)
+	if neu:
+		_ki_melden(_hinweis_text)
+
+
+## Steht in der Meldungszeile gerade der Hinweis zu einem Ereignis?
+func _hinweis_steht() -> bool:
+	return _hinweis_text != "" and _hud.meldung() == _hinweis_text
 
 
 ## Hinweis vor einem [E]-Ereignis: was es tut.
@@ -943,6 +1051,10 @@ func ereignis_benutzen() -> void:
 	var event := _ereignis_nah
 	if event["type"] == DungeonGenerator.EventType.SACRIFICE:
 		_do_sacrifice(event)
+		return
+	if event["type"] == DungeonGenerator.EventType.RISK_CHEST:
+		if not _truhe_ohne_host():
+			_open_risk_chest(event)
 		return
 	if event["type"] == DungeonGenerator.EventType.HAENDLER:
 		_haendler_oeffnen(event)
@@ -1124,6 +1236,8 @@ func _on_net_message(_peer_id: int, type: String, data: Dictionary) -> void:
 ## Welt-Update vom Host: besiegte Gegner, geleerte Truhen und verbrauchte
 ## Events auch lokal ausblenden.
 func _apply_remote_run_state() -> void:
+	if not is_inside_tree():
+		return  # Szenenwechsel läuft: Die nächste Szene liest den Stand selbst.
 	for enemy in _enemies.duplicate():
 		if _floor_id(enemy["id"]) in GameState.current_run["defeated"]:
 			_enemies.erase(enemy)
@@ -1144,6 +1258,10 @@ func _apply_remote_run_state() -> void:
 			_chests.erase(chest)
 	_boss_alive = map.has_boss and not GameState.current_run["boss_defeated"]
 	_benutzte_portale_entfernen()
+	# Der Gast kann schon hier stehen, wenn die Arena geschafft ist: Er hat das
+	# Sieg-Fenster vor dem Host geschlossen, oder die Gruppe gab kampflos auf.
+	if not _arena_ausgang_laden():
+		_arena_melden()
 
 
 ## Portale gelten im Co-op für alle (anders als Schreine und Truhen): Hat der
@@ -1235,12 +1353,13 @@ func _use_shrine(event: Dictionary) -> void:
 	GameState.save_game()
 
 
-## Risiko-Truhe: dicke Beute — oder ein Mimic schnappt zu (50/50).
+## Risiko-Truhe: dicke Beute — oder ein Mimic schnappt zu (RISIKO_MIMIC). Per [E], auch
+## im Koop: Jeder öffnet seine eigene; ein Mimic wird beim Host gekämpft.
 func _open_risk_chest(event: Dictionary) -> void:
 	_consume_event(event)
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	if rng.randf() < 0.5:
+	_ereignis_nah = {}
+	var rng := _ereignis_rng()
+	if rng.randf() < DungeonGenerator.RISIKO_MIMIC:
 		_start_mimic_battle(event)
 		return
 	var stufe := _stufe()
@@ -1281,6 +1400,7 @@ func _start_mimic_battle(event: Dictionary) -> void:
 	_show_message(DungeonGenerator.mimic_meldung())
 	var rng := RandomNumberGenerator.new()
 	rng.seed = card.seed + floor_index * 31337 + (event["id"] + 500) * 7919
+	_abwesend_melden("kampf")
 	var mimic := EnemyFactory.build(EnemyLibrary.get_archetype(&"mimic"), _stufe() + 1, rng)
 	mimic.loot_mult = 2.5
 	var foes: Array[Combatant] = [mimic]
@@ -1415,7 +1535,7 @@ func _bewachte_truhe_oeffnen(event: Dictionary) -> void:
 	_taschen_pruefen()
 
 
-## Zufall für die neuen Ereignisse; mit gesetztem _zufall_seed (nur Tests) fest.
+## Zufall für Risiko-Truhe, bewachte Truhe und Brunnen; mit gesetztem _zufall_seed (nur Tests) fest.
 func _ereignis_rng() -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
 	if _zufall_seed >= 0:
@@ -1581,6 +1701,7 @@ func _start_battle(enemy_id: int, is_boss: bool,
 		"enemy_id": _floor_id(enemy_id) if enemy_id >= 0 else -1,
 		"is_boss": is_boss, "enemies": foes, "ueberraschung": ueberraschung,
 	}
+	_abwesend_melden("kampf")
 	Blende.zu(BATTLE_SCENE, Blende.Art.KAMPF)
 
 
@@ -1655,6 +1776,13 @@ func _sofortsieg(enemy: Dictionary) -> void:
 			"materials": {}, "items": []})
 	GameState.current_run["defeated"].append(_floor_id(enemy["id"]))
 	_enemies.erase(enemy)
+	# Ohne Kampf lädt die Szene nicht neu: Die nächste Welle der Arena kommt hier dazu.
+	var bestand := _gegner_bestand()
+	var standen := bestand.size()
+	if _welle_nachruecken(bestand):
+		for eintrag: Array in bestand.slice(standen):
+			_gegner_hinzufuegen(int(eintrag[0]), Vector2i(int(eintrag[1]), int(eintrag[2])))
+	_notify_coop_state()
 	var schluessel := _schluessel_text()
 	GameState.save_game()
 	Sfx.play(&"level_up" if not aufstiege.is_empty() else &"bestaetigen")
@@ -1666,6 +1794,12 @@ func _sofortsieg(enemy: Dictionary) -> void:
 		text += Loc.pick("  Aufstieg: %s — Punkte im Inventar (%s), Klötze in der Werkstatt (%s)",
 			"  Level up: %s — points in the inventory (%s), blocks in the workshop (%s)") \
 			% [", ".join(aufstiege), Settings.key_name(&"open_inventory"), Settings.key_name(&"open_workshop")]
+	var welle_text := _arena_meldung()
+	if not welle_text.is_empty():
+		text += "\n" + welle_text
+	if _arena_ausgang_laden():
+		GameState.current_run["meldung_nach_laden"] = text
+		return
 	_show_message(text)
 
 
@@ -1870,14 +2004,16 @@ func _show_completion() -> void:
 		return
 
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Rastlager", "Rest camp")))
-	_fenster_zeile(box, DungeonGenerator.boss_besiegt_text(floor_index,
+	# Was zusammengehört, steht enger: So passt das Fenster auch bei 130 % ins Bild.
+	var kopf := _fenster_gruppe(box, 4)
+	_fenster_zeile(kopf, DungeonGenerator.boss_besiegt_text(floor_index,
 		GameState.coop_guest_run or GameState.grosse_bosse.has(GrosseBosse.auf_ebene(floor_index))))
 	if GameState.current_run.get("neuer_rekord", false):
-		_fenster_zeile(box, Loc.pick("Neuer tiefster Boss.", "New deepest boss.")) \
+		_fenster_zeile(kopf, Loc.pick("Neuer tiefster Boss.", "New deepest boss.")) \
 			.add_theme_color_override("font_color", UiTheme.GUT)
 	# Der Fortschritt eines Co-op-Gasts steht in seiner eigenen Welt.
 	if GameState.tiefste_ebene > 0 and not GameState.coop_guest_run:
-		_fenster_zeile(box, Loc.pick("Einstieg bis Ebene %d möglich.", "Entry up to floor %d available.")
+		_fenster_zeile(kopf, Loc.pick("Einstieg bis Ebene %d möglich.", "Entry up to floor %d available.")
 			% (GameState.tiefste_ebene + 1))
 	_bilanz_und_party(box, GameState.current_run.get("bilanz", {}))
 
@@ -1885,18 +2021,21 @@ func _show_completion() -> void:
 	# die Serie ruht.
 	var mit_abstieg := not Net.is_online() and not GameState.coop_guest_run
 	if mit_abstieg:
+		var serie := _fenster_gruppe(box, 4)
 		for zeile in rastlager_serie_zeilen():
 			var serie_label := Label.new()
 			serie_label.text = zeile
 			serie_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			serie_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			serie_label.add_theme_color_override("font_color", UiTheme.INFO)
-			box.add_child(serie_label)
+			serie.add_child(serie_label)
 
+	var wahl := _fenster_gruppe(box, 8)
+	wahl.add_child(_rastlager_menues())
 	var knoepfe := HBoxContainer.new()
 	knoepfe.alignment = BoxContainer.ALIGNMENT_CENTER
 	knoepfe.add_theme_constant_override("separation", 12)
-	box.add_child(knoepfe)
+	wahl.add_child(knoepfe)
 	var weiter: Button = null
 	if mit_abstieg:
 		weiter = Button.new()
@@ -1910,9 +2049,43 @@ func _show_completion() -> void:
 		GameState.clear_run()
 		Blende.zu(MAIN_SCENE, Blende.Art.ORT))
 	knoepfe.add_child(back)
+	_reihe_verbinden(knoepfe)
 	UiTheme.fokus_einsperren(center)
-	# Tastatur: sofort bestätigbar
-	(weiter if weiter != null else back).grab_focus.call_deferred()
+	# Tastatur: sofort bestätigbar. Liegt ein Held am Boden, steht der Vorfokus
+	# auf dem Weg in die Stadt.
+	var gefallen := GameState.party.any(func(held: Combatant) -> bool: return not held.is_alive())
+	(back if weiter == null or gefallen else weiter).grab_focus.call_deferred()
+
+
+## Knöpfe „[I] Inventar“ und „[K] Werkstatt“ mit den freien Punkten: die Tasten
+## gelten auch im Rastlager. Danach steht das Fenster wieder da. Ein Co-op-Gast
+## hat im Dungeon keine Werkstatt.
+func _rastlager_menues() -> Control:
+	var reihe := HBoxContainer.new()
+	reihe.alignment = BoxContainer.ALIGNMENT_CENTER
+	reihe.add_theme_constant_override("separation", 12)
+	var helden := GameState.eigene_helden()
+	var inventar := Button.new()
+	inventar.text = "[%s] %s" % [Settings.key_name(&"open_inventory"), DungeonHud.inventar_text(helden)]
+	inventar.pressed.connect(_menue_oeffnen.bind(INVENTORY_SCENE))
+	reihe.add_child(inventar)
+	if not GameState.coop_guest_run:
+		var werkstatt := Button.new()
+		werkstatt.text = "[%s] %s" % [Settings.key_name(&"open_workshop"), DungeonHud.werkstatt_text(helden)]
+		werkstatt.pressed.connect(_menue_oeffnen.bind(WORKSHOP_SCENE))
+		reihe.add_child(werkstatt)
+	_reihe_verbinden(reihe)
+	return reihe
+
+
+## A und D bleiben in der Knopfreihe: Sonst springt der Fokus in die Reihe
+## darunter oder darüber, wenn sie näher liegt als der Knopf nebenan.
+func _reihe_verbinden(reihe: Control) -> void:
+	var knoepfe := reihe.get_children()
+	for i in knoepfe.size():
+		var knopf := knoepfe[i] as Button
+		knopf.focus_neighbor_left = knopf.get_path_to(knoepfe[maxi(i - 1, 0)])
+		knopf.focus_neighbor_right = knopf.get_path_to(knoepfe[mini(i + 1, knoepfe.size() - 1)])
 
 
 ## Mittige Textzeile in einem Fenster.
@@ -1924,15 +2097,21 @@ func _fenster_zeile(box: Control, text: String) -> Label:
 	return label
 
 
+## Gruppe von Zeilen in einem Fenster, enger als dessen Abschnitte.
+func _fenster_gruppe(box: Control, abstand: int) -> VBoxContainer:
+	var gruppe := VBoxContainer.new()
+	gruppe.add_theme_constant_override("separation", abstand)
+	box.add_child(gruppe)
+	return gruppe
+
+
 ## Bilanz (alte Stände ohne Bilanz: Teil-Bilanz bzw. nichts) und Zustand der
 ## Party, direkt über den Knöpfen: Weder „Weiter hinab“ noch der Rückweg aus
 ## einem Portal heilt, die Party geht so weiter, wie sie hier steht.
 func _bilanz_und_party(box: Control, bilanz: Dictionary) -> void:
 	for zeile in GameState.bilanz_zeilen(bilanz, GameState.spielzeit_s):
 		_fenster_zeile(box, zeile).modulate = UiTheme.HALB
-	var zustand := VBoxContainer.new()
-	zustand.add_theme_constant_override("separation", 4)
-	box.add_child(zustand)
+	var zustand := _fenster_gruppe(box, 4)
 	for zeile in PartyZustand.zeilen(GameState.party):
 		_fenster_zeile(zustand, zeile)
 
@@ -1989,10 +2168,16 @@ func _portal_chip() -> String:
 
 ## Kommt das Portal zum ersten Mal ins Bild: beim allerersten Portal ein
 ## Hinweis, danach eine Meldung. Sie wartet, bis die Meldungszeile frei ist.
+## Der stehende Hinweis eines Ereignisses hält die Erklärung zum ersten Portal
+## nicht auf; steht der Held schon am Portal, entfällt die Meldung.
 ## Gemerkt je Ebene in "hinweise" (−1 − Ebene, neben den Ebenen selbst).
 func _portal_melden() -> void:
-	if _portal_gemeldet or ist_portal_karte() or _bekanntes_portal().is_empty() \
-			or _hud.meldung() != "" or _fenster_vor_der_welt():
+	if _portal_gemeldet or ist_portal_karte() or _bekanntes_portal().is_empty() or _fenster_vor_der_welt():
+		return
+	var erstes := not GameState.coop_guest_run and "portal" not in GameState.hints_seen
+	var am_portal: bool = _hinweis_steht() \
+		and _ereignis_nah.get("type", -1) == DungeonGenerator.EventType.PORTAL
+	if _hud.meldung() != "" and not am_portal and not (erstes and _hinweis_steht()):
 		return
 	_portal_gemeldet = true
 	if not GameState.current_run.has("hinweise"):
@@ -2001,8 +2186,11 @@ func _portal_melden() -> void:
 	if marke in GameState.current_run["hinweise"]:
 		return
 	GameState.current_run["hinweise"].append(marke)
+	if am_portal and not erstes:
+		return
 	Sfx.play(&"seltener_fund")
-	if not GameState.coop_guest_run and GameState.first_time("portal"):
+	if erstes:
+		GameState.first_time("portal")
 		UiTheme.show_hint(self, "Portal",
 			Loc.pick("Ein Portal führt in eine eigene Portal-Karte mit eigenen Gegnern und eigener Beute. Nach dem Abschluss steht die Party wieder auf der Ebene, auf der das Portal liegt. Eine Niederlage beendet den ganzen Lauf.",
 			"A portal leads to a portal map of its own with its own enemies and loot. After completion the party stands on the floor where the portal lies. A defeat ends the whole run."))
@@ -2434,11 +2622,28 @@ func _show_message(text: String, icons: Array = []) -> void:
 	_hud.meldung_zeigen(text, icons)
 	_ki_melden(text)
 	_meldung_nr += 1
-	var nr := _meldung_nr
-	var timer := get_tree().create_timer(2.5)
-	timer.timeout.connect(func() -> void:
-		if nr == _meldung_nr and is_instance_valid(_hud) and _hud.meldung() == text:
-			_hud.meldung_zeigen(""))
+	_meldung_ablaufen(text, _meldung_nr)
+
+
+## Räumt die Meldung nach ihrer Lesezeit ab. Die Zeit zählt erst, wenn die
+## Szene zu sehen ist: Der Hinweis zur Ebene entsteht noch hinter der Blende.
+func _meldung_ablaufen(text: String, nr: int) -> void:
+	if not is_inside_tree():
+		return
+	while Blende.laeuft():
+		await get_tree().process_frame
+		if nr != _meldung_nr or not is_inside_tree():
+			return
+	await get_tree().create_timer(meldung_dauer(text)).timeout
+	if nr == _meldung_nr and is_instance_valid(_hud) and _hud.meldung() == text:
+		_hud.meldung_zeigen("")
+
+
+## Lesezeit einer Meldung in Sekunden: 2,5 s, ab dem achten Wort 0,25 s je Wort
+## mehr, höchstens 12 s.
+static func meldung_dauer(text: String) -> float:
+	var woerter := text.replace("\n", " ").split(" ", false).size()
+	return minf(2.5 + 0.25 * maxi(0, woerter - 7), 12.0)
 
 
 # --- Besondere Dungeons: Sonderregel-Hinweis, Tresor ---------------------------

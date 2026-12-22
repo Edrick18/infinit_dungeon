@@ -22,6 +22,9 @@ var _msg_label: Label
 var _studio: PortraitStudio  ## 3D-Porträts der Helden
 ## Held, dessen Farbwahl nach dem Neuaufbau den Fokus zurückbekommt.
 var _farb_fokus: Combatant = null
+## Held, der gerade zwischen Party und Bank gewechselt hat: Der Fokus geht auf
+## seinen Gegenknopf, nie auf das Training daneben (ein Doppeldruck kaufte es).
+var _wechsel_fokus: Combatant = null
 var _zurueck_knopf: Button
 ## Training mit Wiedergeburts-Aufpreis kauft erst der zweite Druck auf
 ## denselben Knopf: der Held, dessen Knopf gerade nachfragt. _refresh nimmt
@@ -183,7 +186,8 @@ func _member_row(member: Combatant, in_party: bool) -> Control:
 			"Leave the co-op session first.")
 		row.add_child(swap)
 		return row
-	info.add_child(_farb_wahl(member))
+	var farbe := _farb_wahl(member)
+	info.add_child(farbe)
 	if in_party:
 		swap.text = Loc.pick("Auf die Bank", "To the bench")
 		swap.disabled = not _can_bench(member)
@@ -191,6 +195,7 @@ func _member_row(member: Combatant, in_party: bool) -> Control:
 			if GameState.bench_hero(member):
 				GameState.save_game()
 				Sfx.play(&"bestaetigen")
+				_wechsel_fokus = member
 				_refresh())
 	else:
 		# Taverne-Training: gegen Gold auf 5 Level unter den Schwächsten der Party.
@@ -232,8 +237,13 @@ func _member_row(member: Combatant, in_party: bool) -> Control:
 			if GameState.activate_hero(member):
 				GameState.save_game()
 				Sfx.play(&"bestaetigen")
+				_wechsel_fokus = member
 				_refresh())
 	knopf_platz.add_child(swap)
+	if member == _wechsel_fokus:
+		_wechsel_fokus = null
+		# Gegenknopf gesperrt: die Farbwahl desselben Helden kostet nichts.
+		(farbe if swap.disabled else swap).grab_focus.call_deferred()
 	return row
 
 

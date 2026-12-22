@@ -13,6 +13,8 @@ func _init() -> void:
 	_test_unlock_rules()
 	_test_crafted_skill_works_in_battle()
 	_test_smith()
+	_test_haendler_ausruestung()
+	_test_fehlendes_material()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Crafting-Tests bestanden")
@@ -78,11 +80,15 @@ func _test_unlock_rules() -> void:
 			ab_level[block.unlock_level] = ab_level.get(block.unlock_level, 0) + 1
 	_check(ab_level.get(1, 0) == 6 and BlockLibrary.get_block(&"elem_holy").unlock_level == 1,
 		"Level 1: 6 Grundklötze (2 Quellen, Selbst, Zusatztreffer, Feuer, Heilig)")
-	var luecken := 0
+	# Level 10 hat keinen Klotz, seit Blitz auf 8 kommt: Dort ist der vierte
+	# Skill-Platz das Neue.
+	var luecken: Array[int] = []
 	for level in range(2, 21):
 		if not ab_level.has(level):
-			luecken += 1
-	_check(luecken == 0, "Level 2–20: jedes Level schaltet einen Klotz frei")
+			luecken.append(level)
+	_check(luecken == ([10] as Array[int]) and CharacterDef.skill_slots_for_level(9) == 3
+		and CharacterDef.skill_slots_for_level(10) == 4,
+		"Level 2–20: jedes Level schaltet einen Klotz frei, Level 10 dafür den vierten Skill-Platz %s" % [luecken])
 
 
 ## Der Kern des Ganzen: ein rein aus Bibliotheks-Bausteinen gebauter Skill
@@ -206,8 +212,6 @@ func _test_smith() -> void:
 				or gekauft.rarity == Enums.Rarity.COMMON:
 			levels_ok = false
 	_check(levels_ok, "Händler-Ausrüstung: Level ≈ Party-Schnitt, mindestens Magisch")
-	_check(Haendler.ausruestung_preis(8) > Smith.kosten(&"ruestung", 1, 8)["gold"] * 3,
-		"Händler-Ausrüstung kostet ein Vielfaches des Schmiede-Golds")
 
 	# Neuwürfeln: Basis/Level/Rarity bleiben, Affix-Anzahl passt zur Rarity.
 	var item := Smith.schmieden(&"nahkampf", 1, 6, &"", _rng(11))
@@ -228,4 +232,81 @@ func _test_smith() -> void:
 	_check(state.pay(cost) and state.gold == 50 and state.material_count(&"eisenerz") == 0,
 		"pay: zieht Gold und Materialien ab")
 	_check(not state.pay(cost), "pay: schlägt fehl, wenn Materialien fehlen")
+	state.free()
+
+
+## Preis nach der Welt-Kurve, jeder angebotene Knopf liefert etwas, und wer kauft
+## und wieder verkauft oder zerlegt, macht nie Gewinn.
+func _test_haendler_ausruestung() -> void:
+	print("Händler: Ausrüstung:")
+	_check(Haendler.ausruestung_preis(1) == 110 and Haendler.ausruestung_preis(8) == Scaling.gold_preis(110, 8),
+		"Preis: %d Gold auf Level 1, %d auf Level 8" % [Haendler.ausruestung_preis(1), Haendler.ausruestung_preis(8)])
+	var leer := 0
+	var falsch := 0
+	var gewinn := 0
+	var splitter := 0
+	for schnitt: int in [1, 2, 3, 5, 8, 12, 20, 40, 70, 100]:
+		var preis := Haendler.ausruestung_preis(schnitt)
+		for k in Smith.KATEGORIEN:
+			for i in 40:
+				var item := Haendler.ausruestung_kaufen(k["id"], schnitt, _rng(schnitt * 1000 + i))
+				if item == null:
+					leer += 1
+					continue
+				if item.base.min_tier > item.item_level or absi(item.item_level - schnitt) > Haendler.LEVEL_STREUUNG:
+					falsch += 1
+				if Smith.zerlege_ertrag(item) != 0:
+					splitter += 1
+				# Bester denkbarer Wurf: legendär auf dem höchsten Level.
+				item.rarity = Enums.Rarity.LEGENDARY
+				item.item_level = schnitt + Haendler.LEVEL_STREUUNG
+				if LootGenerator.sell_price(item) >= preis:
+					gewinn += 1
+	_check(leer == 0, "jede Art liefert auf jedem Level etwas, auch Fernkampf auf Level 1 (%d leer)" % leer)
+	_check(falsch == 0, "Level beim Party-Schnitt ±%d und zur Basis passend" % Haendler.LEVEL_STREUUNG)
+	_check(gewinn == 0 and splitter == 0, "Verkauf bringt selbst legendär weniger als der Kauf, Zerlegen nichts")
+
+
+## Fehlendes Material eines Schmiedestücks: Preise wie im Laden, alles oder nichts.
+func _test_fehlendes_material() -> void:
+	print("Händler: fehlendes Material:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	var held := HeroLibrary.create_hero("Aldric", &"krieger")
+	held.level = 6
+	state.party = [held] as Array[Combatant]
+	var stufe: int = state.preisstufe()
+	state.gold = 100000
+	state.materials = {&"lederreste": 1, &"heilkraut": 4}
+	var kosten := {"gold": 50, "materials": {&"lederreste": 3, &"eisenerz": 1}}
+	var soll := 2 * Haendler.material_preis(&"lederreste", stufe) + Haendler.material_preis(&"eisenerz", stufe)
+	var stand := Haendler.fehlendes_material(state, kosten)
+	_check(stand["fehlt"] == {&"lederreste": 2, &"eisenerz": 1} and stand["preis"] == soll and stand["kaeuflich"]
+		and (stand["nicht_kaeuflich"] as Array).is_empty(), "nennt die fehlende Menge und den Ladenpreis (%d Gold)" % soll)
+	state.gold = soll - 1
+	_check(Haendler.fehlendes_kaufen(state, kosten) == Haendler.GRUND_GOLD and state.gold == soll - 1
+		and state.materials == {&"lederreste": 1, &"heilkraut": 4}, "zu wenig Gold: nichts gekauft, nichts bezahlt")
+	state.gold = soll + 7
+	_check(Haendler.fehlendes_kaufen(state, kosten) == &"" and state.gold == 7
+		and state.materials == {&"lederreste": 3, &"eisenerz": 1, &"heilkraut": 4}, "gekauft: genau die fehlende Menge")
+	stand = Haendler.fehlendes_material(state, kosten)
+	_check(stand == {"fehlt": {}, "preis": 0, "kaeuflich": false, "nicht_kaeuflich": [] as Array[StringName]}
+		and Haendler.fehlendes_kaufen(state, kosten) == Haendler.GRUND_NICHTS_FEHLT and state.gold == 7,
+		"nichts fehlt: nichts zu kaufen")
+	# Edle Werkstoffe und Runen führt er nicht: dann auch den Rest nicht.
+	state.gold = 100000
+	var vorher: Dictionary = state.materials.duplicate()
+	var edel := {"gold": 50, "materials": {&"lederreste": 9, &"mithrilerz": 2, &"rune_episch": 1}}
+	stand = Haendler.fehlendes_material(state, edel)
+	var ohne: Array = stand["nicht_kaeuflich"]
+	_check(not stand["kaeuflich"] and stand["preis"] == 0 and ohne.size() == 2 and &"mithrilerz" in ohne and &"rune_episch" in ohne
+		and stand["fehlt"] == {&"lederreste": 6, &"mithrilerz": 2, &"rune_episch": 1}, "nennt, was er nicht führt %s" % [ohne])
+	_check(Haendler.fehlendes_kaufen(state, edel) == Haendler.GRUND_NICHT_KAEUFLICH and state.gold == 100000
+		and state.materials == vorher, "dann bleibt alles unberührt")
+	# Echte Rezepte: Stufe 1 lässt sich ganz kaufen, danach fehlt nichts mehr.
+	var alle := true
+	for k in Smith.KATEGORIEN:
+		state.materials = {}
+		var rezept := Smith.kosten(k["id"], 1, 6)
+		alle = alle and Haendler.fehlendes_kaufen(state, rezept) == &"" and state.can_pay(rezept)
+	_check(alle, "Werkstoff-Stufe 1: jedes Rezept ist danach bezahlbar")
 	state.free()

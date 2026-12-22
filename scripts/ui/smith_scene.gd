@@ -23,7 +23,8 @@ const ZERLEGEN_ZEILEN := 100
 ## Seltenheiten der Sammelknöpfe (Episch und höher nur einzeln).
 const SAMMEL_SELTENHEITEN := [Enums.Rarity.MAGIC, Enums.Rarity.RARE]
 ## Ein bestätigender Druck kürzer als das nach dem Erscheinen der Rückfrage zählt nicht
-## (ein Doppelklick soll die Rückfrage nicht überspringen).
+## (ein Doppelklick soll die Rückfrage nicht überspringen). Ebenso „Schmieden“ gleich
+## nach dem Materialkauf: Der Fokus rückt dorthin.
 const DOPPELKLICK_MS := 400
 
 var _gold_label: Label
@@ -37,6 +38,7 @@ var _kategorie: StringName = &"nahkampf"
 var _stufe := 1
 var _level := 1
 var _rune: StringName = &""
+var _material_ms := -DOPPELKLICK_MS  ## Zeitpunkt des letzten Materialkaufs (Time.get_ticks_msec)
 var _ergebnis: ItemInstance = null
 var _ergebnis_text := ""
 var _reroll_item: ItemInstance = null
@@ -50,6 +52,7 @@ var _karte_box: VBoxContainer
 ## Reiter „Affix setzen“: Ziel-Item und die Stelle, die ersetzt wird (−1 = noch keine).
 var _setzen_item: ItemInstance = null
 var _setzen_stelle := -1
+var _schmieden_knopf: Button  ## „Schmieden“ (je Neuaufbau neu)
 var _wahl_knopf: Button  ## „Affix wählen …“ (Fokus nach dem Schließen des Fensters)
 
 
@@ -150,6 +153,7 @@ func _refresh() -> void:
 		child.queue_free()
 	_karte_box = null
 	_wahl_knopf = null
+	_schmieden_knopf = null
 	# Mit Ergebnis (oder beim Neu-Würfeln, Zerlegen, Setzen) braucht die Tafel den Platz.
 	_vorschau.visible = not _ist_werkbank() and _ergebnis == null
 	if _kategorie == NEU_WUERFELN:
@@ -262,15 +266,50 @@ func _baue_auftrag() -> void:
 
 	# Kosten + Schmieden.
 	var kosten := _kosten()
+	var schmiedbar := not Smith.moegliche_basen(_kategorie, _level).is_empty()
 	var schmieden := Button.new()
 	schmieden.text = Loc.pick("Schmieden  —  %s", "Forge  —  %s") % _kosten_text(kosten)
+	if not schmiedbar:
+		# Fernkampf gibt es erst ab Level 2: der Grund steht am gesperrten Knopf.
+		schmieden.text = Loc.pick("Schmieden  —  erst ab Item-Level %d", "Forge  —  from item level %d") \
+			% Smith.kleinstes_level(_kategorie)
 	schmieden.custom_minimum_size = Vector2(0, 44)
-	schmieden.disabled = not GameState.can_pay(kosten) or Smith.moegliche_basen(_kategorie, _level).is_empty()
+	schmieden.disabled = not GameState.can_pay(kosten) or not schmiedbar
 	schmieden.pressed.connect(_schmieden)
+	_schmieden_knopf = schmieden
 	var luecke := Control.new()
 	luecke.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_links.add_child(luecke)
+	# Fehlt nur, was der Händler führt (Werkstoffe der Stufe 1): gleich hier kaufen.
+	var fehlt := Haendler.fehlendes_material(GameState, kosten)
+	if fehlt["kaeuflich"] and schmiedbar:
+		var kaufen := Button.new()
+		kaufen.text = Loc.pick("Fehlendes Material kaufen (%s Gold)", "Buy missing material (%s gold)") \
+			% Loc.ganzzahl(int(fehlt["preis"]))
+		kaufen.custom_minimum_size = Vector2(0, 36)
+		kaufen.disabled = GameState.gold < int(fehlt["preis"])
+		kaufen.pressed.connect(_material_kaufen)
+		_links.add_child(kaufen)
 	_links.add_child(schmieden)
+
+
+## Kauft alles Material, das dem gewählten Schmiedestück fehlt, oder nichts.
+func _material_kaufen() -> void:
+	if Haendler.fehlendes_kaufen(GameState, _kosten()) != &"":
+		Sfx.play(&"fehler")
+		return
+	_material_ms = Time.get_ticks_msec()
+	GameState.save_game()
+	Sfx.play(&"gold")
+	_fokus_auf_schmieden.call_deferred()
+	_refresh()
+
+
+## Nach Materialkauf und Schmieden steht der Fokus auf „Schmieden“, auch gesperrt. Sonst
+## spränge er auf Level oder Rune, nach dem Schmieden auf „Fehlendes Material kaufen“,
+## und ein weiterer Druck löste das aus.
+func _fokus_auf_schmieden() -> void:
+	UiTheme.fokus_auf(_schmieden_knopf)
 
 
 func _level_knopf(schritt: int, max_level: int) -> Button:
@@ -338,6 +377,8 @@ func _baue_chancen() -> void:
 
 
 func _schmieden() -> void:
+	if Time.get_ticks_msec() - _material_ms < DOPPELKLICK_MS:
+		return
 	var kosten := _kosten()
 	if not GameState.pay(kosten):
 		Sfx.play(&"fehler")
@@ -356,6 +397,7 @@ func _schmieden() -> void:
 	if not drin:
 		_ergebnis_text += Loc.pick(" Taschen voll (%d/%d), wartet.", " Bags full (%d/%d), waiting.") \
 			% [GameState.inventory.size(), GameState.TASCHEN_LIMIT]
+	_fokus_auf_schmieden.call_deferred()
 	_refresh()
 	_taschen_pruefen()
 

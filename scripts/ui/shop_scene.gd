@@ -7,6 +7,8 @@ extends Control
 const SHOP_SCENE := "res://scenes/hub/shop_scene.tscn"
 ## Spalte „Name · im Vorrat“ der Trank-Liste.
 const NAME_BREITE := 300.0
+## Knöpfe je Ware (Tränke, Kräuter, Werkstoffe): so viele Stück auf einmal.
+const KAUF_MENGEN: Array[int] = [1, 5]
 
 var _medaillen_ergebnis := ""  ## Text des letzten Medaillen-Tauschs
 var _gold_label: Label
@@ -20,6 +22,10 @@ var _gear_list: VBoxContainer
 var _studio: PortraitStudio  ## rendert Trank-, Material- und Ausrüstungs-Icons
 ## Zuletzt gekaufter Gegenstand (wird groß angezeigt).
 var _gekauft: ItemInstance = null
+## Ware » ihre Kauf-Knöpfe in der Reihenfolge von KAUF_MENGEN (je Neuaufbau neu).
+var _kauf_knoepfe: Dictionary = {}
+var _brau_knoepfe: Dictionary = {}  ## Trank » [„Craften“] (je Neuaufbau neu)
+var _medaillen_knoepfe: Dictionary = {}  ## Zeile im Medaillen-Tausch » [Knopf] (je Neuaufbau neu)
 
 ## Untertabs (Kaufen/Alchemie/Aufträge/Medaillen): id → Bereichs-Container
 ## bzw. Tab-Button. Getrennt statt alles nebeneinander — Übersicht.
@@ -53,17 +59,49 @@ func _open_section(id: StringName) -> void:
 		UiTheme.als_aktiv(_section_buttons[key], key == id)
 
 
-func _on_buy(def: ConsumableDef) -> void:
-	if GameState.buy(def):
-		Sfx.play(&"gold")
-		_refresh()
-	else:
-		Sfx.play(&"fehler")
+## Die Kauf-Knöpfe einer Ware, einer je Menge. `kaufen(menge)` zahlt und bucht, alles
+## oder nichts. Gilt der angezeigte Preis nicht mehr (im Koop ändert ein neuer
+## Mitspieler den Party-Schnitt), zeigt der Druck nur den neuen.
+func _kauf_knoepfe_bauen(ware: StringName, stueckpreis: Callable, kaufen: Callable) -> Array[Button]:
+	var knoepfe: Array[Button] = []
+	for menge in KAUF_MENGEN:
+		var preis: int = stueckpreis.call() * menge
+		var knopf := Button.new()
+		knopf.text = Loc.pick("%d× kaufen (%s G)", "Buy %d× (%s G)") % [menge, Loc.ganzzahl(preis)]
+		knopf.disabled = GameState.gold < preis
+		knopf.pressed.connect(func() -> void:
+			if stueckpreis.call() * menge != preis:
+				Sfx.play(&"fehler")
+			elif GameState.gold < preis:
+				Sfx.play(&"fehler")
+				return
+			else:
+				kaufen.call(menge)
+				Sfx.play(&"gold")
+			# Vor _refresh() anmelden: kommt damit vor UiTheme.fokus_retten an die Reihe.
+			_fokus_an_ware.call_deferred(_kauf_knoepfe, ware, KAUF_MENGEN.find(menge))
+			_refresh())
+		knoepfe.append(knopf)
+	_kauf_knoepfe[ware] = knoepfe
+	return knoepfe
+
+
+## Nach Kauf, Brauen und Medaillen-Tausch bleibt der Fokus bei derselben Ware: auf derselben Menge, sonst
+## auf der kleineren, und geht auch die nicht mehr, auf deren gesperrtem Knopf. Sonst
+## spränge er zur nächsten Ware, und ein weiterer Druck kaufte oder braute die.
+func _fokus_an_ware(knoepfe_je_ware: Dictionary, ware: StringName, stelle: int) -> void:
+	var knoepfe: Array = knoepfe_je_ware.get(ware, [])
+	if knoepfe.is_empty():
+		return
+	while stelle > 0 and (knoepfe[stelle] as Button).disabled:
+		stelle -= 1
+	UiTheme.fokus_auf(knoepfe[stelle])
 
 
 func _on_craft(def: ConsumableDef) -> void:
 	if GameState.craft(def):
 		Sfx.play(&"trank")
+		_fokus_an_ware.call_deferred(_brau_knoepfe, def.id, 0)
 		_refresh()
 	else:
 		Sfx.play(&"fehler")
@@ -135,13 +173,19 @@ func _refresh() -> void:
 			GameState.material_count(id)])
 	_materials_label.text = Loc.pick("Materialien:  ", "Materials:  ") + "   ".join(material_parts)
 
+	_kauf_knoepfe.clear()
+	_brau_knoepfe.clear()
 	for child in _buy_list.get_children():
 		child.queue_free()
+	_buy_list.add_child(_abschnitt_hinweis(Loc.pick("Gekauftes liegt im Vorrat.", "Purchases go into the stock.")
+		+ " " + vorrat_satz()))
 	for def in ConsumableLibrary.buyable_defs():
 		_buy_list.add_child(_make_buy_row(def))
 
 	for child in _craft_list.get_children():
 		child.queue_free()
+	_craft_list.add_child(_abschnitt_hinweis(Loc.pick("Gebrautes liegt im Vorrat.", "Brews go into the stock.")
+		+ " " + vorrat_satz()))
 	for def in ConsumableLibrary.craftable_defs():
 		_craft_list.add_child(_make_craft_row(def))
 
@@ -194,6 +238,12 @@ func _refresh() -> void:
 	_baue_ausruestung()
 
 
+## Tränke und Alchemie: Der Vorrat bleibt in der Stadt.
+static func vorrat_satz() -> String:
+	return Loc.pick("In den Dungeon kommt nur mit, was die Helden im Inventar tragen (Lagerfeuer » Ausrüstung & Inventar).",
+		"Only what the heroes carry in their inventory comes along into the dungeon (Campfire » Equipment & inventory).")
+
+
 ## Kräuter & Werkstoffe: Kräuter fürs Brauen, Werkstoffe der Stufe 1 für die
 ## Schmiede — jeweils einzeln oder im Fünferpack.
 func _baue_materialien() -> void:
@@ -213,21 +263,13 @@ func _baue_materialien() -> void:
 			GameState.material_count(id)]
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
-		for menge in [1, 5]:
-			var kaufen := Button.new()
-			kaufen.text = Loc.pick("%d× kaufen (%s G)", "Buy %d× (%s G)") % [menge, Loc.ganzzahl(preis * menge)]
-			kaufen.disabled = GameState.gold < preis * menge
-			var anzahl: int = menge
-			kaufen.pressed.connect(func() -> void:
-				if GameState.gold < preis * anzahl:
-					Sfx.play(&"fehler")
-					return
-				GameState.gold -= preis * anzahl
-				GameState.add_material(id, anzahl)
-				GameState.save_game()
-				Sfx.play(&"gold")
-				_refresh())
-			row.add_child(kaufen)
+		var kaufen := func(menge: int) -> void:
+			GameState.gold -= preis * menge
+			GameState.add_material(id, menge)
+			GameState.save_game()
+		var stueckpreis := func() -> int: return Haendler.material_preis(id, GameState.preisstufe())
+		for knopf in _kauf_knoepfe_bauen(id, stueckpreis, kaufen):
+			row.add_child(knopf)
 		_material_list.add_child(panel)
 
 
@@ -314,6 +356,7 @@ func _baue_medaillen_stufen() -> void:
 			var knopf := Button.new()
 			knopf.text = Loc.pick("Abholen", "Claim")
 			knopf.disabled = not MedaillenStufen.abholbar(GameState.medaillen_gesamt, index)
+			_medaillen_knoepfe[&"medaillen_stufe"] = [knopf]
 			knopf.pressed.connect(func() -> void:
 				var erhalten := MedaillenStufen.abholen(GameState)
 				if erhalten.is_empty():
@@ -322,6 +365,7 @@ func _baue_medaillen_stufen() -> void:
 				_medaillen_ergebnis = erhalten
 				GameState.save_game()
 				Sfx.play(&"seltener_fund")
+				_fokus_an_ware.call_deferred(_medaillen_knoepfe, &"medaillen_stufe", 0)
 				_refresh())
 			zeile.add_child(knopf)
 		else:
@@ -360,6 +404,7 @@ func _baue_bestiarium_stufen() -> void:
 			var knopf := Button.new()
 			knopf.text = Loc.pick("Abholen", "Claim")
 			knopf.disabled = not BestiariumStufen.abholbar(entdeckt, index)
+			_medaillen_knoepfe[&"bestiarium_stufe"] = [knopf]
 			knopf.pressed.connect(func() -> void:
 				var erhalten: String = BestiariumStufen.abholen(GameState)
 				if erhalten.is_empty():
@@ -368,6 +413,7 @@ func _baue_bestiarium_stufen() -> void:
 				_medaillen_ergebnis = erhalten
 				GameState.save_game()
 				Sfx.play(&"seltener_fund")
+				_fokus_an_ware.call_deferred(_medaillen_knoepfe, &"bestiarium_stufe", 0)
 				_refresh())
 			zeile.add_child(knopf)
 		else:
@@ -381,6 +427,8 @@ func _medal_offer(label: String, cost: int, grant: Callable) -> Button:
 	button.text = label
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.disabled = GameState.medals < cost
+	var zeile := StringName("tausch_%d" % cost)
+	_medaillen_knoepfe[zeile] = [button]
 	button.pressed.connect(func() -> void:
 		if GameState.medals < cost:
 			Sfx.play(&"fehler")
@@ -389,6 +437,7 @@ func _medal_offer(label: String, cost: int, grant: Callable) -> Button:
 		_medaillen_ergebnis = String(grant.call())
 		GameState.save_game()
 		Sfx.play(&"bestaetigen")
+		_fokus_an_ware.call_deferred(_medaillen_knoepfe, zeile, 0)
 		_refresh()
 		_taschen_pruefen())
 	return button
@@ -449,12 +498,20 @@ func _make_buy_row(def: ConsumableDef) -> Control:
 	wirkung.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(wirkung)
 
-	var buy := Button.new()
-	var trank_preis := GameState.trank_preis(def)
-	buy.text = Loc.pick("Kaufen (%s G)", "Buy (%s G)") % Loc.ganzzahl(trank_preis)
-	buy.disabled = GameState.gold < trank_preis
-	buy.pressed.connect(_on_buy.bind(def))
-	row.add_child(buy)
+	# Lange Preise bei großer Oberfläche: die Knöpfe brechen um.
+	var knoepfe := HFlowContainer.new()
+	knoepfe.alignment = FlowContainer.ALIGNMENT_END
+	knoepfe.add_theme_constant_override("h_separation", 8)
+	knoepfe.add_theme_constant_override("v_separation", 4)
+	knoepfe.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	knoepfe.size_flags_stretch_ratio = 1.4
+	knoepfe.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(knoepfe)
+	var kaufen := func(menge: int) -> void:
+		for i in menge:
+			GameState.buy(def)
+	for knopf in _kauf_knoepfe_bauen(def.id, GameState.trank_preis.bind(def), kaufen):
+		knoepfe.add_child(knopf)
 	return panel
 
 
@@ -485,6 +542,7 @@ func _make_craft_row(def: ConsumableDef) -> Control:
 	craft.text = Loc.pick("Craften", "Craft")
 	craft.disabled = not GameState.can_craft(def)
 	craft.pressed.connect(_on_craft.bind(def))
+	_brau_knoepfe[def.id] = [craft]
 	row.add_child(craft)
 	return panel
 

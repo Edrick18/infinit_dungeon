@@ -670,6 +670,21 @@ func _test_lexikon_abgleich() -> void:
 			"%s: „Boss-Mechaniken“ führt die Boss-Besonderheiten mit allen Werten und den Ausnahmen %s"
 			% [sprache, bes_fehlt])
 
+		# Lern-Treppe: Aufladung ab dem zweiten Boss, der Rest ab dem dritten; die
+		# ersten beiden Gruppen-Rollen ab Ebene 7, alle ab Ebene 10.
+		var rollen_zeile := _lexikon_text("Gruppen-Rollen").get_slice("\n", 0)
+		var treppe_fehlt: Array[String] = []
+		for ebene: int in [6, 9]:
+			if not mechanik.get_slice("\n", 0).contains(Loc.pick("ab Ebene %d)", "from floor %d)") % ebene):
+				treppe_fehlt.append("Boss: Ebene %d" % ebene)
+		for ebene: int in [7, 10]:
+			if not rollen_zeile.contains(Loc.pick("ab Ebene %d)", "from floor %d)") % ebene):
+				treppe_fehlt.append("Rollen: Ebene %d" % ebene)
+		_check(treppe_fehlt.is_empty(), "%s: Lexikon nennt, ab welcher Ebene Bosse und Gruppen mehr können %s" % [sprache, treppe_fehlt])
+		var risiko := _zeile_mit(_lexikon_text("Dungeon-Events"), Loc.pick("[b]Risiko-Truhe", "[b]Risk chest"))
+		_check(risiko.contains("[E]") and risiko.contains(_prozent(roundi(DungeonGenerator.RISIKO_MIMIC * 100))),
+			"%s: Lexikon nennt Taste und Chance der Risiko-Truhe" % sprache)
+
 		# Boss-Beute: je Boss eine Zeile mit den Grundwerten seiner Boss-Affixe.
 		var beute := _lexikon_text("Boss-Beute")
 		var beute_fehlt: Array[String] = []

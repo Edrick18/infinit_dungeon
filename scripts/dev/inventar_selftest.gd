@@ -1413,7 +1413,7 @@ func _test_heldenleiste_zustand(gs: Node) -> void:
 	gs.consumables.merge(traenke_vorher)
 
 
-## Händler: dreimal E auf „Kaufen“ kauft dreimal — der Fokus bleibt nach dem
+## Händler: dreimal E auf „1× kaufen“ kauft dreimal — der Fokus bleibt nach dem
 ## Neuaufbau der Liste auf dem Kauf-Knopf (vorher sprang er auf einen Reiter).
 func _test_fokus_nach_kauf(gs: Node) -> void:
 	print("Händler: Fokus bleibt nach dem Kauf:")
@@ -1427,7 +1427,7 @@ func _test_fokus_nach_kauf(gs: Node) -> void:
 	for b in shop.find_children("*", "Button", true, false):
 		var knopf := b as Button
 		if knopf.is_visible_in_tree() and not knopf.disabled \
-				and knopf.text.begins_with(Loc.pick("Kaufen (", "Buy (")):
+				and knopf.text.begins_with(Loc.pick("1× kaufen (", "Buy 1× (")):
 			kaufen = knopf
 			break
 	_check(kaufen != null, "Kauf-Knopf gefunden")

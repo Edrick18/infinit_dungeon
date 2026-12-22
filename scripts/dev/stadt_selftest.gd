@@ -11,7 +11,12 @@ extends SceneTree
 ## Wahl Werkstatt/Ausrüstung; zurück steht der Held wieder dort. Esc öffnet
 ## das Stadt-Menü (hält den Helden an); das Lexikon kehrt an dieselbe
 ## Stelle zurück. Das alte Hub ist eine Weiche (Taverne/Gast-Ansicht/Stadt).
-## Kein Knopf des Platzes nimmt den Tastatur-Fokus.
+## Kein Knopf des Platzes nimmt den Tastatur-Fokus. Dazu der Willkommenstext, die
+## Trank-Zeile am Tor (auch als Co-op-Gast), der Fünferkauf beim Händler,
+## „Fehlendes Material kaufen“ in der Schmiede und der Scrollstand langer Listen
+## nach einem Neuaufbau (UiTheme.fokus_retten). Doppeldruck nach „Auf die Bank“,
+## „In die Party“, nach dem Löschen und Kopieren eines Spielstands, nach dem letzten Trank
+## der Alchemie, nach Materialkauf und Schmieden: kostet, schreibt und löscht nichts.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/stadt_selftest.gd
 ##
 ## Szenen greifen auf Autoloads zu: erst nach dem ersten Bild per load()
@@ -54,6 +59,23 @@ func _initialize() -> void:
 		await _test_portal(gs)
 		await _test_einstieg(gs)
 		await _test_gast_tor(gs)
+		# Ohne Fenster ist das Bild quadratisch: hier zählt die echte Höhe (Scroll-Listen).
+		var fenster_vorher := root.size
+		root.size = Vector2i(1280, 720)
+		await _bilder(2)
+		_check(root.get_visible_rect().size == Vector2(1280, 720), "Bild 1280×720 (%s)" % root.get_visible_rect().size)
+		await _test_willkommen(gs)
+		await _test_traenke_zeile(gs)
+		await _test_haendler_kauf(gs)
+		await _test_haendler_preis(gs)
+		await _test_doppeldruck_alchemie(gs)
+		await _test_doppeldruck_medaillen(gs)
+		await _test_schmiede_material(gs)
+		await _test_doppeldruck_schmiede(gs)
+		await _test_fokus_in_listen(gs)
+		await _test_doppeldruck_taverne(gs)
+		await _test_doppeldruck_spielstaende(gs)
+		root.size = fenster_vorher
 		await _test_start_im_dungeon(gs)
 		await _test_lagerfeuer()
 		await _test_stadt_menue()
@@ -631,6 +653,928 @@ func _test_gast_tor(gs: Node) -> void:
 		await _bilder(1)
 	net._offener_dungeon = angebot_vorher
 	_check(gs.current_run.is_empty(), "als Gast startet das Tor keinen eigenen Lauf")
+
+
+## Willkommenstext: Bedienung und die fünf Orte in rund 45 Wörtern, einmal je
+## Spielstand, ganz im Bild.
+func _test_willkommen(gs: Node) -> void:
+	print("Willkommenstext:")
+	var sprache := Loc.language
+	for s in ["de", "en"]:
+		Loc.set_language(s)
+		gs.hints_seen.erase("menu")
+		change_scene_to_file(STADT)
+		await _bilder(6)
+		var stadt: Node = current_scene
+		var text: String = stadt.willkommen_text()
+		var woerter := text.replace("\n", " ").replace("·", " ").split(" ", false).size()
+		_check(woerter <= 50 and not text.contains("Loop") and not text.contains("%"), "%s: %d Wörter" % [s, woerter])
+		var fehlend: Array[String] = []
+		for teil in ["WASD", "[E]", Loc.pick("DUNGEON-TOR", "DUNGEON GATE"), Loc.pick("TAVERNE", "TAVERN"),
+				Loc.pick("HÄNDLER", "MERCHANT"), Loc.pick("SCHMIEDE", "SMITHY"), Loc.pick("LAGERFEUER", "CAMPFIRE")]:
+			if not text.contains(teil):
+				fehlend.append(teil)
+		_check(fehlend.is_empty(), "%s: Laufen, E und alle fünf Orte — fehlend: %s" % [s, fehlend])
+		var bild := root.get_visible_rect()
+		var ok := _knopf(stadt, "OK")
+		_check(_zeilen(stadt).has(text) and ok != null and bild.encloses(ok.get_global_rect()) and _raus(stadt, bild).is_empty(),
+			"%s: der Hinweis steht ganz im Bild %s" % [s, _raus(stadt, bild)])
+		if ok != null:
+			ok.pressed.emit()
+		await _bilder(2)
+	Loc.set_language(sprache)
+	change_scene_to_file(STADT)
+	await _bilder(6)
+	_check(not current_scene.hinweis_offen(), "zweiter Besuch: kein Willkommen mehr")
+
+
+## Einstiegsfenster: Tränke je eigenem Helden und im Vorrat. Der Host zählt die Kopie
+## eines Gast-Helden nicht mit, der Gast nur den mitgebrachten Helden.
+func _test_traenke_zeile(gs: Node) -> void:
+	print("Trank-Zeile am Dungeon-Tor:")
+	if gs.party.size() < 2:
+		gs.recruit("Zweite Probe", load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()[0])
+	var net: Node = root.get_node("Net")
+	var erster: Combatant = gs.party[0]
+	var zweiter: Combatant = gs.party[1]
+	var items_vorher := [erster.items.duplicate(), zweiter.items.duplicate()]
+	var vorrat_vorher: Dictionary = gs.consumables.duplicate()
+	erster.items.assign([&"heiltrank", &"heiltrank", &"manatrank"])
+	zweiter.items.clear()
+	gs.consumables.clear()
+	gs.add_consumable(&"heiltrank", 5)
+	gs.add_consumable(&"gegengift", 1)
+	change_scene_to_file(STADT)
+	await _bilder(4)
+	var stadt: Node = current_scene
+	var kopf := Loc.pick("Tränke im Inventar: ", "Potions in inventory: ")
+	var vorrat := Loc.pick("Vorrat:\u00a06", "Stock:\u00a06")
+	var beide := "%s%s\u00a03  ·  %s\u00a00  ·  %s" % [kopf, erster.display_name, zweiter.display_name, vorrat]
+	_vor_ort_e(stadt, &"portal")
+	await _bilder(2)
+	_check(stadt.eigenes_fenster_offen() and _zeilen(stadt._fenster).has(beide), "das Einstiegsfenster zeigt „%s“" % beide)
+	stadt._esc()
+	await _bilder(1)
+	zweiter.set_meta(&"guest_peer", 5)
+	_check(stadt.traenke_zeile() == "%s%s\u00a03  ·  %s" % [kopf, erster.display_name, vorrat], "Host: ohne den Helden des Gasts")
+	zweiter.remove_meta(&"guest_peer")
+	var rolle_vorher: int = net.role
+	var name_vorher: String = net._my_hero_name
+	var angebot_vorher: Dictionary = net._offener_dungeon
+	net.role = net.Role.GUEST
+	net._my_hero_name = zweiter.display_name
+	net._offener_dungeon = {"host": "Aldric", "ebene": 6, "in_portal": false}
+	stadt._unhandled_input(_taste_e())
+	net.role = rolle_vorher
+	net._my_hero_name = name_vorher
+	net._offener_dungeon = angebot_vorher
+	_check(stadt.eigenes_fenster_offen() and _zeilen(stadt._fenster).has("%s%s\u00a00  ·  %s" % [kopf, zweiter.display_name, vorrat]),
+		"Gast: der mitgebrachte Held und der eigene Vorrat %s" % [_zeilen(stadt._fenster) if stadt.eigenes_fenster_offen() else []])
+	stadt._esc()
+	await _bilder(1)
+	erster.items.assign(items_vorher[0])
+	zweiter.items.assign(items_vorher[1])
+	gs.consumables.clear()
+	gs.consumables.merge(vorrat_vorher)
+
+
+## Händler: Satz zum Vorrat, 1× und 5× je Trank, alles per Tastatur. Der Fokus bleibt
+## bei der gekauften Ware, auch wenn das Gold für die Menge nicht mehr reicht.
+func _test_haendler_kauf(gs: Node) -> void:
+	print("Händler: Tränke einzeln und zu fünft:")
+	var gold_vorher: int = gs.gold
+	var vorrat_vorher: Dictionary = gs.consumables.duplicate()
+	var ware := &"grosser_heiltrank"
+	var preis: int = gs.trank_preis(ConsumableLibrary.get_def(ware))
+	gs.consumables.clear()
+	gs.gold = preis * 6 + 1
+	change_scene_to_file(ZIELE[&"haendler"])
+	await _bilder(6)
+	var shop: Node = current_scene
+	_check("\n".join(_zeilen(shop)).contains(Loc.pick("Gekauftes liegt im Vorrat.", "Purchases go into the stock.")),
+		"der Satz zum Vorrat steht über den Tränken")
+	var knoepfe: Array = shop._kauf_knoepfe[ware]
+	_check(knoepfe.size() == 2 and knoepfe[0].text == Loc.pick("1× kaufen (%s G)", "Buy 1× (%s G)") % Loc.ganzzahl(preis)
+		and knoepfe[1].text == Loc.pick("5× kaufen (%s G)", "Buy 5× (%s G)") % Loc.ganzzahl(preis * 5),
+		"zwei Knöpfe mit Preis %s" % [knoepfe.map(func(k: Button) -> String: return k.text)])
+	knoepfe[0].grab_focus()
+	await _taste(KEY_D)
+	_check(root.gui_get_focus_owner() == knoepfe[1], "D führt auf „5×“")
+	await _taste(KEY_E)
+	await _bilder(3)
+	knoepfe = shop._kauf_knoepfe[ware]
+	_check(gs.gold == preis + 1 and gs.consumable_count(ware) == 5, "E kauft fünf auf einmal (%d Gold übrig)" % gs.gold)
+	_check(knoepfe[1].disabled and root.gui_get_focus_owner() == knoepfe[0], "5× zu teuer: der Fokus geht auf „1×“ derselben Ware")
+	await _taste(KEY_E)
+	await _bilder(3)
+	knoepfe = shop._kauf_knoepfe[ware]
+	_check(gs.gold == 1 and gs.consumable_count(ware) == 6 and knoepfe[0].disabled and root.gui_get_focus_owner() == knoepfe[0],
+		"danach reicht es für keinen mehr: der Fokus bleibt bei der Ware")
+	await _taste(KEY_E)
+	await _bilder(2)
+	_check(gs.gold == 1 and gs.consumables == {ware: 6}, "ein weiterer Druck kauft nichts anderes %s" % [gs.consumables])
+	await _taste(KEY_W)
+	var fokus := root.gui_get_focus_owner() as Button
+	_check(fokus != null and fokus != knoepfe[0] and not fokus.disabled, "W führt vom gesperrten Knopf weg (%s)" % (fokus.text if fokus != null else "-"))
+	gs.gold = preis * 5 - 1
+	shop._refresh()
+	await _bilder(2)
+	(shop._kauf_knoepfe[ware][1] as Button).pressed.emit()
+	_check(gs.gold == preis * 5 - 1 and gs.consumable_count(ware) == 6, "alles oder nichts: ein Gold zu wenig kauft keinen")
+	# Zuunterst in der Liste: Der Knopf bleibt nach dem Kauf sichtbar.
+	gs.gold = 10000000
+	shop._refresh()
+	await _bilder(2)
+	var unten: StringName = ConsumableLibrary.buyable_defs().back().id
+	(shop._kauf_knoepfe[unten][1] as Button).grab_focus()
+	await _bilder(4)
+	await _taste(KEY_E)
+	await _bilder(4)
+	var liste: ScrollContainer = shop._sections[&"kaufen"]
+	fokus = root.gui_get_focus_owner() as Button
+	_check(liste.get_v_scroll_bar().max_value > liste.get_v_scroll_bar().page + 100.0, "die Trank-Liste scrollt bei 720 Pixeln Höhe")
+	_check(gs.consumable_count(unten) == 5 and fokus == shop._kauf_knoepfe[unten][1]
+		and liste.get_global_rect().grow(1.0).encloses(fokus.get_global_rect()),
+		"letzte Ware der Liste: Fokus bleibt und ist im Bild (%s in %s)" % [fokus.get_global_rect() if fokus != null else "-", liste.get_global_rect()])
+	shop._open_section(&"alchemie")
+	await _bilder(2)
+	var satz: String = shop.vorrat_satz()
+	var texte := "\n".join(_zeilen(shop))
+	_check(texte.contains(Loc.pick("Gebrautes liegt im Vorrat.", "Brews go into the stock.") + " " + satz), "Alchemie: derselbe Satz zum Vorrat")
+	# Werkstoffe: derselbe Ablauf (auch dort sprang der Fokus zur nächsten Ware).
+	shop._open_section(&"materialien")
+	var erz_vorher: int = gs.material_count(&"eisenerz")
+	var erz_preis: int = Haendler.material_preis(&"eisenerz", gs.preisstufe())
+	gs.gold = erz_preis * 5
+	shop._refresh()
+	await _bilder(2)
+	(shop._kauf_knoepfe[&"eisenerz"][1] as Button).grab_focus()
+	await _taste(KEY_E)
+	await _bilder(3)
+	_check(gs.gold == 0 and gs.material_count(&"eisenerz") == erz_vorher + 5
+		and root.gui_get_focus_owner() == shop._kauf_knoepfe[&"eisenerz"][0], "Werkstoffe: fünf gekauft, Fokus bleibt beim Eisenerz")
+	gs.add_material(&"eisenerz", -5)
+	await _breiten_pruefen(gs, &"haendler", func(szene: Node) -> void: szene._open_section(&"kaufen"))
+	await _breiten_pruefen(gs, &"haendler", func(szene: Node) -> void: szene._open_section(&"alchemie"), "Alchemie")
+	gs.gold = gold_vorher
+	gs.consumables.clear()
+	gs.consumables.merge(vorrat_vorher)
+
+
+## Der Preis ändert sich, während der Laden offen steht (im Koop hebt oder senkt ein
+## neuer Mitspieler den Party-Schnitt): Der Druck kauft nichts und zeigt den neuen Preis.
+func _test_haendler_preis(gs: Node) -> void:
+	print("Händler: Preis geändert, während der Laden offen steht:")
+	var gold: int = gs.gold
+	var vorrat: Dictionary = gs.consumables.duplicate()
+	var material: Dictionary = gs.materials.duplicate()
+	var stufen: Array = gs.party.map(func(h: Combatant) -> int: return h.level)
+	var trank := &"heiltrank"
+	var trank_preis := func() -> int: return gs.trank_preis(ConsumableLibrary.get_def(trank))
+	var erz_preis := func() -> int: return Haendler.material_preis(&"eisenerz", gs.preisstufe())
+	for fall: Array in [[&"kaufen", trank, trank_preis, 10, 30], [&"kaufen", trank, trank_preis, 30, 10], [&"materialien", &"eisenerz", erz_preis, 10, 30]]:
+		var preis: Callable = fall[2]
+		gs.consumables.clear()
+		gs.materials.clear()
+		for held: Combatant in gs.party:
+			held.level = fall[3]
+		var alt: int = preis.call()
+		gs.gold = alt * 5 + 45
+		change_scene_to_file(ZIELE[&"haendler"])
+		await _bilder(6)
+		var shop: Node = current_scene
+		shop._open_section(fall[0])
+		await _bilder(2)
+		(shop._kauf_knoepfe[fall[1]][1] as Button).grab_focus()
+		for held: Combatant in gs.party:
+			held.level = fall[4]
+		var neu: int = preis.call()
+		await _taste(KEY_E)
+		await _bilder(3)
+		var name := "%s, Stück %d » %d Gold" % [fall[1], alt, neu]
+		_check(alt != neu and gs.gold == alt * 5 + 45 and gs.consumables.is_empty() and gs.materials.is_empty(),
+			"%s: „5×“ kauft nichts, auch keinen Teil (%d Gold, %s%s)" % [name, gs.gold, gs.consumables, gs.materials])
+		var knoepfe: Array = shop._kauf_knoepfe[fall[1]]
+		_check(knoepfe[1].text == Loc.pick("5× kaufen (%s G)", "Buy 5× (%s G)") % Loc.ganzzahl(neu * 5) and root.gui_get_focus_owner() in knoepfe,
+			"%s: der neue Preis steht da, der Fokus bleibt bei der Ware (%s)" % [name, _fokus_text()])
+	for i in gs.party.size():
+		gs.party[i].level = stufen[i]
+	gs.gold = gold
+	gs.consumables.clear()
+	gs.consumables.merge(vorrat)
+	gs.materials.clear()
+	gs.materials.merge(material)
+
+
+## Alchemie: Reichen die Kräuter für keinen weiteren Trank, bleibt der Fokus auf dem
+## gesperrten „Craften“ dieses Tranks. Ein weiterer Druck braut keinen anderen.
+func _test_doppeldruck_alchemie(gs: Node) -> void:
+	print("Alchemie: Doppeldruck nach dem letzten möglichen Trank:")
+	var vorrat: Dictionary = gs.consumables.duplicate()
+	var material: Dictionary = gs.materials.duplicate()
+	gs.consumables.clear()
+	gs.materials.clear()
+	gs.add_material(&"heilkraut", 4)
+	gs.add_material(&"manabluete", 10)
+	gs.add_material(&"reinigungssalz", 10)
+	change_scene_to_file(ZIELE[&"haendler"])
+	await _bilder(6)
+	var shop: Node = current_scene
+	shop._open_section(&"alchemie")
+	await _bilder(2)
+	_brau_knopf(shop, &"heiltrank").grab_focus()
+	await _taste(KEY_E)
+	await _bilder(3)
+	_check(gs.consumables == {&"heiltrank": 1} and root.gui_get_focus_owner() == _brau_knopf(shop, &"heiltrank"), "der erste Druck braut, der Fokus bleibt beim Heiltrank")
+	await _taste(KEY_E)
+	await _bilder(3)
+	var knopf := _brau_knopf(shop, &"heiltrank")
+	_check(gs.consumables == {&"heiltrank": 2} and gs.material_count(&"heilkraut") == 0 and knopf.disabled, "der zweite verbraucht das letzte Heilkraut")
+	_check(root.gui_get_focus_owner() == knopf, "der Fokus bleibt auf dem gesperrten Knopf")
+	await _taste(KEY_E)
+	await _bilder(3)
+	await _taste(KEY_E)
+	await _bilder(3)
+	_check(gs.consumables == {&"heiltrank": 2} and gs.material_count(&"manabluete") == 10 and gs.material_count(&"reinigungssalz") == 10,
+		"zwei weitere Drücke brauen nichts anderes (%s, %s)" % [gs.consumables, gs.materials])
+	await _taste(KEY_S)
+	var fokus := root.gui_get_focus_owner() as Button
+	_check(fokus != null and fokus != knopf and not fokus.disabled, "S führt vom gesperrten Knopf weg")
+	gs.consumables.clear()
+	gs.consumables.merge(vorrat)
+	gs.materials.clear()
+	gs.materials.merge(material)
+
+
+## Medaillen-Tausch: Reichen die Medaillen nicht mehr für dasselbe Angebot, bleibt der
+## Fokus auf dessen gesperrtem Knopf. Ein weiterer Druck gibt keine Medaillen für ein anderes aus.
+func _test_doppeldruck_medaillen(gs: Node) -> void:
+	print("Medaillen-Tausch: Doppeldruck:")
+	var vorher := {"medals": gs.medals, "gesamt": gs.medaillen_gesamt, "stufen": gs.medaillen_stufen, "gold": gs.gold}
+	var material: Dictionary = gs.materials.duplicate()
+	var taschen: Array = gs.inventory.duplicate()
+	gs.medals = 12
+	gs.medaillen_gesamt = 0
+	gs.medaillen_stufen = 0
+	change_scene_to_file(ZIELE[&"haendler"])
+	await _bilder(6)
+	var shop: Node = current_scene
+	shop._open_section(&"medaillen")
+	await _bilder(2)
+	(shop._medaillen_knoepfe[&"tausch_8"][0] as Button).grab_focus()
+	for druck in 3:
+		await _taste(KEY_E)
+		await _bilder(3)
+	var knopf: Button = shop._medaillen_knoepfe[&"tausch_8"][0]
+	_check(gs.medals == 4 and gs.inventory.size() == taschen.size() + 1, "drei Drücke tauschen genau einmal (%d Medaillen übrig)" % gs.medals)
+	_check(knopf.disabled and root.gui_get_focus_owner() == knopf, "der Fokus bleibt auf dem gesperrten Angebot")
+	await _taste(KEY_S)
+	var fokus := root.gui_get_focus_owner() as Button
+	await _taste(KEY_W)
+	var zurueck := root.gui_get_focus_owner() as Button
+	_check((fokus != null and fokus != knopf) or (zurueck != null and zurueck != knopf), "W oder S führt vom gesperrten Knopf weg")
+	gs.medals = 4
+	gs.medaillen_gesamt = load("res://scripts/data/medaillen_stufen.gd").schwelle(0)
+	shop._refresh()
+	await _bilder(3)
+	(shop._medaillen_knoepfe[&"medaillen_stufe"][0] as Button).grab_focus()
+	for druck in 3:
+		await _taste(KEY_E)
+		await _bilder(3)
+	_check(gs.medaillen_stufen == 1 and gs.medals >= 4, "Abholen: drei Drücke holen eine Stufe ab und geben keine Medaillen aus (%d Stufen, %d Medaillen)"
+		% [gs.medaillen_stufen, gs.medals])
+	_check(root.gui_get_focus_owner() == shop._medaillen_knoepfe[&"medaillen_stufe"][0], "der Fokus bleibt auf „Abholen“")
+	gs.medals = vorher["medals"]
+	gs.medaillen_gesamt = vorher["gesamt"]
+	gs.medaillen_stufen = vorher["stufen"]
+	gs.gold = vorher["gold"]
+	gs.materials.clear()
+	gs.materials.merge(material)
+	gs.inventory.assign(taschen)
+
+
+func _brau_knopf(shop: Node, trank: StringName) -> Button:
+	var name := ConsumableLibrary.get_def(trank).display_name + "  ·"
+	for zeile in shop._craft_list.get_children():
+		if not zeile.is_queued_for_deletion() and "\n".join(_zeilen(zeile)).contains(name):
+			return zeile.find_children("*", "Button", true, false)[0]
+	return null
+
+
+## Schmiede: Reicht das Gold nach dem Materialkauf nicht mehr, oder fehlt nach dem
+## Schmieden Material, bleibt der Fokus auf dem gesperrten „Schmieden“.
+func _test_doppeldruck_schmiede(gs: Node) -> void:
+	print("Schmiede: Doppeldruck nach Materialkauf und Schmieden:")
+	var gold: int = gs.gold
+	var material: Dictionary = gs.materials.duplicate()
+	var taschen: Array = gs.inventory.duplicate()
+	var stufen: Array = gs.party.map(func(h: Combatant) -> int: return h.level)
+	for held: Combatant in gs.party:
+		held.level = 20
+	gs.inventory.clear()
+	var kaufen_text := Loc.pick("Fehlendes Material kaufen (", "Buy missing material (")
+	var schmieden_text := Loc.pick("Schmieden  —  ", "Forge  —  ")
+	for rune: StringName in [&"", MaterialLibrary.RUNEN_RARITAET.keys()[0]]:
+		var name := "ohne Rune" if rune == &"" else "mit Rune im Vorrat"
+		gs.materials.clear()
+		if rune != &"":
+			gs.add_material(rune, 1)
+		change_scene_to_file(ZIELE[&"schmiede"])
+		await _bilder(4)
+		var schmiede: Node = current_scene
+		schmiede._kategorie = &"nahkampf"
+		schmiede._stufe = 1
+		schmiede._level = 5
+		var kosten: Dictionary = schmiede._kosten()
+		# 1. Ein Gold zu wenig zum Schmieden, das Material ist noch bezahlbar.
+		gs.gold = int(Haendler.fehlendes_material(gs, kosten)["preis"]) + int(kosten["gold"]) - 1
+		schmiede._refresh()
+		await _bilder(3)
+		_knopf(schmiede, kaufen_text).grab_focus()
+		await _taste(KEY_E)
+		await _bilder(3)
+		var bestand: Dictionary = gs.materials.duplicate()
+		var knopf := _knopf(schmiede, schmieden_text)
+		_check(gs.gold == int(kosten["gold"]) - 1 and _knopf(schmiede, kaufen_text) == null and knopf.disabled, "%s: Material gekauft, ein Gold fehlt zum Schmieden" % name)
+		_check(root.gui_get_focus_owner() == knopf, "%s: Fokus auf dem gesperrten „Schmieden“ (%s)" % [name, _fokus_text()])
+		await create_timer(0.5, true, false, true).timeout  # nach der Doppelklick-Sperre
+		await _taste(KEY_E)
+		await _bilder(3)
+		_check(schmiede._level == 5 and schmiede._stufe == 1 and schmiede._rune == &"" and gs.gold == int(kosten["gold"]) - 1
+			and gs.materials == bestand and gs.inventory.is_empty() and _offene_listen(schmiede) == 0,
+			"%s: ein weiterer Druck ändert weder Auswahl noch Bestand (Level %d)" % [name, schmiede._level])
+		# 2. Genug Gold für mehrere: Nach dem Schmieden rückt „Fehlendes Material kaufen“ nach.
+		gs.gold = 1000000
+		schmiede._refresh()
+		await _bilder(3)
+		_knopf(schmiede, schmieden_text).grab_focus()
+		await _taste(KEY_E)
+		await _bilder(3)
+		var danach: int = gs.gold
+		bestand = gs.materials.duplicate()
+		_check(gs.inventory.size() == 1 and _knopf(schmiede, kaufen_text) != null and root.gui_get_focus_owner() == _knopf(schmiede, schmieden_text),
+			"%s: geschmiedet, Fokus weiter auf „Schmieden“ (%s)" % [name, _fokus_text()])
+		await create_timer(0.5, true, false, true).timeout
+		await _taste(KEY_E)
+		await _bilder(3)
+		_check(gs.gold == danach and gs.materials == bestand and gs.inventory.size() == 1,
+			"%s: ein weiterer Druck kauft kein Material (%d Gold)" % [name, danach - gs.gold])
+		await _taste(KEY_W)
+		_check(root.gui_get_focus_owner() == _knopf(schmiede, kaufen_text), "%s: W führt auf „Fehlendes Material kaufen“ (%s)" % [name, _fokus_text()])
+		gs.inventory.clear()
+	for i in gs.party.size():
+		gs.party[i].level = stufen[i]
+	gs.gold = gold
+	gs.materials.clear()
+	gs.materials.merge(material)
+	gs.inventory.assign(taschen)
+
+
+## Aufgeklappte Auswahllisten eines Fensters; klappt sie zu.
+func _offene_listen(wurzel: Node) -> int:
+	var offen := 0
+	for auswahl in wurzel.find_children("*", "OptionButton", true, false):
+		if (auswahl as OptionButton).get_popup().visible:
+			offen += 1
+			(auswahl as OptionButton).get_popup().hide()
+	return offen
+
+
+## Schmiede: „Fehlendes Material kaufen“ steht nur da, wenn der Händler alles Fehlende
+## führt, kauft genau das, und der Fokus rückt auf „Schmieden“.
+func _test_schmiede_material(gs: Node) -> void:
+	print("Schmiede: fehlendes Material kaufen:")
+	var gold_vorher: int = gs.gold
+	var material_vorher: Dictionary = gs.materials.duplicate()
+	var taschen_vorher: Array = gs.inventory.duplicate()
+	var text := Loc.pick("Fehlendes Material kaufen (", "Buy missing material (")
+	var schmieden_text := Loc.pick("Schmieden  —  ", "Forge  —  ")
+	gs.materials.clear()
+	gs.add_material(&"eisenerz", 1)
+	change_scene_to_file(ZIELE[&"schmiede"])
+	await _bilder(4)
+	var schmiede: Node = current_scene
+	schmiede._kategorie = &"nahkampf"
+	schmiede._level = 1
+	var kosten: Dictionary = schmiede._kosten()
+	var preis: int = 2 * Haendler.material_preis(&"eisenerz", gs.preisstufe()) + Haendler.material_preis(&"lederreste", gs.preisstufe())
+	gs.gold = preis + int(kosten["gold"])
+	schmiede._refresh()
+	await _bilder(3)
+	var kaufen := _knopf(schmiede, text)
+	_check(kaufen != null and not kaufen.disabled and kaufen.text.contains(Loc.ganzzahl(preis)),
+		"Knopf mit dem Preis der fehlenden Stücke, 2 Eisenerz und 1 Leder (%s)" % (kaufen.text if kaufen != null else "-"))
+	if kaufen != null:
+		var ab := _knopf(schmiede, schmieden_text)
+		_check(ab != null and ab.disabled, "ohne Material ist „Schmieden“ gesperrt")
+		# Per Tastatur vom ersten Reiter aus erreichbar.
+		var erreicht := false
+		for i in 12:
+			await _taste(KEY_S)
+			if root.gui_get_focus_owner() == kaufen:
+				erreicht = true
+				break
+		_check(erreicht and root.get_visible_rect().encloses(kaufen.get_global_rect()), "S führt vom Reiter bis auf den Knopf, er ist im Bild")
+		kaufen.grab_focus()
+		await _taste(KEY_E)
+		schmiede._schmieden()  # Doppeldruck: zu früh
+		_check(gs.gold == int(kosten["gold"]) and gs.materials == {&"eisenerz": 3, &"lederreste": 1}
+			and gs.inventory.size() == taschen_vorher.size(), "E kauft genau das Fehlende, ein Doppeldruck schmiedet nicht (%d Gold, %s)" % [gs.gold, gs.materials])
+		await _bilder(2)
+		ab = _knopf(schmiede, schmieden_text)
+		_check(_knopf(schmiede, text) == null and ab != null and not ab.disabled and root.gui_get_focus_owner() == ab,
+			"danach ist der Knopf weg und der Fokus auf „Schmieden“")
+		await create_timer(0.5, true, false, true).timeout
+		await _taste(KEY_E)
+		await _bilder(2)
+		_check(gs.gold == 0 and gs.materials.is_empty() and gs.inventory.size() == taschen_vorher.size() + 1, "E schmiedet mit dem gekauften Material")
+	gs.materials.clear()
+	gs.gold = Haendler.material_preis(&"eisenerz", gs.preisstufe())
+	schmiede._refresh()
+	await _bilder(2)
+	kaufen = _knopf(schmiede, text)
+	_check(kaufen != null and kaufen.disabled, "zu wenig Gold: der Knopf ist gesperrt")
+	if kaufen != null:
+		schmiede._material_kaufen()
+		_check(gs.materials.is_empty() and gs.gold == Haendler.material_preis(&"eisenerz", gs.preisstufe()), "auch erzwungen: alles oder nichts")
+	# Große Oberfläche: Die Seite scrollt, der Fokus bleibt auch nach dem Kauf im Bild.
+	root.content_scale_factor = 1.3
+	gs.gold = 10000000
+	schmiede._refresh()
+	await _bilder(4)
+	kaufen = _knopf(schmiede, text)
+	if kaufen != null:
+		var seite := _rollen(kaufen)[0]
+		_check(seite.get_v_scroll_bar().max_value > seite.get_v_scroll_bar().page + 100.0, "130 %: die Seite scrollt")
+		kaufen.grab_focus()
+		await _bilder(4)
+		var feld: Rect2 = seite.get_global_rect().grow(1.0)
+		_check(feld.encloses(kaufen.get_global_rect()), "130 %: der Knopf scrollt ins Bild")
+		await _taste(KEY_E)
+		await _bilder(4)
+		var jetzt := root.gui_get_focus_owner() as Button
+		_check(jetzt != null and jetzt == _knopf(schmiede, schmieden_text) and feld.encloses(jetzt.get_global_rect()),
+			"130 %%: nach dem Kauf ist „Schmieden“ fokussiert und im Bild (%s in %s)" % [jetzt.get_global_rect() if jetzt != null else "-", feld])
+	root.content_scale_factor = 1.0
+	gs.materials.clear()
+	schmiede._stufe = 2
+	schmiede._refresh()
+	await _bilder(2)
+	_check(_knopf(schmiede, text) == null, "Stahl führt der Händler nicht: kein Knopf")
+	schmiede._stufe = 1
+	schmiede._kategorie = &"fernkampf"
+	schmiede._level = 1
+	schmiede._refresh()
+	await _bilder(2)
+	var ab_level: int = Smith.kleinstes_level(&"fernkampf")
+	var grau := _knopf(schmiede, schmieden_text)
+	_check(ab_level > 1 and _knopf(schmiede, text) == null, "nichts zu schmieden auf diesem Level: auch kein Material-Knopf")
+	_check(grau != null and grau.disabled and grau.text == Loc.pick("Schmieden  —  erst ab Item-Level %d", "Forge  —  from item level %d") % ab_level,
+		"der gesperrte Knopf nennt den Grund (%s)" % (grau.text if grau != null else "-"))
+	schmiede._level = ab_level
+	schmiede._refresh()
+	await _bilder(2)
+	grau = _knopf(schmiede, schmieden_text)
+	_check(grau != null and grau.text.contains(" G"), "ab Level %d steht dort wieder der Preis (%s)" % [ab_level, grau.text if grau != null else "-"])
+	await _breiten_pruefen(gs, &"schmiede", func(szene: Node) -> void:
+		gs.materials.clear()
+		szene._kategorie = &"ruestung"
+		szene._stufe = 1
+		szene._refresh())
+	await _breiten_pruefen(gs, &"schmiede", func(szene: Node) -> void:
+		szene._kategorie = &"fernkampf"
+		szene._stufe = 1
+		szene._level = 1
+		szene._refresh(), "Fernkampf auf Level 1")
+	gs.gold = gold_vorher
+	gs.materials.clear()
+	gs.materials.merge(material_vorher)
+	gs.inventory.assign(taschen_vorher)
+
+
+## Aktion weit unten in einer langen Liste: Der Fokus-Knopf bleibt im Bild, die Liste
+## springt nicht an den Anfang und folgt danach weiter (UiTheme.fokus_retten).
+## Spielstände: nur der Neuaufbau, keine Datei wird geschrieben.
+func _test_fokus_in_listen(gs: Node) -> void:
+	print("Lange Listen nach einem Neuaufbau:")
+	var party: Array = gs.party.duplicate()
+	var bank: Array = gs.reserve.duplicate()
+	var taschen: Array = gs.inventory.duplicate()
+	var vorrat: Dictionary = gs.consumables.duplicate()
+	var material: Dictionary = gs.materials.duplicate()
+	var gold: int = gs.gold
+	gs.party.clear()
+	gs.reserve.clear()
+	for i in 10:
+		gs.recruit("Listenheld %d" % i, &"heiligstab")
+	for held in gs.party:
+		held.level = 40
+		held.recompute_derived()
+		held.hp = 1
+		held.mp = held.max_mp
+		held.items.clear()
+		while held.skills.size() < held.skill_slots():
+			held.skills.append(held.skills[0])
+	gs.gold = 2000000000
+	for id in MaterialLibrary.MATERIALS:
+		gs.add_material(id, 500)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	gs.inventory.clear()
+	for i in 60:
+		gs.inventory.append(LootGenerator.roll_item_with_rarity(40, Enums.Rarity.RARE, rng))
+
+	for groesse in [1.0, 1.3]:
+		root.content_scale_factor = groesse
+		var name := "%d %%" % roundi(groesse * 100.0)
+		change_scene_to_file(ZIELE[&"taverne"])
+		await _bilder(6)
+		var taverne: Node = current_scene
+		await _nach_neuaufbau("Taverne, Farbwahl, " + name, _letzter(taverne._reserve_box, "", "OptionButton"),
+			func(k: Button) -> void: (k as OptionButton).item_selected.emit(2))
+		await _nach_neuaufbau("Taverne, Training, " + name, _letzter(taverne._reserve_box, Loc.pick("Training", "Train")),
+			func(k: Button) -> void: k.pressed.emit())
+
+		root.content_scale_factor = groesse * 2.0  # leere Zeilen sind niedrig: erst so scrollt die Liste
+		change_scene_to_file("res://scenes/hub/saves.tscn")
+		await _bilder(6)
+		var staende: Node = current_scene
+		await _nach_neuaufbau("Spielstände, " + name, _letzter(staende._slot_list), func(_k: Button) -> void: staende._refresh())
+		root.content_scale_factor = groesse
+
+		change_scene_to_file(INVENTAR)
+		await _bilder(6)
+		var inventar: Node = current_scene
+		inventar._tab = &"traenke"
+		inventar._refresh()
+		await _bilder(4)
+		await _nach_neuaufbau("Inventar, Feldzauber, " + name, _letzter(inventar._inventory_list, Loc.pick("Wirken", "Cast")),
+			func(k: Button) -> void: k.pressed.emit())
+		for held in gs.party:
+			held.items.assign([&"heiltrank", &"heiltrank", &"manatrank"])
+		inventar._refresh()
+		await _bilder(4)
+		await _nach_neuaufbau("Inventar, Trank wählen, " + name, _letzter(inventar._inventory_list),
+			func(k: Button) -> void: k.pressed.emit())
+		_check(String(root.gui_get_focus_owner().get_meta(inventar.TRANK_KNOPF, "")).begins_with("aktion:"),
+			"Inventar, Trank wählen, %s: der Fokus steht auf einer Aktion" % name)
+
+		change_scene_to_file(ZIELE[&"haendler"])
+		await _bilder(6)
+		var shop: Node = current_scene
+		shop._open_section(&"alchemie")
+		await _bilder(4)
+		await _nach_neuaufbau("Händler, Alchemie, " + name, _letzter(shop._craft_list), func(k: Button) -> void: k.pressed.emit())
+
+		change_scene_to_file(ZIELE[&"schmiede"])
+		await _bilder(6)
+		var schmiede: Node = current_scene
+		schmiede._kategorie = schmiede.ZERLEGEN
+		schmiede._refresh()
+		await _bilder(4)
+		await _nach_neuaufbau("Schmiede, Zerlegen (Liste in der Seite), " + name,
+			_letzter(schmiede._links, Loc.pick("Zerlegen", "Dismantle")), func(k: Button) -> void: k.pressed.emit())
+	root.content_scale_factor = 1.0
+	gs.party.assign(party)
+	gs.reserve.assign(bank)
+	gs.inventory.assign(taschen)
+	gs.consumables.clear()
+	gs.consumables.merge(vorrat)
+	gs.materials.clear()
+	gs.materials.merge(material)
+	gs.gold = gold
+
+
+## Taverne: Nach dem Wechsel steht der Fokus auf dem Gegenknopf desselben Helden. Ein
+## zweiter Druck macht den Wechsel rückgängig, statt das Training nebenan zu kaufen.
+func _test_doppeldruck_taverne(gs: Node) -> void:
+	print("Taverne: Doppeldruck beim Wechsel zwischen Party und Bank:")
+	var party: Array = gs.party.duplicate()
+	var bank: Array = gs.reserve.duplicate()
+	var gold: int = gs.gold
+	gs.party.clear()
+	gs.reserve.clear()
+	for i in 6:
+		gs.recruit("Wechselheld %d" % i, &"schwert_schild")
+	for held in gs.party:
+		held.level = 40  # die Bank liegt weit zurück: überall steht ein Training
+	gs.gold = 2000000000
+	var auf_die_bank := Loc.pick("Auf die Bank", "To the bench")
+	var in_die_party := Loc.pick("In die Party", "Into the party")
+	change_scene_to_file(ZIELE[&"taverne"])
+	await _bilder(6)
+	var taverne: Node = current_scene
+	_check(_letzter(taverne._reserve_box, Loc.pick("Training", "Train")) != null, "auf der Bank steht ein bezahlbares Training")
+
+	var vorher: Array = gs.party.duplicate()
+	var stufen: Array = (gs.party + gs.reserve).map(func(h: Combatant) -> int: return h.level)
+	var held: Combatant = gs.party.back()
+	_letzter(taverne._party_box, auf_die_bank).grab_focus()
+	await _taste(KEY_E)
+	await _bilder(4)
+	_check(held in gs.reserve and _fokus_bei(held, in_die_party), "„Auf die Bank“: Fokus auf „In die Party“ desselben Helden (%s)" % _fokus_text())
+	await _taste(KEY_E)
+	await _bilder(4)
+	_check(gs.gold == 2000000000 and gs.party == vorher and gs.reserve.size() == 2
+		and (gs.party + gs.reserve).map(func(h: Combatant) -> int: return h.level) == stufen,
+		"zweiter Druck: Gold, Party und Level wie vorher (%d Gold)" % gs.gold)
+	_check(_fokus_bei(held, auf_die_bank), "danach wieder „Auf die Bank“ (%s)" % _fokus_text())
+
+	gs.bench_hero(gs.party.back())
+	taverne._refresh()
+	await _bilder(4)
+	vorher = gs.party.duplicate()
+	held = gs.reserve[0]
+	_knopf(taverne._reserve_box, in_die_party).grab_focus()
+	await _taste(KEY_E)
+	await _bilder(4)
+	_check(held in gs.party and _fokus_bei(held, auf_die_bank), "„In die Party“: Fokus auf „Auf die Bank“ desselben Helden (%s)" % _fokus_text())
+	await _taste(KEY_E)
+	await _bilder(4)
+	_check(gs.gold == 2000000000 and gs.party == vorher and held in gs.reserve and held.level == 1,
+		"zweiter Druck: Gold und Party wie vorher, kein Training (%d Gold)" % gs.gold)
+
+	# Gegenknopf gesperrt (Party voll): die Farbwahl desselben Helden.
+	for kandidat: Combatant in gs.reserve.duplicate():
+		if kandidat.level == 40:
+			gs.activate_hero(kandidat)  # sonst wäre das Ziel-Level 1 und kein Training da
+	vorher = gs.party.duplicate()
+	held = gs.reserve.back()
+	taverne._wechsel_fokus = held
+	(_letzter(taverne._party_box, auf_die_bank)).grab_focus()
+	taverne._refresh()
+	await _bilder(4)
+	_check(held.level == 1 and _letzter(taverne._reserve_box, Loc.pick("Training", "Train")) != null, "Party voll: Training steht daneben")
+	_check(gs.party.size() == 4 and root.gui_get_focus_owner() is OptionButton and _fokus_bei(held, ""), "Party voll: Fokus auf der Farbwahl des Helden")
+	await _taste(KEY_E)
+	await _bilder(4)
+	_check(gs.gold == 2000000000 and gs.party == vorher and held.level == 1, "Party voll, zweiter Druck: Gold und Party unverändert (%d Gold, Party gleich: %s, Level %d)" % [gs.gold, gs.party == vorher, held.level])
+	for auswahl in taverne.find_children("*", "OptionButton", true, false):
+		(auswahl as OptionButton).get_popup().hide()
+	gs.party.assign(party)
+	gs.reserve.assign(bank)
+	gs.gold = gold
+
+
+## Steht der Fokus in der Zeile von `held`, auf einem Knopf, der mit `text` beginnt?
+func _fokus_bei(held: Combatant, text: String) -> bool:
+	var fokus := root.gui_get_focus_owner() as Button
+	if fokus == null or not fokus.text.begins_with(text):
+		return false
+	var zeile: Node = fokus
+	while zeile != null and not (zeile.get_parent() is VBoxContainer and zeile is HBoxContainer):
+		zeile = zeile.get_parent()
+	return zeile != null and "\n".join(_zeilen(zeile)).contains(held.display_name)
+
+
+func _fokus_text() -> String:
+	var fokus := root.gui_get_focus_owner() as Button
+	return fokus.text.replace("\n", " / ") if fokus != null else "-"
+
+
+## Liegt user:// im Ordner von tests-laufen.ps1? Nur dort gehören die Slots 1 bis 5 niemandem.
+func _benutzerordner_umgeleitet() -> bool:
+	var testordner := ProjectSettings.globalize_path("res://build/testlauf").replace("\\", "/").to_lower()
+	return OS.get_user_data_dir().replace("\\", "/").to_lower().begins_with(testordner + "/")
+
+
+## Spielstände: Nach dem Löschen und nach „Hierher speichern“ steht der Fokus auf „Zurück“.
+## Drei weitere Drücke auf E ändern keinen anderen Slot, die Liste bleibt stehen, und W wie S
+## führen wieder zu den Slots. Echte Dateien, nur im umgeleiteten Benutzerordner.
+func _test_doppeldruck_spielstaende(gs: Node) -> void:
+	print("Spielstände: weitere Drücke nach Löschen und Kopieren:")
+	if not _benutzerordner_umgeleitet():
+		print("  ÜBERSPRUNGEN: echter Benutzerordner — nur über tests-laufen.ps1, damit kein Slot überschrieben wird")
+		return
+	var party: Array = gs.party.duplicate()
+	var bank: Array = gs.reserve.duplicate()
+	var gold: int = gs.gold
+	var lauf: Dictionary = gs.current_run
+	var stand_hash: int = gs._stand_hash
+	var einstellungen: Node = root.get_node(^"Settings")
+	var gemerkt: int = einstellungen.save_slot
+	gs.current_run = {}
+	gs.party.clear()
+	gs.reserve.clear()
+	for i in 4:
+		gs.recruit("Slotheld %d" % i, &"schwert_schild")
+	# Löschen: [Slot, Größe, drei Drücke? sonst W und S]
+	_slots_anlegen(gs, [1, 2, 3, 4, 5])
+	for fall: Array in [[3, 1.0, true], [5, 1.3, true], [4, 1.3, false], [2, 1.0, false]]:
+		var slot: int = fall[0]
+		var name := "Slot %d gelöscht, %d %%" % [slot, roundi(float(fall[1]) * 100.0)]
+		root.content_scale_factor = fall[1]
+		var staende := await _spielstaende_oeffnen()
+		var liste := _rollen(staende._slot_list)[0]
+		_letzter(staende._slot_list.get_child(slot - 1), Loc.pick("Löschen", "Delete")).grab_focus()
+		await _taste(KEY_E)
+		await _bilder(4)
+		var scroll := liste.scroll_vertical
+		await _taste(KEY_E)
+		await _bilder(6)
+		_check(not FileAccess.file_exists(SaveManager.path_for_slot(slot)) and root.gui_get_focus_owner() == staende._zurueck_knopf,
+			"%s: Fokus auf Zurück (%s)" % [name, _fokus_text()])
+		var balken := liste.get_v_scroll_bar()
+		var ende := int(balken.max_value - balken.page)
+		_check(absi(liste.scroll_vertical - mini(scroll, ende)) <= 2 and (fall[1] == 1.0 or liste.scroll_vertical > 0),
+			"%s: die Liste bleibt stehen (%d, danach %d von höchstens %d)" % [name, scroll, liste.scroll_vertical, ende])
+		if fall[2]:
+			await _drei_druecke(gs, staende, name, 1)
+			continue
+		for taste: Key in [KEY_W, KEY_S]:
+			staende._zurueck_knopf.grab_focus()
+			await _taste(taste)
+			await _bilder(4)
+			var fokus := root.gui_get_focus_owner()
+			_check(fokus != null and staende._slot_list.is_ancestor_of(fokus) and liste.get_global_rect().grow(1.0).encloses(fokus.get_global_rect()),
+				"%s: %s führt von Zurück zu den Slots (%s)" % [name, OS.get_keycode_string(taste), _fokus_text()])
+	root.content_scale_factor = 1.0
+	# Kopieren von Slot 1 aus: [belegte Slots, Ziel]. Ein belegtes Ziel fragt erst nach.
+	for fall: Array in [[[1], 3], [[1, 2], 3], [[1, 2, 3], 2]]:
+		var belegt: Array = fall[0]
+		var ziel: int = fall[1]
+		_slots_anlegen(gs, belegt)
+		var staende := await _spielstaende_oeffnen()
+		_letzter(staende._slot_list.get_child(ziel - 1), Loc.pick("Hierher speichern", "Save here")).grab_focus()
+		for i in (2 if ziel in belegt else 1):
+			await _taste(KEY_E)
+			await _bilder(4)
+		var name := "Belegt %s, nach Slot %d gespeichert" % [belegt, ziel]
+		_check(SaveManager.active_slot == ziel and FileAccess.file_exists(SaveManager.path_for_slot(ziel))
+			and root.gui_get_focus_owner() == staende._zurueck_knopf, "%s: Fokus auf Zurück (%s)" % [name, _fokus_text()])
+		await _drei_druecke(gs, staende, name, ziel)
+	for slot in range(1, SaveManager.SLOT_COUNT + 1):
+		SaveManager.delete_save(SaveManager.path_for_slot(slot))
+	einstellungen.save_slot = gemerkt  # „Hierher speichern“ merkt sich den Slot
+	einstellungen.save_settings()
+	SaveManager.active_slot = 99
+	gs.slot_gesperrt = true
+	gs.current_run = lauf
+	gs._stand_hash = stand_hash
+	gs.party.assign(party)
+	gs.reserve.assign(bank)
+	gs.gold = gold
+
+
+## Leert alle Slots und belegt die genannten (Gold 1000 + Slot); Slot 1 ist aktiv, seine
+## Datei auf dem Stand des Spiels wie nach dem Laden. Speichern ist scharf: Gesperrt
+## könnte ein falscher Druck gar nichts anrichten.
+func _slots_anlegen(gs: Node, belegt: Array) -> void:
+	for slot in range(1, SaveManager.SLOT_COUNT + 1):
+		SaveManager.delete_save(SaveManager.path_for_slot(slot))
+	gs.slot_gesperrt = false
+	SaveManager.active_slot = 1
+	var angelegt := true
+	for i in range(belegt.size() - 1, -1, -1):
+		gs.gold = 1000 + int(belegt[i])
+		angelegt = gs.save_game(SaveManager.path_for_slot(belegt[i])) and angelegt
+	gs._stand_hash = gs.inhalt_hash(gs.to_save_dict())
+	_check(angelegt, "Slots %s angelegt, Slot 1 aktiv" % [belegt])
+
+
+func _spielstaende_oeffnen() -> Node:
+	change_scene_to_file("res://scenes/hub/saves.tscn")
+	await _bilder(6)
+	return current_scene
+
+
+## Drei echte Drücke auf E, schnell hintereinander. Ohne Blende (Selbsttest) treffen der
+## zweite und dritte die Stadt: Sie sichert wie immer den aktiven Slot; alle anderen
+## Slot-Dateien bleiben Byte für Byte gleich.
+func _drei_druecke(gs: Node, staende: Node, name: String, aktiv: int) -> void:
+	var helden: Array = gs.party.duplicate()
+	var vorher := _slot_texte()
+	for i in 3:
+		await _taste(KEY_E)
+	await create_timer(0.5, true, false, true).timeout
+	_check(current_scene != staende, "%s: „Zurück“ hat das Fenster verlassen" % name)
+	var nachher := _slot_texte()
+	nachher[aktiv - 1] = vorher[aktiv - 1]
+	var anders := _slot_abweichungen(vorher, nachher)
+	_check(anders.is_empty(), "%s: drei weitere Drücke, alle anderen Slots unverändert %s" % [name, anders])
+	var info: Dictionary = SaveManager.slot_info(aktiv)
+	_check(SaveManager.active_slot == aktiv and gs.gold == 1001 and gs.party == helden and int(info.get("gold", -1)) == 1001
+		and (info.get("party", []) as Array).size() == helden.size(), "%s: Slot %d weiter aktiv, darin Gold und Party wie vorher" % [name, aktiv])
+	gs.current_run = {}
+	gs._stand_hash = gs.inhalt_hash(gs.to_save_dict())
+
+
+## Inhalt je Slot-Datei (leer = keine Datei).
+func _slot_texte() -> Array[String]:
+	var texte: Array[String] = []
+	for slot in range(1, SaveManager.SLOT_COUNT + 1):
+		texte.append(FileAccess.get_file_as_string(SaveManager.path_for_slot(slot)) if FileAccess.file_exists(SaveManager.path_for_slot(slot)) else "")
+	return texte
+
+
+## „Slot 1: gold, party“ je geänderter Datei, mit den geänderten Feldern.
+func _slot_abweichungen(vorher: Array[String], nachher: Array[String]) -> Array[String]:
+	var liste: Array[String] = []
+	for i in vorher.size():
+		if vorher[i] == nachher[i]:
+			continue
+		var alt: Variant = JSON.parse_string(vorher[i]) if not vorher[i].is_empty() else {}
+		var neu: Variant = JSON.parse_string(nachher[i]) if not nachher[i].is_empty() else {}
+		var felder: Array[String] = []
+		for feld: String in neu:
+			if not alt.has(feld) or alt[feld] != neu[feld]:
+				felder.append("%s %s » %s" % [feld, str(alt.get(feld)).left(60), str(neu[feld]).left(60)])
+		liste.append("Slot %d: %s" % [i + 1, ", ".join(felder)])
+	return liste
+
+
+func _nach_neuaufbau(name: String, knopf: Button, aktion: Callable) -> void:
+	_check(knopf != null, name + ": Knopf da")
+	if knopf == null:
+		return
+	if root.gui_get_focus_owner() != null:
+		root.gui_get_focus_owner().release_focus()
+	knopf.grab_focus()
+	await _bilder(8)
+	var gescrollt := 0
+	for rolle in _rollen(knopf):
+		rolle.ensure_control_visible(knopf)
+		await _bilder(2)
+		gescrollt += rolle.scroll_vertical
+	_check(gescrollt > 0, "%s: die Liste läuft über (%d gescrollt)" % [name, gescrollt])
+	aktion.call(knopf)
+	await _bilder(6)
+	var fokus := root.gui_get_focus_owner()
+	var fehler: Array[String] = []
+	if fokus == null:
+		fehler.append("kein Fokus")
+	else:
+		for rolle in _rollen(fokus):
+			if not rolle.get_global_rect().grow(1.0).encloses(fokus.get_global_rect()):
+				fehler.append("Knopf bei y %d, Liste %s, scroll %d" % [fokus.global_position.y, rolle.get_global_rect(), rolle.scroll_vertical])
+			if not rolle.follow_focus:
+				fehler.append("die Liste folgt dem Fokus nicht mehr")
+	_check(fehler.is_empty(), "%s: Fokus im Bild, Liste folgt weiter %s" % [name, fehler])
+
+
+## Letzter bedienbarer Knopf unter `wurzel`, dessen Text mit `text` beginnt.
+func _letzter(wurzel: Node, text := "", klasse := "Button") -> Button:
+	var treffer: Button = null
+	for k in wurzel.find_children("*", klasse, true, false):
+		var b := k as Button
+		if b.is_visible_in_tree() and not b.disabled and not b.is_queued_for_deletion() and b.text.begins_with(text):
+			treffer = b
+	return treffer
+
+
+## Scroll-Listen um einen Knopf, von innen nach außen.
+func _rollen(knoten: Node) -> Array[ScrollContainer]:
+	var liste: Array[ScrollContainer] = []
+	while knoten != null:
+		if knoten is ScrollContainer:
+			liste.append(knoten)
+		knoten = knoten.get_parent()
+	return liste
+
+
+## Knöpfe und Texte des Bildschirms ragen nirgends heraus: deutsch und englisch,
+## 100 und 130 %, Preise auf Level 1 und 300. `vorbereiten(szene)` stellt die Seite ein.
+func _breiten_pruefen(gs: Node, ort: StringName, vorbereiten: Callable, seite := "") -> void:
+	var sprache := Loc.language
+	var stufen: Array[int] = []
+	for held in gs.party:
+		stufen.append(held.level)
+	gs.gold = 999999999999
+	for stufe in [1, 300]:
+		for held in gs.party:
+			held.level = stufe
+		for groesse in [1.0, 1.3]:
+			root.content_scale_factor = groesse
+			for s in ["de", "en"]:
+				Loc.set_language(s)
+				change_scene_to_file(ZIELE[ort])
+				await _bilder(4)
+				vorbereiten.call(current_scene)
+				await _bilder(4)
+				var fehler := _raus(current_scene, root.get_visible_rect())
+				_check(fehler.is_empty(), "%s, %s, %d %%, Level %d: nichts ragt heraus %s" % [ort if seite.is_empty() else "%s (%s)" % [ort, seite], s, roundi(groesse * 100.0), stufe, fehler.slice(0, 4)])
+	root.content_scale_factor = 1.0
+	Loc.set_language(sprache)
+	for i in stufen.size():
+		gs.party[i].level = stufen[i]
+
+
+## Sichtbare Knöpfe und Texte, die seitlich aus dem Bild ragen oder über einem Nachbarn
+## in derselben Zeile liegen (senkrecht scrollen die Listen).
+func _raus(wurzel: Node, bild: Rect2) -> Array[String]:
+	var fehler: Array[String] = []
+	for knoten in wurzel.find_children("*", "Control", true, false):
+		var c := knoten as Control
+		if not (c is Button or c is Label) or not c.is_visible_in_tree() or c.size.x < 2.0:
+			continue
+		var r := c.get_global_rect()
+		if r.position.x < bild.position.x - 1.0 or r.end.x > bild.end.x + 1.0:
+			fehler.append("„%s“ %s" % [String(c.get("text")).left(30), r])
+		for nachbar in c.get_parent().get_children():
+			if nachbar != c and (nachbar is Button or nachbar is Label) and (nachbar as Control).is_visible_in_tree() \
+					and (nachbar as Control).get_global_rect().grow(-1.0).intersects(r.grow(-1.0)):
+				fehler.append("„%s“ liegt auf „%s“" % [String(c.get("text")).left(20), String(nachbar.get("text")).left(20)])
+	return fehler
 
 
 ## Spiel im Dungeon beendet (oder alter Stand mit pausiertem Lauf): „Titel »

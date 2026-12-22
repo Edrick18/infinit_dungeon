@@ -31,6 +31,11 @@ const BOSS_ARTEN := ["clear", "boss"]
 const ABSCHNITTE_DAVOR := 2
 ## … und so vielen dahinter (9 Ebenen).
 const ABSCHNITTE_TIEFER := 3
+## Bis zu diesem Party-Schnitt liegt kein Ziel hinter dieser Ebene (Index 5 =
+## Ebene 6): Die drei Plätze füllen sich nicht mit Zielen, die erst viel später
+## erreichbar sind.
+const FRUEH_BIS_LEVEL := 5
+const FRUEH_LETZTE_EBENE := 5
 
 ## Aus der festen Welt abgelesen und gemerkt, solange das Programm läuft.
 static var _block_karten: Dictionary = {}   ## Block » Karte seiner letzten Ebene
@@ -66,8 +71,10 @@ static func ziel_ebenen(avg_level: int, state: Node = null) -> Vector2i:
 	var mitte := HauptDungeon.abschnitt_fuer_stufe(avg_level)
 	if state != null:
 		mitte = mini(mitte, HauptDungeon.abschnitt(int(state.tiefste_ebene)))
-	return Vector2i(maxi(0, mitte - ABSCHNITTE_DAVOR) * DungeonGenerator.BOSS_ALLE,
-		(mitte + ABSCHNITTE_TIEFER + 1) * DungeonGenerator.BOSS_ALLE - 1)
+	var letzte := (mitte + ABSCHNITTE_TIEFER + 1) * DungeonGenerator.BOSS_ALLE - 1
+	if avg_level <= FRUEH_BIS_LEVEL:
+		letzte = mini(letzte, FRUEH_LETZTE_EBENE)
+	return Vector2i(maxi(0, mitte - ABSCHNITTE_DAVOR) * DungeonGenerator.BOSS_ALLE, letzte)
 
 
 ## Niedrigste Gegnerstufe, auf der Aufträge zu normalen Gegnern zählen: Darunter
@@ -107,8 +114,9 @@ static func _gruppen_auf(ebene: int) -> Dictionary:
 	var typen: Array[StringName] = []
 	var merkmale: Array[StringName] = []
 	var karte := HauptDungeon.karte_fuer(ebene)
-	if DungeonGenerator.ebenen_art(karte, ebene) != DungeonGenerator.EbenenArt.ARENA:
-		for id in DungeonGenerator.gruppen_auf(karte, ebene):
+	var art := DungeonGenerator.ebenen_art(karte, ebene)
+	if art != DungeonGenerator.EbenenArt.ARENA:
+		for id in DungeonGenerator.gruppen_nach_art(DungeonGenerator.gruppen_auf(karte, ebene), art):
 			var rng := RandomNumberGenerator.new()
 			rng.seed = EnemyFactory.encounter_seed(karte, ebene, id)
 			for gegner in EnemyFactory.make_encounter(karte, rng, false, ebene):

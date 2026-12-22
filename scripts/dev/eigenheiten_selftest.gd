@@ -469,6 +469,18 @@ func _test_rollen() -> void:
 	_check(zu_klein == 0 and kleinste > 0, "Rollen erst ab %d Gegnern (%d in 300 kleinsten Gruppen, %d darunter)"
 		% [GruppenRollen.MIN_GRUPPE, kleinste, zu_klein])
 	_check(zu_niedrig == 0, "unter Kartenstufe %d keine Rollen" % GruppenRollen.AB_STUFE)
+	# Lern-Treppe: zuerst nur Leibwache und Parierer, die übrigen eine Stufe später.
+	for stufe in [GruppenRollen.AB_STUFE, GruppenRollen.ALLE_AB_STUFE]:
+		var dabei := {}
+		for zustand in 300:
+			var rudel := _wolfsrudel(3)
+			GruppenRollen.vergeben(rudel, stufe, zustand)
+			for gegner in rudel:
+				if gegner.rolle != &"":
+					dabei[gegner.rolle] = true
+		var soll := GruppenRollen.EINSTIEG if stufe < GruppenRollen.ALLE_AB_STUFE else GruppenRollen.ALLE
+		_check(dabei.size() == soll.size() and soll.all(func(r: StringName) -> bool: return dabei.has(r)),
+			"Kartenstufe %d: %d Rollen %s" % [stufe, soll.size(), dabei.keys()])
 
 	# Riesenwuchs („höchstens 2 Gegner pro Gruppe“): kein Rufer, andere Rollen schon.
 	var riesen := 0

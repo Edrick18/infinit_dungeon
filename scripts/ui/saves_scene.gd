@@ -11,6 +11,7 @@ var _slot_list: VBoxContainer
 ## Zerstörerische Aktionen brauchen einen zweiten Klick ("Wirklich?").
 var _pending_confirm := ""
 var _studio: PortraitStudio  ## rendert die Heldenporträts
+var _zurueck_knopf: Button
 
 
 func _ready() -> void:
@@ -40,6 +41,7 @@ func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Spielstände", "Save games"), &"lager",
 		_zurueck, Loc.pick("Menü", "Menu") if GameState.ui_return_scene.is_empty() \
 			else Loc.pick("Hauptmenü", "Main menu"))
+	_zurueck_knopf = b.zurueck
 	b.setze_untertitel(Loc.pick("Der aktive Slot wird beim Spielen automatisch gesichert. Laden wechselt den Slot dauerhaft. „Hierher speichern“ kopiert den Stand in diesen Slot und spielt dort weiter.",
 		"The active slot autosaves while you play. Loading switches the slot permanently. 'Save here' copies the game into this slot and continues there."))
 	var teile := Bildschirm.scroll_liste(8)
@@ -51,8 +53,15 @@ func _refresh() -> void:
 	UiTheme.fokus_retten(self)  # Neuaufbau: Tastatur-Fokus bleibt an seinem Platz
 	for child in _slot_list.get_children():
 		child.queue_free()
+	var erster: BaseButton = null
 	for slot in range(1, SaveManager.SLOT_COUNT + 1):
-		_slot_list.add_child(_slot_row(slot))
+		var zeile := _slot_row(slot)
+		_slot_list.add_child(zeile)
+		if erster == null:
+			erster = Fokus.bester_knopf(zeile)
+	# „Zurück“ liegt über der Liste: Auch W führt von dort zu den Slots, nicht nur S.
+	if erster != null:
+		_zurueck_knopf.focus_neighbor_top = _zurueck_knopf.get_path_to(erster)
 
 
 func _slot_row(slot: int) -> Control:
@@ -158,6 +167,7 @@ func _slot_row(slot: int) -> Control:
 			# Aktuellen Stand in diesen Slot legen und ihn aktiv machen.
 			GameState.switch_to_active_copy(slot)
 			Sfx.play(&"bestaetigen")
+			_zurueck_knopf.grab_focus()  # wie nach dem Löschen
 			_refresh())
 		row.add_child(copy_button)
 
@@ -178,6 +188,9 @@ func _slot_row(slot: int) -> Control:
 			if slot == SaveManager.active_slot:
 				GameState.slot_gesperrt = false  # leer: ab jetzt wird wieder gespeichert
 			Sfx.play(&"fehler")
+			# Nie auf einen Knopf eines Slots: Weitere Drücke auf E dürfen dort nichts
+			# überschreiben, laden oder löschen.
+			_zurueck_knopf.grab_focus()
 			_refresh())
 		row.add_child(delete_button)
 

@@ -1114,7 +1114,8 @@ func _test_dungeon_hud(gs: Node) -> void:
 	for held in party:
 		stufen.append(held.level)
 		held.level = 100
-		held.stat_points = 3
+		held.stat_points = 120
+		held.skill_points = 120
 		held.mp = held.max_mp / 2
 		for status in Combatant.BLEIBENDE_DOTS:
 			held.add_status(status, -1, 12)
@@ -1155,6 +1156,11 @@ func _test_dungeon_hud(gs: Node) -> void:
 		_check(hud._karten.size() == 4 and bild.encloses(leiste), "%s: vier Karten im Bild (%s)" % [sprache, leiste])
 		_check(not leiste.grow(4.0).intersects(tasten),
 			"%s: Party-Karten enden vor den Tastenhinweisen (%s | %s)" % [sprache, leiste, tasten])
+		# Drei eigene Helden mit je 120 Punkten; der Koop-Gast zählt nicht mit.
+		_check((hud._inventar_label as Label).text.strip_edges() == Loc.pick("Inventar (360 Punkte)", "Inventory (360 points)")
+			and (hud._werkstatt_label as Label).text.strip_edges() == Loc.pick("Werkstatt (360 Punkte)", "Workshop (360 points)"),
+			"%s: Inventar und Werkstatt nennen die freien Punkte („%s“, „%s“)" % [sprache,
+			(hud._inventar_label as Label).text.strip_edges(), (hud._werkstatt_label as Label).text.strip_edges()])
 		_check(not leiste.intersects(minimap_rect) and not leiste.intersects(kopf),
 			"%s: Party-Karten unter Minimap und Kopf (%s)" % [sprache, leiste])
 		_check(bild.encloses(kopf) and not kopf.grow(4.0).intersects(minimap_rect),
@@ -1215,6 +1221,7 @@ func _test_dungeon_hud(gs: Node) -> void:
 	for i in party.size():
 		party[i].level = stufen[i]
 		party[i].stat_points = 0
+		party[i].skill_points = 0
 		party[i].mp = party[i].max_mp
 		party[i].statuses.clear()
 
@@ -1303,7 +1310,8 @@ func _party_leidend(party: Array[Combatant]) -> void:
 
 ## Rastlager nach einem tiefen Boss: neuer Rekord, Einstieg, Bilanz, vier
 ## Party-Zeilen mit langen Namen und allen Leiden, zwei Zeilen zur Serie,
-## darunter beide Knöpfe mit ihrem Zusatz zur Heilung. Bei 130 % dazu der große
+## darunter Inventar und Werkstatt mit den freien Punkten und beide Wege mit
+## ihrem Zusatz zur Heilung. Bei 130 % dazu der große
 ## Boss mit dem längsten Namen.
 func _test_rastlager(gs: Node) -> void:
 	print("Rastlager: Party-Zeilen mit langen Namen und allen Leiden, beschriftete Knöpfe:")
@@ -1339,6 +1347,9 @@ func _test_rastlager(gs: Node) -> void:
 			gs.current_run["serie"] = 112
 			gs.current_run["boss_zaehlt"] = false
 			_party_leidend(party)
+			for held in party:
+				held.stat_points = 2
+				held.skill_points = 1 if held == party[0] else 0
 			var szene := await _dungeon_laden()
 			_check(szene._abschluss != null, "%s: Rastlager offen" % wer)
 			if szene._abschluss != null:
@@ -1353,9 +1364,14 @@ func _test_rastlager(gs: Node) -> void:
 							zeilen += 1
 							break
 				_check(zeilen == party.size() and knoepfe == ([
+					"[I] " + Loc.pick("Inventar (8 Punkte)", "Inventory (8 points)"),
+					"[K] " + Loc.pick("Werkstatt (1 Punkt)", "Workshop (1 point)"),
 					Loc.pick("Weiter hinab (Ebene %d) — ohne Heilung", "Descend further (floor %d) — no healing") % (ebene + 2),
 					Loc.pick("Zurück in die Stadt — Party wird geheilt", "Back to town — party is healed")] as Array[String]),
-					"%s: %d Party-Zeilen, beide Knöpfe %s" % [wer, zeilen, knoepfe])
+					"%s: %d Party-Zeilen, vier Knöpfe %s" % [wer, zeilen, knoepfe])
+				var fokus := root.gui_get_focus_owner() as Button
+				_check(fokus != null and fokus.text.begins_with(Loc.pick("Weiter hinab", "Descend further")),
+					"%s: der Vorfokus liegt auf „Weiter hinab“" % wer)
 				var erwartet: Array[String] = [Loc.pick("Boss der Ebene 300 besiegt.", "Boss of floor 300 defeated.") if ebene == 299
 						else Loc.pick("Der Letzte Torwächter, großer Boss der Ebene 150, besiegt.",
 						"The Last Gatekeeper, great boss of floor 150, defeated."),
@@ -1371,6 +1387,8 @@ func _test_rastlager(gs: Node) -> void:
 	Loc.set_language(sprache_vorher)
 	for i in party.size():
 		party[i].level = stufen[i]
+		party[i].stat_points = 0
+		party[i].skill_points = 0
 		party[i].statuses.clear()
 	gs.current_run = run_vorher
 	gs.tiefste_ebene = tiefste_vorher
@@ -1565,9 +1583,10 @@ func _test_einstiegsfenster(gs: Node) -> void:
 				_check(grosse.size() == 2 and grosse[0].contains(GrosseBosse.anzeige_name(&"torwaechter")) and grosse[1].ends_with(" 15, 30, 45, 60, 75, 90, 105, 120, 135"),
 					"%s: nächster großer Boss mit dem längsten Namen, neun weitere offen %s" % [wer, grosse])
 				erwartet.append_array(grosse)
+				erwartet.append(stadt.traenke_zeile())
 				erwartet.append_array(stadt.portal_zeilen())
 				var fehlend := _fehlende(erwartet, texte)
-				_check(fehlend.is_empty() and erwartet.size() >= 11, "%s: tiefster Boss, große Bosse, letzter Lauf und Vorschau — fehlend: %s" % [wer, fehlend])
+				_check(fehlend.is_empty() and erwartet.size() >= 12, "%s: tiefster Boss, große Bosse, Tränke, letzter Lauf und Vorschau — fehlend: %s" % [wer, fehlend])
 				stadt._einstieg_setzen(147)  # Vorschau „Großer Boss auf Ebene 150“
 				await _bilder(3)
 				fehler = _fenster_fehler(fenster)

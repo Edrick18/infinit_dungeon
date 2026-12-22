@@ -189,8 +189,8 @@ static func _held_text(held: Combatant) -> String:
 static func _brauen_bauen(layer: CanvasLayer, inhalt: VBoxContainer) -> void:
 	var helden := _helden()
 	var gewaehlt := clampi(int(layer.get_meta(&"held")), 0, maxi(0, helden.size() - 1))
-	inhalt.add_child(_zeile(Loc.pick("Der Trank geht in das Inventar des gewählten Helden. Der Vorrat liegt in der Stadt.",
-		"The potion goes into the selected hero's inventory. The stock is in town."), UiTheme.TEXT_DIM))
+	inhalt.add_child(_zeile(Loc.pick("Heilt nicht. Der Trank geht in das Inventar des gewählten Helden. Der Vorrat liegt in der Stadt.",
+		"Does not heal. The potion goes into the selected hero's inventory. The stock is in town."), UiTheme.TEXT_DIM))
 	var reihe := HBoxContainer.new()
 	reihe.add_theme_constant_override("separation", 8)
 	reihe.alignment = BoxContainer.ALIGNMENT_CENTER

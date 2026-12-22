@@ -25,6 +25,7 @@ var _selected: Combatant = null
 var _studio: PortraitStudio
 
 var _gold_label: Label
+var _training_knopf: Button  ## Kopfzeile, nennt die freien Skillpunkte des gewählten Helden
 var _char_bar: HBoxContainer
 var _editor_list: VBoxContainer
 var _library_list: VBoxContainer
@@ -743,11 +744,10 @@ func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Skill-Werkstatt", "Skill workshop"), &"lager", _zurueck, ziel)
 	b.zurueck.tooltip_text = Loc.pick("Zurück (Esc / %s)", "Back (Esc / %s)") % Settings.key_name(&"open_workshop")
 	_gold_label = b.info("")
-	var training := Button.new()
-	training.text = Loc.pick("Waffen-Training »", "Weapon training »")
-	training.pressed.connect(func() -> void:
+	_training_knopf = Button.new()
+	_training_knopf.pressed.connect(func() -> void:
 		Blende.zu("res://scenes/workshop/training.tscn", Blende.Art.MENUE))
-	b.kopf_info.add_child(training)
+	b.kopf_info.add_child(_training_knopf)
 	var main := b.inhalt
 	main.add_theme_constant_override("separation", 8)
 
@@ -870,9 +870,17 @@ func _build_layout() -> void:
 
 func _rebuild_all() -> void:
 	_gold_label.text = "Gold: %d" % GameState.gold
+	_training_knopf.text = _training_text(_selected)
 	_rebuild_char_bar()
 	_rebuild_editors()
 	_rebuild_library()
+
+
+## Knopf zum Waffen-Training mit den freien Skillpunkten des gewählten Helden.
+static func _training_text(held: Combatant) -> String:
+	if held.skill_points <= 0:
+		return Loc.pick("Waffen-Training »", "Weapon training »")
+	return Loc.pick("Waffen-Training (%d frei) »", "Weapon training (%d free) »") % held.skill_points
 
 
 func _rebuild_char_bar() -> void:

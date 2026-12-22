@@ -22,7 +22,7 @@ extends Node
 ##     [--hover --hover-affixe=id,id [--hover-basis=id] [--hover-stufe=N] [--hover-wuerfe=1.3,1.0]
 ##       [--hover-raritaet=0..4] (genau dieses Item auf der Item-Karte)] [--werkstatt-boni]
 ##     [--auftraege-neu [--auftraege-neu-eigenheit=id] (Händler: Aufträge der neuen Arten)]
-##     [--ereignis=haendler|gefangener|raststaette|truhe|brunnen|portal (Dungeon: Ereignis neben dem Helden,
+##     [--ereignis=haendler|gefangener|raststaette|truhe|risiko|brunnen|portal (Dungeon: Ereignis neben dem Helden,
 ##       --nur-figur: Brunnen und Portal ohne Rückfrage; bei der
 ##       Raststätte öffnet --rast=brauen|umpacken ihr Fenster auf diesem Reiter, Kräuter liegen bereit)]
 ##     [--im-lauf (Inventar wie aus dem Dungeon geöffnet: laufender Lauf, kein Vorrat)]
@@ -377,6 +377,7 @@ func _ereignis_zeigen(szene: Node) -> void:
 	var typ: int = {"haendler": DungeonGenerator.EventType.HAENDLER,
 		"raststaette": DungeonGenerator.EventType.RASTSTAETTE,
 		"truhe": DungeonGenerator.EventType.WAECHTER_TRUHE,
+		"risiko": DungeonGenerator.EventType.RISK_CHEST,
 		"portal": DungeonGenerator.EventType.PORTAL,
 		"brunnen": DungeonGenerator.EventType.BRUNNEN}.get(_wert("ereignis"), DungeonGenerator.EventType.GEFANGENER)
 	var event := {"id": 990, "type": typ, "pos": szene.player_pos + Vector2(40, -8)}

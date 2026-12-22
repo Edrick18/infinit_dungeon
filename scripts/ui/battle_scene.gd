@@ -115,6 +115,8 @@ var _ziel_maus: Combatant = null
 ## Boss-Sieg: So viele Sekunden wartet das Ergebnisfenster auf den Zerfall des
 ## Bosses (0 = erscheint sofort); Klänge nach der Fanfare rücken mit.
 var _ergebnis_verzug := 0.0
+## Der Zug, der den Kampf beendet hat, ist samt Effekten und Zahlen gezeigt.
+var _letzter_zug_gezeigt := false
 ## Gegner-Panel: Mindestbreite und Höhe unter einer 64 px hohen Figur (Schild,
 ## Vorschau, Status), dazu die Luft unter der Figur (KampfUi.figur_luft). Die
 ## Panels sind um SCHILD_ZUGABE breiter als die Figur braucht und stehen dafür
@@ -251,14 +253,17 @@ func _ready() -> void:
 	if _auftritt_laeuft and _coop_fighters.is_empty():
 		await auftritt_fertig
 	_begin_command_phase()
-	if _auftritt_laeuft:
-		await auftritt_fertig
 
-	# Onboarding: die Kommandophase beim allerersten Kampf erklären.
-	if GameState.first_time("kampf"):
-		UiTheme.show_hint(self, Loc.pick("Dein erster Kampf", "Your first battle"),
-			Loc.pick("Erst wählen ALLE Helden ihre Befehle — dann läuft die Runde nach Tempo ab.\n\nVERTEIDIGEN halbiert Schaden, KONZENTRIEREN lädt den nächsten Angriff auf, und FLIEHEN klappt nie gegen Bosse. Die Leiste oben zeigt die Zugreihenfolge.",
-			"First ALL heroes choose their commands — then the round plays out by speed.\n\nDEFEND halves damage, FOCUS charges your next attack, and FLEEING never works against bosses. The bar at the top shows the turn order."))
+
+## Onboarding: erklärt beim allerersten Kampf die Kommandophase. Erst wenn sie
+## offen ist, also bei einem Hinterhalt nach der Runde der Gegner und bei einem
+## großen Boss nach seinem Auftritt.
+func _kampf_hinweis() -> void:
+	if battle.is_over or _resolving or _auftritt_laeuft or not GameState.first_time("kampf"):
+		return
+	UiTheme.show_hint(self, Loc.pick("Dein erster Kampf", "Your first battle"),
+		Loc.pick("Erst wählen ALLE Helden ihre Befehle — dann läuft die Runde nach Tempo ab.\n\nVERTEIDIGEN halbiert Schaden, KONZENTRIEREN lädt den nächsten Angriff auf, und FLIEHEN klappt nie gegen Bosse. Die Leiste oben zeigt die Zugreihenfolge.",
+		"First ALL heroes choose their commands — then the round plays out by speed.\n\nDEFEND halves damage, FOCUS charges your next attack, and FLEEING never works against bosses. The bar at the top shows the turn order."))
 
 
 # --- Kampfablauf: Kommandophase » Rundenauflösung (DQ-Stil) -------------------
@@ -306,6 +311,7 @@ func _begin_command_phase() -> void:
 			{"you": member.display_name, "round": battle.round_number + 1})
 	_broadcast_plans()
 	_show_next_local()
+	_kampf_hinweis()
 
 
 ## Peer-ID des steuernden Mitspielers — −1 = lokal gesteuert. Getrennte
@@ -413,6 +419,7 @@ func _fuer_gast_verteidigen(member: Combatant) -> void:
 ## Alle Befehle stehen » die Runde läuft in Temporeihenfolge ab.
 func _resolve_round() -> void:
 	_resolving = true
+	_auftritt_beenden()  # Co-op: Die Runde kann beginnen, bevor der Host ihn beendet
 	# Der Druck, der den letzten Befehl bestätigt hat, kürzt noch nichts ab.
 	_weiter_gedrueckt = false
 	_weiter_gehalten = false
@@ -476,6 +483,7 @@ func _resolve_round() -> void:
 		# Mit Boss-Regel läuft die Schleife noch einmal: next_turn(true) ruft ihr
 		# Rundenende, dessen Effekte und Zahlen vor der Befehlsphase kommen.
 	_active = null
+	_letzter_zug_gezeigt = battle.is_over
 	if battle.regel != null and is_inside_tree():
 		# Stand nach dem Rundenende, auch wenn es den Kampf beendet hat.
 		_refresh_all()
@@ -776,7 +784,13 @@ func _broadcast_state() -> void:
 	for combatant in zugfolge():
 		order.append(int(_net_ids.get(combatant, -1)))
 	_send_fighters("bstate", {"round": battle.round_number, "units": units,
-		"order": order, "active": active_id})
+		"order": order, "active": active_id, "bilanz": _bilanz()})
+
+
+## Zahlen dieses Bosskampfs fürs Niederlagen-Fenster (KampfUi.bilanz_zeile),
+## ohne Boss leer.
+func _bilanz() -> Dictionary:
+	return battle.bilanz if battle.has_boss() else {}
 
 
 func _unit_data(combatant: Combatant, side: String) -> Dictionary:
@@ -968,7 +982,7 @@ func _show_actions(actor: Combatant) -> void:
 		var defend := Button.new()
 		defend.text = Loc.pick("Verteidigen", "Defend")
 		BefehlsFenster.befehl(defend, "verteidigen")
-		defend.tooltip_text = Wandel.verteidigen_text(_active)  # leer ohne Bedachtheit
+		defend.tooltip_text = KampfUi.verteidigen_tooltip(_active)
 		defend.pressed.connect(func() -> void:
 			_set_plan(_active, {"kind": "defend"}))
 		_action_box.add_child(defend)
@@ -1602,6 +1616,11 @@ func _on_battle_ended(victory: bool) -> void:
 	# Abschluss für das Fenster-X, Meldung an die Mitspieler. Nur das Fenster
 	# selbst erscheint erst danach (ganz unten).
 	_ergebnis_verzug = _buehne.boss_tod_rest() if victory and _buehne != null else 0.0
+	# Endet der Kampf mitten in einem Zug, ist dessen Schlag noch nicht zu sehen:
+	# Auch dann erscheint das Fenster erst danach.
+	var mitten_im_zug := _resolving and _buehne != null
+	if mitten_im_zug:
+		_ergebnis_verzug = maxf(_ergebnis_verzug, KampfUi.LETZTER_SCHLAG)
 	# Ergebnisfenster der Bildschirm-Vorlage (Rand, Tafel, Titel wie überall).
 	var fenster := Bildschirm.fenster(self)
 	var center: CenterContainer = fenster["mitte"]
@@ -1711,6 +1730,8 @@ func _on_battle_ended(victory: bool) -> void:
 		xp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		xp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		box.add_child(xp_label)
+		# Neue Klötze (BlockLibrary.aufstieg_text) » Zeilen der Helden, die sie bekommen.
+		var aufstiege := {}
 		for member in _fighting_party:
 			var peak_vorher := member.peak_level
 			# Vorher merken: Punkte je Stufe steigen ab Level 100, Slots hängen
@@ -1724,27 +1745,27 @@ func _on_battle_ended(victory: bool) -> void:
 				GameState.bilanz_add("level_auf", gained)
 			if gained > 0:
 				aufgestiegen.append(member)
-				var level_label := Label.new()
-				level_label.text = Loc.pick("%s erreicht Level %d! (+%d Statuspunkte, +%d Skillpunkte)",
-					"%s reaches level %d! (+%d stat points, +%d skill points)") \
-					% [member.display_name, member.level,
-					member.stat_points - punkte_vorher,
-					Combatant.skill_punkte_bis(member.level) - Combatant.skill_punkte_bis(member.level - gained)]
-				if member.skill_slots() > slots_vorher:
-					level_label.text += Loc.pick("  (+1 Skill-Slot)", "  (+1 skill slot)")
-				level_label.modulate = UiTheme.GUT
-				level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-				level_box.add_child(level_label)
 				# Skillbau 3.0: jeder Aufstieg bringt (fast immer) einen neuen Klotz.
 				var neu := BlockLibrary.aufstieg_text(member.level - gained, member.level, member.rebirths, peak_vorher)
-				if not neu.is_empty():
-					var neu_label := Label.new()
-					neu_label.text = neu + Loc.pick("  — in der Werkstatt (Taste %s)", "  — in the workshop (key %s)") \
-						% Settings.key_name(&"open_workshop")
-					neu_label.add_theme_color_override("font_color", UiTheme.GOLD)
-					neu_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-					neu_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-					level_box.add_child(neu_label)
+				if not aufstiege.has(neu):
+					aufstiege[neu] = []
+				aufstiege[neu].append(KampfUi.aufstieg_zeile(member.display_name, member.level,
+					member.stat_points - punkte_vorher,
+					Combatant.skill_punkte_bis(member.level) - Combatant.skill_punkte_bis(member.level - gained),
+					member.skill_slots() - slots_vorher))
+		# Gleiche Klötze stehen einmal da, unter allen Helden, die sie bekommen.
+		for neu: String in aufstiege:
+			for zeile: Label in aufstiege[neu]:
+				level_box.add_child(zeile)
+			if neu.is_empty():
+				continue
+			var neu_label := Label.new()
+			neu_label.text = neu + Loc.pick("  — in der Werkstatt (Taste %s)", "  — in the workshop (key %s)") \
+				% Settings.key_name(&"open_workshop")
+			neu_label.add_theme_color_override("font_color", UiTheme.GOLD)
+			neu_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			neu_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			level_box.add_child(neu_label)
 
 		# Bank-Helden trainieren mit (10 %, bis 5 Level unter der Party).
 		var bank_auf := GameState.bank_mittraining(xp_total)
@@ -1815,6 +1836,8 @@ func _on_battle_ended(victory: bool) -> void:
 			_beute_zeile(zeile.inhalt, item_label, &"", item)
 			zeile.marken_zeigen(BeuteMarken.marken(item, GameState.eigene_helden()))
 			fund_zeilen.append(zeile)
+		if not fund_zeilen.is_empty():
+			box.add_child(KampfUi.anlegen_zeile())
 		if verkauft_anzahl > 0:
 			# Eine Sammelzeile statt Dutzender Einzelzeilen.
 			_beute_zeile(box, KampfUi.verkauft_zeile(verkauft_anzahl, verkauft_gold), &"gold")
@@ -1879,8 +1902,9 @@ func _on_battle_ended(victory: bool) -> void:
 				offen.append("%s %d" % [member.display_name, member.stat_points])
 		if not offen.is_empty():
 			var offen_label := Label.new()
-			offen_label.text = Loc.pick("Unverteilte Statuspunkte: %s (im Inventar verteilen)",
-				"Unspent stat points: %s (spend them in the inventory)") % "  ·  ".join(offen)
+			offen_label.text = Loc.pick("Unverteilte Statuspunkte: %s (im Inventar verteilen, Taste %s)",
+				"Unspent stat points: %s (spend them in the inventory, key %s)") \
+				% ["  ·  ".join(offen), Settings.key_name(&"open_inventory")]
 			offen_label.modulate = UiTheme.INFO
 			offen_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			offen_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1910,7 +1934,11 @@ func _on_battle_ended(victory: bool) -> void:
 	else:
 		# Wipe: zurück in die Stadt. Der Lauf endet, auch aus einer Portal-Karte
 		# heraus; XP, Beute und die Einstiege bleiben. Der Bildschirm sagt das,
-		# solange der Lauf samt Bilanz noch besteht.
+		# solange der Lauf samt Bilanz noch besteht. Gegen einen Boss stehen davor
+		# die Zahlen des Kampfs.
+		var bilanz_label := KampfUi.bilanz_zeile(_bilanz())
+		if bilanz_label != null:
+			box.add_child(bilanz_label)
 		for zeile in GameState.niederlage_zeilen():
 			var zeile_label := Label.new()
 			zeile_label.text = zeile
@@ -1964,6 +1992,7 @@ func _on_battle_ended(victory: bool) -> void:
 	if fokus != null and not center.is_ancestor_of(fokus):
 		fokus.release_focus()
 	var zeigen := func() -> void:
+		KampfUi.banner_weg(self)
 		center.visible = true
 		Music.play(&"sieg" if victory else &"niederlage", 0.25)
 		UiTheme.fokus_einsperren(center)
@@ -1973,16 +2002,26 @@ func _on_battle_ended(victory: bool) -> void:
 			if aufgestiegen.is_empty():
 				Sfx.play(&"erfahrung")  # ein Level-Aufstieg klingt schon selbst
 			get_tree().create_timer(0.35).timeout.connect(Sfx.play.bind(&"gold"))
+	center.z_index = KampfUi.ERGEBNIS_EBENE
 	if _ergebnis_verzug > 0.0:
 		center.visible = false
-		_nach_boss_tod(center, zeigen)
+		_nach_dem_kampf(center, zeigen, mitten_im_zug)
 	else:
 		zeigen.call()
 
 
-## Boss-Sieg: zeigt das Ergebnisfenster, sobald der Boss zerfallen ist. Wer
-## währenddessen die Bestätigen-Taste drückt, löst damit nicht „Weiter“ aus.
-func _nach_boss_tod(fenster: Control, zeigen: Callable) -> void:
+## Zeigt das Ergebnisfenster, sobald der letzte Schlag zu sehen war und ein
+## besiegter Boss zerfallen ist. Wer währenddessen die Bestätigen-Taste drückt,
+## löst damit nicht „Weiter“ aus.
+func _nach_dem_kampf(fenster: Control, zeigen: Callable, mitten_im_zug: bool) -> void:
+	if mitten_im_zug:
+		var frist := Time.get_ticks_msec() + KampfUi.LETZTER_SCHLAG_FRIST_MS
+		while is_inside_tree() and not _letzter_zug_gezeigt and Time.get_ticks_msec() < frist:
+			await get_tree().process_frame
+		if is_inside_tree():
+			await get_tree().create_timer(KampfUi.LETZTER_SCHLAG_LUFT).timeout
+	if not is_inside_tree():
+		return
 	await KampfUi.boss_tod_abwarten(_buehne, fenster)
 	if not is_inside_tree():
 		return
@@ -2299,6 +2338,14 @@ func _make_type_chip(text: String, color: Color) -> Control:
 	return chip
 
 
+## Hat die Kampfregel einen eigenen Verlust an Standfestigkeit (stand_verlust)?
+## Dann sagt der Regeltext, was Treffer nehmen. Überschriebene Methoden führt
+## die Liste doppelt: die eigene und die geerbte.
+func _regel_aendert_stand() -> bool:
+	return battle.regel != null and (battle.regel.get_script() as Script).get_script_method_list().filter(
+		func(m: Dictionary) -> bool: return m["name"] == "stand_verlust").size() > 1
+
+
 ## Tooltip mit allem, was man über den Gegner wissen will: Typen, Verteidigung,
 ## Element-Auswirkungen und seine Angriffe.
 func _enemy_tooltip(enemy: Combatant) -> String:
@@ -2320,6 +2367,9 @@ func _enemy_tooltip(enemy: Combatant) -> String:
 	if enemy.stand_max > 0:
 		var stand_zeile := Loc.pick("Standfestigkeit: Direkte Treffer senken sie (Schwäche: 2). Bei 0 taumelt der Boss in der nächsten Runde.",
 			"Poise: direct hits lower it (weakness: 2). At 0 the boss staggers in the next round.")
+		if _regel_aendert_stand():
+			stand_zeile = Loc.pick("Standfestigkeit: Bei 0 taumelt der Boss in der nächsten Runde.",
+				"Poise: at 0 the boss staggers in the next round.")
 		if enemy.level > Battle.STAND_AB:
 			stand_zeile += Loc.pick(" Solange er steht, erleidet er weniger Schaden.",
 				" While it stands, it takes less damage.")
@@ -2819,7 +2869,7 @@ static func abwehr_zahlen(gegner: Combatant) -> Dictionary:
 
 
 ## Dieselben Werte als Text für den Gegner-Tooltip:
-## „Rüstung −4-8 % (Stich ▲)“ und darunter „Magie −17 %“.
+## „Rüstung −4 bis −8 % (Stich ▲)“ und darunter „Magie −17 %“.
 static func abwehr_text(gegner: Combatant) -> String:
 	return KampfUi.abwehr_tooltip(abwehr_werte(gegner))
 
@@ -2848,9 +2898,9 @@ func _boss_auftritt() -> void:
 	if boss == null:
 		return
 	if GrosseBosse.gibt_es(boss.grosser_boss):
-		_auftritt_banner = KampfUi.grosser_auftritt(self, boss.grosser_boss, _buehne)
 		# Tests und headless warten nicht (wie die Blende).
 		_auftritt_laeuft = not Blende.sofort
+		_auftritt_banner = KampfUi.grosser_auftritt(self, boss.grosser_boss, _buehne, _auftritt_laeuft)
 		if _auftritt_laeuft:
 			_auftritt_abwarten()
 	else:
@@ -2883,8 +2933,8 @@ func _auftritt_abwarten() -> void:
 		_auftritt_beenden()
 
 
-## Auftritt vorbei oder übersprungen: Banner weg, das eigene Befehlsmenü öffnet.
-## Der Druck, der ihn übersprungen hat, soll dort nicht gleich bestätigen.
+## Auftritt vorbei: Banner weg, das eigene Befehlsmenü öffnet. Der Druck, der
+## ihn beendet hat, soll dort nicht gleich bestätigen.
 func _auftritt_beenden() -> void:
 	if not _auftritt_laeuft:
 		return
@@ -2895,3 +2945,4 @@ func _auftritt_beenden() -> void:
 	auftritt_fertig.emit()  # ohne Gäste beginnt damit die Befehlsphase (_ready)
 	if _active == null and not _pending_local.is_empty():
 		_show_next_local()
+	_kampf_hinweis()

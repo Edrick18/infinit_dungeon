@@ -623,6 +623,10 @@ static func show_hint(parent: Node, title: String, text: String) -> void:
 ## Knöpfen von `wurzel` wird gemerkt und am Ende des Bilds wieder fokussiert
 ## (gesperrt » der nächste freie). Sonst war der Fokus weg, und der nächste
 ## Druck auf E traf einen ganz anderen Knopf (Prüfung 2026-11-09).
+## Auch der Scrollstand bleibt: Die neuen Knöpfe haben beim Fokussieren noch
+## keinen Platz, follow_focus spränge an den Anfang der Liste. Bis das Layout
+## steht, folgen die Listen deshalb nicht; danach kommt der fokussierte Knopf
+## ins Bild, falls er seinen Platz gewechselt hat.
 static func fokus_retten(wurzel: Control) -> void:
 	if not wurzel.is_inside_tree():
 		return
@@ -633,6 +637,47 @@ static func fokus_retten(wurzel: Control) -> void:
 	if index < 0:
 		return
 	(func() -> void: _fokus_setzen(wurzel, index)).call_deferred()
+	_rollen_folgen_wieder(wurzel, _rollen_anhalten(wurzel))
+
+
+## Hält die Scroll-Listen in und um `wurzel` an (follow_focus aus); gibt die
+## zurück, die vorher folgten.
+static func _rollen_anhalten(wurzel: Control) -> Array:
+	var knoten: Array = wurzel.find_children("*", "ScrollContainer", true, false)
+	var ahn: Node = wurzel
+	while ahn != null:
+		knoten.append(ahn)
+		ahn = ahn.get_parent()
+	var rollen := []
+	for k in knoten:
+		if k is ScrollContainer and (k as ScrollContainer).follow_focus:
+			(k as ScrollContainer).follow_focus = false
+			rollen.append(k)
+	return rollen
+
+
+static func _rollen_folgen_wieder(wurzel: Control, rollen: Array) -> void:
+	var baum := Engine.get_main_loop() as SceneTree
+	for i in 2:
+		await baum.process_frame
+	for rolle in rollen:
+		if is_instance_valid(rolle):
+			(rolle as ScrollContainer).follow_focus = true
+	if not is_instance_valid(wurzel) or not wurzel.is_inside_tree():
+		return
+	var knopf := wurzel.get_viewport().gui_get_focus_owner()
+	if knopf == null or not wurzel.is_ancestor_of(knopf):
+		return
+	# Von innen nach außen; die Lage in der äußeren Liste stimmt erst, wenn die
+	# innere sortiert ist.
+	var ahn: Node = knopf.get_parent()
+	while ahn != null:
+		if ahn is ScrollContainer:
+			(ahn as ScrollContainer).ensure_control_visible(knopf)
+			await baum.process_frame
+			if not is_instance_valid(knopf) or not knopf.is_inside_tree() or not is_instance_valid(ahn):
+				return
+		ahn = ahn.get_parent()
 
 
 static func _fokus_knoepfe(wurzel: Node) -> Array:
@@ -681,6 +726,22 @@ static func _fokus_setzen(wurzel: Control, index: int) -> void:
 		if _bedienbar(liste[i]):
 			(liste[i] as Control).grab_focus()
 			return
+
+
+## Fokus auf genau diesen Knopf, auch wenn er gesperrt ist: für Aktionen, nach denen
+## ein weiterer Druck nichts anderes auslösen darf. Per call_deferred VOR dem Neuaufbau
+## anmelden, dann greift fokus_retten nicht mehr. Ein offenes Fenster behält den Fokus.
+static func fokus_auf(knopf: BaseButton) -> void:
+	if knopf == null or not knopf.is_inside_tree() or knopf.has_meta(FOKUS_EINGESPERRT):
+		return
+	var besitzer := knopf.get_viewport().gui_get_focus_owner()
+	if besitzer != null and not _wird_entfernt(besitzer):
+		return
+	if knopf.disabled:
+		knopf.set_meta(&"fokus_trotz_gesperrt", true)
+		knopf.focus_mode = Control.FOCUS_ALL
+	if knopf.focus_mode != Control.FOCUS_NONE:
+		knopf.grab_focus()
 
 
 static func fokus_einsperren(fenster: Control) -> Callable:

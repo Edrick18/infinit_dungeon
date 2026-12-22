@@ -96,12 +96,13 @@ static func _ensure_built() -> void:
 	list.append(_lvl(_element(&"elem_ice", Loc.pick("Eis", "Ice"), Enums.Element.ICE, 0, 1.0, 3, 1), 6))
 	list.append(_lvl(_effect(&"eff_shield", Loc.pick("Schild", "Shield"), Enums.Status.SHIELD, 100, 3, 15, 4, 1), 7))
 	list.append(_lvl(_mod(&"mod_ziel_zufall", Loc.pick("Zufallsziel", "Random target"), Enums.SkillModifier.ZIEL_ZUFALL, 0, 0, 1), 8))
-	# Wasser (Level 8) und Erde (Level 12) reihen sich zwischen Eis, Blitz und
-	# Gift ein: Wasser bereitet Blitz und Eis vor, Erde ist der Zauber gegen
-	# Rüstung. Ihre Zahlen stehen in Battle (WASSER_*, NASS_*, ERDE_*).
+	# Wasser und Blitz kommen zusammen auf Level 8 (Blitz seit 2026-12-22, vorher
+	# 10: Golem und Blindolm stehen schon auf den Ebenen 12 bis 14), Erde auf 12.
+	# Level 10 bringt dafür nur den vierten Skill-Platz.
+	# Wasser bereitet Blitz und Eis vor, Erde ist der Zauber gegen Rüstung. Ihre Zahlen stehen in Battle (WASSER_*, NASS_*, ERDE_*).
 	list.append(_lvl(_element(&"elem_water", Loc.pick("Wasser", "Water"), Enums.Element.WATER, 0, 1.0, 3, 1), 8))
 	list.append(_lvl(_mod(&"mod_wucht", Loc.pick("Wucht", "Heft"), Enums.SkillModifier.ZEIT_WUCHT, 0, 0, 1), 9))
-	list.append(_lvl(_element(&"elem_lightning", Loc.pick("Blitz", "Lightning"), Enums.Element.LIGHTNING, 0, 1.0, 4, 1), 10))
+	list.append(_lvl(_element(&"elem_lightning", Loc.pick("Blitz", "Lightning"), Enums.Element.LIGHTNING, 0, 1.0, 4, 1), 8))
 	list.append(_lvl(_effect(&"eff_ruestung_schwaechen", Loc.pick("Rüstung schwächen", "Sap"), Enums.Status.ARMOR_BREAK, 80, 3, 25, 4, 1), 9))
 	list.append(_lvl(_effect(&"eff_regen", "Regeneration", Enums.Status.REGEN, 100, 3, 6, 6, 1), 11))
 	list.append(_lvl(_effect(&"eff_magieschild", Loc.pick("Magieschild", "Magic barrier"), Enums.Status.MAGIE_SCHUTZ, 100, 4, 25, 5, 1), 14))

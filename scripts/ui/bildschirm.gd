@@ -375,6 +375,9 @@ class TastenScroll:
 ## das Fenster über den Bildrand zu schieben. `polster` = Abstand der Zeilen
 ## zum Fokusring links und rechts; mit Polster bleiben die Zeilen auch mit
 ## Scrollbalken mittig (Fenster), ohne steht der Balken nur rechts (Spalte).
+## Unter der Höchsthöhe gibt es keinen Balken: Godot blendete ihn sonst ein,
+## solange die Höhe noch nicht nachgezogen ist, die Liste würde breiter, Texte
+## brächen anders um, und Höhe und Breite schaukelten sich endlos auf.
 class HoehenListe:
 	extends TastenScroll
 	const POLSTER := 8
@@ -383,9 +386,22 @@ class HoehenListe:
 	var _rand: MarginContainer
 	var _polster := POLSTER
 	var _grenze := Callable()
+	## Geht der Überlauf in einem Bild zum zweiten Mal an, gilt die Höchsthöhe von
+	## da an höchstens so hoch wie jetzt, bis der Inhalt darunter passt oder das Bild
+	## seine Größe ändert. (Beim ersten Mal nicht: Vor dem ersten Umbruch sind
+	## Texte im Fenster riesig und die Höchsthöhe viel zu klein.)
+	var _grenze_an := INF
+	var _bild_groesse := Vector2.ZERO
+	var _an_male := 0
+	## Sicherung gegen ein endloses Hin und Her: So oft darf sich die Liste in
+	## einem Bild ändern, danach wird sie in diesem Bild nur noch größer.
+	const SCHRITTE_JE_BILD := 8
+	var _schritte := 0
+	var _schritte_bild := -1
 
 	func _init(abstand: int, polster := POLSTER, grenze := Callable()) -> void:
 		super(false)
+		vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 		_polster = polster
 		_grenze = grenze
 		_rand = MarginContainer.new()
@@ -464,13 +480,33 @@ class HoehenListe:
 			return
 		_breite_begrenzen()
 		var inhalt := liste.get_combined_minimum_size().y
-		var grenze := hoechsthoehe()
+		if _bild_groesse != get_viewport_rect().size:
+			_bild_groesse = get_viewport_rect().size
+			_grenze_an = INF
+		if _schritte_bild != Engine.get_process_frames():
+			_schritte_bild = Engine.get_process_frames()
+			_schritte = 0
+			_an_male = 0
+		# Der Balken ändert die Breite und damit womöglich die Höchsthöhe.
+		var grenze := minf(hoechsthoehe(), _grenze_an)
 		var hoehe := minf(inhalt, grenze)
-		if absf(custom_minimum_size.y - hoehe) > 0.5:
-			custom_minimum_size.y = hoehe
-		_ueberlauf_setzen(inhalt > grenze + 0.5)
+		var ueber := inhalt > grenze + 0.5
+		if _schritte >= SCHRITTE_JE_BILD:
+			hoehe = maxf(hoehe, custom_minimum_size.y)
+			ueber = ueber or _ueberlauf
+		if absf(custom_minimum_size.y - hoehe) <= 0.5 and ueber == _ueberlauf:
+			return
+		_schritte += 1
+		if _schritte == SCHRITTE_JE_BILD:
+			push_warning("Scroll-Liste kommt nicht zur Ruhe (%s), Höhe bleibt bei %d" % [get_path(), int(hoehe)])
+		if ueber != _ueberlauf:
+			_an_male += 1 if ueber else 0
+			_grenze_an = grenze if ueber and _an_male >= 2 else INF
+		custom_minimum_size.y = hoehe
+		_ueberlauf_setzen(ueber)
 
 	func _ueberlauf_geaendert(ueber: bool) -> void:
+		vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if ueber else ScrollContainer.SCROLL_MODE_SHOW_NEVER
 		# Platz für den Scrollbalken (die breiteste Zeile läge sonst
 		# darunter) — im Fenster links gleich viel, die Zeilen bleiben mittig.
 		var balken := _balken_breite() if ueber else 0

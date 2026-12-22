@@ -10,6 +10,10 @@ func _init() -> void:
 	# Wächter bliebe der Test danach trotzdem grün.
 	var waechter := FehlerWaechter.anmelden()
 	_test_boss_setup()
+	_test_lern_treppe()
+	_test_boss_vorgabe()
+	_test_aufladung_wucht()
+	_test_bilanz()
 	_test_charge_cycle()
 	_test_stun_breaks_charge()
 	_test_phases_and_adds()
@@ -92,9 +96,7 @@ func _make_boss(archetype_id: StringName, tier := 5) -> Combatant:
 
 
 func _test_boss_setup() -> void:
-	print("Boss-Setup (Mechaniken ab Stufe %d):" % EnemyFactory.BOSS_MECHANICS_MIN_TIER)
-	var low := EnemyFactory.make_encounter(_card(5, 1, Enums.Biome.FOREST), _rng(2), true)[0]
-	_check(not low.is_boss, "Stufe-1-Boss bleibt mechanik-frei (sanfter Einstieg)")
+	print("Boss-Setup (alle Mechaniken ab Stufe %d):" % EnemyFactory.BOSS_MECHANICS_MIN_TIER)
 	var high := EnemyFactory.make_encounter(_card(5, 5, Enums.Biome.CAVE), _rng(2), true)[0]
 	_check(high.is_boss, "Stufe-5-Boss hat Mechaniken")
 	_check(high.boss_add_id != &"", "Boss kennt seinen Add-Archetyp")
@@ -102,6 +104,181 @@ func _test_boss_setup() -> void:
 	for id in EnemyFactory.BOSS_SIGNATURES:
 		all_signatures[EnemyFactory.BOSS_SIGNATURES[id]] = true
 	_check(all_signatures.size() >= 5, "5 Signature-Mechaniken definiert")
+
+
+## Stufe 1: nur Standfestigkeit. Stufe 2: dazu die Aufladung. Ab Stufe 3 alles.
+func _test_lern_treppe() -> void:
+	print("Lern-Treppe der Bosse:")
+	for stufe in [1, 2, 3]:
+		var boss := EnemyFactory.make_encounter(_card(5, stufe, Enums.Biome.FOREST), _rng(2), true)[0]
+		var alles: bool = stufe >= EnemyFactory.BOSS_MECHANICS_MIN_TIER
+		_check(boss.is_boss and boss.ist_bossgegner, "Stufe %d: ist ein Boss" % stufe)
+		_check((boss.boss_add_id != &"") == alles and (alles or (boss.boss_signature == &""
+			and boss.boss_besonderheit == &"" and boss.boss_aufstiege.is_empty())),
+			"Stufe %d: Ruf, Signatur und Besonderheit %s" % [stufe, "ja" if alles else "nein"])
+		boss.max_hp = 100000
+		boss.hp = boss.max_hp
+		boss.boss_besonderheit = &""
+		boss.skills.clear()
+		var hero := _hero(3000)
+		var battle := _battle([hero], [boss])
+		_check(boss.stand_max == Battle.STAND_PUNKTE and boss.stand == boss.stand_max, "Stufe %d: Standfestigkeit" % stufe)
+		var geladen := 0
+		for i in 12:
+			battle.ai_take_turn(boss)
+			geladen += 1 if boss.charge_active else 0
+		_check((geladen > 0) == (stufe >= EnemyFactory.BOSS_AUFLADUNG_AB),
+			"Stufe %d: %d Aufladungen in 12 Zügen" % [stufe, geladen])
+		boss.hp = roundi(boss.max_hp * 0.2)
+		battle._check_battle_end()
+		_check((boss.boss_phase > 1) == alles, "Stufe %d: Phasen %s" % [stufe, "ja" if alles else "nein"])
+		# Vernichtende Treffer: höhere Krit-Chance, Krit ×2 statt ×1,5.
+		battle.crit_enabled = true
+		var vernichtend := [0]
+		battle.log_line.connect(func(zeile: String) -> void:
+			vernichtend[0] += 1 if zeile.contains(Loc.pick("VERNICHTENDER", "DEVASTATING")) else 0)
+		for i in 200:
+			hero.hp = hero.max_hp
+			battle.basic_attack(boss, hero)
+		_check((vernichtend[0] > 0) == alles, "Stufe %d: vernichtende Treffer %s" % [stufe, "ja" if alles else "nein"])
+
+
+## Der von Hand gesetzte Boss gilt im Haupt-Dungeon, für Kampf und Figur, und nie in Portalen.
+func _test_boss_vorgabe() -> void:
+	print("Vorgegebener Boss:")
+	var gesetzt := 0
+	for ebene in range(DungeonGenerator.BOSS_ALLE - 1, 30, DungeonGenerator.BOSS_ALLE):
+		var vorgabe := HauptDungeon.vorgabe_boss(ebene)
+		if vorgabe == &"":
+			continue
+		gesetzt += 1
+		var karte := HauptDungeon.karte_fuer(ebene)
+		var boss := EnemyFactory.make_encounter(karte, _rng(EnemyFactory.encounter_seed(karte, ebene, -1)), true, ebene)[0]
+		_check(boss.archetype_id == vorgabe and EnemyFactory.boss_figur_id(karte, ebene) == vorgabe,
+			"Ebene %d: Kampf und Figur zeigen %s" % [ebene + 1, vorgabe])
+		var portal := _card(karte.seed, karte.tier, karte.biome)
+		var stufe := EnemyFactory.boss_stufe(portal, ebene, true)
+		var im_pool := EnemyFactory.boss_pool(portal.biome, stufe).any(func(a: EnemyArchetype) -> bool: return a.id == vorgabe)
+		var in_portalen := 0
+		for i in 40:
+			portal.seed = 700 + i
+			in_portalen += 1 if EnemyFactory.boss_figur_id(portal, ebene) == vorgabe else 0
+		_check(portal.haupt_ebene < 0 and (im_pool or in_portalen == 0), "Portal: es gilt der Wurf (%d von 40)" % in_portalen)
+	_check(gesetzt > 0, "der Haupt-Dungeon gibt mindestens einen Boss vor")
+
+
+## Frühe Aufladung: deutlich härter als ein gewöhnlicher Schlag, aber nicht bei großen Bossen.
+func _test_aufladung_wucht() -> void:
+	print("Wucht der Aufladung:")
+	var kurve: Array = Battle.BOSS_CHARGE_KURVE
+	var frueh := _make_boss(&"baer", int(kurve[0][0]))
+	var spaet := _make_boss(&"baer", int(kurve[-1][0]))
+	var gross := _make_boss(&"baer", int(kurve[0][0]))
+	gross.grosser_boss = &"ahnin"
+	_check(Battle.aufladung_faktor(frueh) == float(kurve[0][1])
+		and Battle.aufladung_faktor(spaet) == Battle.BOSS_CHARGE_MULT
+		and Battle.aufladung_faktor(gross) == Battle.BOSS_CHARGE_MULT, "Faktor je Stufe, große Bosse unverändert")
+	# Über alle Bosse ab ihrer Freischaltung: Eine höhere Stufe (Tiefe, Echo) lädt nicht spürbar schwächer auf.
+	const SPUERBAR := 0.03
+	var tiefster := [0.0, ""]
+	for typ in EnemyLibrary.all_archetypes():
+		if not typ.is_boss_capable:
+			continue
+		var davor := 0.0
+		for stufe in range(maxi(2, typ.unlock_tier), 21):
+			var roh := _aufladung_roh(typ, stufe)
+			if davor > 0.0 and roh / davor - 1.0 < float(tiefster[0]):
+				tiefster = [roh / davor - 1.0, "%s, Stufe %d" % [typ.id, stufe]]
+			davor = roh
+	_check(float(tiefster[0]) >= -SPUERBAR, "Stufe 2 bis 20: Rohschaden je Stufe höchstens %.1f %% schwächer als davor (%s)"
+		% [-100.0 * float(tiefster[0]), tiefster[1]])
+	for ebene in range(DungeonGenerator.BOSS_ALLE - 1, 30, DungeonGenerator.BOSS_ALLE):
+		if GrosseBosse.auf_ebene(ebene) != &"":
+			continue
+		var typ := EnemyLibrary.get_archetype(EnemyFactory.boss_figur_id(HauptDungeon.karte_fuer(ebene), ebene))
+		var reihe: Array = range(HauptDungeon.stufe(ebene), 21, 2).filter(func(s: int) -> bool: return s >= EnemyFactory.BOSS_AUFLADUNG_AB) \
+			.map(func(s: int) -> int: return roundi(_aufladung_roh(typ, s)))
+		var waechst := true
+		for i in range(1, reihe.size()):
+			waechst = waechst and reihe[i] >= reihe[i - 1] * (1.0 - SPUERBAR)
+		_check(waechst, "Ebene %d (%s): kein Echo-Sieg macht die Aufladung spürbar schwächer %s" % [ebene + 1, typ.id, reihe])
+	for stufe in [2, 3, 4]:
+		var boss := _make_boss(&"baer", stufe)
+		var hero := _hero(3000)
+		var battle := _battle([hero], [boss])
+		var hp := hero.hp
+		battle.basic_attack(boss, hero)
+		var schlag := hp - hero.hp
+		hero.hp = hp
+		battle._unleash_charge(boss)
+		_check(hp - hero.hp >= 1.4 * schlag, "Stufe %d: Aufladung %d gegen Schlag %d" % [stufe, hp - hero.hp, schlag])
+	# Auf der Lern-Treppe kritisiert sie nie, sonst fiele dort ein unverletzter Held.
+	for stufe in [EnemyFactory.BOSS_AUFLADUNG_AB, EnemyFactory.BOSS_MECHANICS_MIN_TIER]:
+		var boss := EnemyFactory.make_encounter(_card(5, stufe, Enums.Biome.FOREST), _rng(2), true)[0]
+		boss.boss_besonderheit = &""
+		var hero := _hero(100000)
+		var battle := _battle([hero], [boss])
+		battle.crit_enabled = true
+		var kritisch := [0]
+		battle.effekt.connect(func(daten: Dictionary) -> void:
+			kritisch[0] += 1 if daten["art"] == &"krit" else 0)
+		for i in 200:
+			hero.hp = hero.max_hp
+			battle._unleash_charge(boss)
+		_check((kritisch[0] > 0) == (stufe >= EnemyFactory.BOSS_MECHANICS_MIN_TIER) and battle.crit_enabled,
+			"Stufe %d: %d von 200 Aufladungen kritisch, danach gelten Krits wieder" % [stufe, kritisch[0]])
+
+
+## Rohschaden der Aufladung vor Rüstung, ohne Merkmale und Varianten (wie Battle._unleash_charge).
+func _aufladung_roh(typ: EnemyArchetype, stufe: int) -> float:
+	var boss := EnemyFactory.build(typ, stufe, _rng(1), [] as Array[EnemyModifier], -1, Enums.Element.NONE, false)
+	var schlag := EnemyFactory.boss_schaden_faktor(stufe) * EnemyFactory.boss_typ_schaden(typ.id, stufe)
+	boss.stats.strength = roundi(boss.stats.strength * schlag)
+	boss.stats.intelligence = roundi(boss.stats.intelligence * schlag)
+	var roh := boss.weapon_damage() + boss.stat(&"strength") if boss.innate_weapon_damage >= boss.innate_spell_damage \
+		else boss.spell_damage() + boss.stat(&"intelligence")
+	return roh * Battle.aufladung_faktor(boss)
+
+
+## Bilanz für das Niederlagen-Fenster: je Kampf neu, jede Aufladung zählt höchstens einmal als verhindert.
+func _test_bilanz() -> void:
+	print("Bilanz des Bosskampfs:")
+	var leer := {"brueche": 0, "aufladungen": 0, "verhindert": 0}
+	var boss := _make_boss(&"troll")
+	boss.boss_signature = &""
+	boss.max_hp = 100000
+	boss.hp = boss.max_hp
+	var hero := _hero(3000)
+	var battle := _battle([hero], [boss])
+	_check(battle.bilanz == leer, "zu Kampfbeginn null")
+	var laden := func() -> void:
+		boss.charge_active = false
+		boss.charge_cooldown = 1
+		battle.ai_take_turn(boss)
+	battle.log_line.connect(func(zeile: String) -> void:
+		if zeile.begins_with("⚡"):
+			_check(zeile.contains(Loc.pick("Betäuben", "Stunning")) and zeile.contains(Loc.pick("Einfrieren", "freezing"))
+				and zeile.contains(Loc.pick("Standfestigkeit", "poise")), "die Ansage nennt alle drei Wege"),
+		CONNECT_ONE_SHOT)
+	laden.call()
+	_check(battle.bilanz == {"brueche": 0, "aufladungen": 1, "verhindert": 0}, "eine Aufladung begonnen")
+	battle.ai_take_turn(boss)
+	_check(battle.bilanz["verhindert"] == 0, "losgebrochen: nicht verhindert")
+	for zustand in [Enums.Status.STUN, Enums.Status.FROZEN]:
+		laden.call()
+		boss.add_status(zustand, 1, 0)
+		battle._process_turn_start(boss)
+		boss.statuses.clear()
+	_check(battle.bilanz == {"brueche": 0, "aufladungen": 3, "verhindert": 2}, "Betäuben und Einfrieren verhindern %s" % [battle.bilanz])
+	laden.call()
+	battle.stand_senken(boss, 99, hero)
+	_check(battle.bilanz == {"brueche": 1, "aufladungen": 4, "verhindert": 3}, "ein Bruch verhindert und zählt als Bruch %s" % [battle.bilanz])
+	battle._process_turn_start(boss)
+	battle.round_number = boss.taumel_bis
+	battle._process_turn_start(boss)
+	_check(battle.bilanz["verhindert"] == 3, "das Taumeln zählt sie nicht noch einmal")
+	battle.start([hero] as Array[Combatant], [boss] as Array[Combatant])
+	_check(battle.bilanz == leer, "im nächsten Kampf wieder null")
 
 
 func _test_charge_cycle() -> void:

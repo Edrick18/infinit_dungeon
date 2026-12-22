@@ -204,6 +204,10 @@ var _wandel_opfer: Dictionary = {}
 var _zug_serial := 0  ## zählt die Züge; damit gilt „je Aktion“ statt je Treffer
 ## Kampfregel eines großen Bosses (GrosseBosse), sonst null.
 var regel: BossRegel = null
+var aufladung_bricht_los := false  ## Läuft gerade _unleash_charge? Für BossRegel.schaden_faktor.
+## Zählt je Kampf für das Niederlagen-Fenster: "brueche" (Boss gebrochen), "aufladungen"
+## (begonnene Boss-Aufladungen) und "verhindert" (davon verfallen, bevor sie losbrachen).
+var bilanz: Dictionary = {"brueche": 0, "aufladungen": 0, "verhindert": 0}
 var _zug_begonnen := {}         ## wer in dieser Runde schon einen Zugbeginn hatte
 var _rundenende_gemeldet := true
 
@@ -230,6 +234,7 @@ func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
 	_fokus_zuruecksetzen()
 	_wandel_opfer.clear()
 	_weitergabe = false
+	bilanz = {"brueche": 0, "aufladungen": 0, "verhindert": 0}
 	for held in players:
 		held.wandel_letzter = null  # Abwechslung: im neuen Kampf noch nichts gewirkt
 	for gegner in enemies:
@@ -398,8 +403,15 @@ func _zusatzzug_faellt_aus(actor: Combatant) -> bool:
 func _aufladung_brechen(actor: Combatant) -> void:
 	if not actor.charge_active:
 		return
-	actor.charge_active = false
+	_aufladung_verfaellt(actor)
 	log_line.emit(Loc.pick("Die Aufladung von %s wird unterbrochen!", "%s's charge-up is interrupted!") % actor.display_name)
+
+
+## Die Aufladung ist weg, ohne loszubrechen.
+func _aufladung_verfaellt(actor: Combatant) -> void:
+	if actor.charge_active:
+		actor.charge_active = false
+		bilanz["verhindert"] += 1
 
 
 func use_skill(actor: Combatant, skill: Skill, primary_target: Combatant) -> bool:
@@ -1234,11 +1246,38 @@ func _ki_angriffsziel(actor: Combatant, skill: Skill, foes: Array[Combatant]) ->
 
 const BOSS_CHARGE_COOLDOWN := 4   ## eigene Züge zwischen zwei Aufladungen
 const BOSS_CHARGE_MULT := 1.25    ## Wucht des entfesselten Flächenangriffs
+## Frühe Bosse laden deutlich härter auf als ein gewöhnlicher Schlag: [Stufe des Bosses, Faktor],
+## dazwischen linear. Der Aufschlag läuft so langsam aus, wie der Angriff der Bosse wächst: Keine
+## Stufe lädt spürbar schwächer auf als die davor, auch nicht nach einem Echo (+2 Stufen).
+## Große Bosse haben eigene Schadensfaktoren und behalten BOSS_CHARGE_MULT.
+const BOSS_CHARGE_KURVE := [[7, 2.0], [8, 1.75], [9, 1.65], [10, 1.58], [12, 1.44], [15, BOSS_CHARGE_MULT]]
 ## Boss-Aufstieg „signatur“ (EnemyFactory.AUFSTIEGE): zweite Signatur-Stufe.
 const WUT_STUFE2 := 80             ## Wut: +80 % statt +50 % bei 0 HP
 const REGEN_BOSS := 0.08
 const REGEN_BOSS_STUFE2 := 0.12
 const PHASE4_SCHWELLE := 0.15      ## Boss-Aufstieg „phase“
+
+
+## Lern-Treppe (Lutz 2026-12-22): Die Bosse der ersten Stufen beherrschen noch nicht
+## alles. EnemyFactory schreibt den Umfang als Meta an den Boss; ohne Meta gilt BOSS_ALLES.
+const BOSS_UMFANG := &"boss_umfang"
+const BOSS_NUR_STAND := 1      ## nur Standfestigkeit
+const BOSS_MIT_AUFLADUNG := 2  ## dazu die Aufladung
+const BOSS_ALLES := 3          ## dazu Phasen und vernichtende Treffer (BOSS_KRIT_*)
+
+
+static func boss_umfang(boss: Combatant) -> int:
+	return int(boss.get_meta(BOSS_UMFANG, BOSS_ALLES))
+
+
+## Hat der Kämpfer die vernichtenden Treffer eines Bosses?
+static func _vernichtend(c: Combatant) -> bool:
+	return c.is_boss and boss_umfang(c) >= BOSS_ALLES
+
+
+static func aufladung_faktor(boss: Combatant) -> float:
+	return BOSS_CHARGE_MULT if boss.grosser_boss != &"" \
+		else EnemyFactory._stuetzen(BOSS_CHARGE_KURVE, boss.level, 1)
 
 
 ## Hat der Boss die zweite Signatur-Stufe (Boss-Aufstieg)?
@@ -1307,7 +1346,8 @@ func stand_senken(target: Combatant, menge: int, attacker: Combatant = null) -> 
 	if target.stand > 0:
 		return
 	target.taumel_bis = round_number + 1
-	target.charge_active = false
+	bilanz["brueche"] += 1
+	_aufladung_verfaellt(target)
 	_fx(&"status", attacker, target, {"status": Enums.Status.STUN})
 	log_line.emit(Loc.pick("%s ist gebrochen: in der nächsten Runde taumelt er, setzt aus und nimmt %s-fachen Schaden!",
 		"%s is broken: next round it staggers, cannot act and takes %s times the damage!")
@@ -1370,12 +1410,16 @@ func _boss_pre_turn(actor: Combatant) -> bool:
 		var potency := roundi(missing * (WUT_STUFE2 if _signatur2(actor) else 50))
 		if potency > 0:
 			actor.add_status(Enums.Status.ATK_UP, 1, potency)
+	if boss_umfang(actor) < BOSS_MIT_AUFLADUNG:
+		return false
 	actor.charge_cooldown -= 1
 	if actor.charge_cooldown <= 0:
 		actor.charge_cooldown = BOSS_CHARGE_COOLDOWN - (1 if &"aufladung" in actor.boss_aufstiege else 0)
 		actor.charge_active = true
+		bilanz["aufladungen"] += 1
 		_fx(&"aufladung", actor, actor)
-		log_line.emit(Loc.pick("⚡ %s holt zu einem verheerenden Angriff aus! (Betäuben bricht die Aufladung)", "⚡ %s charges a devastating attack! (Stun breaks the charge)")
+		log_line.emit(Loc.pick("⚡ %s holt zu einem verheerenden Angriff aus! (Betäuben, Einfrieren oder ein Bruch der Standfestigkeit beendet die Aufladung)",
+			"⚡ %s charges a devastating attack! (Stunning, freezing or breaking its poise ends the charge)")
 			% actor.display_name)
 		return true
 	return false
@@ -1454,19 +1498,26 @@ func _unleash_charge(actor: Combatant) -> void:
 	log_line.emit(Loc.pick("💥 %s entfesselt den aufgeladenen Angriff!", "💥 %s unleashes the charged attack!") % actor.display_name)
 	_fx(&"entfesselt", actor, actor)
 	var physical := actor.innate_weapon_damage >= actor.innate_spell_damage
+	var wucht := aufladung_faktor(actor)
+	# Auf der Lern-Treppe trifft sie nie kritisch: Ein unverletzter Held übersteht sie dort auch unverteidigt.
+	var krit := crit_enabled
+	crit_enabled = krit and boss_umfang(actor) >= BOSS_ALLES
+	aufladung_bricht_los = true
 	for target in _treffbare(actor):
 		var victim := _apply_protection(target)
 		var dealt: int
 		if physical:
-			var raw := (actor.weapon_damage() + actor.stat(&"strength")) * BOSS_CHARGE_MULT
+			var raw := (actor.weapon_damage() + actor.stat(&"strength")) * wucht
 			dealt = _deal_damage(actor, victim, raw, Enums.DamageAxis.PHYSICAL,
 				actor.weapon_subtypes())
 		else:
-			var raw := (actor.spell_damage() + actor.stat(&"intelligence")) * BOSS_CHARGE_MULT
+			var raw := (actor.spell_damage() + actor.stat(&"intelligence")) * wucht
 			dealt = _deal_damage(actor, victim, raw, Enums.DamageAxis.MAGICAL)
 		log_line.emit(Loc.pick("» %d Schaden an %s.", "» %d damage to %s.") % [dealt, victim.display_name])
 		if not victim.is_alive():
 			log_line.emit(Loc.pick("%s wurde besiegt!", "%s was defeated!") % victim.display_name)
+	aufladung_bricht_los = false
+	crit_enabled = krit
 	if actor.boss_besonderheit == BossBesonderheiten.WUNDFENSTER and actor.is_alive():
 		actor.set_meta(&"wundfenster", true)
 		log_line.emit(Loc.pick("%s ist nach dem Ansturm angeschlagen!", "%s is shaken after the onslaught!")
@@ -1494,7 +1545,7 @@ func _toggle_stance(actor: Combatant) -> void:
 ## Phasen bei 66%/33% HP: Verstärkung + Adds (Adds-Signature ruft doppelt).
 func _update_boss_phases() -> void:
 	for boss in enemies:
-		if not boss.is_boss or not boss.is_alive():
+		if not boss.is_boss or not boss.is_alive() or boss_umfang(boss) < BOSS_ALLES:
 			continue
 		var ratio := float(boss.hp) / boss.max_hp
 		# Höchstens eine Phase pro Runde (Lutz 2026-10-24: Phase 2 und 3
@@ -3052,7 +3103,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 	var krit := crit_enabled and rng.randi_range(1, 100) <= CRIT_BASE_PERCENT \
 		+ Combatant.luck_crit_bonus(attacker.stat(&"luck")) \
 		+ attacker.training_crit_bonus() + int(_kontext.get("krit_bonus", 0)) \
-		+ (BOSS_KRIT_BONUS if attacker.is_boss and not target.is_boss else 0) \
+		+ (BOSS_KRIT_BONUS if _vernichtend(attacker) and not target.is_boss else 0) \
 		+ (Eigenheiten.SCHNAPPEN_KRIT if attacker.eigenheit == &"zuschnappen" else 0)
 	var schwach_chance: int = attacker.schwachstellen_chance() + int(_kontext.get("schwach", 0))
 	var schwach := crit_enabled and schwach_chance > 0 and rng.randi_range(1, 100) <= schwach_chance
@@ -3065,7 +3116,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		mult = float(_kontext.get("krit_mult", 0.0))
 		if mult <= 0.0:
 			mult = 3.0 if _kontext.get("aon", false) else CRIT_MULTIPLIER
-			if attacker.is_boss and not attacker.is_player:
+			if _vernichtend(attacker) and not attacker.is_player:
 				mult = maxf(mult, BOSS_KRIT_MULT)
 			if attacker.meister(&"bogen"):
 				mult = maxf(mult, Combatant.MEISTER_KRIT)  # Meisterschaft „Adlerauge“
@@ -3077,7 +3128,7 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		log_line.emit(Loc.pick("VOLLTREFFER!", "FULL HIT!"))
 		_fx(&"krit", attacker, target, {"voll": true})
 	elif krit:
-		if attacker.is_boss and not attacker.is_player:
+		if _vernichtend(attacker) and not attacker.is_player:
 			log_line.emit(Loc.pick("VERNICHTENDER TREFFER!", "DEVASTATING BLOW!"))
 			_fx(&"krit", attacker, target, {"vernichtend": true})
 		else:
@@ -3990,16 +4041,22 @@ func _eigenheit_tode() -> void:
 			c.merkmal_verbraucht[BossBesonderheiten.LETZTE_KRAFT] = true
 			c.hp = maxi(1, roundi(c.max_hp * BossBesonderheiten.KRAFT_HP))
 			c.statuses.clear()
-			c.charge_active = false
+			_aufladung_verfaellt(c)
 			c.add_status(Enums.Status.ATK_UP, 99, BossBesonderheiten.KRAFT_ANGRIFF)
 			_tot_gemeldet.erase(c)
 			_fx(&"beschwoerung", null, c)
 			log_line.emit(Loc.pick("%s steht mit letzter Kraft wieder auf!", "%s rises again with its last strength!")
 				% c.display_name)
 			continue
-		if regel != null and regel.tod(c):
-			_tot_gemeldet.erase(c)
-			continue
+		if regel != null:
+			# Auch die Regel kann eine Aufladung beenden (Schlagarm, gefallener Zwilling).
+			var ladende := enemies.filter(func(g: Combatant) -> bool: return g.charge_active)
+			var zurueck := regel.tod(c)
+			for gegner: Combatant in ladende:
+				bilanz["verhindert"] += 0 if gegner.charge_active else 1
+			if zurueck:
+				_tot_gemeldet.erase(c)
+				continue
 		Wandel.tod(self, c, vom_wandel)  # Weitergabe (Gegner) und Verglühen (Beschwörung), einmal je Tod
 		if c.rolle == GruppenRollen.TROMMLER:
 			_trommel_verstummt()

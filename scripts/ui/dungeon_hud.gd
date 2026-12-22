@@ -23,6 +23,8 @@ var _chip_reihe: HFlowContainer
 var _party_leiste: HBoxContainer
 var _tasten: GridContainer     ## Tastenhinweise unten rechts
 var _esc_label: Label          ## Text hinter „Esc“ (set_esc_text)
+var _inventar_label: Label     ## Text hinter der Inventar-Taste, mit freien Statuspunkten
+var _werkstatt_label: Label    ## Text hinter der Werkstatt-Taste, mit freien Skillpunkten (Gast: null)
 var _karten := {}      ## Combatant » Karte (Schlüssel siehe _party_karte)
 var _studio: PortraitStudio
 var _meldung: Label
@@ -86,11 +88,12 @@ func _init() -> void:
 	_tasten.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_tasten.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
 	add_child(_tasten)
-	var paare := [[Settings.key_name(&"open_inventory"), Loc.pick("Inventar & Tränke", "Inventory & potions")],
-			[Settings.key_name(&"open_workshop"), Loc.pick("Werkstatt", "Workshop")],
+	var paare := [[Settings.key_name(&"interact"), Loc.pick("Benutzen", "Use")],
+			[Settings.key_name(&"open_inventory"), inventar_text([])],
 			["Esc", Loc.pick("Verlassen", "Leave")], [Loc.pick("Mausrad", "Wheel"), "Zoom"]]
-	if not GameState.coop_guest_run:  # das Feldfenster gibt es für Gäste nicht
-		paare.insert(1, [Settings.key_name(&"open_feld"), Loc.pick("Tränke & Zauber", "Potions & spells")])
+	if not GameState.coop_guest_run:  # Feldfenster und Werkstatt gibt es für Gäste hier nicht
+		paare.insert(2, [Settings.key_name(&"open_feld"), Loc.pick("Tränke & Zauber", "Potions & spells")])
+		paare.insert(3, [Settings.key_name(&"open_workshop"), werkstatt_text([])])
 	for paar in paare:
 		var kappe := _taste(paar[0])
 		kappe.size_flags_horizontal = Control.SIZE_SHRINK_END  # nicht auf die Spaltenbreite ziehen
@@ -102,6 +105,10 @@ func _init() -> void:
 		_tasten.add_child(text)
 		if paar[0] == "Esc":
 			_esc_label = text
+		elif paar[1] == inventar_text([]):
+			_inventar_label = text
+		elif paar[1] == werkstatt_text([]):
+			_werkstatt_label = text
 	_tasten.columns = _tasten.get_child_count()  # alle Paare in einer Zeile (_tasten_einpassen)
 	resized.connect(_tasten_einpassen)
 	_party_leiste.minimum_size_changed.connect(_tasten_einpassen)
@@ -162,6 +169,34 @@ func aktualisieren(titel: String, werte: Dictionary, party: Array) -> void:
 			karte["stufe"].text = PartyZustand.stufe_text(held)
 		karte["punkte"].visible = PartyZustand.offene_punkte(held) > 0
 		karte["root"].modulate = Color.WHITE if held.is_alive() else UiTheme.INAKTIV
+	_taste_beschriften(_inventar_label, inventar_text(party))
+	_taste_beschriften(_werkstatt_label, werkstatt_text(party))
+
+
+## „Inventar & Tränke“, mit freien Statuspunkten „Inventar (5 Punkte)“: Dort
+## werden sie verteilt. Gast-Helden zählen nicht, ihre Punkte verteilt der Gast.
+static func inventar_text(helden: Array) -> String:
+	var frei := 0
+	for held: Combatant in helden:
+		if not held.has_meta(&"guest_peer"):
+			frei += maxi(0, held.stat_points)
+	if frei == 0:
+		return Loc.pick("Inventar & Tränke", "Inventory & potions")
+	return Loc.pick("Inventar (%s)", "Inventory (%s)") % _punkte(frei)
+
+
+## „Werkstatt“, mit freien Skillpunkten „Werkstatt (2 Punkte)“: Von dort geht
+## es zum Waffen-Training, das sie ausgibt.
+static func werkstatt_text(helden: Array) -> String:
+	var frei := 0
+	for held: Combatant in helden:
+		if not held.has_meta(&"guest_peer"):
+			frei += maxi(0, held.skill_points)
+	return Loc.pick("Werkstatt", "Workshop") + (" (%s)" % _punkte(frei) if frei > 0 else "")
+
+
+static func _punkte(anzahl: int) -> String:
+	return Loc.anzahl(anzahl, "Punkt", "Punkte", "point", "points")
 
 
 ## Schaden, den Brand, Gift oder Blutung einem Helden beim Laufen zufügen:
@@ -197,10 +232,14 @@ func schaden_text(held: Combatant) -> String:
 ## Text hinter der Esc-Taste: in einer Portal-Karte führt sie zurück auf die
 ## Haupt-Ebene statt aus dem Dungeon.
 func set_esc_text(text: String) -> void:
+	_taste_beschriften(_esc_label, text)
+
+
+func _taste_beschriften(label: Label, text: String) -> void:
 	var neu := text + "   "
-	if _esc_label == null or _esc_label.text == neu:
+	if label == null or label.text == neu:
 		return
-	_esc_label.text = neu
+	label.text = neu
 	_tasten_einpassen()
 
 

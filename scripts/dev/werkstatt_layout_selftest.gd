@@ -45,6 +45,7 @@ func _initialize() -> void:
 	await _test_protokoll_ueber_zeit(gs)
 	await _test_fuehrung(gs)
 	await _test_sockel_beschriftung(gs)
+	await _test_training_knopf(gs)
 	await _test_training(gs)
 	failures += waechter.fehler_melden()
 	_ende()
@@ -718,6 +719,32 @@ func _bib_karten(szene: Node) -> Array:
 func _bib_raster(szene: Node) -> int:
 	return szene._library_list.find_children("*", "GridContainer", false, false) \
 		.filter(func(k: Node) -> bool: return not k.is_queued_for_deletion()).size()
+
+
+## Kopfzeile der Werkstatt: Der Knopf zum Waffen-Training nennt die freien
+## Skillpunkte des gewählten Helden.
+func _test_training_knopf(gs: Node) -> void:
+	print("Werkstatt: Knopf zum Waffen-Training:")
+	gs.recruit("Zweiter", load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()[1])
+	var party: Array[Combatant] = gs.party
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		party[0].skill_points = 200
+		party[1].skill_points = 0
+		var szene = await _werkstatt_oeffnen()
+		var knopf: Button = szene._training_knopf
+		_check(knopf.text == Loc.pick("Waffen-Training (200 frei) »", "Weapon training (200 free) »"),
+			"%s: „%s“" % [sprache, knopf.text])
+		var raus := _ausserhalb(szene)
+		_check(raus.is_empty() and knopf.size.x >= knopf.get_minimum_size().x, "%s: alles im Bild %s" % [sprache, raus.slice(0, 4)])
+		szene._select_character(party[1])
+		await _bilder(2)
+		_check(knopf.text == Loc.pick("Waffen-Training »", "Weapon training »"),
+			"%s: Held ohne freie Punkte: „%s“" % [sprache, knopf.text])
+		await _werkstatt_schliessen(szene)
+	Loc.set_language("de")
+	party[0].skill_points = 0
+	party.remove_at(1)
 
 
 ## Waffen-Training: feste Aktionsleiste, Fortschritt, Auf-/Zuklappen, Fokus bleibt.

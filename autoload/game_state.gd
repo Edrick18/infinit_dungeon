@@ -438,6 +438,7 @@ func reset_to_new_game() -> void:
 	tiefste_ebene = 0
 	echo.clear()
 	grosse_bosse = {}
+	_erstsieg_teil = null
 	karten_alt = []
 	karten_alt_archiv = []
 	merchant_orders.clear()
@@ -548,7 +549,8 @@ func _fund_merken(item: ItemInstance) -> void:
 ## Deckelt die Beute eines Kampfs (LootGenerator.funde_deckeln) mit dem eigenen
 ## Filter: Was der Auto-Verkauf ohnehin nimmt, zählt nicht zum Deckel; was seine
 ## Behalten-Liste schützt, wird nie zu Gold. Das Gold für den Rest schreibt der
-## Aufrufer gut.
+## Aufrufer gut. Das Teil eines ersten Siegs (_erstsieg_buchen) kommt danach dazu
+## und steht vorn: Es zählt nicht zum Deckel.
 func beute_deckeln(items: Array[ItemInstance], deckel: int) -> Dictionary:
 	var filter := beute_filter()
 	var stufe := schwaechste_stufe()
@@ -556,7 +558,11 @@ func beute_deckeln(items: Array[ItemInstance], deckel: int) -> Dictionary:
 		return bool(filter["an"]) and BeuteFilter.trifft(item, filter, stufe)
 	var geschuetzt := func(item: ItemInstance) -> bool:
 		return BeuteFilter.behaelt(item, filter)
-	return LootGenerator.funde_deckeln(items, deckel, verkauft, geschuetzt)
+	var ergebnis := LootGenerator.funde_deckeln(items, deckel, verkauft, geschuetzt)
+	if _erstsieg_teil != null:
+		(ergebnis["items"] as Array).push_front(_erstsieg_teil)
+		_erstsieg_teil = null
+	return ergebnis
 
 
 ## Wohin Beute gekommen ist (beute_aufnehmen).
@@ -566,11 +572,13 @@ enum BeuteWeg { TASCHEN, WARTET, VERKAUFT }
 ## Einlass für BEUTE (Kampf, Truhen, Ereignisse, Tresor, Koop): Erst prüft der
 ## Auto-Verkauf-Filter (Settings.beute_filter, wenn „an“) — ein Treffer wird
 ## sofort zu Gold. Sonst wie item_aufnehmen. Händler-Käufe und Schmiede-
-## Ergebnisse gehen NICHT hierüber: Was man kauft oder baut, bleibt.
+## Ergebnisse gehen NICHT hierüber: Was man kauft oder baut, bleibt. Das Teil
+## eines ersten Siegs (META_ERSTSIEG) verkauft der Filter nie.
 func beute_aufnehmen(item: ItemInstance) -> BeuteWeg:
 	if item != null:
 		var filter := beute_filter()
-		if bool(filter["an"]) and BeuteFilter.trifft(item, filter, schwaechste_stufe()):
+		if bool(filter["an"]) and not item.has_meta(META_ERSTSIEG) \
+				and BeuteFilter.trifft(item, filter, schwaechste_stufe()):
 			gold += LootGenerator.sell_price(item)
 			return BeuteWeg.VERKAUFT
 	return BeuteWeg.TASCHEN if item_aufnehmen(item) else BeuteWeg.WARTET
@@ -1266,10 +1274,12 @@ func _lauf_merken(ausgang := "") -> void:
 		letzter_lauf = stand
 
 
-## Form der gespeicherten Läufe. 3: ein Haupt-Dungeon, die Ebene folgt aus
-## "floor", Portale mit Stapel. Ältere Läufe gehören zu Karten, die es nicht
-## mehr gibt: StandMigration beendet sie, das Laden verwirft Reste.
-const EBENEN_VERSION := 3
+## Form der gespeicherten Läufe. 3 (StandMigration.LAUF_HAUPT): ein
+## Haupt-Dungeon, die Ebene folgt aus "floor", Portale mit Stapel. Ältere Läufe
+## gehören zu Karten, die es nicht mehr gibt: StandMigration beendet sie, das
+## Laden verwirft Reste. 4: Ebene 5 und 14 haben eine feste Art und damit einen
+## anderen Grundriss (HauptDungeon.VORGABEN, _ebene_veraltet).
+const EBENEN_VERSION := 4
 ## So viele Läufe liegen höchstens auf dem Stapel (kein Portal im Portal).
 const STAPEL_TIEFE_MAX := 1
 ## Ort-ID eines Portals = PORTAL_ORT_BASIS + laufende Nummer. Gleicher Wert wie
@@ -1542,13 +1552,19 @@ func ebene_wechseln(neue_ebene: int) -> void:
 			_chronik_ebene(ziel)
 		current_run["card"] = ebenen_karte_bauen(ziel)
 	current_run["floor"] = ziel
-	current_run["player_pos"] = Vector2.ZERO
-	current_run["boss_defeated"] = false
+	_ebene_frisch(current_run)
+
+
+## Die Ebene eines Laufs beginnt von vorn: Party am Eingang, alles unberührt.
+## Bilanz, Serie, Segen, Einstieg und Lauf-Seed bleiben.
+static func _ebene_frisch(run: Dictionary) -> void:
+	run["player_pos"] = Vector2.ZERO
+	run["boss_defeated"] = false
 	for liste in EBENEN_DATEN:
-		current_run[liste] = []
-	current_run["explored_by_floor"] = {}
+		run[liste] = []
+	run["explored_by_floor"] = {}
 	for schluessel in ["boss_zaehlt", "neuer_rekord", "gegner_by_floor", "haendler_genutzt"]:
-		current_run.erase(schluessel)
+		run.erase(schluessel)
 
 
 # --- Serie: Bosse in Folge ohne Rückkehr in die Stadt -----------------------------
@@ -1642,8 +1658,18 @@ func boss_besiegt(ebene: int) -> Dictionary:
 	return {"erstsieg": _erstsieg_buchen(gross, eigenes_party_level())}
 
 
+## Große Bosse, deren erster Sieg zusätzlich ein seltenes Teil mit sicherem
+## Wandel-Affix gibt (Lutz 2026-12-22, LootGenerator.wandel_teil).
+const ERSTSIEG_WANDEL: Array[StringName] = [&"ahnin"]
+const META_ERSTSIEG := &"erstsieg"
+## Dieses Teil zwischen Buchung und Beute desselben Siegs: beute_deckeln legt es zu
+## den Funden, so zeigt es das Sieg-Fenster von Host und Gast wie jeden Fund.
+var _erstsieg_teil: ItemInstance = null
+
+
 ## Erster Sieg über einen großen Boss: hält ihn fest und schreibt Gold (nach der
-## Boss-Stufe ohne Echo) und gegebenenfalls die Rune gut. {} ohne großen Boss
+## Boss-Stufe ohne Echo) und gegebenenfalls die Rune gut; das Teil aus
+## ERSTSIEG_WANDEL liegt in den Funden des Siegs. {} ohne großen Boss
 ## oder wenn er schon besiegt war, sonst {"id": StringName, "gold": int,
 ## "rune": StringName (&"" = keine)}. level: Party-Level vor den Sieg-XP.
 func _erstsieg_buchen(id: StringName, level: int) -> Dictionary:
@@ -1658,6 +1684,11 @@ func _erstsieg_buchen(id: StringName, level: int) -> Dictionary:
 	if rune != &"":
 		add_material(rune)
 		bilanz_add("materialien")
+	if id in ERSTSIEG_WANDEL:
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		_erstsieg_teil = LootGenerator.wandel_teil(HauptDungeon.stufe(int(daten["ebene"])), eigene_helden(), rng)
+		_erstsieg_teil.set_meta(META_ERSTSIEG, true)
 	return {"id": id, "gold": betrag, "rune": rune}
 
 
@@ -1860,6 +1891,10 @@ func is_block_unlocked(block: SkillBlock, char_level: int,
 func save_game(pfad := "") -> bool:
 	if slot_gesperrt:
 		return false
+	# Ein Sieg ohne Funde-Liste (beute_deckeln) darf das Teil nicht verlieren.
+	if _erstsieg_teil != null:
+		item_aufnehmen(_erstsieg_teil)
+		_erstsieg_teil = null
 	var data := to_save_dict()
 	var ok := SaveManager.save(data, pfad if not pfad.is_empty() else SaveManager.active_path())
 	if ok and pfad.is_empty():
@@ -2200,6 +2235,7 @@ func apply_save_dict(data: Dictionary) -> void:
 	# load_game sperrt dann den Slot, statt einen leeren Stand zu speichern.
 	if _zahl_lesen(data.get("version")) < SaveManager.VERSION:
 		return
+	_erstsieg_teil = null
 	gold = int(data.get("gold", 150))
 	spielzeit_s = float(data.get("playtime_s", 0.0))
 
@@ -2309,7 +2345,7 @@ func apply_save_dict(data: Dictionary) -> void:
 	coop_guest_run = false
 	var lauf_daten: Variant = data.get("current_run")
 	if lauf_daten is Dictionary and not (lauf_daten as Dictionary).is_empty():
-		if _zahl_lesen(lauf_daten.get("ebenen_version")) >= EBENEN_VERSION:
+		if _zahl_lesen(lauf_daten.get("ebenen_version")) >= StandMigration.LAUF_HAUPT:
 			current_run = _run_from_dict(lauf_daten)
 		if current_run.is_empty():
 			_lade_vermerk("lauf_verworfen", true)
@@ -2502,7 +2538,17 @@ func _run_from_dict(data: Dictionary) -> Dictionary:
 	run["card"] = ebenen_karte_bauen(ebene)
 	run["floor"] = ebene
 	run["einstieg"] = clampi(_zahl_lesen(data.get("einstieg"), ebene), 0, ebene)
+	if _ebene_veraltet(data):
+		_ebene_frisch(run)
 	return run
+
+
+## Stammt dieser Haupt-Lauf aus der Zeit, als seine Ebene noch einen anderen
+## Grundriss hatte (Version 3 auf Ebene 5 oder 14)? Held, Gegner und benutzte
+## Truhen stünden dort an Orten, die es nicht mehr gibt.
+static func _ebene_veraltet(data: Dictionary) -> bool:
+	return _zahl_lesen(data.get("ebenen_version")) < EBENEN_VERSION \
+		and HauptDungeon.vorgabe_art(_zahl_lesen(data.get("floor"), -1)) >= 0
 
 
 func _portal_lauf_from_dict(data: Dictionary) -> Dictionary:
@@ -2532,7 +2578,8 @@ func _portal_lauf_from_dict(data: Dictionary) -> Dictionary:
 	var bilanz_start: Variant = portal.get("bilanz_start")
 	run["portal"] = {
 		"ebene": int(haupt["floor"]),
-		"event_id": _zahl_lesen(portal.get("event_id"), -1),
+		# Auf einer neuen Ebene gehört die Nummer des alten Portals zu etwas anderem.
+		"event_id": -1 if _ebene_veraltet(haupt_daten) else _zahl_lesen(portal.get("event_id"), -1),
 		"ort_id": _zahl_lesen(portal.get("ort_id")),
 		"bilanz_start": _bilanz_from_dict(bilanz_start if bilanz_start is Dictionary else {}, true),
 	}

@@ -12,11 +12,17 @@ extends SceneTree
 ## Haupt-Dungeon ALLER Spieler geändert. War das Absicht (Kurve, Generator,
 ## WeltHash …): neuen Wert eintragen und Net.PROTOCOL_VERSION erhöhen, sonst
 ## stehen Host und Gast auf verschiedenen Ebenen.
-const PRUEFSUMME_SOLL := 3295052347
+const PRUEFSUMME_SOLL := 2826514021
 ## Dieselbe Frage gründlicher: alle Ebenen aus _test_begehbar samt Karte und
-## Boss. Die Prüfsumme oben kennt nur 13 Ebenen, eine Regel für einzelne Ebenen
+## Boss. Die Prüfsumme oben kennt nur 15 Ebenen, eine Regel für einzelne Ebenen
 ## (etwa die Schatzebenen) rutscht ihr durch.
-const WELT_SOLL := 3139592484
+const WELT_SOLL := 3198435257
+## Gegnergruppen der Ebenen 1 bis 15 (ein Wert je Ebene): Grundtyp, Variante,
+## Element, Stufe, Rolle und Merkmale jedes Gegners, ohne Kampfwerte. Beide
+## Summen oben kennen nur Ort und ID der Gruppen: Neue Rollen oder eine andere
+## Gegnerliste ändern die Welt aller Spieler, ohne dort aufzufallen.
+const GRUPPEN_SOLL := [2158689970, 142542458, 1249945926, 4253329141, 4097745249, 3356742642, 1362873936, 2672224565,
+	1406484117, 2079267748, 1662255769, 87521110, 3910064249, 3639999995, 2287868606]
 
 ## So viele Ebenen ab Ebene 1 baut _welt_ablaufen, dazu die tiefen.
 const ABLAUF_EBENEN := 300
@@ -34,8 +40,10 @@ func _initialize() -> void:
 	_test_biome()
 	_test_karten()
 	_test_einstiegsebenen()
+	_test_vorgaben()
 	_test_pruefsumme()
 	_test_begehbar()
+	_test_gruppen()
 	_test_gegnerstufe()
 	_test_grosser_boss()
 	_test_truhen()
@@ -54,6 +62,7 @@ func _initialize() -> void:
 		_test_lauf(gs)
 		_test_echo(gs)
 		_test_alte_laeufe(gs)
+		await _test_laeufe_version_3(gs)
 		await _test_rastlager(gs)
 		await _test_serie(gs)
 		gs.clear_run()
@@ -317,6 +326,43 @@ func _test_einstiegsebenen() -> void:
 	_check(portal_schatz > 0, "die Regel gilt nur im Haupt-Dungeon, andere Karten behalten ihre Schatzebenen (%d von 2000)" % portal_schatz)
 
 
+## Von Hand gesetzte Ebenen (HauptDungeon.VORGABEN): Labyrinth auf Ebene 5, fester
+## Boss auf Ebene 6, Arena auf Ebene 14, auf Ebene 1 höchstens seltene Truhen.
+func _test_vorgaben() -> void:
+	print("Vorgaben einzelner Ebenen:")
+	var Art := DungeonGenerator.EbenenArt
+	_check(_ebene(4).ebenen_art == Art.LABYRINTH and _ebene(13).ebenen_art == Art.ARENA, "Ebene 5 Labyrinth, Ebene 14 Arena")
+	_check(HauptDungeon.boss_figur_id(5) == &"verfluchtbock", "Ebene 6: Verfluchter Bock (%s)" % HauptDungeon.boss_figur_id(5))
+	var truhen: Array = _ebene(0).chests.map(func(truhe: Dictionary) -> int: return int(truhe["rarity"]))
+	_check(truhen.size() == DungeonGenerator.CHEST_COUNT and truhen.max() <= int(Enums.Rarity.RARE), "Ebene 1: Truhen höchstens Selten %s" % [truhen])
+	# Wo nichts vorgegeben ist, gilt der Wurf.
+	var frei := HauptDungeon.vorgabe_boss(-1) == &"" and HauptDungeon.vorgabe_art(-1) == -1
+	for ebene in 400:
+		if HauptDungeon.VORGABEN.has(ebene):
+			continue
+		frei = frei and HauptDungeon.vorgabe_boss(ebene) == &"" and HauptDungeon.vorgabe_art(ebene) == -1 \
+			and HauptDungeon.truhen_max(ebene) == int(Enums.Rarity.LEGENDARY)
+	_check(frei, "alle übrigen Ebenen ohne Vorgabe")
+	# Jede Vorgabe liegt auf einer Ebene, auf der sie wirken kann, und in der Prüfsumme.
+	var falsch: Array = []
+	for ebene: int in HauptDungeon.VORGABEN:
+		var ist_boss := DungeonGenerator.ist_boss_ebene(null, ebene)
+		var art := HauptDungeon.vorgabe_art(ebene)
+		var boss := HauptDungeon.vorgabe_boss(ebene)
+		if ebene not in HauptDungeon.PRUEFSUMME_EBENEN or (art >= 0 and (ist_boss or ebene < DungeonGenerator.EBENEN_ART_AB
+				or art != DungeonGenerator.ebenen_art(HauptDungeon.karte_fuer(ebene), ebene))) \
+				or (boss != &"" and (not ist_boss or GrosseBosse.auf_ebene(ebene) != &"" or EnemyLibrary.get_archetype(boss) == null)):
+			falsch.append(ebene + 1)
+	_check(falsch.is_empty(), "jede Vorgabe passt zu ihrer Ebene %s" % [falsch])
+	# Dieselben Seeds ohne Haupt-Dungeon (wie in Portal-Karten): Es gilt der Wurf.
+	var ohne := true
+	for ebene: int in [4, 13]:
+		var karte := HauptDungeon.karte_fuer(ebene)
+		karte.haupt_ebene = -1
+		ohne = ohne and DungeonGenerator.ebenen_art(karte, ebene) == Art.NORMAL
+	_check(ohne, "außerhalb des Haupt-Dungeons gelten die Vorgaben nicht")
+
+
 func _test_pruefsumme() -> void:
 	print("Prüfsumme der Welt:")
 	HauptDungeon._biome.clear()
@@ -390,6 +436,34 @@ func _test_begehbar() -> void:
 	_check(summe == WELT_SOLL, "alle %d Ebenen sind unverändert (Summe %d, Soll %d)" % [ebenen.size(), summe, WELT_SOLL])
 	_check(_abdruck(_ebene(40)) != _abdruck(_ebene(41)) and _ebene(40).cells != _ebene(41).cells,
 		"benachbarte Ebenen eines Blocks unterscheiden sich")
+
+
+## Zusammensetzung aller Gruppen einer Ebene, gebaut wie im Spiel
+## (DungeonScene._start_battle), ohne Kampfwerte.
+func _gruppen_abdruck(ebene: int) -> String:
+	var karte := HauptDungeon.karte_fuer(ebene)
+	var map := _ebene(ebene)
+	var ids: Array = [-1] if map.has_boss else []
+	for liste: Array in (map.arena_wellen if not map.arena_wellen.is_empty() else [map.enemies]):
+		for eintrag: Dictionary in liste:
+			ids.append(int(eintrag["id"]))
+	var gruppen: Array = []
+	for id: int in ids:
+		for gegner in EnemyFactory.make_encounter(karte, _rng(EnemyFactory.encounter_seed(karte, ebene, id)), map.has_boss, ebene):
+			gruppen.append([id, gegner.archetype_id, gegner.get_meta(&"variante", ""), gegner.get_meta(&"element_schicht", -1),
+				gegner.level, gegner.rolle, gegner.merkmale, gegner.get_meta(&"rang", ""), gegner.has_meta(&"gulden"), gegner.has_meta(&"sonder")])
+	return str(gruppen)
+
+
+func _test_gruppen() -> void:
+	print("Gegnergruppen der Ebenen 1 bis 15:")
+	var summen: Array = []
+	var anders: Array = []
+	for ebene in 15:
+		summen.append(WeltHash.text(_gruppen_abdruck(ebene)))
+		if ebene >= GRUPPEN_SOLL.size() or summen[ebene] != GRUPPEN_SOLL[ebene]:
+			anders.append(ebene + 1)
+	_check(anders.is_empty(), "unverändert (abweichende Ebenen %s, Werte %s)" % [anders, summen])
 
 
 # --- Gegner, Beute, Tiefe -----------------------------------------------------------
@@ -863,7 +937,143 @@ func _test_alte_laeufe(gs: Node) -> void:
 		_check(gs.current_run.is_empty() and gs.party.size() == 4 and gs.tiefste_ebene == 9,
 			"Lauf aus der Zeit der Karten (Version %d) wird beendet, der Rest bleibt" % version)
 	gs.lade_hinweis = {}
+	_test_laden_auf_besonderen(gs)
 	gs.tiefste_ebene = 0
+
+
+## Mitten im Labyrinth (Ebene 5) und in der Arena (Ebene 14, zweite Welle)
+## gespeichert: Nach dem Laden steht dieselbe Ebene mit denselben Gegnern da.
+func _test_laden_auf_besonderen(gs: Node) -> void:
+	const OFFSET := 1000  # DungeonScene.FLOOR_ID_OFFSET
+	for ebene: int in [4, 13]:
+		var map := DungeonGenerator.generate(HauptDungeon.karte_fuer(ebene), ebene)
+		gs.start_run(ebene - 1, 77)
+		gs.ebene_wechseln(ebene)
+		var run: Dictionary = gs.current_run
+		GegnerNachschub.bestand(run, map, ebene, OFFSET)
+		run["defeated"].append(ebene * OFFSET + int(map.enemies[0]["id"]))
+		run["opened"].append(ebene * OFFSET + 1)
+		var bestand := GegnerNachschub.bestand(run, map, ebene, OFFSET)
+		EbenenArten.nachruecken(map, bestand, run["defeated"], ebene, OFFSET)
+		var ort := DungeonMap.cell_center_px(Vector2i(int(bestand[0][1]), int(bestand[0][2])))
+		run["player_pos"] = ort
+		gs.apply_save_dict(JSON.parse_string(JSON.stringify(gs.to_save_dict())))
+		var danach: Dictionary = gs.current_run
+		var neu := DungeonGenerator.generate(danach["card"], ebene, -1, -1, int(danach["run_seed"]))
+		var geladen := GegnerNachschub.bestand(danach, neu, ebene, OFFSET)
+		var rueckt := EbenenArten.nachruecken(neu, geladen, danach["defeated"], ebene, OFFSET)
+		_check(int(danach["floor"]) == ebene and neu.ebenen_art == map.ebenen_art and neu.cells == map.cells
+			and danach["player_pos"] == ort and neu.is_floor(Vector2i(ort / DungeonMap.TILE_SIZE)),
+			"Ebene %d (%s) geladen: gleiche Ebene, der Held steht, wo er stand" % [ebene + 1, EbenenArten.name_von(map.ebenen_art)])
+		_check(geladen == bestand and not geladen.is_empty() and not rueckt and danach["opened"] == run["opened"]
+			and EbenenArten.welle(neu, danach["defeated"], ebene, OFFSET) == EbenenArten.welle(map, run["defeated"], ebene, OFFSET),
+			"Ebene %d geladen: dieselben Gegner, Truhen und Welle %s" % [ebene + 1, geladen])
+
+
+## Läufe der Ebenen-Version 3, erzeugt mit dem Code vor den Vorgaben (Commit
+## 3222bb4, zwei Helden, etwas gespielt): "stand" ohne Lauf, "laeufe" nach Namen.
+const FIXTURE_V3 := "res://scripts/dev/fixtures/stand_v3_laeufe.json"
+
+
+## Ebene 5 und 14 haben seitdem einen anderen Grundriss: Ein alter Lauf beginnt
+## dort die Ebene frisch und behält alles übrige. Andere Ebenen laden, wie sie waren.
+func _test_laeufe_version_3(gs: Node) -> void:
+	print("Läufe von vor der Änderung an Ebene 5 und 14:")
+	var daten: Variant = JSON.parse_string(FileAccess.get_file_as_string(FIXTURE_V3))
+	if not daten is Dictionary:
+		_check(false, "Fixture %s ist vorhanden und lesbar" % FIXTURE_V3)
+		return
+	var laeufe: Dictionary = daten["laeufe"]
+	var laden := func(lauf: Dictionary) -> void:
+		var stand: Dictionary = (daten["stand"] as Dictionary).duplicate(true)
+		stand["current_run"] = lauf.duplicate(true)
+		gs.lade_hinweis = {}
+		gs.apply_save_dict(stand)
+	# Als Text verglichen: JSON macht aus ganzen Zahlen Kommazahlen.
+	var text := func(wert: Variant) -> String:
+		return JSON.stringify(JSON.parse_string(JSON.stringify(wert)), "", true)
+	var gespeichert := func() -> Dictionary: return JSON.parse_string(JSON.stringify(gs.to_save_dict()["current_run"]))
+
+	# Unverändert: Ebene 1 (nur Truhen-Seltenheit), 6 (nur der Boss) und 8 (ohne Vorgabe).
+	for name in ["ebene_1", "ebene_6", "ebene_8"]:
+		laden.call(laeufe[name])
+		var jetzt: Dictionary = gespeichert.call()
+		var vorher: Dictionary = laeufe[name].duplicate(true)
+		jetzt.erase("ebenen_version")
+		_check(vorher["ebenen_version"] == 3.0 and vorher.erase("ebenen_version") and text.call(jetzt) == text.call(vorher)
+			and gs.lade_hinweis.is_empty(), "%s: lädt genau so, wie der Lauf gespeichert war" % name)
+
+	for ebene: int in [4, 13]:
+		var alt: Dictionary = laeufe["ebene_%d" % (ebene + 1)]
+		laden.call(alt)
+		var run: Dictionary = gs.current_run
+		var map := DungeonGenerator.generate(HauptDungeon.karte_fuer(ebene), ebene, -1, -1, int(alt["run_seed"]))
+		var alter_ort := Vector2(alt["player_pos"][0], alt["player_pos"][1])
+		_check(not map.is_floor(Vector2i(alter_ort / DungeonMap.TILE_SIZE)) and not (alt["defeated"] as Array).is_empty()
+			and not (alt["gegner_by_floor"] as Dictionary).is_empty(), "Ebene %d: Der alte Ort des Helden ist jetzt Wand" % (ebene + 1))
+		_check(int(run["floor"]) == ebene and run["card"].haupt_ebene == ebene and _ist_frisch(run) and gs.lade_hinweis.is_empty(),
+			"Ebene %d: Der Lauf geht weiter, die Ebene beginnt frisch" % (ebene + 1))
+		_check(text.call(gs._bilanz_to_dict(run["bilanz"])) == text.call(alt["bilanz"]) and int(run["bilanz"]["gold"]) > 0
+			and int(run["serie"]) == 2 and run["blessing"] == &"segen_kraft" and int(run["einstieg"]) == int(alt["einstieg"])
+			and int(run["run_seed"]) == int(alt["run_seed"]) and gs.party[0].hp == 17 and gs.gold == 1234 and gs.tiefste_ebene == 12,
+			"Ebene %d: Bilanz, Serie, Segen, Einstieg, Lauf-Seed und die Wunden bleiben" % (ebene + 1))
+		# In der echten Szene: Held am Eingang, jeder Gegner auf Boden.
+		var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(2)
+		var im_freien: bool = not szene._enemies.is_empty()
+		for enemy: Dictionary in szene._enemies:
+			im_freien = im_freien and szene.map.is_floor(Vector2i(enemy["pos"] / DungeonMap.TILE_SIZE))
+		_check(szene.map.cells == map.cells and szene.player_pos == DungeonMap.cell_center_px(map.spawn) and im_freien,
+			"Ebene %d in der Szene: Held am Eingang, %d Gegner auf Boden" % [ebene + 1, szene._enemies.size()])
+		szene.queue_free()
+		await _bilder(2)
+		# Neu gespeichert ist es ein gewöhnlicher Lauf: kein zweites Mal von vorn.
+		run["defeated"] = [ebene * 1000 + int(map.enemies[0]["id"])]
+		run["opened"] = [ebene * 1000 + 1]
+		run["player_pos"] = DungeonMap.cell_center_px(map.enemies[0]["cell"])
+		var neu: Dictionary = gespeichert.call()
+		laden.call(neu)
+		_check(int(neu["ebenen_version"]) == GameState.EBENEN_VERSION and text.call(gespeichert.call()) == text.call(neu)
+			and gs.current_run["player_pos"] == run["player_pos"] and gs.current_run["defeated"] == run["defeated"],
+			"Ebene %d: Der neu gespeicherte Lauf wird nicht noch einmal zurückgesetzt" % (ebene + 1))
+
+		# Im Portal gespeichert: Der Portal-Lauf bleibt, darunter beginnt die Ebene frisch.
+		var portal: Dictionary = laeufe["portal_ab_ebene_%d" % (ebene + 1)]
+		laden.call(portal)
+		run = gs.current_run
+		_check(gs.im_portal() and int(run["floor"]) == 0 and run["defeated"] == [1] and run["player_pos"] == Vector2(321, 123)
+			and gs.haupt_ebene() == ebene and _ist_frisch(gs._haupt_lauf()) and int(run["portal"]["event_id"]) == -1,
+			"Portal ab Ebene %d: Die Portal-Karte bleibt, wie sie war, die Ebene darunter ist frisch" % (ebene + 1))
+		neu = gespeichert.call()
+		laden.call(neu)
+		_check(gs.im_portal() and text.call(gespeichert.call()) == text.call(neu), "Portal ab Ebene %d: Speichern und Laden ändert nichts mehr" % (ebene + 1))
+		var gold := int(gs.current_run["bilanz"]["gold"])
+		gs.portal_verlassen(false)
+		_check(not gs.im_portal() and _ist_frisch(gs.current_run) and int(gs.current_run["bilanz"]["gold"]) == gold
+			and gold == int(portal["bilanz"]["gold"]) and gold > int(alt["bilanz"]["gold"]) and int(gs.current_run["serie"]) == 2,
+			"Portal ab Ebene %d: Rückkehr an den Eingang, kein fremdes Ereignis gilt als benutzt, die Bilanz bleibt" % (ebene + 1))
+
+	# Koop: Der beiseitegelegte eigene Lauf eines Gasts ist längst umgestellt.
+	laden.call(laeufe["ebene_14"])
+	gs.koop_lauf_beginnen(gs.lauf_dict_neu(4, 7))
+	gs.current_run["defeated"].append(4001)
+	var eigener: Dictionary = gespeichert.call()
+	_check(int(eigener["floor"]) == 13 and int(eigener["ebenen_version"]) == GameState.EBENEN_VERSION and eigener["defeated"] == [],
+		"als Koop-Gast gespeichert: der eigene Lauf, umgestellt")
+	gs.koop_lauf_beenden()
+	_check(int(gs.current_run["floor"]) == 13 and _ist_frisch(gs.current_run) and int(gs.current_run["serie"]) == 2,
+		"nach der Koop-Sitzung geht der eigene Lauf weiter")
+	gs.reset_to_new_game()
+	gs.lade_hinweis = {}
+	gs.party = TestContent.make_party()
+
+
+## Steht die Party am Eingang einer unberührten Ebene?
+func _ist_frisch(run: Dictionary) -> bool:
+	return run["player_pos"] == Vector2.ZERO and not run["boss_defeated"] and (run["explored_by_floor"] as Dictionary).is_empty() \
+		and not run.has("gegner_by_floor") and not run.has("haendler_genutzt") \
+		and GameState.EBENEN_DATEN.all(func(liste: String) -> bool: return (run[liste] as Array).is_empty())
 
 
 # --- Rastlager und Serie ------------------------------------------------------------
@@ -900,7 +1110,7 @@ func _test_rastlager(gs: Node) -> void:
 		_check(weiter != null and zurueck != null, "Wahl: weiter hinab oder zurück in die Stadt")
 		_check(_kopf_abstaende(szene._abschluss) == [load("res://scripts/ui/ui_theme.gd").FENSTER_ABSTAND],
 			"Rastlager: Zeilenabstand des Themes unter dem Fenstertitel %s" % [_kopf_abstaende(szene._abschluss)])
-		_check(root.gui_get_focus_owner() == weiter, "Fokus liegt auf „Weiter hinab“")
+		_check(root.gui_get_focus_owner() == zurueck, "ein Held liegt am Boden: Fokus auf „Zurück in die Stadt“")
 		# Zustand der Party über den Knöpfen, Knöpfe nennen die Folge für die Heilung.
 		var texte := _label_texte(szene._abschluss)
 		_check(Loc.pick("Boss der Ebene 6 besiegt.", "Boss of floor 6 defeated.") in texte

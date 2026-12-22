@@ -19,6 +19,8 @@ func _init() -> void:
 	_test_boss_beute()
 	_test_funde_deckel()
 	_test_boss_mindestbeute()
+	_test_boss_lohn()
+	_test_wandel_teil()
 	_test_lexikon_funde()
 	failures += waechter.fehler_melden()
 	if failures == 0:
@@ -494,6 +496,113 @@ func _test_boss_mindestbeute() -> void:
 	_check(eines_selten, "eines ist mindestens Selten und bleibt auch unter dem Deckel")
 	_check(gross_episch, "großer Boss: eines ist mindestens Episch")
 	_check(affixe_passen, "angehobene Teile tragen die Affixe ihrer Seltenheit, keinen doppelt")
+
+
+## Mittleres Gold und XP eines Kampfs auf dieser Haupt-Ebene.
+func _lohn(ebene: int, id: int, boss: bool, wuerfe: int) -> Array[float]:
+	var karte := HauptDungeon.karte_fuer(ebene)
+	var stufe := DungeonGenerator.gegner_stufe(karte, ebene)
+	var gegner := EnemyFactory.make_encounter(karte, _rng(EnemyFactory.encounter_seed(karte, ebene, id)), boss, ebene)
+	for g in gegner:
+		# Ausreißer zählen nicht mit: güldene, fliehende und Sondergegner.
+		if not boss and (bool(g.get_meta(&"gulden", false)) or g.has_meta(&"sonder") or g.xp_mult >= 4.0 or g.flee_chance > 0.0):
+			return []
+	var wurf := _rng(4711)
+	var gold := 0.0
+	for i in wuerfe:
+		gold += int(LootGenerator.roll_battle_loot(gegner, stufe, boss, wurf, 5, false, 1.0,
+			boss and DungeonGenerator.ist_grosser_boss(ebene))["gold"])
+	return [gold / wuerfe, float(LootGenerator.xp_fuer(gegner, boss, []))]
+
+
+## Der Boss zahlt mehr als die normalen Gruppen der zwei Ebenen vor ihm.
+func _test_boss_lohn() -> void:
+	print("Boss-Lohn:")
+	var steigt := true
+	var davor := [0.0, 0.0]
+	for stufe in range(1, 121):
+		var jetzt := [LootGenerator._gold_grundwert(stufe) * LootGenerator.boss_gold_faktor(stufe),
+			LootGenerator._xp_grundwert(stufe) * LootGenerator.boss_xp_faktor(stufe)]
+		steigt = steigt and jetzt[0] >= davor[0] - 0.01 and jetzt[1] >= davor[1] - 0.01
+		davor = jetzt
+	_check(steigt, "Gold und XP fallen auf keiner höheren Stufe, auch nicht mit Echo")
+	_check(is_equal_approx(LootGenerator.boss_gold_faktor(40), 1.0) and is_equal_approx(LootGenerator.boss_xp_faktor(40), 1.0),
+		"weit unten kein Zuschlag mehr")
+	var e12: Array[float] = []
+	for ebene in [2, 5, 8, 11, 14, 17]:
+		var boss := _lohn(ebene, -1, true, 300)
+		if ebene == 11:
+			e12 = boss
+		if ebene == 17:
+			_check(boss[0] >= e12[0] and boss[1] >= e12[1], "Ebene 18 zahlt nicht weniger als Ebene 12")
+			continue
+		var summe := [0.0, 0.0, 0]
+		for e: int in [ebene - 2, ebene - 1]:
+			var map := DungeonGenerator.generate(HauptDungeon.karte_fuer(e), e)
+			var gruppen := map.enemies.duplicate()
+			for welle in map.arena_wellen:
+				gruppen.append_array(welle)
+			for g in gruppen:
+				var wert := _lohn(e, int(g["id"]), false, 150)
+				if not wert.is_empty():
+					summe = [summe[0] + wert[0], summe[1] + wert[1], summe[2] + 1]
+		var n := maxi(1, summe[2])
+		_check(int(summe[2]) > 0 and boss[0] >= 1.1 * summe[0] / n and boss[1] >= 1.1 * summe[1] / n,
+			"Ebene %d: Gold ×%.2f, XP ×%.2f der %d Gruppen davor" % [ebene + 1, boss[0] * n / summe[0], boss[1] * n / summe[1], n])
+	# Funde und Material ändert der Zuschlag nicht: dieselben Würfe wie ohne Boss-Marke.
+	var chef := _feind(10)
+	var gleich := true
+	for i in 100:
+		chef.ist_bossgegner = false
+		var ohne := LootGenerator.roll_battle_loot([chef] as Array[Combatant], 5, true, _rng(i), 5)
+		chef.ist_bossgegner = true
+		var mit := LootGenerator.roll_battle_loot([chef] as Array[Combatant], 5, true, _rng(i), 5)
+		gleich = gleich and (ohne["items"] as Array).size() == (mit["items"] as Array).size() \
+			and ohne["materials"] == mit["materials"] and int(mit["gold"]) > int(ohne["gold"])
+	_check(gleich, "nur Gold und XP steigen, Funde und Material bleiben")
+
+
+## Teil aus dem ersten Sieg über die Ahnin: selten, sicherer Wandel, für einen
+## Helden gleich brauchbar, auch weit unter der Mindeststufe der Wandel.
+func _test_wandel_teil() -> void:
+	print("Seltenes Teil mit sicherem Wandel:")
+	var party := TestContent.make_party()
+	for held in party:
+		held.level = 6
+	var ohne_skill := _held_mit(null)
+	ohne_skill.skills.clear()
+	var form_ok := true
+	var passt := true
+	var ohne_ok := true
+	var arten := {}
+	for i in 400:
+		var item := LootGenerator.wandel_teil(7, party, _rng(i))
+		var wandel := item.affixes.filter(func(a: Affix) -> bool: return a.ist_wandel())
+		form_ok = form_ok and item.rarity == Enums.Rarity.RARE and item.item_level == 7 and not item.gemacht \
+			and wandel.size() == 1 and item.affixes.size() == LootGenerator.AFFIX_COUNT[Enums.Rarity.RARE] \
+			and item.affix_rolls.size() == item.affixes.size()
+		var affix: Affix = wandel[0]
+		arten[affix.klotz_wirkung] = true
+		form_ok = form_ok and (affix.allowed_slots.is_empty() or item.base.slot in affix.allowed_slots)
+		passt = passt and party.any(func(held: Combatant) -> bool:
+			return Wandel.nutzbar(held, affix) and (item.base.slot in [Enums.EquipSlot.RING_1, Enums.EquipSlot.AMULET]
+				or held.equipment.values().any(func(t: ItemInstance) -> bool: return t != null and t.base.id == item.base.id)))
+		var wer: Array[Combatant] = []
+		if i % 2 == 0:
+			wer.append(ohne_skill)
+		var leer := LootGenerator.wandel_teil(7, wer, _rng(i))
+		ohne_ok = ohne_ok and leer.affixes.any(func(a: Affix) -> bool: return a.klotz_wirkung == Wandel.BEDACHT)
+	_check(form_ok, "selten, genau ein Wandel, zwei Affixe, erlaubter Platz, Stufe 7")
+	_check(passt, "ein Held hat die Skills dazu und trägt die Art, sonst Schmuck")
+	_check(arten.size() >= 2, "nicht immer derselbe Wandel %s" % [arten.keys()])
+	_check(ohne_ok, "ohne passende Skills oder Helden: Bedachtheit")
+	var hoch := party[0]
+	hoch.level = 30
+	_check(LootGenerator.wandel_teil(7, [hoch] as Array[Combatant], _rng(1)).item_level == 30, "nie unter dem Level des Helden")
+	var normal := false
+	for i in 1500:
+		normal = normal or LootGenerator.roll_item(7, _rng(i)).affixes.any(func(a: Affix) -> bool: return a.ist_wandel())
+	_check(not normal, "gewöhnliche Funde auf Stufe 7 tragen weiter keinen Wandel")
 
 
 ## Das Lexikon nennt die Ausnahmen vom Deckel in beiden Sprachen.

@@ -354,6 +354,8 @@ func _test_rezeptbuch() -> void:
 	_check(BlockLibrary.neu_ab_level(1, 3).size() == 3, "Level 1 » 3: drei neue Klötze (Verbündeter, Schwächen, Körper)")
 	var text := BlockLibrary.aufstieg_text(7, 8)
 	_check("Zufallsziel" in text or "Random target" in text, "Level 8: Zufallsziel wird angekündigt (%s)" % text)
+	_check(BlockLibrary.get_block(&"elem_lightning") in BlockLibrary.neu_ab_level(7, 8)
+		and ("Blitz" in text or "Lightning" in text), "Level 8: Blitz auch")
 	_check(("Level 9" in text or "level 9" in text) and ("Wucht" in text or "Force" in text or "Might" in text),
 		"Level 8: nennt, was als Nächstes freikommt (%s)" % text)
 	var sockel_text := BlockLibrary.aufstieg_text(3, 4)

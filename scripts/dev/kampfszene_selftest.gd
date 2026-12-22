@@ -38,6 +38,9 @@ func _initialize() -> void:
 	_test_boss_saeule()
 	await _test_kampfszene(gs)
 	await _test_gast_niederlage()
+	await _test_boss_bilanz(gs)
+	await _test_frueher_boss(gs)
+	await _test_hinweis_erster_kampf(gs)
 	await _test_sonderregeln_menue(gs)
 	await _test_kampfmenue(gs)
 	await _test_helden_inventar_im_kampf(gs)
@@ -53,6 +56,8 @@ func _initialize() -> void:
 	await _test_wiederaufstehen(gs)
 	await _test_rundenende_der_regel(gs)
 	await _test_grosser_auftritt(gs)
+	await _test_auftritt_passt()
+	_test_lexikon_erstsieg(gs)
 	await _test_gast_grosser_boss()
 	await _test_boss_platz(gs)
 	await _test_boss_im_bild(gs)
@@ -63,7 +68,9 @@ func _initialize() -> void:
 	await _test_gast_auftritt(gs)
 	_test_erstsieg_zeilen(gs)
 	await _test_sieg_mit_serie(gs)
+	await _test_ahnin_teil(gs)
 	await _test_blitzsieg_fenster(gs)
+	await _test_aufstieg_passt(gs)
 	await _test_statuszeichen(gs)
 	failures += waechter.fehler_melden()
 	_ende()
@@ -1027,6 +1034,8 @@ func _test_kampfszene(gs: Node) -> void:
 	_check(fenster_texte.has(Loc.pick("Wiedereinstieg bis Ebene %d.", "Re-entry up to floor %d.") % 4)
 		and fenster_texte.has(Loc.pick("Die Party wird geheilt.", "The party is healed."))
 		and "\n".join(fenster_texte).contains("+70 XP"), "darunter Wiedereinstieg bis Ebene 4, Heilung und +70 XP")
+	_check(szene._bilanz().is_empty() and not "\n".join(fenster_texte).contains(Loc.pick("Brüche", "Breaks")),
+		"ohne Boss keine Zeile zu Brüchen und Aufladungen")
 	# Der Abschluss (Knopf oder Fenster-X) beendet den Lauf als Niederlage.
 	_check(gs.kampf_abschluss.is_valid(), "Niederlage: Abschluss ist vorgemerkt")
 	gs.vor_kampf_beenden()
@@ -1075,6 +1084,91 @@ func _test_gast_niederlage() -> void:
 	await _bilder(2)
 
 
+## Niederlage gegen einen Boss: eine Zeile mit den Zahlen aus Battle.bilanz, beim
+## Gast aus dem Zustandspaket des Hosts und in seiner Sprache.
+func _test_boss_bilanz(gs: Node) -> void:
+	print("Ergebnisfenster: Zahlen eines verlorenen Bosskampfs (Host und Gast):")
+	var netz: Node = root.get_node(^"Net")
+	for fall: Array in [
+			[{"brueche": 0, "aufladungen": 3, "verhindert": 1}, "Brüche: 0 · Aufladungen: 3, davon verhindert: 1",
+				"Breaks: 0 · Charge-ups: 3, prevented: 1"],
+			[{"brueche": 2, "aufladungen": 0, "verhindert": 0}, "Brüche: 2", "Breaks: 2"]]:
+		var szene := _gewoehnlicher_boss(gs, &"wolf")
+		await _bilder(3)
+		szene.battle.bilanz = fall[0]
+		var gast := await _gast_dazu(szene)
+		szene._on_battle_ended(false)
+		_check(_label_texte(szene).has(fall[1]), "Host: „%s“" % fall[1])
+		Loc.set_language("en")
+		gast._on_battle_ended({"victory": false})
+		_check(_label_texte(gast._result_overlay).has(fall[2]), "Gast (en): „%s“" % fall[2])
+		Loc.set_language("de")
+		# Der nächste Kampf beginnt ohne alte Zahlen, falsche Felder stören nicht.
+		gast._on_new_battle({"host": "Host", "fighters": [netz.my_hero_name()]})
+		gast._apply_state({"round": 1, "units": [], "bilanz": "x"})
+		gast._on_battle_ended({"victory": false})
+		_check(not "\n".join(_label_texte(gast._result_overlay)).contains("Brüche"), "Gast: neuer Kampf ohne Zahlen, keine Zeile")
+		gast.queue_free()
+		szene.queue_free()
+		gs.pending_battle = {}
+		gs.kampf_abschluss = Callable()
+		await _bilder(2)
+
+
+## Die Bosse der Ebenen 3 und 6 haben eine Standfestigkeit, aber weder Signatur
+## noch Phasen: Ihr Banner zeigt nur den Namen, ohne leere Leiste darunter.
+func _test_frueher_boss(gs: Node) -> void:
+	print("Kampfszene: Bosse der Ebenen 3 und 6:")
+	gs.first_time("kampf")
+	for ebene in [2, 5]:
+		gs.party = TestContent.make_party()
+		gs.current_run = {}
+		var karte := HauptDungeon.karte_fuer(ebene)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = EnemyFactory.encounter_seed(karte, ebene, -1)
+		gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": EnemyFactory.make_encounter(karte, rng, true, ebene)}
+		var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(4)
+		var bosse: Array = szene.battle.enemies.filter(func(f: Combatant) -> bool: return f.is_boss)
+		_check(bosse.size() == 1, "Ebene %d: ein Boss" % (ebene + 1))
+		if bosse.size() == 1:
+			var stand: Control = szene._panels[bosse[0]]["schild"]["stand"]
+			_check(stand.visible and _label_texte(stand) == ["Standfestigkeit %d/%d" % [Battle.STAND_PUNKTE, Battle.STAND_PUNKTE]],
+				"Ebene %d: Leiste „%s“" % [ebene + 1, _label_texte(stand)])
+			var leisten: Array = []
+			for kind in szene.get_children():
+				if kind is Control and (kind as Control).z_index == 50 and not kind is Label:
+					leisten = kind.get_children()
+			_check(leisten.size() == 2 and (leisten[0] as Control).visible and leisten.all(func(l: Control) -> bool:
+				return l.visible != _label_texte(l).all(func(t: String) -> bool: return t.is_empty())),
+				"Ebene %d: Banner %s, keine leere Leiste" % [ebene + 1, leisten.map(_label_texte)])
+		szene.queue_free()
+		gs.pending_battle = {}
+		await _bilder(2)
+
+
+## Das Hinweisfenster des ersten Kampfs erklärt die Befehle: Bei einem Hinterhalt
+## kommt es erst nach der Runde der Gegner.
+func _test_hinweis_erster_kampf(gs: Node) -> void:
+	print("Kampfszene: Hinweis zum ersten Kampf:")
+	var titel := Loc.pick("Dein erster Kampf", "Your first battle")
+	for hinterhalt in [false, true]:
+		gs.hints_seen.erase("kampf")
+		var szene := _menue_kampf(gs, TestContent.make_party(), Battle.HINTERHALT if hinterhalt else Battle.KEINE_UEBERRASCHUNG)
+		await _bilder(3)
+		if hinterhalt:
+			_check(szene._resolving and not _label_texte(szene).has(titel) and not "kampf" in gs.hints_seen,
+				"Hinterhalt: kein Fenster, solange die Gegner handeln")
+			_check(await _runde_abwarten(szene), "die erste Befehlsphase steht")
+		_check(szene._active != null and _label_texte(szene).count(titel) == 1 and "kampf" in gs.hints_seen,
+			"%s: das Fenster steht über dem Befehlsmenü" % ("nach dem Hinterhalt" if hinterhalt else "ohne Hinterhalt"))
+		_check(_fokus_text() == "OK", "Fokus auf „OK“ („%s“)" % _fokus_text())
+		szene.queue_free()
+		gs.pending_battle = {}
+		await _bilder(2)
+
+
 ## Gegner-Schilder und Zugleiste: Name, HP-Balken und Werte stehen in einer
 ## dunklen Plakette (vorher frei und kontrastarm auf dem Hallenboden), die
 ## Rüstungslücke als Chip; die Zugleiste hebt den Handelnden hervor, ohne
@@ -1115,7 +1209,16 @@ func _test_schild_und_zugleiste(gs: Node) -> void:
 	_check(frei, "die Schilder benachbarter Gegner überlappen nicht")
 	# Lücke der Rüstung: als Chip, sobald eine Schadensart klar besser durchgeht.
 	var chip_schild: Dictionary = szene._panels[gegner[0]]["schild"]
-	kui.schild_werte(chip_schild, "Rüstung −4-8 %", "Magie −17 %", "Stich")
+	var spanne: Dictionary = kui.abwehr_texte({"hieb": 38, "tief": 24, "hoch": 38, "magie": 57, "arten": [Enums.PhysicalSubtype.PIERCE]})
+	_check(spanne["ruestung"] == "Rüstung −24 bis −38 %", "Spanne der Rüstung: „%s“" % spanne["ruestung"])
+	kui.schild_werte(chip_schild, spanne["ruestung"], spanne["magie"], "Stich")
+	await _bilder(2)
+	var wert_labels: Array[Label] = [chip_schild["ruestung"], chip_schild["magie"]]
+	var werte_zeile: Control = chip_schild["werte"]
+	_check(is_equal_approx(wert_labels[0].position.y, wert_labels[1].position.y),
+		"Rüstung und Magie stehen auch mit Spanne in einer Zeile (Platz %d px, Bedarf %d px, Schild %d px)"
+		% [int(werte_zeile.size.x), ceili(wert_labels[0].get_minimum_size().x + wert_labels[1].get_minimum_size().x
+		+ werte_zeile.get_theme_constant("h_separation")), int((chip_schild["root"] as Control).size.x)])
 	var chip: Control = chip_schild["luecke"]
 	_check(chip.visible and (chip.get_child(0) as Label).text == "▲ Stich" and (chip_schild["chips"] as Control).visible,
 		"Rüstungslücke steht als Chip „▲ Stich“ in der Chip-Zeile")
@@ -1211,6 +1314,8 @@ func _test_gast_boss_tod() -> void:
 	var fokus := root.gui_get_focus_owner()
 	_check(fenster.visible and dauer >= 1.0 and buehne.boss_tod_rest() == 0.0 and fokus is Button
 		and fenster.is_ancestor_of(fokus), "Gast: Fenster nach dem Zerfall (%.1f s), Fokus auf seinem Knopf" % dauer)
+	_check(_label_texte(fenster).has("Gastheld erreicht Level 2!\n+5 Statuspunkte · +2 Skillpunkte (Waffen-Training) · HP und MP voll")
+		and not "\n".join(_label_texte(fenster)).contains("Anlegen im Inventar"), "Gast: die Aufstiegszeile wie beim Host, ohne Funde kein „Anlegen“")
 	_check(_kopf_abstaende(fenster) == [load("res://scripts/ui/ui_theme.gd").FENSTER_ABSTAND],
 		"Gast: Ergebnisfenster hält den Zeilenabstand des Themes %s" % [_kopf_abstaende(fenster)])
 	var blitze: Array = szene.get_children().filter(func(k: Node) -> bool:
@@ -1279,6 +1384,8 @@ func _test_gast_funde() -> void:
 	_check(funde.size() == 2 and BeuteMarken.neu_text() in texte
 		and BeuteMarken.besser_text(["Gastheld"]) in texte, "Gast: zwei Funde, der erste mit Marken %s" % [texte])
 	_check(texte.any(func(t: String) -> bool: return t.contains("+30 Gold")), "Gast: Zeile der weiteren Funde")
+	_check(texte.count(Loc.pick("Anlegen im Inventar (Taste I)", "Equip in the inventory (key I)")) == 1,
+		"Gast: unter den Funden steht, wo man sie anlegt")
 	_check(texte.any(func(t: String) -> bool:
 		return t.begins_with(Loc.pick("Automatisch verkauft: 4", "Sold automatically: 4")) and t.contains("+17")),
 		"Gast: Sammelzeile des Auto-Verkaufs")
@@ -1353,6 +1460,7 @@ func _test_boss_sieg(gs: Node) -> void:
 	_check(party.all(func(held: Combatant) -> bool: return held.level > int(level_vorher[held]))
 		and not sfx._zuletzt.has(&"level_up"),
 		"die Helden sind aufgestiegen, der Level-Up-Klang wartet auf das Fenster")
+	_aufstieg_pruefen(fenster, party, level_vorher)
 	var sperre_anfang: int = szene._bestaetigen_gesperrt_bis
 	# Wie die Rundenauflösung nach dem tödlichen Treffer: der Boss bekommt
 	# weder den gewöhnlichen Besiegt-Klang noch die Rauchwolke.
@@ -1390,6 +1498,32 @@ func _test_boss_sieg(gs: Node) -> void:
 	gs.pending_battle = {}
 	gs.clear_run()
 	await _bilder(2)
+
+
+## Level-Seite des Sieg-Fensters: je Held, was der Aufstieg bringt, und darunter
+## jede Zeile neuer Klötze nur einmal.
+func _aufstieg_pruefen(fenster: Node, party: Array[Combatant], level_vorher: Dictionary) -> void:
+	var texte := _label_texte(fenster)
+	var fehlt: Array[String] = []
+	var kloetze := {}
+	for held in party:
+		var vorher := int(level_vorher[held])
+		var zeile := "%s erreicht Level %d!\n+%d Statuspunkte · +%d Skillpunkte (Waffen-Training) · HP und MP voll" % [
+			held.display_name, held.level, held.stat_points,
+			Combatant.skill_punkte_bis(held.level) - Combatant.skill_punkte_bis(vorher)]
+		if texte.count(zeile) != 1:
+			fehlt.append(zeile)
+		if held.hp != held.max_hp or held.mp != held.max_mp:
+			fehlt.append("%s ist nicht voll" % held.display_name)
+		kloetze[BlockLibrary.aufstieg_text(vorher, held.level, held.rebirths)] = true
+	kloetze.erase("")
+	_check(fehlt.is_empty(), "Level-Up: jeder Held mit Punkten, Waffen-Training und „HP und MP voll“ %s" % [fehlt])
+	var zeilen := texte.filter(func(t: String) -> bool: return t.contains("in der Werkstatt (Taste"))
+	_check(zeilen.size() == kloetze.size() and kloetze.size() < party.size(),
+		"neue Klötze: %d Zeilen für %d Helden %s" % [zeilen.size(), party.size(), zeilen])
+	var funde := fenster.find_children("*", "BeuteZeile", true, false).size()
+	_check(texte.count("Anlegen im Inventar (Taste I)") == (1 if funde > 0 else 0),
+		"„Anlegen im Inventar (Taste I)“ steht genau dann da, wenn es Funde gibt (%d)" % funde)
 
 
 # --- Große Bosse (GrosseBosse) ----------------------------------------------------
@@ -1489,6 +1623,18 @@ func _test_regelzeile(gs: Node) -> void:
 	boss.charge_active = true
 	boss.stand_max = 12
 	boss.stand = 7
+	# „Schwäche: 2“ steht nur da, wo die Regel den Verlust nicht selbst bestimmt.
+	var falsch: Array[String] = []
+	var eigene := 0
+	for id: StringName in GrosseBosse.REIHE:
+		battle.regel = GrosseBosse.regel_fuer(id)
+		var eigen := FileAccess.get_file_as_string("res://scripts/combat/bossregeln/%s.gd" % id).contains("func stand_verlust(")
+		eigene += 1 if eigen else 0
+		var tipp := String(szene._enemy_tooltip(boss))
+		if tipp.contains(Loc.pick("Schwäche: 2", "weakness: 2")) == eigen or not tipp.contains(Loc.pick("Bei 0 taumelt", "0 the boss staggers")):
+			falsch.append(String(id))
+	battle.regel = regel
+	_check(falsch.is_empty() and eigene >= 1, "Tooltip: Standfestigkeit je Treffer nur ohne eigene Regel dafür (%d mit) %s" % [eigene, falsch])
 	var ki = load("res://autoload/ki_bruecke.gd").new()
 	var daten: Dictionary = ki._kampf_daten(szene)
 	var feind: Dictionary = daten["gegner"][0]
@@ -1600,7 +1746,8 @@ func _test_grosser_auftritt(gs: Node) -> void:
 	var banner: Control = szene._auftritt_banner
 	var texte := _label_texte(banner) if banner != null else ([] as Array[String])
 	_check(texte.has(GrosseBosse.anzeige_name(&"schmied")) and texte.has(GrosseBosse.titel(&"schmied"))
-		and texte.has(GrosseBosse.regel_text(&"schmied")), "das Banner nennt Name, Titel und Regel")
+		and texte.has(GrosseBosse.regel_text(&"schmied")) and texte.has(Loc.pick("[E] Weiter", "[E] Continue")),
+		"das Banner nennt Name, Titel, Regel und die Taste")
 	_check(szene._auftritt_laeuft and szene._active == null and szene._pending_local.is_empty()
 		and not ki._kampf_wartet_auf_befehl(szene), "solange keine Befehlsphase, und die KI-Brücke ist nicht bereit")
 	var gehalten := InputEventKey.new()
@@ -1613,12 +1760,12 @@ func _test_grosser_auftritt(gs: Node) -> void:
 	Input.parse_input_event(gehalten)
 	Input.flush_buffered_events()
 	await _bilder(1)
-	_check(szene._auftritt_laeuft, "eine schon gehaltene Taste überspringt nichts")
+	_check(szene._auftritt_laeuft, "eine schon gehaltene Taste beendet nichts")
 	_tippen(&"ui_accept")
 	var kopf := _kopf_text(szene)
 	var offen: int = szene._pending_local.size()
 	_check(not szene._auftritt_laeuft and szene._active != null and offen > 0 and ki._kampf_wartet_auf_befehl(szene),
-		"Bestätigen überspringt ihn, das Befehlsmenü ist offen")
+		"Bestätigen beendet ihn, das Befehlsmenü ist offen")
 	_tippen(&"ui_accept")
 	await _bilder(2)
 	_check(_kopf_text(szene) == kopf and szene._pending_local.size() == offen, "derselbe Druck wählt dort noch nichts")
@@ -1627,14 +1774,35 @@ func _test_grosser_auftritt(gs: Node) -> void:
 	szene.queue_free()
 	await _bilder(2)
 
+	# Er bleibt, bis jemand drückt, auch lange und bei schnellem Kampftempo.
 	szene = _grosser_kampf(gs, &"schmied", [&"schmied"])
-	Engine.time_scale = 3.0  # das Kampftempo kürzt ihn nicht
+	Engine.time_scale = 3.0
+	await create_timer(6.0, true, false, true).timeout
+	banner = szene._auftritt_banner
+	var bild := root.get_visible_rect()
+	_check(szene._auftritt_laeuft and szene._active == null and is_instance_valid(banner)
+		and banner.get_children().all(func(l: Control) -> bool: return l.modulate.a == 1.0 and bild.encloses(l.get_global_rect())),
+		"nach 6 s steht er noch, beide Leisten sind ganz im Bild")
+	_tippen(&"ui_accept")
+	await _bilder(2)
+	_check(not szene._auftritt_laeuft and szene._active != null and not is_instance_valid(banner), "eine Taste beendet ihn")
+	szene.queue_free()
+	await _bilder(2)
+
+	# Mit der KI-Brücke drückt niemand: Dort endet er nach seiner Frist.
+	var bruecke: Node = load("res://autoload/ki_bruecke.gd").new()
+	bruecke.name = "KiBruecke"
+	root.add_child(bruecke)
+	bruecke.aktiv = true
+	szene = _grosser_kampf(gs, &"schmied", [&"schmied"])
 	var start := Time.get_ticks_msec()
 	while szene._auftritt_laeuft and Time.get_ticks_msec() - start < 8000:
 		await process_frame
 	var dauer := (Time.get_ticks_msec() - start) / 1000.0
-	_check(szene._active != null and dauer >= 2.5 and dauer <= 4.5, "von selbst endet er nach %.1f s Echtzeit" % dauer)
+	_check(szene._active != null and dauer >= 2.5 and dauer <= 4.5, "KI-Brücke: er endet nach %.1f s Echtzeit" % dauer)
 	szene.queue_free()
+	root.remove_child(bruecke)
+	bruecke.free()
 	await _bilder(2)
 	Engine.time_scale = 1.0
 
@@ -1643,6 +1811,67 @@ func _test_grosser_auftritt(gs: Node) -> void:
 	szene.queue_free()
 	await _bilder(2)
 	blende.sofort = sofort_vorher
+
+
+## Die Regel jedes großen Bosses und die Zeile mit der Taste passen in beiden
+## Sprachen ins Bild; zwischen den Leisten bleibt der Boss zu sehen.
+func _test_auftritt_passt() -> void:
+	print("Kampfszene: Auftritt jedes großen Bosses im Bild:")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	for groesse: Array in [FENSTER[0], FENSTER[6]]:
+		_fenster(groesse[1], groesse[2])
+		await _bilder(2)
+		var bild := root.get_visible_rect()
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			var flaeche := Control.new()
+			flaeche.theme = ui_theme.get_theme()
+			flaeche.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			root.add_child(flaeche)
+			var banner_je := {}
+			for id in GrosseBosse.REIHE:
+				banner_je[id] = kampf_ui.grosser_auftritt(flaeche, id, null, true)
+			await create_timer(kampf_ui.BANNER_REIN + 0.3, true, false, true).timeout
+			var fehler: Array[String] = []
+			var frei := bild.size.y
+			for id in GrosseBosse.REIHE:
+				var banner: Control = banner_je[id]
+				var oben: Rect2 = (banner.get_child(0) as Control).get_global_rect()
+				var unten: Rect2 = (banner.get_child(1) as Control).get_global_rect()
+				frei = minf(frei, unten.position.y - oben.end.y)
+				for label in banner.find_children("*", "Label", true, false):
+					if not bild.encloses((label as Label).get_global_rect()):
+						fehler.append("%s: %s" % [id, (label as Label).text.left(30)])
+			flaeche.queue_free()
+			_check(fehler.is_empty() and frei >= bild.size.y * 0.5,
+				"%s, %s: alles im Bild, zwischen den Leisten bleiben %d von %d px %s"
+				% [groesse[0], sprache, int(frei), int(bild.size.y), fehler])
+	Loc.set_language("de")
+	_fenster(FENSTER[0][1])
+	await _bilder(2)
+
+
+## Lexikon: Das Teil mit Wandel-Affix steht genau bei den Bossen, deren erster Sieg
+## es gibt (GameState.ERSTSIEG_WANDEL), und mit der Ebene im Überblick.
+func _test_lexikon_erstsieg(gs: Node) -> void:
+	print("Lexikon: Belohnung des ersten Siegs:")
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var teil := Loc.pick("ein seltenes Teil mit Wandel-Affix", "a rare item with a transformation affix")
+		var texte := {}
+		var ueberblick := ""
+		for eintrag in LexiconLibrary.all_entries():
+			if eintrag["t_de"] == LexiconLibrary.TITEL_GROSSE_BOSSE:
+				ueberblick = Loc.pick(eintrag["t_de"], eintrag["t_en"])
+				for e in LexiconLibrary.entries(eintrag["cat"]):
+					texte[e["title"]] = String(e["body"])
+		var mit_teil := GrosseBosse.REIHE.filter(func(id: StringName) -> bool:
+			return String(texte.get(GrosseBosse.anzeige_name(id), "")).contains(teil))
+		_check(mit_teil == gs.ERSTSIEG_WANDEL and not mit_teil.is_empty()
+			and String(texte.get(ueberblick, "")).contains(Loc.pick("auf Ebene 15 ", "on floor 15 ") + teil),
+			"%s: das Teil steht bei %s und im Überblick" % [sprache, mit_teil])
+	Loc.set_language("de")
 
 
 ## Co-op-Gast: alles zum großen Boss aus dem Paket des Hosts, in der eigenen
@@ -1982,7 +2211,8 @@ func _paket(szene: Node) -> Dictionary:
 	for c in szene.battle.enemies:
 		einheiten.append(szene._unit_data(c, "e"))
 	var folge: Array = szene.zugfolge().map(func(c: Combatant) -> int: return int(szene._net_ids[c]))
-	return JSON.parse_string(JSON.stringify({"round": 1, "units": einheiten, "order": folge, "active": -1}))
+	return JSON.parse_string(JSON.stringify({"round": 1, "units": einheiten, "order": folge, "active": -1,
+		"bilanz": szene._bilanz()}))
 
 
 ## Gast-Ansicht zu diesem Kampf.
@@ -2167,7 +2397,23 @@ func _test_gast_auftritt(gs: Node) -> void:
 	_check(szene._auftritt_laeuft and not _knopf_texte(szene).has(angriff), "das Menü wartet auf den Auftritt")
 	_tippen(&"ui_cancel")
 	await _bilder(2)
-	_check(not szene._auftritt_laeuft and _knopf_texte(szene).has(angriff), "Abbrechen überspringt ihn, das Menü öffnet")
+	_check(not szene._auftritt_laeuft and _knopf_texte(szene).has(angriff), "Abbrechen beendet ihn, das Menü öffnet")
+	szene.queue_free()
+	await _bilder(2)
+	# Wählt der Host für den Gast, beginnt die Runde unter dem Banner: Es geht, das Menü bleibt zu.
+	szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._my_name = party[0].display_name
+	var boss := {"id": 1, "side": "e", "name": "Boss", "hp": 40, "maxhp": 40, "alive": true, "boss": true, "arch": "wolf",
+		"gboss": "glocke", "bfig": "glocke"}
+	szene._apply_state({"round": 1, "units": [boss], "order": [1], "active": -1})
+	await _bilder(2)
+	szene._show_command_menu()
+	_check(szene._auftritt_laeuft and szene._menue_wartet, "das Banner steht, der Host fragt")
+	szene._apply_state({"round": 1, "units": [boss], "order": [1], "active": 1})
+	await _bilder(2)
+	_check(not szene._auftritt_laeuft and not _knopf_texte(szene).has(angriff), "die Runde läuft: Banner weg, kein Menü")
 	szene.queue_free()
 	await _bilder(2)
 	blende.sofort = sofort_vorher
@@ -2207,11 +2453,16 @@ func _test_blitzsieg_fenster(gs: Node) -> void:
 		root.add_child(szene)
 		await _bilder(8)
 		var battle: Battle = szene.battle
+		party[0].stat_points = 3
 		battle.round_number = runde
 		for f in battle.enemies:
 			f.hp = 0
 		battle.is_over = true
 		var gold_vorher: int = gs.gold
+		var level_vorher := {}
+		for held in party:
+			held.xp = 0
+			level_vorher[held] = held.level
 		battle.battle_ended.emit(true)
 		var gewonnen: int = gs.gold - gold_vorher
 		var texte: Array[String] = []
@@ -2219,6 +2470,9 @@ func _test_blitzsieg_fenster(gs: Node) -> void:
 			if kind is CenterContainer:
 				for label in kind.find_children("*", "Label", true, false):
 					texte.append((label as Label).text)
+		if party.all(func(held: Combatant) -> bool: return held.level == int(level_vorher[held])):
+			_check(texte.has("Unverteilte Statuspunkte: %s 3 (im Inventar verteilen, Taste I)" % party[0].display_name),
+				"ohne Aufstieg nennt das Fenster offene Statuspunkte mit Taste")
 		var zeilen := texte.filter(func(t: String) -> bool:
 			return t.begins_with(Loc.pick("Blitzsieg", "Swift victory")))
 		if runde == 1:
@@ -2319,6 +2573,149 @@ func _test_sieg_mit_serie(gs: Node) -> void:
 	gs.echo.merge(echo_vorher)
 
 
+## Erster Sieg über die Blinde Ahnin: Das seltene Teil mit Wandel-Affix ist der
+## erste Fund im Sieg-Fenster, mit Name und Seltenheit, beim Host und beim
+## Gast. Jeder bekommt sein eigenes; der Gast sieht das des Hosts nicht.
+func _test_ahnin_teil(gs: Node) -> void:
+	print("Sieg-Fenster: Teil aus dem ersten Sieg über die Ahnin:")
+	const EBENE := 14
+	var tiefste_vorher: int = gs.tiefste_ebene
+	var grosse_vorher: Dictionary = gs.grosse_bosse.duplicate(true)
+	var echo_vorher: Dictionary = gs.echo.duplicate()
+	var netz: Node = root.get_node(^"Net")
+	var name_vorher: String = netz._my_hero_name
+	var autosave_vorher: bool = netz.autosave
+	netz.autosave = false
+	for als_gast in [false, true]:
+		var wer := "Gast" if als_gast else "Einzelspiel"
+		gs.grosse_bosse.clear()
+		gs.inventory.clear()
+		gs.tiefste_ebene = EBENE - 2
+		var party: Array[Combatant] = TestContent.make_party()
+		gs.party = party
+		var fenster: Node = null
+		var szene: Node = null
+		if als_gast:
+			netz._my_hero_name = party[0].display_name
+			szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+			root.add_child(szene)
+			await _bilder(3)
+			var gewinn := {"xp": 10, "gold": 40, "materials": {}, "items": [ItemLibrary.make_item(&"schwert", 7).to_dict()],
+				"medaillen": 0, "kampf": true, "boss": true, "portal": false, "deckel": 3, "boss_ebene": EBENE}
+			netz._apply_gains(gewinn)
+			szene._on_gains(gewinn)  # ohne Verbindung hört die Szene nicht auf Net
+			szene._on_battle_ended({"victory": true})
+			await _bilder(3)
+			fenster = szene._result_overlay
+		else:
+			gs.start_run(EBENE - 2)
+			gs.ebene_wechseln(EBENE)
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 41
+			var boss := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), HauptDungeon.stufe(EBENE), rng)
+			boss.is_boss = true
+			gs.pending_battle = {"enemy_id": -1, "is_boss": true, "enemies": [boss] as Array[Combatant], "ueberraschung": 0}
+			szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+			root.add_child(szene)
+			await _bilder(8)
+			boss.hp = 0
+			szene.battle.is_over = true
+			szene.battle.battle_ended.emit(true)
+			fenster = szene.get_children().filter(func(k: Node) -> bool: return k is CenterContainer).back()
+		var funde: Array = fenster.find_children("*", "BeuteZeile", true, false) if fenster != null else []
+		var mit_wandel := funde.filter(func(z: Node) -> bool:
+			return z.gegenstand.affixes.any(func(a: Affix) -> bool: return a.ist_wandel()))
+		_check(mit_wandel.size() == 1 and funde[0] == mit_wandel[0], "%s: genau ein Teil mit Wandel, der erste von %d Funden"
+			% [wer, funde.size()])
+		if mit_wandel.size() == 1:
+			var teil: ItemInstance = mit_wandel[0].gegenstand
+			var texte := _label_texte(mit_wandel[0])
+			var zeile := "%s (%s)" % [teil.get_display_name(), Loc.pick("Selten", "Rare")]
+			_check(teil.rarity == Enums.Rarity.RARE and zeile in texte, "%s: „%s“ steht in seiner Zeile %s" % [wer, zeile, texte])
+			var eigene: Array = gs.inventory.filter(func(i: ItemInstance) -> bool:
+				return i.get_display_name() == teil.get_display_name() and i.rarity == teil.rarity)
+			_check(eigene.size() == 1, "%s: es liegt einmal in den Taschen" % wer)
+		_check(Loc.pick("Erster Sieg: %s", "First victory: %s") % GrosseBosse.anzeige_name(&"ahnin") in _label_texte(fenster),
+			"%s: das Fenster nennt den ersten Sieg" % wer)
+		szene.queue_free()
+		gs.pending_battle = {}
+		gs.kampf_abschluss = Callable()
+		gs.clear_run()
+		await _bilder(2)
+	netz.autosave = autosave_vorher
+	netz._my_hero_name = name_vorher
+	gs.inventory.clear()
+	gs.tiefste_ebene = tiefste_vorher
+	gs.grosse_bosse = grosse_vorher
+	gs.echo.clear()
+	gs.echo.merge(echo_vorher)
+
+
+## Vier Helden mit langen Namen steigen auf und bekommen einen Skill-Slot: Die
+## Level-Seite passt ins Bild, keine Zeile ist abgeschnitten, ihre Liste kommt
+## zur Ruhe.
+func _test_aufstieg_passt(gs: Node) -> void:
+	print("Kampfszene: Level-Seite mit langen Namen:")
+	for groesse: Array in [FENSTER[0], FENSTER[6]]:
+		_fenster(groesse[1], groesse[2])
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			var wer := "%s, %s" % [groesse[0], sprache]
+			var party: Array[Combatant] = TestContent.make_party()
+			for i in party.size():
+				party[i].display_name = "Friederike Sonnenwald-Übermut %d" % (i + 1)
+				while party[i].level < 4:
+					party[i].gain_xp(party[i].xp_to_next() - party[i].xp)
+				party[i].xp = party[i].xp_to_next() - 1
+			var rng := RandomNumberGenerator.new()
+			rng.seed = 29
+			gs.party = party
+			gs.start_run()
+			gs.current_run["card"] = TestContent.karte(29, 5)
+			gs.pending_battle = {"enemy_id": 3, "is_boss": false, "ueberraschung": 0,
+				"enemies": [EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 5, rng)] as Array[Combatant]}
+			var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+			root.add_child(szene)
+			await _bilder(4)
+			szene.battle.is_over = true
+			szene.battle.battle_ended.emit(true)
+			await _bilder(4)
+			var weiter := root.gui_get_focus_owner() as Button
+			_check(weiter != null and weiter.text == Loc.pick("Weiter »", "Next »"), "%s: erst die Beute" % wer)
+			var fenster: Control = szene.get_children().filter(func(k: Node) -> bool: return k is CenterContainer).back()
+			# Bis 2026-12-22 fand die Liste der Level-Seite auf Englisch keine Ruhe (Absturz).
+			var schritte := [0]
+			for liste in fenster.find_children("*", "ScrollContainer", true, false):
+				(liste as Control).minimum_size_changed.connect(func() -> void: schritte[0] += 1)
+			if weiter != null:
+				weiter.pressed.emit()
+			await _bilder(4)
+			_check(schritte[0] < 8, "%s: die Liste kommt zur Ruhe (%d Anpassungen)" % [wer, schritte[0]])
+			var tafel: Control = fenster.get_child(0)
+			var bild := root.get_visible_rect()
+			_check(bild.encloses(tafel.get_global_rect()), "%s: das Fenster ist im Bild (%s)" % [wer, tafel.get_global_rect()])
+			var slot := Loc.pick("+1 Skill-Slot", "+1 skill slot")
+			var zeilen := 0
+			var schmal: Array[String] = []
+			for label in tafel.find_children("*", "Label", true, false):
+				var l := label as Label
+				if not l.is_visible_in_tree():
+					continue
+				zeilen += 1 if l.text.contains(slot) else 0
+				if l.size.x + 0.5 < l.get_minimum_size().x or l.get_global_rect().position.x < tafel.get_global_rect().position.x \
+						or l.get_global_rect().end.x > tafel.get_global_rect().end.x:
+					schmal.append(l.text.left(40))
+			_check(zeilen == party.size() and schmal.is_empty(), "%s: vier Aufstiege mit Skill-Slot, keine Zeile zu breit %s" % [wer, schmal])
+			szene.queue_free()
+			gs.pending_battle = {}
+			gs.kampf_abschluss = Callable()
+			gs.clear_run()
+			await _bilder(2)
+	Loc.set_language("de")
+	_fenster(FENSTER[0][1])
+	await _bilder(2)
+
+
 ## Druck oder Loslassen einer Menü-Aktion, zugestellt über das Fenster wie
 ## von Tastatur oder Gamepad.
 func _aktion(name: StringName, gedrueckt := true) -> void:
@@ -2366,7 +2763,7 @@ func _test_skill(name: String, bausteine: Array) -> Skill:
 
 
 ## Kampf gegen drei Wölfe, die nicht fallen.
-func _menue_kampf(gs: Node, party: Array[Combatant]) -> Node:
+func _menue_kampf(gs: Node, party: Array[Combatant], ueberraschung := Battle.KEINE_UEBERRASCHUNG) -> Node:
 	gs.party = party
 	gs.current_run = {}
 	var rng := RandomNumberGenerator.new()
@@ -2377,7 +2774,7 @@ func _menue_kampf(gs: Node, party: Array[Combatant]) -> Node:
 		wolf.max_hp = 100000
 		wolf.hp = wolf.max_hp
 		gegner.append(wolf)
-	gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": gegner}
+	gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": gegner, "ueberraschung": ueberraschung}
 	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
 	root.add_child(szene)
 	return szene
@@ -2749,7 +3146,17 @@ func _test_kampfende_taste(gs: Node) -> void:
 	var gekuerzt: int = szene._pausen["gekuerzt"] - gekuerzt_vorher
 	_check(szene.battle.is_over and gekuerzt > 0,
 		"der letzte Gegner fällt in einer Runde mit weggedrückten Pausen (%d abgekürzt)" % gekuerzt)
+	# Der letzte Schlag ist erst zu sehen, dann kommt das Fenster.
+	var anzeige: GDScript = load("res://scripts/ui/kampf_ui.gd")  # erst jetzt: braucht die Autoloads
+	_check(szene._ergebnis_verzug >= anzeige.LETZTER_SCHLAG and root.gui_get_focus_owner() == null,
+		"das Ergebnisfenster wartet auf den letzten Schlag")
+	anzeige.banner(szene, "Test", Color.WHITE)
+	ende = Time.get_ticks_msec() + 8000
+	while root.gui_get_focus_owner() == null and Time.get_ticks_msec() < ende:
+		await process_frame
 	await _bilder(2)  # der Fokus des Ergebnisfensters kommt am Ende des Bilds
+	_check(szene.get_children().filter(func(k: Node) -> bool: return k.is_in_group(anzeige.BANNER_GRUPPE)).is_empty(),
+		"mit dem Ergebnisfenster verschwinden die Banner")
 	var knopf := root.gui_get_focus_owner() as Button
 	_check(knopf != null and knopf.text == Loc.pick("Zurück zum Menü", "Back to menu"),
 		"das Ergebnisfenster steht, Fokus auf „Zurück zum Menü“")
@@ -2909,6 +3316,15 @@ func _test_fokus_tafel(gs: Node) -> void:
 	await _tafel_abwarten(ui_theme)
 	_check(_fokus_text().begins_with("Skills") and _tafel_text(ui_theme) == "~",
 		"Befehlsebene: „Skills“ hat keinen Tooltip, keine Tafel")
+	# „Verteidigen“: Minderung und Dauer; mit Bedachtheit deren Werte.
+	for knopf in szene._action_box.get_children():
+		if knopf is Button and (knopf as Button).text == Loc.pick("Verteidigen", "Defend"):
+			(knopf as Button).grab_focus()
+	await _tafel_abwarten(ui_theme)
+	_check(_tafel_text(ui_theme) == "Halbiert erlittenen Schaden, vom eigenen Zug bis zum nächsten.",
+		"„Verteidigen“: Tafel „%s“" % _tafel_text(ui_theme))
+	verdeckt = _tafel_verdeckt(ui_theme, [spalte, szene._enemy_row])
+	_check(verdeckt.is_empty(), "Tafel im Bild, Befehlsspalte und Gegnerreihe frei (%s)" % verdeckt)
 	# Trankbeschreibung im Item-Menü.
 	szene._show_item_menu()
 	await _tafel_abwarten(ui_theme)
