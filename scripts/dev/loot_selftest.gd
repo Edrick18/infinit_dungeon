@@ -592,15 +592,16 @@ func _test_boss_beute() -> void:
 	_check(anteil > 0.08 and anteil < 0.16, "etwa 12 %% der Boss-Items tragen einen Boss-Affix (%.1f %%)" % (anteil * 100))
 	_check(passend, "Boss-Affixe stammen aus dem Pool des besiegten Bosses")
 	_check(basen.size() >= 8, "Boss-Affixe auf vielen Basen (%d)" % basen.size())
-	var legacy := 0
-	var legacy_items := 0
+	# Echo-Boss (letzter Parameter): 20 statt 12 %.
+	var echo := 0
+	var echo_items := 0
 	for i in 600:
 		var loot := LootGenerator.roll_battle_loot([boss] as Array[Combatant], 30, true, _rng(19000 + i), 0, true)
 		for item: ItemInstance in loot["items"]:
-			legacy_items += 1
+			echo_items += 1
 			if BossBeute.hat_boss_affix(item):
-				legacy += 1
-	_check(float(legacy) / maxi(1, legacy_items) > anteil, "Legacy-Bosse geben öfter Boss-Beute (%d/%d)" % [legacy, legacy_items])
+				echo += 1
+	_check(float(echo) / maxi(1, echo_items) > anteil, "Echo-Bosse geben öfter Boss-Beute (%d/%d)" % [echo, echo_items])
 	var normal := Combatant.create("Wolf", StatBlock.new(), false)
 	normal.archetype_id = &"wolf"
 	var ohne_boss := 0

@@ -3,7 +3,12 @@ extends "res://scripts/dev/balance_sim.gd"
 ## Kennzahlen in ihren ZIELKORRIDOREN bleiben. Schlägt Alarm, wenn eine
 ## Änderung (Rüstung, Kosten, Skalierung …) die Balance unbemerkt kippt —
 ## am 2026-10-15/16 ist das dreimal passiert, bevor die Boss-Tabelle lief.
-## Dazu der Verschleiß über einen ganzen Abschnitt (_test_verschleiss).
+## Dazu der Verschleiß über einen ganzen Abschnitt (_test_verschleiss) und das
+## Tempo der Stufen-Kurve des Haupt-Dungeons (_test_kurven_tempo).
+## Die Boss-Zellen (_test_bosse, _test_boss_typen, _test_one_shots) vergleichen
+## einzelne Kämpfe über breit gestreute Karten einer Stufe (Seltenheit, Affixe,
+## alle Biome), wie Portale sie haben. Verschleiß und Tempo spielen dagegen die
+## festen Ebenen des Haupt-Dungeons.
 ## Deterministisch (feste Seeds), läuft knapp zwei Minuten (je rund 40 Sekunden
 ## für die Boss-Zellen und den Verschleiß):
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_selftest.gd
@@ -51,7 +56,7 @@ func _check(condition: bool, label: String) -> void:
 		printerr("  FEHLER: " + label)
 
 
-## Sieg-Anteil und Ø Runden aus `kaempfe` Kämpfen (Party-Level, Kartenstufe).
+## Sieg-Anteil und Ø Runden aus `kaempfe` Kämpfen (Party-Level, Stufe der Karte).
 ## block: weiterer Seed-Block gleicher Größe (0 = der des Tests).
 func _messen(level: int, stufe: int, boss: bool, kaempfe := KAEMPFE, block := 0) -> Dictionary:
 	var siege := 0
@@ -112,7 +117,7 @@ func _im_korridor(wert: float, von: float, bis: float, label: String) -> void:
 ## ist fast aussichtslos (darum dort die Obergrenzen), Farmen hilft viel.
 ## Stufe 10 bleibt leicht. Neu vermessen am 2026-12-19 (EnemyFactory.BOSS_HAERTE,
 ## BOSS_TYP_SCHADEN).
-## [Party-Level, Kartenstufe, Sieg von, Sieg bis, Mittel, Streuung]
+## [Party-Level, Stufe, Sieg von, Sieg bis, Mittel, Streuung]
 const BOSS_KORRIDORE := [
 	[10, 10, 28, 100, 40.1, 3.8], [30, 30, 1, 100, 8.6, 2.3], [50, 50, 8, 100, 16.9, 2.8],
 	[100, 100, 19, 100, 31.3, 3.8], [150, 150, 29, 100, 44.9, 5.2],
@@ -303,50 +308,50 @@ func _level_pro_lauf(stufe: int) -> float:
 	return gewonnen + xp / Combatant.xp_bedarf(level)
 
 
-## Level je Abschnitt auf eigener Stufe im Endlosmodell (4er-Party, jede 2.
+## Level je Abschnitt des Haupt-Dungeons auf eigener Stufe (4er-Party, jede 2.
 ## Gruppe der beiden normalen Ebenen, dann der Boss). XP, Gruppen und Aufstieg
 ## kommen aus dem Spielcode (EnemyFactory.make_encounter mit dem Seed des
 ## Spiels, LootGenerator.xp_fuer_helden, Combatant.gain_xp): Ändert sich dort
-## die XP-Formel, ändert sich diese Zahl. Gemittelt über GRIND_KARTEN
-## gewöhnliche Karten ohne Affixe.
-const GRIND_KARTEN := 8
-## IST-WERTE vom 2026-11-13, KEINE ZIELE (Schutz vor ungewollten
-## Verschiebungen, Toleranz ±15 %): [Kartenstufe, Level je Abschnitt].
-## Stufe 10 und 30 neu am 2026-12-09 (Combatant.XP_FRUEH, vorher 3,13 und 1,56).
-## Stufe 50 neu am 2026-12-19 (vorher 0,94): Bei ungerader Gruppenzahl kämpft
-## „jede 2. Gruppe“ mehr als die Hälfte; XP je Ebene ist unverändert.
-const GRIND_IST := [[10, 1.42], [30, 1.41], [50, 1.09], [100, 0.33]]
-const GRIND_TOLERANZ := 0.15
-
-
-func _level_pro_abschnitt(stufe: int) -> float:
+## die XP-Formel, ändert sich diese Zahl. Mittel über die Abschnitte `von` bis
+## vor `bis`: Die Ebenen sind fest, ein einzelner Abschnitt hinge an seinen
+## Gruppen.
+func _level_pro_abschnitt(von: int, bis: int) -> float:
 	var summe := 0.0
-	for k in GRIND_KARTEN:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 600000 + k * 419 + stufe
-		var card := CardFactory.make_card(stufe, rng)
-		card.card_rarity = Enums.Rarity.COMMON
-		card.legendary = false
-		card.card_affix_ids.clear()
+	for b in range(von, bis):
+		var stufe := HauptDungeon.stufe_fuer_abschnitt(b)
 		var party: Array[Combatant] = []
 		for i in 4:
 			party.append(_hero("Grind", stufe, {&"vitality": 1.0}))
 		# [Ebene, Gegner-ID, Boss?]
 		var kaempfe: Array = []
-		for ebene in DungeonGenerator.BOSS_ALLE - 1:
-			for id in range(0, DungeonGenerator.gegner_gruppen(stufe), 2):
+		var anfang := b * DungeonGenerator.BOSS_ALLE
+		for ebene in range(anfang, anfang + DungeonGenerator.BOSS_ALLE - 1):
+			for id in range(0, DungeonGenerator.gruppen_auf(HauptDungeon.karte_fuer(ebene), ebene), 2):
 				kaempfe.append([ebene, id, false])
-		kaempfe.append([DungeonGenerator.BOSS_ALLE - 1, -1, true])
+		kaempfe.append([anfang + DungeonGenerator.BOSS_ALLE - 1, -1, true])
 		for kampf: Array in kaempfe:
+			var card := HauptDungeon.karte_fuer(kampf[0])
 			var gruppe_rng := RandomNumberGenerator.new()
 			gruppe_rng.seed = EnemyFactory.encounter_seed(card, kampf[0], kampf[1])
 			var gegner := EnemyFactory.make_encounter(card, gruppe_rng, kampf[2], kampf[0])
 			var xp := LootGenerator.xp_fuer_helden(gegner, kampf[2], card.card_affix_ids, party)
 			for held in party:
 				held.gain_xp(int(xp[held]))
-		for held in party:
-			summe += held.level - stufe + float(held.xp) / held.xp_to_next()
-	return summe / (GRIND_KARTEN * 4)
+		summe += _level_schnitt(party) - stufe
+	return summe / (bis - von)
+
+
+## Abschnitte [von, bis) » Level je Abschnitt, gemessen am 2026-12-21.
+const TEMPO_IST := [[5, 10, 1.44], [10, 20, 1.6], [20, 30, 1.61], [30, 40, 1.2], [40, 50, 0.92], [50, 75, 0.76],
+	[75, 100, 0.55], [100, 115, 0.5], [115, 150, 0.38]]
+const TEMPO_TOLERANZ := 0.15
+## Tempo der Party geteilt durch den Anstieg von HauptDungeon.KURVE (gemessen
+## 0,84 bis 1,24). Darunter fiele eine Party zurück, die jede zweite Gruppe
+## schlägt, und müsste farmen; weit darüber wäre sie dauerhaft überlegen. Kleine
+## Abweichungen gleicht die XP selbst aus (weniger für schwächere Gegner).
+## Bis zum 2026-12-21 war die Kurve ab Abschnitt 100 flacher (×1,55): Dort lag
+## die Party 7 bis 8 Level vorn und galt oft als überlegen.
+const TEMPO_JE_ANSTIEG := [0.8, 1.4]
 
 
 func _test_grind() -> void:
@@ -355,14 +360,19 @@ func _test_grind() -> void:
 	# Leveln am Anfang, Lutz).
 	_im_korridor(_level_pro_lauf(10), 1.0, 2.5, "Stufe 10")
 	_im_korridor(_level_pro_lauf(30), 2.0, 4.0, "Stufe 30")
-	_im_korridor(_level_pro_lauf(50), 1.2, 2.6, "Stufe 50 (Karten steigen ~2,5 — hier beginnt der Grind)")
+	_im_korridor(_level_pro_lauf(50), 1.2, 2.6, "Stufe 50")
 	_im_korridor(_level_pro_lauf(100), 0.3, 1.2, "Stufe 100")
-	print("Grind im Endlosmodell (Level je Abschnitt: jede 2. Gruppe und der Boss; Ist-Werte vom 2026-11-13, keine Ziele):")
-	for zeile: Array in GRIND_IST:
-		var wert := _level_pro_abschnitt(zeile[0])
-		var ist := float(zeile[1])
-		_check(absf(wert - ist) <= ist * GRIND_TOLERANZ, "Stufe %d: %.2f (Ist %.2f ± %.0f %%)"
-			% [zeile[0], wert, ist, GRIND_TOLERANZ * 100])
+	print("Tempo der Stufen-Kurve (Level je Abschnitt auf eigener Stufe: jede 2. Gruppe und der Boss; ± %.0f %%):"
+		% (TEMPO_TOLERANZ * 100))
+	for zeile: Array in TEMPO_IST:
+		var wert := _level_pro_abschnitt(zeile[0], zeile[1])
+		var kurve := float(HauptDungeon.stufe_fuer_abschnitt(zeile[1]) - HauptDungeon.stufe_fuer_abschnitt(zeile[0])) \
+			/ (int(zeile[1]) - int(zeile[0]))
+		var ist := float(zeile[2])
+		_check(absf(wert - ist) <= ist * TEMPO_TOLERANZ, "Abschnitte %d bis %d (Stufe %d bis %d): %.2f Level (Ist %.2f)"
+			% [zeile[0], int(zeile[1]) - 1, HauptDungeon.stufe_fuer_abschnitt(zeile[0]), HauptDungeon.stufe_fuer_abschnitt(int(zeile[1]) - 1), wert, ist])
+		_check(wert >= kurve * TEMPO_JE_ANSTIEG[0] and wert <= kurve * TEMPO_JE_ANSTIEG[1],
+			"  die Kurve steigt dort um %.2f je Abschnitt, die Party hält Schritt (×%.2f)" % [kurve, wert / kurve])
 
 
 ## Verschleiß über einen Abschnitt (zwei Ebenen ohne Auffrischen, dann der
@@ -381,20 +391,25 @@ func _test_grind() -> void:
 ## erreicht“ liegt auf Stufe 100 bei 87 bis 91 % statt 70; der Test nennt das in
 ## einer Zeile „OFFEN: …“.
 ##
-## Alle anderen Kennzahlen sind IST-WERTE vom 2026-12-19 („Tränke verbraucht“
+## Alle anderen Kennzahlen sind IST-WERTE vom 2026-12-21 („Tränke verbraucht“
 ## zählt gebraute mit), keine Ziele: Sie halten fest, wie das Spiel an diesem
 ## Tag war, und schützen vor ungewollten Verschiebungen. Die Toleranz deckt die
 ## Streuung der Läufe (rund zwei Standardfehler). Wer die Balance absichtlich
-## ändert, trägt die neuen Werte hier ein. Die große Tabelle mit allen
-## Ausstattungen druckt das Messwerkzeug.
+## ändert, trägt die neuen Werte hier ein.
+## Neu gemessen, weil die Läufe seitdem über die festen Ebenen des
+## Haupt-Dungeons gehen statt über gewürfelte Karten: keine Seltenheit, keine
+## Karten-Affixe, jeder fünfte Boss ein großer. Deutlich verschoben haben sich
+## die Tränke (Stufe 10 und 100) und die Level-Ups auf Stufe 10. Die Ziele von
+## Lutz und alle Toleranzen sind geblieben.
+## Die große Tabelle mit allen Ausstattungen druckt das Messwerkzeug.
 const WAECHTER_LAEUFE := 30
 ## [Stufe, Ausstattung, Boss erreicht %, HP beim Boss %, MP beim Boss %,
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
 const VERSCHLEISS_IST := [
-	[10, "standard", 100.0, 96.9, 77.5, 90.0, 11.9, 2.5, 0.4],
-	[30, "standard", 100.0, 96.1, 86.8, 56.7, 13.3, 2.4, 0.6],
-	[50, "standard", 96.7, 96.4, 81.5, 48.3, 19.7, 1.5, 0.6],
-	[100, "standard", 86.7, 97.3, 68.5, 42.3, 30.1, 0.1, 2.9],
+	[10, "standard", 100.0, 97.0, 84.9, 83.3, 7.3, 1.5, 0.7],
+	[30, "standard", 100.0, 96.1, 87.3, 86.7, 13.2, 2.2, 0.5],
+	[50, "standard", 96.7, 97.1, 80.2, 75.9, 20.1, 1.1, 1.4],
+	[100, "standard", 93.3, 97.8, 78.6, 57.1, 21.1, 0.1, 2.0],
 ]
 const VERSCHLEISS_KENNZAHLEN := ["boss_erreicht", "hp", "mp", "boss_sieg", "traenke", "aufstiege", "gefallene"]
 const VERSCHLEISS_NAMEN := ["Boss erreicht %", "HP beim Boss %", "MP beim Boss %", "Boss-Sieg %",
@@ -417,7 +432,7 @@ const VERSCHLEISS_MIN_LAEUFE := 8
 
 
 func _test_verschleiss() -> void:
-	print("Verschleiß über einen Abschnitt (Ausstattung „standard“, alle Gruppen, %d Läufe je Zeile; Ziele von Lutz, sonst Ist-Werte vom 2026-12-19):"
+	print("Verschleiß über einen Abschnitt (Ausstattung „standard“, alle Gruppen, %d Läufe je Zeile; Ziele von Lutz, sonst Ist-Werte vom 2026-12-21):"
 		% WAECHTER_LAEUFE)
 	for zeile: Array in VERSCHLEISS_IST:
 		var stufe: int = zeile[0]

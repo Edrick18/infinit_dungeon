@@ -2,7 +2,7 @@ class_name Minimap
 extends Control
 ## Ecken-Minimap im Dungeon: zeigt die ERKUNDETEN Zellen (= schon mal im
 ## Bild gewesen), den Spieler als Pfeil, Symbole für Treppe, Boss, Truhen,
-## Schreine, Opferstein und Tresor sowie die gerade sichtbaren Gegner.
+## Schreine, Opferstein, Portal und Tresor sowie die gerade sichtbaren Gegner.
 ## Liest direkt aus der Dungeon-Szene — reine Anzeige, kein Gameplay.
 ## Gedreht wie die 3D-Ansicht: Laufen nach oben = auf der Minimap nach oben.
 ##
@@ -45,6 +45,7 @@ const EVENT_FARBEN := {
 	DungeonGenerator.EventType.RASTSTAETTE: Stil3D.PAL["laterne"],
 	DungeonGenerator.EventType.WAECHTER_TRUHE: Stil3D.PAL["warnrot"],
 	DungeonGenerator.EventType.BRUNNEN: Stil3D.PAL["mana"],
+	DungeonGenerator.EventType.PORTAL: Stil3D.PAL["lila"],
 }
 
 var dungeon: Node2D  ## die Dungeon-Szene (liefert map/explored/…)
@@ -390,6 +391,12 @@ func _symbol_ereignis(p: Vector2, typ: int) -> void:
 			_marker_ebene.draw_circle(p, 6.4, COLOR_KONTUR)
 			_marker_ebene.draw_circle(p, 5.2, COLOR_MESSING_HELL)
 			_marker_ebene.draw_circle(p, 3.4, farbe)
+		DungeonGenerator.EventType.PORTAL:
+			# Portal: Ring mit Kern.
+			_marker_ebene.draw_circle(p, 7.0, COLOR_KONTUR)
+			_marker_ebene.draw_circle(p, 5.8, farbe)
+			_marker_ebene.draw_circle(p, 3.6, COLOR_KONTUR)
+			_marker_ebene.draw_circle(p, 2.2, COLOR_PLAYER)
 		DungeonGenerator.EventType.GEFANGENER:
 			# Gitter: Rahmen mit drei Stäben.
 			_marker_ebene.draw_rect(Rect2(p - Vector2(6, 6), Vector2(12, 12)), COLOR_KONTUR)

@@ -1,7 +1,7 @@
 class_name VorratIcons
 extends RefCounted
 ## Icons für Verbrauchsgüter (Tränke, Salben, Verband …), Materialien
-## (Kräuter, Erze, Leder, Kristalle, Runen) und Biome (Kartenlager) im
+## (Kräuter, Erze, Leder, Kristalle, Runen) und Biome im
 ## STIL-3D-Look: kleine Figuren aus Grundkörpern, die PortraitStudio EINMAL
 ## in eine Textur rendert (wie GegenstandIcons und KlotzIcons).
 ## Biom-Miniaturen sind Bausatz-Dioramen aus derselben BiomKulisse wie der
@@ -523,7 +523,7 @@ static func _schatzkarte(n: Node3D) -> void:
 		Stil3D.teil(k, Stil3D.box(0.045, 0.045, 0.02), _p("tinte"), Vector3(p.x, p.y, 0.02), Vector3.ZERO, false)
 
 
-# --- Biom-Miniaturen (Kartenlager) -------------------------------------------------
+# --- Biom-Miniaturen --------------------------------------------------------------
 
 ## Wandkrone und Deko je Biom für die Miniatur (aus BiomKulisse).
 const BIOM_TEILE := {

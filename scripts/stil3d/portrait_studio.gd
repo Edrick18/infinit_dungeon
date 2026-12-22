@@ -35,7 +35,7 @@ const AUSLESEN_JE_BILD := 4
 ## Klötze, Tränke, Materialien, Biome und Symbole (Gold, Medaille,
 ## Schatzkarte) sehen in jeder Szene gleich aus —
 ## einmal fertig gerendert, liegen sie für den nächsten Besuch bereit (jede
-## Szene hat ihr eigenes Studio; Händler, Kartenlager und Inventar bauten
+## Szene hat ihr eigenes Studio; Händler und Inventar bauten
 ## sonst bei jedem Öffnen alle Icons neu). Figuren-Porträts nicht (Farbe und
 ## Ausrüstung ändern sich). Höchstens GETEILT_MAX Bilder (128² RGBA ≈ 64 KB,
 ## zusammen ≤ 16 MB); darüber fällt das am längsten unbenutzte heraus.

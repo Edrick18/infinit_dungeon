@@ -453,8 +453,8 @@ static func _fuehrung_satz(schritt: int, slot_nummer: int) -> String:
 			"Select slot %d at the top right for your new skill.") % slot_nummer
 		2: return Loc.pick("Setze eine Quelle ein: Reiter „Quelle“, dann Klick oder E auf einen Klotz.",
 			"Add a source: tab \"Source\", then click a block or press E on it.")
-		3: return Loc.pick("Setze das Element Feuer ein (Reiter „Element“). Viele Gegner der ersten Karten sind gegen Feuer schwach.",
-			"Add the fire element (tab \"Element\"). Many enemies on the first maps are weak to fire.")
+		3: return Loc.pick("Setze das Element Feuer ein (Reiter „Element“). Viele Gegner der ersten Ebenen sind gegen Feuer schwach.",
+			"Add the fire element (tab \"Element\"). Many enemies on the first floors are weak to fire.")
 		4: return Loc.pick("Fertig. Im Kampf steht der Skill unter „Skills“ zur Wahl.",
 			"Done. In battle the skill is available under \"Skills\".")
 	return ""

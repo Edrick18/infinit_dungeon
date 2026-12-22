@@ -22,6 +22,7 @@ var _chips := {}       ## Schlüssel » Label
 var _chip_reihe: HFlowContainer
 var _party_leiste: HBoxContainer
 var _tasten: GridContainer     ## Tastenhinweise unten rechts
+var _esc_label: Label          ## Text hinter „Esc“ (set_esc_text)
 var _karten := {}      ## Combatant » Karte (Schlüssel siehe _party_karte)
 var _studio: PortraitStudio
 var _meldung: Label
@@ -64,7 +65,7 @@ func _init() -> void:
 	_chip_reihe.add_theme_constant_override("v_separation", 2)
 	_chip_reihe.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(_chip_reihe)
-	for schluessel in ["stufe", "ebene", "ziel", "serie", "gegner", "gold", "regel", "tresor", "segen"]:
+	for schluessel in ["stufe", "ebene", "ziel", "portal", "serie", "gegner", "gold", "regel", "tresor", "segen"]:
 		_chip_reihe.add_child(_chip(schluessel))
 	resized.connect(_chips_einpassen)
 
@@ -99,6 +100,8 @@ func _init() -> void:
 		text.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_NEBEN)
 		text.modulate = UiTheme.HALB
 		_tasten.add_child(text)
+		if paar[0] == "Esc":
+			_esc_label = text
 	_tasten.columns = _tasten.get_child_count()  # alle Paare in einer Zeile (_tasten_einpassen)
 	resized.connect(_tasten_einpassen)
 	_party_leiste.minimum_size_changed.connect(_tasten_einpassen)
@@ -189,6 +192,16 @@ func schaden_text(held: Combatant) -> String:
 		return ""
 	var zahl: Label = _karten[held]["schaden"]
 	return zahl.text if zahl.visible else ""
+
+
+## Text hinter der Esc-Taste: in einer Portal-Karte führt sie zurück auf die
+## Haupt-Ebene statt aus dem Dungeon.
+func set_esc_text(text: String) -> void:
+	var neu := text + "   "
+	if _esc_label == null or _esc_label.text == neu:
+		return
+	_esc_label.text = neu
+	_tasten_einpassen()
 
 
 ## Die Chip-Zeile ist so breit wie ihre Chips, höchstens bis vor die Minimap

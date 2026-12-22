@@ -50,8 +50,9 @@ func _ready() -> void:
 	Settings.kampf_tempo_anwenden(true)
 	_manaflut_setzen()
 	var biome := Enums.Biome.FOREST
-	if GameState.current_run.has("card"):
-		biome = GameState.current_run["card"].biome
+	var karte: Variant = GameState.current_run.get("card")
+	if karte is DungeonCard:
+		biome = karte.biome
 	_buehne = KampfBuehne3D.new()
 	add_child(_buehne)
 	_buehne.aufbauen(DungeonWelt3D.biom_stil(biome))
@@ -154,8 +155,8 @@ func _on_new_battle(data: Dictionary) -> void:
 
 ## Kampf-Track des Bioms, in dem der Gast gerade läuft.
 func _kampf_musik() -> StringName:
-	var karte: DungeonCard = GameState.current_run.get("card")
-	return Music.kampf_track(karte.biome if karte != null else Enums.Biome.FOREST)
+	var karte: Variant = GameState.current_run.get("card")
+	return Music.kampf_track(karte.biome if karte is DungeonCard else Enums.Biome.FOREST)
 
 
 ## Sonderregel Manaflut: die Kostenanzeige des eigenen Helden halbieren
@@ -163,8 +164,8 @@ func _kampf_musik() -> StringName:
 func _manaflut_setzen() -> void:
 	var hero := Net.my_local_hero()
 	if hero != null:
-		var karte: DungeonCard = GameState.current_run.get("card")
-		hero.kosten_mult = Sonderregeln.kosten_mult(karte)
+		var karte: Variant = GameState.current_run.get("card")
+		hero.kosten_mult = Sonderregeln.kosten_mult(karte) if karte is DungeonCard else 1.0
 
 
 ## Zustand aller Kämpfer übernehmen: Panels anlegen/aktualisieren/entfernen.
@@ -314,8 +315,8 @@ func _on_battle_ended(data: Dictionary) -> void:
 	elif victory:
 		titel = Loc.pick("Sieg!", "Victory!")
 	box.add_child(Bildschirm.fenster_titel(titel))
-	# Niederlage als Gast: Die Karte gehört dem Host, sein einziger Weg führt in
-	# die Stadt und schließt sie. Die Pakete früherer Siege liegen schon im
+	# Niederlage als Gast: Der Lauf gehört dem Host, sein einziger Weg führt in
+	# die Stadt und beendet ihn. Die Pakete früherer Siege liegen schon im
 	# eigenen Spielstand.
 	if not victory and not fled:
 		var bleibt := Label.new()
@@ -375,6 +376,13 @@ func _on_battle_ended(data: Dictionary) -> void:
 			mat_label.modulate = UiTheme.WERKSTOFF
 			mat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			box.add_child(mat_label)
+		if _last_gains.has("neuer_einstieg"):
+			var einstieg_label := Label.new()
+			einstieg_label.text = Loc.pick("Einstieg bis Ebene %d möglich.",
+				"Entry up to floor %d available.") % int(_last_gains["neuer_einstieg"])
+			einstieg_label.modulate = UiTheme.GUT
+			einstieg_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			box.add_child(einstieg_label)
 		levels = int(_last_gains.get("levels_gained", 0))
 		var local_hero := Net.my_local_hero()
 		if levels > 0:
@@ -447,12 +455,9 @@ func _on_gains(gains: Dictionary) -> void:
 		gains.get("items", []).size(), gains.get("materials", {}).size()])
 	if int(gains.get("medaillen", 0)) > 0:
 		_log(Loc.pick("+%d Mini-Medaille!", "+%d mini medal!") % int(gains["medaillen"]))
-	for name in gains.get("karten_namen", []):
-		_log(Loc.pick("Karte für dein Kartenlager: %s", "Map for your storage: %s") % name)
-		Sfx.play(&"schatzkarte")
-	if int(gains.get("karten_voll", 0)) > 0:
-		_log(Loc.pick("Kartenlager voll — %s verloren.", "Map storage full — %s lost.")
-			% Loc.anzahl(int(gains["karten_voll"]), "Karte", "Karten", "map", "maps"))
+	if gains.has("neuer_einstieg"):
+		_log(Loc.pick("Einstieg bis Ebene %d möglich.", "Entry up to floor %d available.")
+			% int(gains["neuer_einstieg"]))
 
 
 # --- Aktionswahl (Kommandophase) -------------------------------------------------

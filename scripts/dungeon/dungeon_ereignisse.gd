@@ -7,8 +7,8 @@ extends RefCounted
 ##    prozedural erzeugter Held (Name, Startwerte, Ausrüstung nach Gegnerstufe).
 ##  • Fahrender Händler: tauscht Materialien gegen andere Materialien oder
 ##    Tränke; Angebote nach Biom und Gegnerstufe der Ebene, jedes einmal.
-## Ob sie erscheinen, hängt an der Gegnerstufe der EBENE (Kartenstufe + Tiefe):
-## tief unten in einer niedrigen Karte gibt es sie auch (Lutz 2026-11-09).
+## Ob sie erscheinen, hängt an der Gegnerstufe der EBENE
+## (DungeonGenerator.gegner_stufe).
 ## Platzierung, Held und Angebote folgen dem Karten-Seed (eigener Würfel je
 ## Ebene, bestehende Karten behalten Layout und alte Ereignisse). Nur im
 ## eigenen Spielstand, nicht im Koop (DungeonScene blendet sie dort aus).
@@ -27,7 +27,7 @@ const WAECHTER_ID := 800000
 ## Ereignisse auf einer normalen Ebene ergänzen (DungeonGenerator.generate).
 static func platzieren(map: DungeonMap, card: DungeonCard, floor_index: int, dist: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, "sonderereignis"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, "sonderereignis"])
 	var arten: Array = []
 	var ebenen_stufe := DungeonGenerator.gegner_stufe(card, floor_index)
 	if ebenen_stufe >= HAENDLER_AB_STUFE and rng.randf() < HAENDLER_CHANCE:
@@ -84,7 +84,7 @@ const BRUNNEN_FUND := &"fund"
 ## Bewachte Truhe und Wunschbrunnen einer normalen Ebene ergänzen.
 static func platzieren_zusatz(map: DungeonMap, card: DungeonCard, floor_index: int, dist: Dictionary) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, "zusatzereignis"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, "zusatzereignis"])
 	var stufe := DungeonGenerator.gegner_stufe(card, floor_index)
 	# Beide Würfe immer ziehen: eine Chance verschiebt die andere nie.
 	var wurf_truhe := rng.randf()
@@ -175,7 +175,7 @@ const RUESTUNG_STANDARD := [&"ruestung_mittel", &"helm_schwer", &"stiefel_schwer
 
 static func gefangenen_rng(card: DungeonCard, floor_index: int, event_id: int) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, event_id, "gefangener"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, event_id, "gefangener"])
 	return rng
 
 
@@ -269,7 +269,7 @@ static func _material(art: StringName, stufe: int, rng: RandomNumberGenerator) -
 ## gibt = was die Party bekommt, nimmt = was sie bezahlt.
 static func angebote(card: DungeonCard, floor_index: int, event_id: int) -> Array:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, event_id, "haendler"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, event_id, "haendler"])
 	# Angebote folgen der Gegnerstufe der Ebene (endlose Ebenen).
 	var ebenen_stufe := DungeonGenerator.gegner_stufe(card, floor_index)
 	var stufe := MaterialLibrary.stufe_fuer_karte(ebenen_stufe)
@@ -282,7 +282,7 @@ static func angebote(card: DungeonCard, floor_index: int, event_id: int) -> Arra
 	var zahl_art: StringName = andere[rng.randi_range(0, andere.size() - 1)]
 	liste.append({"gibt": [_material(ziel_art, stufe, rng), 2],
 		"nimmt": [[_material(zahl_art, stufe, rng), 3]], "trank": false})
-	# 2) Veredeln: 4 der Stufe darunter gegen 1 der Kartenstufe (ab Stufe 2),
+	# 2) Veredeln: 4 der Stufe darunter gegen 1 der Ebenenstufe (ab Stufe 2),
 	#    sonst ein zweiter Tausch mit der anderen Biom-Art.
 	var art2: StringName = biom_arten[1] if biom_arten[1] != &"kraut" else WERKSTOFFE[rng.randi_range(0, 2)]
 	if stufe >= 2:

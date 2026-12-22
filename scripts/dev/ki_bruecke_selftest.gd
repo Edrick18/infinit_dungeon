@@ -1,0 +1,431 @@
+extends SceneTree
+## Headless-Selbsttest der KI-Brücke (autoload/ki_bruecke.gd): Zustand und
+## Zielbefehle in Stadt, Haupt-Dungeon und Portal-Karte, an den ECHTEN Szenen.
+##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/ki_bruecke_selftest.gd
+##
+## Die Brücke startet nur mit `--ki`. Hier hängt der Test sie selbst ein: ohne
+## Server (kein Port), aber eingeschaltet, damit Autopilot und Denkpause laufen.
+## Jeder Zustand geht wie beim Mod erst durch JSON (Zahlen sind danach
+## Kommazahlen). Der Test speichert in den Wegwerf-Slot 96 und löscht ihn am Ende.
+## Die Knopfliste des Inventars prüft inventar_selftest.gd.
+
+const STADT := "res://scenes/hub/stadt.tscn"
+const DUNGEON := "res://scenes/dungeon/dungeon_scene.tscn"
+const GEBAEUDE := {"taverne": "res://scenes/hub/tavern.tscn", "haendler": "res://scenes/hub/shop_scene.tscn",
+	"schmiede": "res://scenes/hub/smith.tscn"}
+const TEST_SLOT := 96
+const TEMPO := 10.0
+const PORTAL_EBENE := 3  ## Index der Haupt-Ebene, auf der das Portal steht (Ebene 4)
+
+var failures := 0
+var _ki: Node
+
+
+func _initialize() -> void:
+	await process_frame
+	var waechter := FehlerWaechter.anmelden()
+	var gs: Node = root.get_node_or_null(^"GameState")
+	_check(gs != null, "GameState-Autoload vorhanden")
+	if gs != null:
+		_vorbereiten(gs)
+		_test_ohne_szene()
+		await _test_stadt(gs)
+		await _test_haupt_ebene(gs)
+		await _test_portal(gs)
+		await _test_boss_ebenen(gs)
+		_aufraeumen(gs)
+	failures += waechter.fehler_melden()
+	if failures == 0:
+		print("SELFTEST OK — alle KI-Brücken-Tests bestanden")
+		quit(0)
+	else:
+		print("SELFTEST FEHLGESCHLAGEN — %d Fehler" % failures)
+		quit(1)
+
+
+func _check(condition: bool, label: String) -> void:
+	if condition:
+		print("  ok: " + label)
+	else:
+		failures += 1
+		printerr("  FEHLER: " + label)
+
+
+# --- Fahrhilfen -------------------------------------------------------------------
+
+func _vorbereiten(gs: Node) -> void:
+	gs.slot_gesperrt = true
+	SaveManager.active_slot = TEST_SLOT
+	SaveManager.delete_save(SaveManager.path_for_slot(TEST_SLOT))
+	gs.reset_to_new_game()
+	Loc.set_language("de")
+	for hinweis in ["menu", "schmiede", "haendler", "taverne", "inventar", "werkstatt", "lexikon",
+			"dungeon", "portal", "kampf"]:
+		gs.first_time(hinweis)
+	gs.lade_hinweis = {}
+	gs.party = TestContent.make_party()
+	gs.slot_gesperrt = false
+	_check(root.get_node_or_null(^"KiBruecke") == null, "ohne --ki hängt keine Brücke im Spiel")
+	_ki = load("res://autoload/ki_bruecke.gd").new()
+	_ki.name = "KiBruecke"
+	root.add_child(_ki)
+	_check(not _ki.aktiv and _ki._server == null and not _ki.is_processing(), "ohne --ki öffnet sie keinen Port und bleibt aus")
+	_ki.aktiv = true
+
+
+func _aufraeumen(gs: Node) -> void:
+	Engine.time_scale = 1.0
+	Loc.set_language("de")
+	gs.clear_run()
+	gs.slot_gesperrt = true
+	SaveManager.delete_save(SaveManager.path_for_slot(TEST_SLOT))
+	_ki.free()
+
+
+func _bilder(anzahl: int) -> void:
+	for i in anzahl:
+		await process_frame
+
+
+## Wartet auf die Szene `pfad`; `alte` ist die Instanz-ID einer früheren
+## Instanz derselben Szene. null, wenn sie nicht kommt.
+func _szene(pfad: String, alte := 0) -> Node:
+	for i in 300:
+		await process_frame
+		var szene := current_scene
+		if szene != null and szene.get_instance_id() != alte and szene.scene_file_path == pfad and szene.is_node_ready():
+			await _bilder(3)
+			return current_scene
+	return null
+
+
+## Dungeon-Szene zum laufenden Lauf, ohne Gegner: Niemand hält den
+## Autopiloten auf, und keiner rückt nach.
+func _dungeon_laden() -> Node:
+	var alte := current_scene.get_instance_id() if current_scene != null else 0
+	change_scene_to_file(DUNGEON)
+	var dungeon: Node = await _szene(DUNGEON, alte)
+	_gegner_weg(dungeon)
+	return dungeon
+
+
+func _gegner_weg(dungeon: Node) -> void:
+	if dungeon != null:
+		dungeon._enemies.clear()
+		dungeon._gegner_max = 0
+
+
+## Zustand, wie ihn der Mod liest: durch JSON. Die Brücke verfolgt die Szene
+## sonst in _process, und eine frische gilt erst nach kurzer Ruhe als bereit.
+func _zustand() -> Dictionary:
+	_ki._szene_verfolgen()
+	_ki._szene_seit_ms = -_ki.SZENE_RUHE_MS
+	var gelesen: Variant = JSON.parse_string(JSON.stringify(_ki.zustand(0)))
+	if not gelesen is Dictionary:
+		_check(false, "der Zustand ist als JSON lesbar")
+		return {}
+	return gelesen
+
+
+func _aktion(befehl: Dictionary) -> String:
+	_ki._szene_verfolgen()
+	# Auch der Befehl kommt als JSON an.
+	return _ki._aktion(JSON.parse_string(JSON.stringify(befehl)))
+
+
+## Nummer des Knopfs mit genau dieser Beschriftung (0 = nicht in der Liste).
+func _knopf_nr(zustand: Dictionary, text: String) -> int:
+	for eintrag in zustand.get("knoepfe", []):
+		if String(eintrag["text"]) == text:
+			return int(eintrag["nr"])
+	return 0
+
+
+func _knopf_texte(zustand: Dictionary) -> Array:
+	return zustand.get("knoepfe", []).map(func(eintrag: Dictionary) -> String: return String(eintrag["text"]))
+
+
+## Holt den Zustand und drückt den Knopf mit dieser Beschriftung.
+func _druecken(text: String) -> bool:
+	var nr := _knopf_nr(_zustand(), text)
+	return nr > 0 and _aktion({"art": "knopf", "nr": nr}).begins_with("ok")
+
+
+## Wartet, bis der Autopilot steht.
+func _ankommen() -> void:
+	Engine.time_scale = TEMPO
+	for i in 6000:
+		await process_frame
+		if _ki._ziel.is_empty():
+			break
+	Engine.time_scale = 1.0
+
+
+# --- Ohne Szene, Stadt ---------------------------------------------------------------
+
+func _test_ohne_szene() -> void:
+	print("Ohne Szene:")
+	var zustand := _zustand()
+	_check(zustand["szene"] == "laedt" and not zustand["bereit"] and not zustand.has("dungeon"), "Zustand meldet „laedt“ und nicht bereit")
+	_check(_aktion({"art": "gehe", "ziel": "portal"}).begins_with("Fehler: weder im Dungeon noch in der Stadt"),
+		"„gehe“ braucht Dungeon oder Stadt")
+	_check(_aktion({"art": "gibtsnicht"}).begins_with("Fehler:") and _aktion({}).begins_with("Fehler:"), "unbekannte art ist ein Fehler")
+
+
+func _test_stadt(gs: Node) -> void:
+	print("Stadt:")
+	gs.tiefste_ebene = 6
+	change_scene_to_file(STADT)
+	var stadt: Node = await _szene(STADT)
+	_check(stadt != null, "die Stadt lädt")
+	if stadt == null:
+		return
+	# Erst hier geladen: Die Kulisse nennt Net beim Namen, das es beim Übersetzen
+	# dieses Skripts (-s) noch nicht gibt.
+	var kulisse: GDScript = load("res://scripts/stil3d/stadt_kulisse.gd")
+	var zustand := _zustand()
+	_check(zustand["szene"] == "menue" and zustand["bereit"] and not zustand.has("dungeon"), "Zustand: Menü, bereit, kein Dungeon")
+
+	# Ungültige Ziele, auch die des Dungeons und das frühere Kartenlager.
+	var falsch: Array[String] = []
+	for ziel in ["", "kartenlager", "gegner", "treppe", "Portal", "lexikon"]:
+		var meldung := _aktion({"art": "gehe", "ziel": ziel})
+		if not meldung.begins_with("Fehler:") or not meldung.contains(", ".join(_ki.STADT_ZIELE)):
+			falsch.append("%s: %s" % [ziel, meldung])
+	_check(falsch.is_empty() and not stadt.fenster_offen() and current_scene == stadt,
+		"ungültige Ziele: Fehler mit der Liste der erlaubten, nichts öffnet sich %s" % [falsch])
+	_check(_ki.STADT_ZIELE.all(func(ziel: String) -> bool: return kulisse.ORTE.has(StringName(ziel))),
+		"jedes erlaubte Ziel ist ein Ort der Stadt")
+
+	# Lagerfeuer: Auswahlfenster.
+	_check(_aktion({"art": "gehe", "ziel": "lagerfeuer"}) == "ok: lagerfeuer" and stadt.fenster_offen(), "„gehe lagerfeuer“ öffnet die Auswahl")
+	zustand = _zustand()
+	_check(_knopf_nr(zustand, "Skill-Werkstatt") > 0 and _knopf_nr(zustand, "Ausrüstung & Inventar") > 0
+		and _knopf_nr(zustand, "Zurück (Esc)") > 0, "ihre Knöpfe stehen in der Liste")
+	_check(_aktion({"art": "gehe", "ziel": "portal"}).begins_with("Fehler: portal lässt sich gerade nicht öffnen"),
+		"solange ein Fenster offen ist, geht kein anderer Ort auf")
+	_check(_druecken("Zurück (Esc)") and not stadt.fenster_offen(), "„Zurück“ schließt es")
+	await _bilder(30)
+
+	# Dungeon-Tor: Einstiegsfenster.
+	_check(_aktion({"art": "gehe", "ziel": "portal"}) == "ok: portal" and stadt.fenster_offen(), "„gehe portal“ öffnet das Einstiegsfenster")
+	# Zwischen zwei Befehlen des Mods liegt immer mindestens ein Bild; darin
+	# bekommt der Start-Knopf den Fokus.
+	await _bilder(2)
+	_check(stadt.held_pos == kulisse.tuer(&"portal"), "der Held steht vor dem Tor")
+	_check(root.gui_get_focus_owner() == stadt._einstieg_knopf, "der Start-Knopf hat den Fokus")
+	zustand = _zustand()
+	_check(_knopf_nr(zustand, "Betreten ab Ebene %d" % (gs.einstieg_vorgabe() + 1)) > 0 and _knopf_nr(zustand, "Ebene 1") > 0
+		and _knopf_nr(zustand, "Tiefster Einstieg (7)") > 0 and _knopf_nr(zustand, "Zurück (Esc)") > 0,
+		"Knöpfe des Einstiegsfensters: %s" % [_knopf_texte(zustand)])
+	_check(String(zustand["texte"]).contains("Tiefster besiegter Boss: Ebene 6"), "der Bildschirmtext nennt den tiefsten Boss")
+	_check(_druecken("Ebene 1") and _knopf_nr(_zustand(), "Betreten ab Ebene 1") > 0, "Sprung auf Ebene 1")
+	_check(_druecken("Tiefster Einstieg (7)") and _knopf_nr(_zustand(), "Betreten ab Ebene 7") > 0, "Sprung auf den tiefsten Einstieg")
+	_check(_druecken("‹") and _knopf_nr(_zustand(), "Betreten ab Ebene 4") > 0, "ein Abschnitt zurück")
+	_check(_druecken("Betreten ab Ebene 4"), "der Start-Knopf lässt sich drücken")
+	var dungeon: Node = await _szene(DUNGEON)
+	_check(dungeon != null, "danach steht die Party im Dungeon")
+	zustand = _zustand()
+	_check(zustand["szene"] == "dungeon" and zustand["dungeon"]["ort"] == "haupt" and zustand["dungeon"]["ebene"] == "4",
+		"auf der gewählten Ebene")
+	gs.clear_run()
+
+	# Gebäude: Szenenwechsel; dort gibt es kein „gehe“.
+	for ziel: String in GEBAEUDE:
+		change_scene_to_file(STADT)
+		await _szene(STADT)
+		var ok := _aktion({"art": "gehe", "ziel": ziel}) == "ok: " + ziel
+		var gebaeude: Node = await _szene(GEBAEUDE[ziel])
+		_check(ok and gebaeude != null, "„gehe %s“ führt hinein" % ziel)
+		_check(_aktion({"art": "gehe", "ziel": "portal"}).begins_with("Fehler: weder im Dungeon noch in der Stadt")
+			and _zustand()["szene"] == "menue", "%s: von drinnen geht „gehe“ nicht" % ziel)
+
+
+# --- Haupt-Dungeon --------------------------------------------------------------------
+
+## Lauf-Seed, bei dem auf der Ebene ein Portal steht, möglichst weit vom
+## Eingang: Der Held darf es nicht schon beim Betreten sehen.
+## Rückgabe: [Lauf-Seed, Zelle].
+func _portal_suchen(ebene: int) -> Array:
+	var bestes := [0, Vector2i(-1, -1)]
+	var weiteste := -1.0
+	var gefunden := 0
+	for run_seed in range(1, 1500):
+		if not DungeonPortale.hat_portal(ebene, run_seed):
+			continue
+		var map := DungeonGenerator.generate(HauptDungeon.karte_fuer(ebene), ebene, -1, -1, run_seed)
+		for ereignis in map.events:
+			if ereignis["type"] == DungeonGenerator.EventType.PORTAL:
+				var abstand := Vector2(ereignis["cell"] - map.spawn).length()
+				if abstand > weiteste:
+					weiteste = abstand
+					bestes = [run_seed, ereignis["cell"]]
+		gefunden += 1
+		if gefunden >= 40:
+			break
+	return bestes
+
+
+func _test_haupt_ebene(gs: Node) -> void:
+	print("Haupt-Ebene, Portal suchen und ansteuern:")
+	var fund := _portal_suchen(PORTAL_EBENE)
+	var portal: Vector2i = fund[1]
+	_check(portal.x >= 0, "Lauf mit Portal auf Ebene %d gefunden (Seed %d)" % [PORTAL_EBENE + 1, fund[0]])
+	gs.start_run(PORTAL_EBENE, int(fund[0]))
+	var dungeon: Node = await _dungeon_laden()
+	_check(dungeon != null, "die Dungeon-Szene lädt")
+	if dungeon == null:
+		return
+	var zustand := _zustand()
+	var daten: Dictionary = zustand["dungeon"]
+	_check(zustand["szene"] == "dungeon" and zustand["bereit"], "Zustand: Dungeon, bereit")
+	_check(daten["ort"] == "haupt" and daten["ebene"] == str(PORTAL_EBENE + 1) and not daten.has("ruecksprung_ebene"),
+		"Ort „haupt“, Ebene ab 1 gezählt, keine Rücksprung-Ebene")
+	_check(int(daten["stufe"]) == HauptDungeon.stufe(PORTAL_EBENE) and int(daten["stufe"]) == dungeon._stufe()
+		and daten["karte"] == HauptDungeon.karte_fuer(PORTAL_EBENE).display_name,
+		"Stufe %d und Abschnitt „%s“ wie im Spiel" % [daten["stufe"], daten["karte"]])
+
+	# Noch nicht gesehen: kein Hinweis auf das Portal, auch nicht über einen Umweg.
+	_check(not dungeon._explored_cells.has(portal), "Vorbedingung: Das Portal ist beim Betreten nicht im Bild")
+	_check(int(daten["portal_weg"]) == -1 and daten["ereignisse"].all(func(e: Dictionary) -> bool: return e["typ"] != "PORTAL"),
+		"unerkundetes Portal: portal_weg -1, nicht unter den Ereignissen")
+	var hier: Vector2 = dungeon.player_pos
+	for ziel in ["portal", "treppe", "boss", "tresor", "truhe", "gegner", "ereignis", "kartenlager", ""]:
+		if ziel == "treppe" and dungeon._explored_cells.has(dungeon.map.stairs_cell):
+			continue
+		_check(_aktion({"art": "gehe", "ziel": ziel}).begins_with("Fehler:") and _ki._ziel.is_empty(),
+			"„gehe %s“ ohne bekanntes Ziel: Fehler, kein Autopilot" % ziel)
+	_check(_aktion({"art": "gehe", "ziel": "kartenlager"}).contains(", ".join(_ki.DUNGEON_ZIELE)), "der Fehler nennt die erlaubten Ziele, auch das Portal")
+	Loc.set_language("en")
+	_check(_aktion({"art": "gehe", "ziel": "portal"}).begins_with("Error:"), "auf Englisch „Error:“")
+	Loc.set_language("de")
+	await _bilder(5)
+	_check(dungeon.player_pos == hier, "der Held bleibt dabei stehen")
+
+	# Portal kommt ins Bild (am Portal vorbei), dann zurück zum Eingang.
+	dungeon.player_pos = DungeonMap.cell_center_px(_freies_feld_bei(dungeon.map, portal, 3))
+	await _bilder(10)
+	dungeon.player_pos = hier
+	await _bilder(10)
+	zustand = _zustand()
+	daten = zustand["dungeon"]
+	var weg: Dictionary = dungeon.map.distances_from(dungeon._pos_to_cell(hier))
+	_check(dungeon._explored_cells.has(portal) and int(daten["portal_weg"]) == int(weg[portal]) and int(daten["portal_weg"]) > 0,
+		"erkundetes Portal: portal_weg %d ist die Weglänge" % daten["portal_weg"])
+	_check(daten["ereignisse"].any(func(e: Dictionary) -> bool:
+		return e["typ"] == "PORTAL" and int(e["weg"]) == int(daten["portal_weg"])), "es steht auch unter den Ereignissen")
+
+	# Hinlaufen und [E].
+	_check(_aktion({"art": "gehe", "ziel": "portal"}).begins_with("ok:") and _ki._ziel["art"] == "portal", "„gehe portal“ läuft los")
+	zustand = _zustand()
+	_check(not zustand["bereit"] and zustand["dungeon"]["unterwegs_zu"] == "portal", "unterwegs: nicht bereit")
+	await _ankommen()
+	zustand = _zustand()
+	daten = zustand["dungeon"]
+	_check(current_scene == dungeon and dungeon._pos_to_cell(dungeon.player_pos) == portal and int(daten["portal_weg"]) == 0,
+		"der Held steht am Portal (%s)" % zustand.get("autopilot", ""))
+	_check(zustand["bereit"] and daten.get("ereignis_nah", {}).get("typ", "") == "PORTAL"
+		and String(daten.get("ereignis_nah", {}).get("text", "")).begins_with("Portal ["), "ereignis_nah meldet es mit seinem Hinweis")
+	_check(not gs.im_portal() and not dungeon.portal_offen(), "Ankommen allein löst nichts aus")
+	_check(await _portal_fragen(dungeon), "„interagieren“ öffnet die Rückfrage")
+	zustand = _zustand()
+	var karte := PortalKarte.fuer_portal(int(fund[0]), PORTAL_EBENE)
+	var texte := String(zustand.get("texte", ""))
+	_check(texte.contains("Gegnerstufe %d" % DungeonGenerator.gegner_stufe(karte, karte.portal_ebenen))
+		and texte.contains(CardFactory.biome_name(karte.biome)) and texte.contains("Rückkehr zu Ebene %d" % (PORTAL_EBENE + 1)),
+		"der Bildschirmtext nennt Stufe, Biom und Rückkehr: %s" % texte.replace("\n", " | "))
+	_check(_knopf_nr(zustand, "Portal betreten") > 0, "Knöpfe: %s" % [_knopf_texte(zustand)])
+
+
+func _freies_feld_bei(map: DungeonMap, zelle: Vector2i, schritte: int) -> Vector2i:
+	var weg := map.distances_from(zelle)
+	for feld: Vector2i in weg:
+		if int(weg[feld]) == schritte:
+			return feld
+	return zelle
+
+
+## [E] vor dem Portal. Steht der Hinweis noch aus, zeigt der erste Druck ihn.
+func _portal_fragen(dungeon: Node) -> bool:
+	for i in 3:
+		if _aktion({"art": "taste", "taste": "interagieren"}) != "ok":
+			return false
+		await _bilder(3)
+		if dungeon.portal_offen():
+			return true
+	return false
+
+
+# --- Portal-Karte -------------------------------------------------------------------------
+
+## Schließt an _test_haupt_ebene an: Die Rückfrage am Portal ist offen.
+func _test_portal(gs: Node) -> void:
+	print("Portal-Karte:")
+	var alte := current_scene.get_instance_id()
+	_check(_druecken("Portal betreten"), "„Portal betreten“ drücken")
+	var dungeon: Node = await _szene(DUNGEON, alte)
+	_check(dungeon != null and gs.im_portal(), "die Party ist in der Portal-Karte")
+	if dungeon == null:
+		return
+	_gegner_weg(dungeon)
+	var zustand := _zustand()
+	var daten: Dictionary = zustand["dungeon"]
+	var karte: DungeonCard = gs.current_run["card"]
+	_check(daten["ort"] == "portal" and daten["ebene"] == "1" and int(daten["ruecksprung_ebene"]) == PORTAL_EBENE + 1,
+		"Ort „portal“, eigene Ebenenzählung, Rücksprung auf Ebene %d" % (PORTAL_EBENE + 1))
+	_check(daten["karte"] == karte.display_name and int(daten["stufe"]) == DungeonGenerator.gegner_stufe(karte, 0)
+		and daten["sonderregel"] == Sonderregeln.name_von(karte), "Name, Stufe und Sonderregel der Portal-Karte (%s)" % daten["karte"])
+	_check(int(daten["portal_weg"]) == -1 and _aktion({"art": "gehe", "ziel": "portal"}).begins_with("Fehler:"),
+		"im Portal gibt es kein weiteres")
+
+	# Esc: Rückfrage, dann zurück auf die Haupt-Ebene.
+	alte = dungeon.get_instance_id()
+	_check(_aktion({"art": "taste", "taste": "esc"}) == "ok", "Esc")
+	await _bilder(3)
+	_check(_druecken("Portal-Karte verlassen"), "Rückfrage: „Portal-Karte verlassen“")
+	dungeon = await _szene(DUNGEON, alte)
+	_check(dungeon != null and not gs.im_portal(), "die Party ist zurück im Haupt-Dungeon")
+	if dungeon == null:
+		return
+	_gegner_weg(dungeon)
+	zustand = _zustand()
+	daten = zustand["dungeon"]
+	_check(daten["ort"] == "haupt" and daten["ebene"] == str(PORTAL_EBENE + 1) and not daten.has("ruecksprung_ebene"),
+		"auf der Ebene des Portals")
+	_check(int(daten["portal_weg"]) == -1 and not daten.has("ereignis_nah") and _aktion({"art": "gehe", "ziel": "portal"}).begins_with("Fehler:"),
+		"das benutzte Portal ist weg")
+
+
+func _test_boss_ebenen(gs: Node) -> void:
+	print("Boss-Ebenen:")
+	gs.ebene_wechseln(5)
+	var dungeon: Node = await _dungeon_laden()
+	var daten: Dictionary = _zustand()["dungeon"]
+	_check(daten["ort"] == "haupt" and daten["ebene"] == "Boss" and int(daten["stufe"]) == dungeon._stufe()
+		and not daten.has("ruecksprung_ebene"), "Haupt-Dungeon: „Boss“ statt einer Zahl")
+	dungeon._explored_cells[dungeon.map.boss_cell] = true
+	_check(int(_zustand()["dungeon"].get("boss_weg", -1)) > 0, "gesehener Boss: boss_weg")
+
+	gs.ebene_wechseln(PORTAL_EBENE)
+	var karte := TestContent.portal_karte(6, 4711, 1)
+	gs.portal_betreten(karte, PORTAL_EBENE * 1000 + 5, PORTAL_EBENE)
+	gs.ebene_wechseln(karte.portal_ebenen)
+	dungeon = await _dungeon_laden()
+	daten = _zustand()["dungeon"]
+	_check(daten["ort"] == "portal" and daten["ebene"] == "Boss" and int(daten["ruecksprung_ebene"]) == PORTAL_EBENE + 1
+		and int(daten["stufe"]) == DungeonGenerator.gegner_stufe(karte, karte.portal_ebenen), "Portal-Karte: „Boss“, Rücksprung und Stufe %d" % daten["stufe"])
+	# Boss besiegt: Das Ergebnisfenster ist bedienbar und führt zurück.
+	gs.current_run["boss_defeated"] = true
+	dungeon = await _dungeon_laden()
+	var zustand := _zustand()
+	var praemie: Dictionary = gs.portal_praemie(karte)
+	_check(zustand["bereit"] and String(zustand.get("texte", "")).contains("Portal-Karte abgeschlossen")
+		and String(zustand["texte"]).contains("Abschlussprämie: +%d Gold" % praemie["gold"]), "Ergebnisfenster im Bildschirmtext")
+	_check(not zustand["dungeon"].has("boss_weg"), "der besiegte Boss ist kein Ziel mehr")
+	var gold_vorher: int = gs.gold
+	var alte := dungeon.get_instance_id()
+	_check(_druecken("Zurück zu Ebene %d" % (PORTAL_EBENE + 1)), "Knopf „Zurück zu Ebene %d“" % (PORTAL_EBENE + 1))
+	dungeon = await _szene(DUNGEON, alte)
+	daten = _zustand()["dungeon"]
+	_check(dungeon != null and daten["ort"] == "haupt" and daten["ebene"] == str(PORTAL_EBENE + 1)
+		and gs.gold == gold_vorher + int(praemie["gold"]), "danach Haupt-Ebene %d, die Prämie ist gebucht" % (PORTAL_EBENE + 1))

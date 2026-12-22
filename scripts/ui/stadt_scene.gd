@@ -6,7 +6,8 @@ extends Control
 ## schlichtes Namensschild, wo er ist — E (bzw. Klick aufs Schild) öffnet,
 ## was dahinter liegt:
 ##   Taverne, Händler, Schmiede — ihre Menüs;
-##   Portal — das Kartenlager (davor der letzte Lauf mit Ausgang und Bilanz);
+##   Dungeon-Tor (Ort `portal`) — das Einstiegsfenster: letzter Lauf und die
+##   Ebene, ab der es losgeht;
 ##   Lagerfeuer — die Wahl Skill-Werkstatt oder Ausrüstung & Inventar.
 ## Esc öffnet das Stadt-Menü (Lexikon, Speichern, Hauptmenü). Zurück aus
 ## einem Menü steht der Held vor dem Ort, aus dem er kam (zurueck(), bzw.
@@ -19,12 +20,11 @@ extends Control
 const MAIN_SCENE := "res://scenes/main.tscn"
 const STADT_SCENE := "res://scenes/hub/stadt.tscn"
 const TITLE_SCENE := "res://scenes/title.tscn"
-const CARDS_SCENE := "res://scenes/hub/card_storage.tscn"
 const DUNGEON_SCENE := "res://scenes/dungeon/dungeon_scene.tscn"
 const WORKSHOP_SCENE := "res://scenes/workshop/skill_workshop.tscn"
 const INVENTORY_SCENE := "res://scenes/inventory/inventory_scene.tscn"
 const LEXICON_SCENE := "res://scenes/hub/lexicon.tscn"
-## Gebäude mit eigenem Menü (Portal und Lagerfeuer bieten eine Wahl).
+## Gebäude mit eigenem Menü (Dungeon-Tor und Lagerfeuer öffnen ein Fenster).
 const ZIELE := {
 	&"taverne": "res://scenes/hub/tavern.tscn",
 	&"haendler": "res://scenes/hub/shop_scene.tscn",
@@ -38,7 +38,7 @@ const LAUF_RADIUS := 7.2  ## so weit vom Platzmittelpunkt darf er laufen
 const NAH := 1.25         ## Abstand zum Türpunkt, ab dem das Schild erscheint
 const SCHILD_RAND := 8.0  ## Namensschilder bleiben so weit vom Bildrand
 
-## Ort, aus dessen Menü man zurückkommt (leer = am Portal ankommen).
+## Ort, aus dessen Menü man zurückkommt (leer = am Dungeon-Tor ankommen).
 static var herkunft: StringName = &""
 ## Genaue Stelle für die Rückkehr aus dem Stadt-Menü (Lexikon) — oder null.
 static var rueck_pos: Variant = null
@@ -57,6 +57,11 @@ var _verlassen_laeuft := false
 var _fenster: Control = null
 var _fenster_lage: CanvasLayer
 var _fenster_freigeben: Callable
+## Gewählter Einstieg im Einstiegsfenster (Ebenen-Index ab 0, siehe
+## GameState.einstiegs_ebenen). Auch für Tests und KI-Brücke.
+var einstieg_ebene := 0
+var _einstieg_knopf: Button = null    ## „Betreten ab Ebene N“ im offenen Einstiegsfenster
+var _einstieg_vorschau: Label = null
 
 
 ## Aus einem Stadt-Menü zurück auf den Platz, vor die Tür von `von`.
@@ -94,12 +99,14 @@ func _ready() -> void:
 	# Autosave: jeder Aufenthalt in der Stadt sichert den Fortschritt — nur
 	# wenn sich etwas geändert hat (Start und Laden schreiben nichts).
 	GameState.autosave()
-	# Onboarding: der Spiel-Loop in einem Absatz (einmal pro Spielstand).
-	if GameState.first_time("menu"):
+	# Onboarding: der Spiel-Loop in einem Absatz (einmal pro Spielstand). Gibt es
+	# vom Laden etwas zu melden, kommt er erst beim nächsten Besuch: Zwei
+	# Hinweise lägen übereinander.
+	if GameState.lade_hinweis_text().is_empty() and GameState.first_time("menu"):
 		UiTheme.show_hint(self, Loc.pick("Willkommen in Mapbound Depths!",
 			"Welcome to Mapbound Depths!"), Loc.pick(
-			"Dein Loop: Am PORTAL eine Dungeon-Karte aus dem Kartenlager öffnen, drinnen kämpfen und looten, jede dritte Ebene ist eine Boss-Ebene. Nach jedem Boss gibt es eine Belohnungskarte und die Wahl: weiter hinab oder zurück in die Stadt — die Karten sind endlos tief.\n\nZwischendurch: In TAVERNE, beim HÄNDLER und in der SCHMIEDE Helden anheuern, einkaufen und schmieden, am LAGERFEUER Skills aus Bausteinen bauen und Ausrüstung anlegen. Esc öffnet das Stadt-Menü (Lexikon, Speichern, Hauptmenü).",
-			"Your loop: at the PORTAL open a dungeon map from map storage, fight and loot inside, every third floor is a boss floor. After each boss you get a reward map and the choice: descend further or return to town — the maps are endlessly deep.\n\nIn between: recruit heroes at the TAVERN, shop at the MERCHANT and forge at the SMITHY, build skills from blocks and equip loot at the CAMPFIRE. Esc opens the town menu (encyclopedia, save, main menu)."))
+			"Dein Loop: Am DUNGEON-TOR den Dungeon betreten, drinnen kämpfen und looten, jede dritte Ebene ist eine Boss-Ebene. Nach jedem Boss gibt es die Wahl: weiter hinab oder zurück in die Stadt — der Dungeon ist endlos tief. Der tiefste besiegte Boss bestimmt, bis zu welcher Ebene der Einstieg möglich ist. Auf manchen Ebenen steht ein PORTAL in eine eigene Portal-Karte.\n\nZwischendurch: In TAVERNE, beim HÄNDLER und in der SCHMIEDE Helden anheuern, einkaufen und schmieden, am LAGERFEUER Skills aus Bausteinen bauen und Ausrüstung anlegen. Esc öffnet das Stadt-Menü (Lexikon, Speichern, Hauptmenü).",
+			"Your loop: enter the dungeon at the DUNGEON GATE, fight and loot inside, every third floor is a boss floor. After each boss you get the choice: descend further or return to town — the dungeon is endlessly deep. The deepest boss defeated determines up to which floor you can enter. On some floors a PORTAL leads to a portal map of its own.\n\nIn between: recruit heroes at the TAVERN, shop at the MERCHANT and forge at the SMITHY, build skills from blocks and equip loot at the CAMPFIRE. Esc opens the town menu (encyclopedia, save, main menu)."))
 	_lade_hinweis_zeigen()
 
 
@@ -192,11 +199,18 @@ func _oberflaeche_bauen() -> void:
 	add_child(esc)
 
 
-## „Gold 120 · Karten 3/25 · Mini-Medaillen 2“
+## „Gold 120 · Tiefster Boss: Ebene 27 · Mini-Medaillen 2“
 static func stand_text() -> String:
-	return Loc.pick("Gold %d   ·   Karten %d/%d   ·   Mini-Medaillen %d",
-		"Gold %d   ·   Maps %d/%d   ·   Mini medals %d") % [GameState.gold,
-		GameState.cards.size(), GameState.card_capacity, GameState.medals]
+	return Loc.pick("Gold %d   ·   %s   ·   Mini-Medaillen %d", "Gold %d   ·   %s   ·   Mini medals %d") \
+		% [GameState.gold, boss_text(GameState.tiefste_ebene), GameState.medals]
+
+
+## „Tiefster Boss: Ebene 27“ (Kopftafel, Spielstände). tiefste_ebene ist der
+## Index der Ebene hinter dem Boss, also zugleich dessen Ebene ab 1 gezählt.
+static func boss_text(tiefste_ebene: int) -> String:
+	if tiefste_ebene <= 0:
+		return Loc.pick("Noch kein Boss besiegt", "No boss defeated yet")
+	return Loc.pick("Tiefster Boss: Ebene %d", "Deepest boss: floor %d") % tiefste_ebene
 
 
 ## Namen über die Gebäude setzen, im Bild gehalten. Ein Schild, das Held,
@@ -262,7 +276,7 @@ static func ort_name(id: StringName, mit_abholbar := true) -> String:
 		&"schmiede":
 			return Loc.pick("Schmiede", "Smithy")
 		&"portal":
-			return Loc.pick("Portal", "Portal")
+			return Loc.pick("Dungeon-Tor", "Dungeon Gate")
 		&"lagerfeuer":
 			return Loc.pick("Lagerfeuer", "Campfire")
 	return ""
@@ -272,7 +286,7 @@ static func ort_name(id: StringName, mit_abholbar := true) -> String:
 static func ort_aktion(id: StringName) -> String:
 	match id:
 		&"portal":
-			return Loc.pick("Kartenlager", "Map storage")
+			return Loc.pick("Dungeon betreten", "Enter the dungeon")
 		&"lagerfeuer":
 			return Loc.pick("Werkstatt & Ausrüstung", "Workshop & equipment")
 	return Loc.pick("Betreten", "Enter")
@@ -404,11 +418,24 @@ func _betreten(id: StringName) -> void:
 			_wechseln(ZIELE[id], id)
 
 
-## Portal: Kartenlager. Davor steht der letzte Lauf mit Ausgang und Bilanz;
-## gab es noch keinen, geht es direkt ins Kartenlager. Einen laufenden Dungeon
-## gibt es in der Stadt nicht (verlassen ist verlassen) — steht hier doch
-## einer (nach einer Co-op-Sitzung als Gast, siehe
-## GameState.eigener_lauf_aktiv), führt das Portal ohne Wahl in ihn zurück.
+## Für die KI-Brücke: an die Tür dieses Ortes stellen und öffnen, was E dort
+## öffnet. false: kein solcher Ort, oder ein Fenster bzw. ein Wechsel ist offen.
+func ki_gehe_zu(ort_id: StringName) -> bool:
+	if _verlassen_laeuft or fenster_offen() or not StadtKulisse.ORTE.has(ort_id):
+		return false
+	_klick_ziel = null
+	held_pos = StadtKulisse.tuer(ort_id)
+	_kulisse.springen(held_pos, StadtKulisse.front(ort_id))
+	_atmo_nachstellen()
+	_nah_pruefen()
+	_betreten(ort_id)
+	return true
+
+
+## Dungeon-Tor: das Einstiegsfenster. Einen laufenden Dungeon gibt es in der
+## Stadt nicht (verlassen ist verlassen) — steht hier doch einer (nach einer
+## Co-op-Sitzung als Gast, siehe GameState.eigener_lauf_aktiv), führt das Tor
+## ohne Wahl in ihn zurück.
 func _portal() -> void:
 	if Net.is_guest():
 		_gast_portal()
@@ -416,19 +443,132 @@ func _portal() -> void:
 	if GameState.eigener_lauf_aktiv():
 		_wechseln(DUNGEON_SCENE, &"portal")
 		return
-	var zeilen := portal_zeilen()
-	if zeilen.is_empty():
-		_wechseln(CARDS_SCENE, &"portal")
+	_einstieg_zeigen()
+
+
+## Einstiegsfenster: tiefster Boss, letzter Lauf, darunter der Start-Knopf mit
+## der gewählten Ebene. A/D auf ihm (oder ‹ ›) geht einen Abschnitt weiter, die
+## beiden Knöpfe darunter springen an die Enden. Ohne besiegten Boss gibt es
+## nur Ebene 1. Der letzte Lauf steht in einer Scroll-Liste: Bei großer
+## Oberfläche bleiben die Knöpfe im Bild.
+func _einstieg_zeigen() -> void:
+	var tiefste := GameState.tiefste_ebene
+	var zeilen: Array[String] = [Loc.pick("Noch kein Boss besiegt.", "No boss defeated yet.") if tiefste <= 0
+		else Loc.pick("Tiefster besiegter Boss: Ebene %d", "Deepest boss defeated: floor %d") % tiefste]
+	zeilen.append_array(portal_zeilen())
+	var box := wahl_zeigen(ort_name(&"portal"), [[einstieg_knopf_text(0), _einstieg_starten]], zeilen)
+	var liste := Bildschirm.liste_einbauen(box)
+	(liste.liste.get_child(0) as Label).add_theme_color_override("font_color", UiTheme.GOLD)
+	_einstieg_knopf = box.find_children("*", "Button", false, false)[0] as Button
+	var stelle := _einstieg_knopf.get_index()
+	_einstieg_vorschau = Label.new()
+	_einstieg_vorschau.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_einstieg_vorschau.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_einstieg_vorschau.add_theme_color_override("font_color", UiTheme.INFO)
+	box.add_child(_einstieg_vorschau)
+	box.move_child(_einstieg_vorschau, stelle + 1)
+	# Bricht die Vorschau um, bleibt für die Liste weniger Höhe.
+	_einstieg_vorschau.minimum_size_changed.connect(liste._anpassen, CONNECT_DEFERRED)
+	if tiefste > 0:
+		_einstieg_wahl_bauen(box, stelle)
+	_einstieg_setzen(GameState.einstieg_vorgabe())
+
+
+## Auswahl der Einstiegsebene: ‹ Start › in einer Zeile (ab Platz `stelle` der
+## Box), unter der Vorschau die beiden Sprungknöpfe. ‹ › sind nur für die Maus,
+## der Tastatur-Fokus bleibt auf dem Start-Knopf.
+func _einstieg_wahl_bauen(box: VBoxContainer, stelle: int) -> void:
+	var zeile := HBoxContainer.new()
+	box.remove_child(_einstieg_knopf)
+	zeile.add_child(_einstieg_pfeil("‹", Loc.pick("Vorherige Einstiegsebene", "Previous entry floor"), -1))
+	zeile.add_child(_einstieg_knopf)
+	zeile.add_child(_einstieg_pfeil("›", Loc.pick("Nächste Einstiegsebene", "Next entry floor"), 1))
+	_einstieg_knopf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_einstieg_knopf.gui_input.connect(_einstieg_taste)
+	box.add_child(zeile)
+	box.move_child(zeile, stelle)
+	var spruenge := HBoxContainer.new()
+	for sprung in [[Loc.pick("Ebene 1", "Floor 1"), 0], [Loc.pick("Tiefster Einstieg (%d)", "Deepest entry (%d)")
+			% (GameState.tiefste_ebene + 1), GameState.tiefste_ebene]]:
+		var knopf := Button.new()
+		knopf.text = sprung[0]
+		knopf.custom_minimum_size.y = 40
+		knopf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		knopf.pressed.connect(func() -> void:
+			_einstieg_setzen(int(sprung[1]))
+			_einstieg_knopf.grab_focus())
+		spruenge.add_child(knopf)
+	box.add_child(spruenge)
+	box.move_child(spruenge, stelle + 2)
+
+
+func _einstieg_pfeil(text: String, tipp: String, schritt: int) -> Button:
+	var knopf := Button.new()
+	knopf.text = text
+	knopf.tooltip_text = tipp
+	knopf.custom_minimum_size = Vector2(36, 46)
+	knopf.focus_mode = Control.FOCUS_NONE
+	knopf.pressed.connect(func() -> void:
+		_einstieg_setzen(einstieg_ebene + schritt * DungeonGenerator.BOSS_ALLE))
+	return knopf
+
+
+## A/D (ui_left/ui_right) auf dem Start-Knopf: einen Einstieg zurück oder
+## weiter; gehaltene Taste wiederholt. Auch am Ende der Reihe bleibt der Fokus.
+func _einstieg_taste(event: InputEvent) -> void:
+	var schritt := 0
+	if Settings.richtung_gedrueckt(event, &"ui_right"):
+		schritt = 1
+	elif Settings.richtung_gedrueckt(event, &"ui_left"):
+		schritt = -1
+	if schritt == 0:
 		return
-	wahl_zeigen(ort_name(&"portal"), [[Loc.pick("Kartenlager (%d/%d)", "Map storage (%d/%d)")
-		% [GameState.cards.size(), GameState.card_capacity], _wechseln.bind(CARDS_SCENE, &"portal")]], zeilen)
+	_einstieg_setzen(einstieg_ebene + schritt * DungeonGenerator.BOSS_ALLE)
+	accept_event()
 
 
-## Zeilen des Portal-Fensters: der letzte Lauf mit Ausgang und Bilanz (leer,
-## wenn es noch keinen gab).
+## Einstieg wählen (Ebenen-Index, begrenzt auf die erlaubten) und das offene
+## Fenster nachziehen.
+func _einstieg_setzen(ebene: int) -> void:
+	einstieg_ebene = clampi(ebene, 0, GameState.tiefste_ebene)
+	if is_instance_valid(_einstieg_knopf):
+		_einstieg_knopf.text = einstieg_knopf_text(einstieg_ebene)
+	if is_instance_valid(_einstieg_vorschau):
+		_einstieg_vorschau.text = einstieg_vorschau_text(einstieg_ebene)
+
+
+static func einstieg_knopf_text(ebene: int) -> String:
+	return Loc.pick("Betreten ab Ebene %d", "Enter from floor %d") % (ebene + 1)
+
+
+## „Gegnerstufe 19 · Party-Schnitt 17 · Boss auf Ebene 30“ zu einem Einstieg.
+## Die Stufe ist die der Ebene selbst, wie später im Dungeon (dunkle Ebene: +1).
+static func einstieg_vorschau_text(ebene: int) -> String:
+	return Loc.pick("Gegnerstufe %d  ·  Party-Schnitt %d  ·  Boss auf Ebene %d",
+		"Enemy tier %d  ·  party average %d  ·  boss on floor %d") % [
+		DungeonGenerator.gegner_stufe(HauptDungeon.karte_fuer(ebene), ebene),
+		GameState.average_party_level(), ebene + DungeonGenerator.BOSS_ALLE]
+
+
+func _einstieg_starten() -> void:
+	# Ein zweiter Druck darf keinen zweiten Lauf starten; als Co-op-Gast gibt es
+	# keinen eigenen.
+	if _verlassen_laeuft or Net.is_guest():
+		return
+	GameState.start_run(einstieg_ebene)
+	_wechseln(DUNGEON_SCENE, &"portal")
+
+
+## Zeilen zum letzten Lauf mit Ausgang und Bilanz (leer, wenn es noch keinen
+## gab). Läufe aus der Zeit der Karten nennen keinen Einstieg.
 static func portal_zeilen() -> Array[String]:
-	var zeilen := GameState.lauf_zeilen(GameState.letzter_lauf)
-	if not zeilen.is_empty():
+	var lauf := GameState.letzter_lauf
+	var zeilen := GameState.lauf_zeilen(lauf)
+	if zeilen.is_empty():
+		return zeilen
+	if GameState.einstieg_text(lauf).is_empty():
+		zeilen.push_front(Loc.pick("Letzter Lauf", "Last run"))
+	else:
 		zeilen[0] = Loc.pick("Letzter Lauf: %s", "Last run: %s") % zeilen[0]
 	return zeilen
 
@@ -455,24 +595,31 @@ static func mitspieler_ziele() -> Dictionary:
 	return ziele
 
 
-## Co-op-Gast am Portal: die Karten öffnet der Host. Läuft sein Dungeon,
-## geht es hinein (beitreten bzw. fortsetzen), sonst ein kurzer Hinweis.
+## Co-op-Gast am Dungeon-Tor: Den Dungeon öffnet der Host. Läuft er, geht es
+## hinein (beitreten bzw. fortsetzen), sonst ein kurzer Hinweis. Ist der Host in
+## einer Portal-Karte, geht der Beitritt erst nach seiner Rückkehr.
 func _gast_portal() -> void:
 	if GameState.coop_guest_run and not GameState.current_run.is_empty():
 		_wechseln(DUNGEON_SCENE, &"portal")
 		return
-	var karte := Net.offene_karte()
-	if not karte.is_empty():
-		wahl_zeigen(ort_name(&"portal"), [
-			[Loc.pick("Karte von %s beitreten", "Join %s's map") % String(karte.get("host", "?")),
-				func() -> void:
-					fenster_schliessen()
-					herkunft = &"portal"
-					Net.request_map_join()],
-		], [String(karte.get("card_name", ""))])
+	var dungeon := Net.offener_dungeon()
+	if dungeon.is_empty():
+		wahl_zeigen(ort_name(&"portal"), [], [Loc.pick("Der Host hat gerade keinen Dungeon geöffnet.",
+			"The host has no dungeon open right now.")])
 		return
-	wahl_zeigen(ort_name(&"portal"), [], [Loc.pick("Der Host hat gerade keine Karte geöffnet.",
-		"The host has no map open right now.")])
+	var ebene_text := Loc.pick("Ebene %d", "Floor %d") % (int(dungeon.get("ebene", 0)) + 1)
+	if bool(dungeon.get("in_portal", false)):
+		wahl_zeigen(ort_name(&"portal"), [], [ebene_text, Loc.pick(
+			"%s ist in einer Portal-Karte. Der Beitritt ist nach der Rückkehr möglich.",
+			"%s is in a portal map. Joining is possible after the return.") % String(dungeon.get("host", "?"))])
+		return
+	wahl_zeigen(ort_name(&"portal"), [
+		[Loc.pick("Dungeon von %s beitreten", "Join %s's dungeon") % String(dungeon.get("host", "?")),
+			func() -> void:
+				fenster_schliessen()
+				herkunft = &"portal"
+				Net.request_dungeon_join()],
+	], [ebene_text])
 
 
 ## In ein Menü wechseln; zurück steht der Held wieder vor `von`.
@@ -486,7 +633,7 @@ func _wechseln(pfad: String, von: StringName) -> void:
 		_koop_praesenz(0.0, String(von))
 	herkunft = von
 	GameState.ui_return_scene = ""
-	# Tür und Portal klingen selbst. Aus einem Fenster heraus klickt schon
+	# Tür und Dungeon-Tor klingen selbst. Aus einem Fenster heraus klickt schon
 	# der Knopf; ohne Fenster (E vor dem Ort) wäre der Wechsel sonst stumm.
 	if pfad == DUNGEON_SCENE:
 		Sfx.play(&"treppe")

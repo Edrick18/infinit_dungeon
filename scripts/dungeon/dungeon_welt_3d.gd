@@ -721,10 +721,11 @@ func aktualisieren(delta: float, szene: Node) -> void:
 	if _map.stairs_cell.x >= 0:
 		ziele.append(Vector2(_map.stairs_cell.x + 0.5, _map.stairs_cell.y + 0.5))
 
-	# Co-op-Mitspieler auf derselben Ebene (geglättete Anzeigeposition).
+	# Co-op-Mitspieler auf derselben Ebene bzw. in derselben Portal-Karte
+	# (geglättete Anzeigeposition).
 	for wer in Net.remote_players:
 		var info: Dictionary = Net.remote_players[wer]
-		if int(info["floor"]) != szene.floor_index:
+		if int(info["floor"]) != szene.ort_id():
 			continue
 		var key := "m:" + String(wer)
 		var pos := _welt(szene._remote_display.get(wer, info["pos"]))
@@ -915,6 +916,8 @@ func _event_figur(typ: DungeonGenerator.EventType) -> Node3D:
 			return FigurenBau.truhe(Stil3D.farbe("warnrot"))  # rotes Band: bewacht
 		DungeonGenerator.EventType.BRUNNEN:
 			return _brunnen_figur()
+		DungeonGenerator.EventType.PORTAL:
+			return _portal_figur()
 	return FigurenBau.schrein(SCHREIN_FARBEN.get(typ, Color.WHITE))
 
 
@@ -978,6 +981,46 @@ static func _brunnen_figur() -> Node3D:
 	return b.knoten("Brunnen")
 
 
+## Portal: aufrechter Steinring auf zwei Stufen mit leuchtender Fläche und
+## einem schwebenden Kristall in der Mitte. Der Ring steht quer zur Kamera
+## (45 Grad), damit er im Bild als Kreis und nicht als Strich erscheint.
+static func _portal_figur() -> Node3D:
+	var b := Bausatz.new()
+	b.massstab = 1.3
+	var stein := Stil3D.farbe("stein_dunkel")
+	var lila := Stil3D.farbe("lila")
+	var quer := Transform3D(Basis(Vector3.UP, PI * 0.25), Vector3.ZERO)
+	b.teil_t(Stil3D.box(0.96, 0.07, 0.5), stein * 0.85, quer * Transform3D(Basis(), Vector3(0, 0.035, 0)))
+	b.teil_t(Stil3D.box(0.72, 0.09, 0.36), stein, quer * Transform3D(Basis(), Vector3(0, 0.115, 0)))
+	# Ring aus Steinblöcken; jeder dritte trägt vorn und hinten eine Rune.
+	const RING := 12
+	var mitte := Vector3(0, 0.7, 0)  # × Maßstab = Höhe des Kristalls (_lebendigkeit)
+	for i in RING:
+		var w := TAU * i / float(RING)
+		var dreh := Basis(Vector3.BACK, -w)
+		var ort := mitte + Vector3(sin(w), cos(w), 0.0) * 0.46
+		b.teil_t(Stil3D.box(0.22, 0.14, 0.18), stein * (0.95 + 0.2 * (i % 2)), quer * Transform3D(dreh, ort))
+		if i % 3 == 0:
+			b.teil_t(Stil3D.box(0.07, 0.08, 0.2), lila, quer * Transform3D(dreh, ort), false, 0.9)
+	# Fläche im Ring: außen dunkler, innen heller, beide leuchten selbst.
+	var flach := Basis(Vector3.RIGHT, PI * 0.5)
+	b.teil_t(Stil3D.zylinder(0.4, 0.4, 0.03, 20), Stil3D.farbe("lila_dunkel"),
+		quer * Transform3D(flach, mitte), false, 0.7)
+	b.teil_t(Stil3D.zylinder(0.27, 0.27, 0.05, 20), lila, quer * Transform3D(flach, mitte), false, 0.9)
+	var n := b.knoten("Portal")
+	var k := Bausatz.new()
+	k.teil(Stil3D.kegel(0.09, 0.18, 8), Stil3D.farbe("weiss"), Vector3(0, 0.09, 0), Vector3.ZERO, true, 0.8)
+	k.teil(Stil3D.kegel(0.09, 0.18, 8), Stil3D.farbe("weiss"), Vector3(0, -0.09, 0), Vector3(180, 0, 0), true, 0.8)
+	var kristall := k.knoten("Kristall")
+	kristall.position = mitte * b.massstab
+	n.add_child(kristall)
+	n.set_meta("kristall", kristall)
+	var staub := WeltMaterial.funken(lila, 10, Vector3(0.35, 0.3, 0.35), 0.3, 2.4)
+	staub.position = Vector3(0, 0.5, 0)
+	n.add_child(staub)
+	return n
+
+
 static func _raststaette_figur() -> Node3D:
 	var b := Bausatz.new()
 	b.massstab = 1.3
@@ -1029,6 +1072,8 @@ static func event_farbe(typ: DungeonGenerator.EventType) -> Color:
 			return Stil3D.farbe("warnrot")
 		DungeonGenerator.EventType.BRUNNEN:
 			return Stil3D.farbe("mana")
+		DungeonGenerator.EventType.PORTAL:
+			return Stil3D.farbe("lila")
 	return SCHREIN_FARBEN.get(typ, Color.WHITE)
 
 

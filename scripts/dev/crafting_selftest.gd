@@ -183,15 +183,15 @@ func _test_smith() -> void:
 			rune_ok = false
 	_check(rune_ok, "Rune der Pracht garantiert mindestens Episch")
 
-	# Drops: Kartenstufe bestimmt die Werkstoff-Stufe; Bosse bringen manchmal Runen.
+	# Drops: die Gegnerstufe bestimmt die Werkstoff-Stufe; Bosse bringen manchmal Runen.
 	_check(MaterialLibrary.stufe_fuer_karte(1) == 1 and MaterialLibrary.stufe_fuer_karte(20) == 3
-		and MaterialLibrary.stufe_fuer_karte(99) == 5, "Werkstoff-Stufe folgt der Kartenstufe")
+		and MaterialLibrary.stufe_fuer_karte(99) == 5, "Werkstoff-Stufe folgt der Gegnerstufe")
 	var hohe := 0
 	for i in 200:
 		var id := MaterialLibrary.roll_der_art(&"erz", _rng(i), 20)
 		if MaterialLibrary.stufe(id) == 3:
 			hohe += 1
-	_check(hohe > 100, "auf Karte 20 droppt meist Mithril (%d/200)" % hohe)
+	_check(hohe > 100, "auf Stufe 20 droppt meist Mithril (%d/200)" % hohe)
 	var runen := 0
 	for i in 400:
 		if MaterialLibrary.roll_rune(_rng(i + 7)) != &"":

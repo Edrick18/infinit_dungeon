@@ -1,7 +1,6 @@
 extends SceneTree
-## Headless-Selbsttest für GameState-Run-Verwaltung, insbesondere den
-## Fog-of-War-Fix (persistiert über Szenenwechsel, aber nicht über
-## Ebenen-/Run-Wechsel hinweg):
+## Headless-Selbsttest für GameState: Lauf-Verwaltung (Einstieg, Fortschritt,
+## Echo, Fog of War über Szenenwechsel, Co-op-Gast), Taverne und Bestiarium:
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/gamestate_selftest.gd
 
 var failures := 0
@@ -14,6 +13,9 @@ func _init() -> void:
 	_test_explored_survives_scene_reload()
 	_test_explored_resets_on_new_floor()
 	_test_explored_resets_on_new_run()
+	_test_einstieg()
+	_test_boss_fortschritt()
+	_test_gast_gutschrift()
 	_test_recruiting()
 	_test_bank_training()
 	_test_training_wiedergeburt()
@@ -57,10 +59,7 @@ func _test_flucht_schonfrist() -> void:
 func _test_explored_survives_scene_reload() -> void:
 	print("Fog of War übersteht Szenenwechsel (z.B. Kampf):")
 	var state: Node = load("res://autoload/game_state.gd").new()
-	var card := DungeonCard.new()
-	card.seed = 1
-	card.tier = 1
-	state.start_run(card)
+	state.start_run()
 
 	# Simuliert, was dungeon_scene.gd in _ready() tut: lazy anlegen, dieselbe
 	# Referenz holen.
@@ -82,40 +81,129 @@ func _test_explored_survives_scene_reload() -> void:
 
 
 func _test_explored_resets_on_new_floor() -> void:
-	print("Fog of War ist pro Ebene getrennt:")
+	print("Neue Ebene beginnt frisch:")
 	var state: Node = load("res://autoload/game_state.gd").new()
-	var card := DungeonCard.new()
-	card.seed = 1
-	card.tier = 5
-	state.start_run(card)
-
-	state.current_run["explored_by_floor"] = {}
-	var explored_by_floor: Dictionary = state.current_run["explored_by_floor"]
-	explored_by_floor[0] = {Vector2i(1, 1): true}
-
-	# Treppe: floor hochzählen (wie in dungeon_scene.gd bei Treppen-Kontakt).
-	state.current_run["floor"] = 1
-	var new_floor_explored: Dictionary = explored_by_floor.get(1, {})
-	_check(new_floor_explored.is_empty(), "neue Ebene startet mit leerem Fog")
-	_check(explored_by_floor[0].size() == 1, "Fog der vorherigen Ebene bleibt unangetastet")
+	state.start_run(0, 9)
+	state.current_run["explored_by_floor"] = {0: {Vector2i(1, 1): true}}
+	state.current_run["player_pos"] = Vector2(5, 5)
+	for liste in state.EBENEN_DATEN:
+		state.current_run[liste] = [1, 2]
+	state.current_run["gegner_by_floor"] = {"0": [[1, 2, 3]]}
+	state.current_run["haendler_genutzt"] = {"1": [0]}
+	state.current_run["blessing"] = &"segen_kraft"
+	state.bilanz_add("gold", 10)
+	state.ebene_wechseln(1)
+	var leer: bool = (state.current_run["explored_by_floor"] as Dictionary).is_empty()
+	for liste in state.EBENEN_DATEN:
+		leer = leer and (state.current_run[liste] as Array).is_empty()
+	_check(leer and state.current_run["player_pos"] == Vector2.ZERO and not state.current_run.has("gegner_by_floor")
+		and not state.current_run.has("haendler_genutzt"), "Fog, Gegner, Truhen und Position der alten Ebene sind weg")
+	_check(int(state.current_run["floor"]) == 1 and (state.current_run["card"] as DungeonCard).haupt_ebene == 1,
+		"die Karte gehört zur neuen Ebene")
+	_check(state.current_run["blessing"] == &"segen_kraft" and int(state.current_run["bilanz"]["gold"]) == 10
+		and int(state.current_run["run_seed"]) == 9, "Segen, Bilanz und Lauf-Seed gehen mit")
 	state.free()
 
 
 func _test_explored_resets_on_new_run() -> void:
 	print("Fog of War resettet bei neuem Dungeon-Run:")
 	var state: Node = load("res://autoload/game_state.gd").new()
-	var card_a := DungeonCard.new()
-	card_a.seed = 1
-	card_a.tier = 1
-	state.start_run(card_a)
+	state.start_run()
 	state.current_run["explored_by_floor"] = {0: {Vector2i(2, 2): true}}
-
-	var card_b := DungeonCard.new()
-	card_b.seed = 2
-	card_b.tier = 1
-	state.start_run(card_b)
-	_check(not state.current_run.has("explored_by_floor"),
+	state.start_run()
+	_check((state.current_run["explored_by_floor"] as Dictionary).is_empty(),
 		"neuer Run baut current_run komplett neu auf — kein alter Fog übrig")
+	state.free()
+
+
+## Einstieg: Ebene 1 und jeder Abschnittsanfang bis hinter den tiefsten
+## besiegten Boss.
+func _test_einstieg() -> void:
+	print("Einstieg in den Haupt-Dungeon:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.party = TestContent.make_party()
+	_check(state.einstiegs_ebenen() == ([0] as Array[int]) and state.einstieg_vorgabe() == 0, "frischer Stand: nur Ebene 1")
+	state.start_run(9)
+	_check(int(state.current_run["floor"]) == 0 and (state.current_run["card"] as DungeonCard).haupt_ebene == 0,
+		"ein zu tiefer Einstieg beginnt auf Ebene 1")
+	state.tiefste_ebene = 9
+	_check(state.einstiegs_ebenen() == ([0, 3, 6, 9] as Array[int]), "drei Bosse besiegt: Ebenen 1, 4, 7 und 10")
+	for fall in [[9, 9], [7, 6], [99, 9], [3, 3], [-4, 0]]:
+		state.start_run(fall[0])
+		_check(int(state.current_run["floor"]) == fall[1] and int(state.current_run["einstieg"]) == fall[1]
+			and (state.current_run["card"] as DungeonCard).tier == HauptDungeon.stufe(fall[1]),
+			"Einstieg %d gewünscht » %d" % [fall[0], fall[1]])
+	# Vorgabe: tiefster Einstieg, dessen Gegnerstufe der Party-Schnitt erreicht.
+	state.tiefste_ebene = 45
+	for fall in [[1, 0], [8, 15], [200, 45]]:
+		for held: Combatant in state.party:
+			held.level = fall[0]
+		_check(state.einstieg_vorgabe() == fall[1], "Party-Schnitt %d: vorgewählt ist Ebene %d" % [fall[0], int(fall[1]) + 1])
+	state.free()
+
+
+func _bis_ebene(state: Node, ebene: int) -> void:
+	while int(state.current_run["floor"]) < ebene:
+		state.ebene_wechseln(int(state.current_run["floor"]) + 1)
+
+
+func _test_boss_fortschritt() -> void:
+	print("Boss besiegt: Einstieg und Echo:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.party = TestContent.make_party()
+	state.start_run(0, 1)
+	_bis_ebene(state, 2)
+	_check(state.tiefste_ebene == 0 and state.chronik_wert("hoechste_ebene") == 3 and not (state.current_run["card"] as DungeonCard).legendary,
+		"eine Boss-Ebene zu erreichen gibt noch keinen Einstieg")
+	state.boss_besiegt(2)
+	_check(state.tiefste_ebene == 3 and state.echo == {1: 1} and state.current_run["neuer_rekord"] == true
+		and state.chronik_wert("bosse") == 1 and state.chronik_wert("hoechste_stufe") == 1, "erster Boss: Einstieg ab Ebene 4, Echo 1, Rekord")
+	# Derselbe Boss noch einmal: stärker, aber derselbe Gegner.
+	state.start_run(0, 2)
+	_bis_ebene(state, 2)
+	var karte: DungeonCard = state.current_run["card"]
+	_check(karte.legendary and karte.times_completed == 1 and EnemyFactory.boss_stufe(karte, 2) == HauptDungeon.stufe(2) + 2
+		and DungeonGenerator.gegner_stufe(karte, 2) == HauptDungeon.stufe(2), "Echo 1: der Boss ist zwei Stufen stärker, die Ebene nicht")
+	_check(EnemyFactory.boss_figur_id(karte, 2) == HauptDungeon.boss_figur_id(2), "es ist weiter derselbe Boss")
+	state.boss_besiegt(2)
+	_check(state.tiefste_ebene == 3 and state.echo == {1: 2} and not state.current_run.has("neuer_rekord")
+		and state.chronik_wert("hoechste_stufe") == 3, "zweiter Sieg: Echo 2, kein Rekord, Chronik mit der Stufe des Echos")
+	# Überlegene Party: Der Weg geht auf, das Echo wächst nicht.
+	for held: Combatant in state.party:
+		held.level = 1
+	state.party[2].level = 1 + DungeonGenerator.UEBERLEGEN_AB
+	_check(state.partei_ueberlegen(1) and not state.partei_ueberlegen(2), "überlegen ab %d Leveln über der Stufe, ein Held reicht" % DungeonGenerator.UEBERLEGEN_AB)
+	state.boss_besiegt(2)
+	_check(state.echo == {1: 2}, "überlegen besiegt: kein Echo")
+	state.party[2].level = 60
+	state.start_run(3)
+	_bis_ebene(state, 5)
+	state.boss_besiegt(5)
+	_check(state.tiefste_ebene == 6 and state.echo == {1: 2}, "der Einstieg wächst auch dann")
+	state.start_run(0)
+	_bis_ebene(state, 2)
+	state.boss_besiegt(2)
+	_check(state.tiefste_ebene == 6, "ein flacherer Boss setzt ihn nie zurück")
+	# Deckel des Echos.
+	var stufen: Array[int] = []
+	for siege in [20, 21, 500]:
+		state.echo = {1: siege}
+		stufen.append(EnemyFactory.boss_stufe(state.ebenen_karte_bauen(2), 2))
+	_check(stufen == ([41, 41, 41] as Array[int]), "ab 20 Siegen wächst der Boss nicht weiter %s" % [stufen])
+	_check(not state.ebenen_karte_bauen(1).legendary and not state.ebenen_karte_bauen(5).legendary,
+		"normale Ebenen und andere Bosse tragen kein Echo")
+	state.free()
+
+
+## Mitgekämpfter Boss des Hosts: höchstens ein Abschnitt über dem eigenen Stand.
+func _test_gast_gutschrift() -> void:
+	print("Gutschrift für Co-op-Gäste:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.tiefste_ebene = 3
+	for fall in [[4, 3], [2, 3], [5, 6], [32, 9], [8, 9], [-1, 9]]:
+		state.tiefste_ebene_gutschreiben(fall[0])
+		_check(state.tiefste_ebene == fall[1], "Boss auf Index %d: Einstieg bis Index %d" % [fall[0], fall[1]])
+	_check(state.echo.is_empty(), "ohne Echo")
 	state.free()
 
 
@@ -248,30 +336,56 @@ func _test_bestiary() -> void:
 	restored.free()
 
 
-## Co-op-Gast tritt der Host-Karte bei: der eigene laufende Dungeon bleibt
-## im Spielstand und ist nach dem Verlassen wieder da.
+## Co-op-Gast tritt dem Dungeon des Hosts bei: der eigene laufende Dungeon
+## bleibt im Spielstand und ist nach dem Verlassen wieder da. Der Lauf des Hosts
+## wird nie gespeichert und ändert den eigenen Fortschritt nicht.
 func _test_koop_eigener_run() -> void:
 	print("Co-op: eigener Run bleibt beim Beitritt erhalten:")
+	var pfad := "user://selftest_koop_gast.json"
+	SaveManager.delete_save(pfad)
 	var state = load("res://autoload/game_state.gd").new()
 	state.party = TestContent.make_party()
-	var eigene_karte := CardFactory.make_starter_card()
-	state.start_run(eigene_karte)
-	state.current_run["floor"] = 4
-	var host_run := {"card": CardFactory.make_starter_card(), "floor": 0, "defeated": [], "opened": [],
-		"events_used": [], "player_pos": Vector2.ZERO, "boss_defeated": false, "explored_by_floor": {}}
+	state.tiefste_ebene = 6
+	state.echo = {1: 2, 3: 4}
+	state.start_run(3, 11)
+	state.ebene_wechseln(4)
+	state.current_run["defeated"] = [4001]
+	state.current_run["player_pos"] = Vector2(40, 50)
+	var eigener: Dictionary = state.current_run
+	var host_run: Dictionary = state.lauf_dict_neu(8, 77)
 	state.koop_lauf_beginnen(host_run)
-	_check(state.coop_guest_run and state.current_run == host_run, "Gast spielt im Run des Hosts")
+	_check(state.coop_guest_run and is_same(state.current_run, host_run), "Gast spielt im Run des Hosts")
+	_check(not (state.current_run["card"] as DungeonCard).legendary and (state.current_run["card"] as DungeonCard).haupt_ebene == 8,
+		"der Boss des Hosts trägt nicht das Echo des Gasts")
 	var daten: Dictionary = state.to_save_dict()
-	_check(daten.has("current_run") and int(daten["current_run"].get("floor", -1)) == 4,
+	_check(daten.has("current_run") and int(daten["current_run"].get("floor", -1)) == 4 and int(daten["current_run"]["run_seed"]) == 11,
 		"gespeichert wird der EIGENE Run (Ebene 5), nicht der des Hosts")
+	# Alles, was der Lauf des Hosts an Fortschritt bringen könnte.
+	var vorher := [state.tiefste_ebene, state.echo.duplicate(), state.chronik.duplicate(), state.letzter_lauf.duplicate()]
+	state.serien_boss_merken(state.party)
+	state.current_run["boss_defeated"] = true
+	state.boss_besiegt(8)
+	state.ebene_wechseln(9)
+	state.ebene_wechseln(30)
+	_check([state.tiefste_ebene, state.echo, state.chronik, state.letzter_lauf] == vorher and state.lauf_stand().is_empty(),
+		"Einstieg, Echo, Chronik und letzter Lauf des Gasts bleiben, wie sie sind")
+	_check(state.save_game(pfad), "Speichern während der Sitzung")
+	var geladen = load("res://autoload/game_state.gd").new()
+	_check(geladen.load_game(pfad) and not geladen.coop_guest_run and int(geladen.current_run["floor"]) == 4
+		and geladen.current_run["defeated"] == [4001] and geladen.current_run["player_pos"] == Vector2(40, 50)
+		and int(geladen.current_run["run_seed"]) == 11 and geladen.tiefste_ebene == 6 and geladen.echo == {1: 2, 3: 4},
+		"aus der Datei kommt der eigene Lauf mit eigenem Fortschritt")
+	geladen.free()
+	SaveManager.delete_save(pfad)
 	state.koop_lauf_beenden()
-	_check(not state.coop_guest_run and int(state.current_run.get("floor", -1)) == 4
-		and state.current_run.get("card") == eigene_karte, "nach dem Verlassen ist der eigene Run wieder da")
+	_check(not state.coop_guest_run and is_same(state.current_run, eigener) and state.current_run["defeated"] == [4001],
+		"nach dem Verlassen ist der eigene Run wieder da")
 	state.koop_lauf_beginnen(host_run)
 	state.clear_run()
-	_check(int(state.current_run.get("floor", -1)) == 4, "auch clear_run im Gast-Run holt den eigenen zurück")
+	_check(is_same(state.current_run, eigener) and not state.coop_guest_run, "auch clear_run im Gast-Run holt den eigenen zurück")
 	var ohne = load("res://autoload/game_state.gd").new()
 	ohne.koop_lauf_beginnen(host_run)
+	_check(not ohne.to_save_dict().has("current_run"), "ohne eigenen Run: im Stand steht kein Lauf")
 	ohne.koop_lauf_beenden()
 	_check(ohne.current_run.is_empty(), "ohne eigenen Run: danach leer wie bisher")
 	state.free()
@@ -430,10 +544,13 @@ func _test_training_wiedergeburt() -> void:
 func _test_serie_im_koop() -> void:
 	print("Serie als Co-op-Gast:")
 	var state: Node = load("res://autoload/game_state.gd").new()
-	state.start_run(CardFactory.make_starter_card())
+	state.start_run()
 	state.current_run["serie"] = 2
 	_check(state.serie() == 2 and state.serie_gespeichert() == 2, "eigener Lauf: Serie 2")
-	state.koop_lauf_beginnen({"card": CardFactory.make_starter_card(), "floor": 2, "boss_defeated": true})
+	var host_run: Dictionary = state.lauf_dict_neu(2, 7)
+	host_run["boss_defeated"] = true
+	host_run.erase("serie")  # der Host schickt sie nicht
+	state.koop_lauf_beginnen(host_run)
 	_check(state.serie() == 0 and state.serie_gespeichert() == 0 and state.serie_nach_abstieg() == 0,
 		"als Gast: keine Serie, obwohl der eigene Lauf Serie 2 trägt")
 	state.serien_boss_merken(state.party)

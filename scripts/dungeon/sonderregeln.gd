@@ -132,8 +132,8 @@ const TEXTE := {
 		"Im Kampf lassen sich keine Gegenstände benutzen. +25 % Erfahrung, +15 % Beute.",
 		"No items can be used in battle. +25% experience, +15% loot."],
 	NACHSCHUB: ["Nachschub", "Reinforcements",
-		"Fällt ein Gegner, rückt zu Beginn der nächsten Runde mit 40 % Chance ein neuer Gegner der Karte nach (höchstens 2 je Kampf, nicht im Bosskampf). +15 % Erfahrung.",
-		"When an enemy falls, a new enemy of the map joins at the start of the next round with a 40% chance (at most 2 per battle, not in boss battles). +15% experience."],
+		"Fällt ein Gegner, rückt zu Beginn der nächsten Runde mit 40 % Chance ein neuer Gegner der Ebene nach (höchstens 2 je Kampf, nicht im Bosskampf). +15 % Erfahrung.",
+		"When an enemy falls, a new enemy of the floor joins at the start of the next round with a 40% chance (at most 2 per battle, not in boss battles). +15% experience."],
 }
 
 
@@ -185,20 +185,23 @@ static func wuerfeln(card: DungeonCard, rng: RandomNumberGenerator) -> void:
 
 ## Kampfregel der Tiefe (endlose Ebenen, 2026-11-09): ab Tiefe 1 (Ebene 11+)
 ## gilt genau eine Kampfregel, fest aus Karten-Seed und Tiefe gewürfelt; mit
-## der nächsten Tiefe kommt eine neue. Nur Regeln, deren Mindeststufe die
-## Gegnerstufe der Ebene erreicht, und keine, die die Karte schon trägt.
+## der nächsten Tiefe kommt eine neue. Nur Regeln mit erreichter Mindeststufe
+## und keine, die die Karte schon trägt. Im Haupt-Dungeon zählt die Stufe zu
+## Beginn der Tiefe, damit die Regel in ihr nicht wechselt.
 ## "" = keine (Tiefe 0 oder noch keine Regel freigeschaltet).
 static func tiefen_regel_fuer(card: DungeonCard, ebene: int) -> StringName:
 	var tiefe := DungeonGenerator.tiefe(ebene)
 	if card == null or tiefe < 1:
 		return &""
-	var kandidaten := pool(DungeonGenerator.gegner_stufe(card, ebene), true)
+	var stufe := HauptDungeon.stufe(tiefe * DungeonGenerator.TIEFE_ALLE) if card.haupt_ebene >= 0 \
+		else DungeonGenerator.gegner_stufe(card, ebene)
+	var kandidaten := pool(stufe, true)
 	kandidaten.erase(card.sonderregel)
 	kandidaten.erase(card.sonderregel_2)
 	if kandidaten.is_empty():
 		return &""
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, tiefe, "tiefen_regel"])
+	rng.seed = WeltHash.mische([card.seed, tiefe, "tiefen_regel"])
 	return kandidaten[rng.randi_range(0, kandidaten.size() - 1)]
 
 

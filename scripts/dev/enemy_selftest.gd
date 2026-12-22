@@ -120,7 +120,7 @@ func _test_hoellenschlund() -> void:
 	var hoelle := EnemyLibrary.archetypes_for_biome(h, false, 30)
 	_check(hoelle.size() >= 5, "Höllenschlund: genug Grundtypen (%d)" % hoelle.size())
 	_check(not EnemyLibrary.archetypes_for_biome(h, false, 1).is_empty(),
-		"Wunsch-Karte unter der Einstiegsstufe hat Gegner")
+		"Portal in den Höllenschlund unter der Einstiegsstufe hat Gegner")
 	var bosse := EnemyFactory.boss_pool(h, 20)
 	var boss_ids := bosse.map(func(a: EnemyArchetype) -> StringName: return a.id)
 	_check(&"demonenkonig" in boss_ids and &"aschekoloss" in boss_ids, "Boss-Pool: Dämonen-König und Aschekoloss")
@@ -155,7 +155,7 @@ func _test_hoellenschlund() -> void:
 	var zurueck := DungeonCard.from_dict(karte.to_dict())
 	_check(zurueck.biome == h and zurueck.display_name == karte.display_name and not karte.display_name.is_empty(),
 		"Höllenschlund-Karte übersteht Speichern/Laden (%s)" % karte.display_name)
-	_check(CardFactory.name_zerlegen(karte.display_name, h) == karte.name_teile, "Kartenname zerlegbar")
+	_check(zurueck.name_teile == karte.name_teile, "Namensteile überstehen Speichern/Laden")
 
 
 func _card(seed_value: int, tier: int, biome: Enums.Biome,
@@ -313,15 +313,15 @@ func _test_zaeh() -> void:
 				and gegner.innate_spell_damage == maxi(1, roundi(roh.innate_spell_damage * schaden))
 		_check(ok, "Stufe %d: HP %d (feste HP %d), Schaden ×%.2f" % [tier, gruppe[0].max_hp, gruppe[1].max_hp, schaden])
 
-	# Echte Begegnungen geben ihre Stufe weiter (ohne Varianten und Kartenhüter,
-	# deren HP eigene Faktoren haben).
+	# Echte Begegnungen geben ihre Stufe weiter (ohne Varianten, deren HP eigene
+	# Faktoren haben).
 	for stufe: int in [ab, voll, 20]:
 		var geprueft := 0
 		var falsch := 0
 		for i in 40:
 			var karte := _card(3000 + i, stufe, Enums.Biome.FOREST)
 			for enemy in EnemyFactory.make_encounter(karte, _rng(i * 17)):
-				if enemy.has_meta(&"variante") or enemy.has_meta(&"schatzkarte"):
+				if enemy.has_meta(&"variante"):
 					continue
 				var vorlage := EnemyFactory.build(EnemyLibrary.get_archetype(enemy.archetype_id), enemy.level,
 					_rng(1), [], karte.biome, Enums.Element.NONE, false)
@@ -637,7 +637,7 @@ func _gleich(wert: int) -> StatBlock:
 
 
 func _test_sondergegner() -> void:
-	print("Sondergegner (Gold, XP, Schatzkarte):")
+	print("Sondergegner (Gold, XP):")
 	var arten := {}
 	for i in 600:
 		for enemy in EnemyFactory.make_encounter(_card(i, 10, Enums.Biome.FOREST), _rng(i * 11)):
@@ -645,32 +645,20 @@ func _test_sondergegner() -> void:
 				arten["gold"] = enemy
 			elif enemy.get_meta(&"sonder", "") == "strahlend":
 				arten["xp"] = enemy
-			elif enemy.get_meta(&"schatzkarte", false):
-				arten["karte"] = enemy
-	_check(arten.has("gold") and arten.has("xp") and arten.has("karte"),
-		"alle drei Sondergegner tauchen auf (%s)" % ", ".join(arten.keys()))
+			elif enemy.has_meta(&"schatzkarte") or enemy.has_meta(&"sonder"):
+				arten["fremd"] = enemy
+	_check(arten.has("gold") and arten.has("xp"),
+		"beide Sondergegner tauchen auf (%s)" % ", ".join(arten.keys()))
+	_check(not arten.has("fremd"), "keine weiteren Sondergegner (der Kartenhüter ist entfallen)")
 	if arten.has("xp"):
 		_check(arten["xp"].xp_mult >= 8.0 and arten["xp"].flee_chance >= 0.3,
 			"Strahlender: XP-Jackpot (×8), flüchtet gern")
-	if arten.has("karte"):
-		_check(arten["karte"].flee_chance == 0.0 and arten["karte"].display_name.begins_with("Kartenhüter"),
-			"Kartenhüter: flieht nicht, trägt den Namen")
 	var gleiche_karte := EnemyFactory.make_encounter(_card(42, 10, Enums.Biome.FOREST), _rng(42))
 	var nochmal := EnemyFactory.make_encounter(_card(42, 10, Enums.Biome.FOREST), _rng(42))
 	var gleich := gleiche_karte.size() == nochmal.size()
 	for i in mini(gleiche_karte.size(), nochmal.size()):
 		gleich = gleich and gleiche_karte[i].display_name == nochmal[i].display_name
 	_check(gleich, "gleicher Seed » gleiche Gruppe inkl. Sondergegner")
-	var legendaer := false
-	var episch := false
-	var stufen_ok := true
-	for i in 40:
-		var schatz := CardFactory.make_schatzkarte(10)
-		stufen_ok = stufen_ok and schatz.tier >= 11 and schatz.tier <= 15
-		legendaer = legendaer or schatz.card_rarity == Enums.Rarity.LEGENDARY
-		episch = episch or schatz.card_rarity == Enums.Rarity.EPIC
-	_check(stufen_ok, "Schatzkarte liegt 1-5 Stufen über der Karte")
-	_check(legendaer and episch, "Schatzkarten sind episch oder legendär")
 
 
 func _test_anfuehrer() -> void:

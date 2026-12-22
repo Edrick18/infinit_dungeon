@@ -49,7 +49,7 @@ func _initialize() -> void:
 		return
 	gs.slot_gesperrt = true
 	SaveManager.active_slot = 99
-	for hinweis in ["menu"]:
+	for hinweis in ["menu", "dungeon", "portal"]:
 		gs.first_time(hinweis)
 	gs.lade_hinweis = {}
 	var settings: Node = root.get_node_or_null(^"Settings")

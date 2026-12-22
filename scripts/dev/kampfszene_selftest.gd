@@ -981,12 +981,11 @@ func _test_kampfszene(gs: Node) -> void:
 
 	print("Kampfszene: Ergebnisfenster aus der Bildschirm-Vorlage:")
 	var bildschirm = load("res://scripts/ui/bildschirm.gd")
-	# Niederlage in einem Lauf mit gesichertem Fortschritt und etwas Bilanz.
-	var lauf_karte := CardFactory.make_starter_card()
-	lauf_karte.fortschritt_ebene = 3
-	gs.cards.append(lauf_karte)
-	gs.current_run = {"card": lauf_karte, "floor": 4, "defeated": [], "boss_defeated": false,
-		"bilanz": gs.neue_bilanz()}
+	# Niederlage auf Ebene 5: ein Boss ist besiegt (Einstieg bis Ebene 4), dazu
+	# etwas Bilanz.
+	var tiefste_vorher: int = gs.tiefste_ebene
+	gs.tiefste_ebene = 3
+	gs.current_run = TestContent.lauf_dict(4)
 	gs.bilanz_add("kaempfe", 2)
 	gs.bilanz_add("xp", 70)
 	szene._on_battle_ended(false)
@@ -1010,15 +1009,16 @@ func _test_kampfszene(gs: Node) -> void:
 			fehlend.append(zeile)
 	_check(erwartet.size() >= 7 and fehlend.is_empty(),
 		"Niederlage zeigt alle Zeilen (was bleibt, Wiedereinstieg, Heilung, Lauf-Bilanz) — fehlend: %s" % [fehlend])
-	_check(fenster_texte.has(Loc.pick("Wiedereinstieg ab Ebene %d.", "Re-entry from floor %d.") % 4)
+	_check(fenster_texte.has(Loc.pick("Wiedereinstieg bis Ebene %d.", "Re-entry up to floor %d.") % 4)
 		and fenster_texte.has(Loc.pick("Die Party wird geheilt.", "The party is healed."))
-		and "\n".join(fenster_texte).contains("+70 XP"), "darunter Wiedereinstieg ab Ebene 4, Heilung und +70 XP")
+		and "\n".join(fenster_texte).contains("+70 XP"), "darunter Wiedereinstieg bis Ebene 4, Heilung und +70 XP")
 	# Der Abschluss (Knopf oder Fenster-X) beendet den Lauf als Niederlage.
 	_check(gs.kampf_abschluss.is_valid(), "Niederlage: Abschluss ist vorgemerkt")
 	gs.vor_kampf_beenden()
 	_check(gs.current_run.is_empty() and String(gs.letzter_lauf.get("ausgang", "")) == "niederlage"
 		and int(gs.letzter_lauf.get("ebene", 0)) == 5, "Abschluss: Lauf beendet, als Niederlage auf Ebene 5 gemerkt")
-	gs.cards.erase(lauf_karte)
+	_check(gs.tiefste_ebene == 3, "die Niederlage lässt den tiefsten Einstieg stehen")
+	gs.tiefste_ebene = tiefste_vorher
 	gs.letzter_lauf = {}
 	szene.queue_free()
 	gs.pending_battle = {}
@@ -1298,7 +1298,8 @@ func _test_boss_sieg(gs: Node) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 17
 	gs.party = party
-	gs.start_run(CardFactory.make_card(5, rng))
+	gs.start_run()
+	gs.current_run["card"] = TestContent.karte(17, 5)
 	var level_vorher := {}
 	for held in party:
 		held.xp = held.xp_to_next() - 1  # steigt mit dem Sieg auf
@@ -1306,7 +1307,7 @@ func _test_boss_sieg(gs: Node) -> void:
 	var boss := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 3, rng)
 	boss.is_boss = true
 	var gegner: Array[Combatant] = [boss, EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 3, rng)]
-	# Als gewöhnlicher Kampf verbucht (kein Kartenabschluss im Test), mit einer
+	# Als gewöhnlicher Kampf verbucht (kein Rastlager im Test), mit einer
 	# Boss-Figur auf der Bühne.
 	gs.pending_battle = {"enemy_id": 5, "is_boss": false, "enemies": gegner, "ueberraschung": 0}
 	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
@@ -1385,8 +1386,8 @@ func _test_blitzsieg_fenster(gs: Node) -> void:
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 29
 		gs.party = party
-		var karte := CardFactory.make_card(5, rng)
-		gs.start_run(karte, 0)
+		gs.start_run()
+		gs.current_run["card"] = TestContent.karte(29, 5)
 		var gegner: Array[Combatant] = [EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 5, rng)]
 		gs.pending_battle = {"enemy_id": 3, "is_boss": false, "enemies": gegner, "ueberraschung": 0}
 		var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
@@ -1421,20 +1422,34 @@ func _test_blitzsieg_fenster(gs: Node) -> void:
 		await _bilder(2)
 
 
-## Serie im Sieg-Fenster: Bonus auf die XP, Zeile auf der Beute-Seite und bei
-## der Belohnungskarte, deren schlechteste Stufen wegfallen; ohne Serie nichts
-## davon. Der Bosssieg merkt, ob er für die Serie zählt.
+## Serie im Sieg-Fenster: Bonus auf die XP und eine Zeile auf der Beute-Seite;
+## ohne Serie nichts davon. Der Bosssieg auf einer Haupt-Ebene öffnet den
+## nächsten Einstieg und merkt, ob er für Serie und Echo zählt (gegen eine
+## überlegene Party nicht).
 func _test_sieg_mit_serie(gs: Node) -> void:
 	print("Kampfszene: Bosssieg mit und ohne Serie:")
-	for serie in [0, 2]:
+	var tiefste_vorher: int = gs.tiefste_ebene
+	var echo_vorher: Dictionary = gs.echo.duplicate()
+	const EBENE := 8  # Ebene 9: Boss-Ebene, dritter Boss
+	for fall in [[0, false], [2, false], [2, true]]:
+		var serie: int = fall[0]
+		var ueberlegen: bool = fall[1]
+		var wer := "Serie %d%s" % [serie, ", überlegene Party" if ueberlegen else ""]
 		var party: Array[Combatant] = TestContent.make_party()
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 23
 		gs.party = party
-		var karte := CardFactory.make_card(5, rng)
-		gs.start_run(karte, 8)  # Ebene 9: Boss-Ebene
+		var stufe := HauptDungeon.stufe(EBENE)
+		if ueberlegen:
+			while party[0].level < stufe + DungeonGenerator.UEBERLEGEN_AB:
+				party[0].gain_xp(party[0].xp_to_next())
+		gs.echo.clear()
+		gs.tiefste_ebene = EBENE - 2
+		gs.start_run(EBENE - 2)
+		gs.ebene_wechseln(EBENE)
 		gs.current_run["serie"] = serie
-		var stufe := DungeonGenerator.gegner_stufe(karte, 8)
+		var karte: DungeonCard = gs.current_run["card"]
+		var bosse_vorher: int = gs.chronik_wert("bosse")
 		var boss := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), stufe, rng)
 		boss.is_boss = true
 		var gegner: Array[Combatant] = [boss]
@@ -1459,34 +1474,36 @@ func _test_sieg_mit_serie(gs: Node) -> void:
 			if kind is CenterContainer:
 				fenster = kind
 		var texte: Array[String] = []
+		var knoepfe: Array[String] = []
 		if fenster != null:
 			for label in fenster.find_children("*", "Label", true, false):
 				texte.append((label as Label).text)
+			for knopf in fenster.find_children("*", "Button", true, false):
+				knoepfe.append((knopf as Button).text)
 		var bilanz_xp := int(gs.current_run["bilanz"]["xp"])
 		_check(bilanz_xp == xp_erwartet and (serie == 0 or xp_erwartet > xp_ohne),
-			"Serie %d: verteilte XP %d (ohne Serie %d)" % [serie, bilanz_xp, xp_ohne])
-		_check(gs.current_run.get("boss_defeated") == true and gs.current_run.get("boss_zaehlt") == true,
-			"Serie %d: der Bosssieg merkt, dass er für die Serie zählt" % serie)
-		var ab_stufe := CardFactory.belohnung_ab_stufe(karte, serie, stufe)
-		var stufen: Array[int] = []
-		for wahl: DungeonCard in szene._reward_choices:
-			stufen.append(wahl.tier)
+			"%s: verteilte XP %d (ohne Serie %d)" % [wer, bilanz_xp, xp_ohne])
+		_check(gs.current_run.get("boss_defeated") == true and gs.current_run.get("boss_zaehlt") == (not ueberlegen),
+			"%s: der Bosssieg merkt, ob er für die Serie zählt" % wer)
+		_check(gs.tiefste_ebene == EBENE + 1 and gs.current_run.get("neuer_rekord") == true
+			and gs.chronik_wert("bosse") == bosse_vorher + 1,
+			"%s: der nächste Einstieg ist sofort offen (Ebene %d), Boss in der Chronik" % [wer, gs.tiefste_ebene + 1])
+		_check(gs.echo_siege(3) == (0 if ueberlegen else 1), "%s: Echo %d" % [wer, gs.echo_siege(3)])
 		if serie == 0:
 			_check(not "\n".join(texte).contains(Loc.pick("Serie", "Streak")), "ohne Serie: keine Zeile zur Serie im Sieg-Fenster")
-			_check(stufen.size() == 2 and stufen.min() >= maxi(1, karte.tier - 2) and stufen.max() <= karte.tier + 5,
-				"ohne Serie: Belohnungskarten wie bisher um die Kartenstufe %s" % [stufen])
 		else:
 			_check(Loc.pick("Serie 2: +20 % XP und Beute", "Streak 2: +20% XP and loot") in texte,
-				"Sieg-Fenster nennt die Serie und ihren Bonus")
-			_check(Loc.pick("Serie 2: Belohnungskarten ab Stufe %d", "Streak 2: reward maps from tier %d") % ab_stufe in texte
-				and ab_stufe == stufe, "Seite der Belohnungskarte nennt die tiefste Stufe (%d = Gegnerstufe der Ebene)" % ab_stufe)
-			_check(stufen.size() == 2 and stufen.min() >= ab_stufe and stufen.max() <= stufe + 5,
-				"beide Belohnungskarten liegen in %d–%d %s" % [ab_stufe, stufe + 5, stufen])
+				"%s: Sieg-Fenster nennt die Serie und ihren Bonus" % wer)
+		_check(Loc.pick("Weiter", "Continue") in knoepfe and not "\n".join(texte + knoepfe).contains(Loc.pick("Karte", "map")),
+			"%s: „Weiter“ führt zum Rastlager, keine Karte als Belohnung" % wer)
 		szene.queue_free()
 		gs.pending_battle = {}
 		gs.kampf_abschluss = Callable()
 		gs.clear_run()
 		await _bilder(2)
+	gs.tiefste_ebene = tiefste_vorher
+	gs.echo.clear()
+	gs.echo.merge(echo_vorher)
 
 
 ## Druck oder Loslassen einer Menü-Aktion, zugestellt über das Fenster wie
@@ -2345,7 +2362,7 @@ func _test_helden_inventar_im_kampf(gs: Node) -> void:
 func _regel_kampf(gs: Node, regel: StringName, regel_2 := &"") -> Node:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 21
-	var karte := CardFactory.make_card(30, rng)
+	var karte := TestContent.karte(21, 30)
 	karte.sonderregel = regel
 	karte.sonderregel_2 = regel_2
 	gs.party = TestContent.make_party()

@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless-Selbsttest für Medaillen-Stufen und Regelbrecher-Affixe:
+## Headless-Selbsttest für Medaillen-Stufen, Schmuck und Regelbrecher-Affixe:
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/meta_selftest.gd
 
 var failures := 0
@@ -8,7 +8,8 @@ var failures := 0
 func _init() -> void:
 	var waechter := FehlerWaechter.anmelden()
 	_test_stufen()
-	_test_stufe_volles_lager()
+	_test_stufen_inhalt()
+	_test_schmuck()
 	_test_regelbrecher_rollen()
 	_test_regelbrecher_wirkung()
 	failures += waechter.fehler_melden()
@@ -40,16 +41,17 @@ func _test_stufen() -> void:
 	_check(MedaillenStufen.abholen(state).is_empty(), "Stufe 5 mit 4 Medaillen noch nicht abholbar")
 	state.medaille(1)
 	state.medals -= 5  # ausgeben zählt nicht gegen die Stufen
-	var lager_vorher: int = state.card_capacity
-	_check(not MedaillenStufen.abholen(state).is_empty() and state.card_capacity == lager_vorher + 5,
-		"Stufe 5: +5 Kartenlager-Plätze (trotz ausgegebener Medaillen)")
+	var gold_vorher: int = state.gold
+	_check(not MedaillenStufen.abholen(state).is_empty() and state.gold == gold_vorher + MedaillenStufen.gold_betrag(1)
+		and state.gold > gold_vorher, "Stufe 5: Goldbeutel (trotz ausgegebener Medaillen)")
 	_check(MedaillenStufen.abholen(state).is_empty(), "jede Stufe nur einmal")
 	state.medaille(25)
 	MedaillenStufen.abholen(state)
 	MedaillenStufen.abholen(state)
 	MedaillenStufen.abholen(state)
 	_check(state.material_count(&"rune_episch") == 1 and state.material_count(&"rune_regel") == 1
-		and state.medaillen_stufen == 4, "Stufen 10/20/30: Rune, Schatzkarte, Regelrune")
+		and state.material_count(MedaillenStufen.buendel_material(1)) == MedaillenStufen.BUENDEL_MENGE
+		and state.medaillen_stufen == 4, "Stufen 10/20/30: Rune, Materialbündel, Regelrune")
 	var gespeichert: Dictionary = state.to_save_dict()
 	var neu: Node = load("res://autoload/game_state.gd").new()
 	neu.apply_save_dict(gespeichert)
@@ -64,30 +66,51 @@ func _test_stufen() -> void:
 	neu.free()
 
 
-## Stufe 20 (Schatzkarte) bei vollem Kartenlager: die Karte verfiel ersatzlos
-## und die Stufe galt trotzdem als abgeholt. Sie muss warten, bis Platz ist.
-func _test_stufe_volles_lager() -> void:
-	print("Medaillen-Stufe Schatzkarte bei vollem Kartenlager:")
+## Jede Stufe gibt genau das, was ihr Text nennt, und wartet auf nichts: Die
+## alten Stände haben Stufen abgeholt, der Index muss weiter passen.
+func _test_stufen_inhalt() -> void:
+	print("Inhalt der Medaillen-Stufen:")
+	Loc.set_language("de")
 	var state: Node = load("res://autoload/game_state.gd").new()
-	state.medaille(20)
-	MedaillenStufen.abholen(state)
-	MedaillenStufen.abholen(state)
-	_check(state.medaillen_stufen == 2 and MedaillenStufen.belohnung(2) == &"schatzkarte",
-		"nach 5 und 10 ist die Schatzkarte (20) die nächste Stufe")
-	while state.cards.size() < state.card_capacity:
-		state.cards.append(CardFactory.make_starter_card())
-	_check(MedaillenStufen.abholen(state).is_empty() and state.medaillen_stufen == 2
-		and state.cards.size() == state.card_capacity,
-		"volles Lager: nichts abgeholt, die Stufe bleibt offen (Stufen %d)" % state.medaillen_stufen)
-	_check(MedaillenStufen.abholbar(state.medaillen_gesamt, state.medaillen_stufen)
-		and MedaillenStufen.wartet_auf_platz(state) and state.abholbar_anzahl() >= 1,
-		"die Stufe zählt weiter als abholbar (sie wartet auf Platz)")
-	state.cards.pop_back()
-	_check(not MedaillenStufen.wartet_auf_platz(state), "ein Platz frei: die Stufe wartet nicht mehr")
-	var vorher: int = state.cards.size()
-	_check(not MedaillenStufen.abholen(state).is_empty() and state.cards.size() == vorher + 1
-		and state.medaillen_stufen == 3, "mit einem freien Platz: Karte liegt im Lager, Stufe abgeholt")
+	state.party = TestContent.make_party()
+	for held: Combatant in state.party:
+		held.level = 30
+	state.medaille(200)
+	var offen: int = state.abholbar_anzahl()
+	_check(offen == 9, "200 gesammelt: 9 Stufen abholbar (%d)" % offen)
+	for index in 9:
+		var gold_vorher: int = state.gold
+		var material_vorher: Dictionary = state.materials.duplicate()
+		var art := MedaillenStufen.belohnung(index)
+		var text := MedaillenStufen.abholen(state)
+		var neu := {}
+		for id in state.materials:
+			var mehr: int = state.material_count(id) - int(material_vorher.get(id, 0))
+			if mehr != 0:
+				neu[id] = mehr
+		var gold: int = state.gold - gold_vorher
+		var ok := false
+		match art:
+			&"goldbeutel":
+				ok = neu.is_empty() and gold == MedaillenStufen.gold_betrag(30) and text == "%s Gold" % Loc.ganzzahl(gold)
+			&"materialbuendel":
+				var id := MedaillenStufen.buendel_material(30)
+				ok = gold == 0 and neu == {id: 5} and MaterialLibrary.stufe(id) == MaterialLibrary.stufe_fuer_karte(30) \
+					and text == "5× %s" % MaterialLibrary.display_name(id)
+			_:
+				ok = gold == 0 and neu == {art: 1} and MaterialLibrary.MATERIALS.has(art) and text == MaterialLibrary.display_name(art)
+		_check(ok and state.medaillen_stufen == index + 1, "Stufe %d: %s" % [MedaillenStufen.schwelle(index), text])
+	_check(state.abholbar_anzahl() == 0 and MedaillenStufen.abholen(state).is_empty(), "danach nichts mehr abholbar")
+	_check(MedaillenStufen.gold_betrag(30) > MedaillenStufen.gold_betrag(1), "der Goldbeutel wächst mit dem Party-Schnitt")
 	state.free()
+
+
+func _test_schmuck() -> void:
+	print("Ringe und Amulette:")
+	var ring := ItemLibrary.make_item(&"ring", 1).get_total_stat_bonus()
+	var ring_hoch := ItemLibrary.make_item(&"ring", 20).get_total_stat_bonus()
+	_check(ring.luck > 0 and ring_hoch.luck > ring.luck, "Ringe haben Grund-Attribute, die mit dem Level wachsen")
+	_check(ItemLibrary.make_item(&"amulett", 1).get_total_stat_bonus().spirit > 0, "Amulette auch")
 
 
 func _test_regelbrecher_rollen() -> void:

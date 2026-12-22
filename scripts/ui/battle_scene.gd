@@ -139,10 +139,10 @@ func _ready() -> void:
 		GameState.pending_battle = {}
 		foes = _dungeon_context["enemies"]
 		# Co-op (Host): Gast-Helden kämpfen nur mit, wenn ihr Spieler auf
-		# DERSELBEN Ebene steht (Design-Regel „reingezogen auf gleicher
-		# Ebene“). Der Host steuert den Kampf für alle.
+		# DERSELBEN Ebene bzw. in derselben Portal-Karte steht (Design-Regel
+		# „reingezogen auf gleicher Ebene“). Der Host steuert den Kampf für alle.
 		if Net.role == Net.Role.HOST:
-			_coop_fighters = Net.guests_on_floor(int(GameState.current_run.get("floor", 0)))
+			_coop_fighters = Net.guests_on_floor(GameState.ort_id_aktuell())
 			var filtered: Array[Combatant] = []
 			for member in GameState.party:
 				if member.has_meta(&"guest_peer") \
@@ -210,22 +210,19 @@ func _ready() -> void:
 	_on_log(KampfUi.auftritt_meldung(foes.map(func(f: Combatant) -> String: return f.display_name)))
 	if not _blessing_note.is_empty():
 		_on_log(_blessing_note)
-	var musik_biom := Enums.Biome.FOREST
-	if not _dungeon_context.is_empty() and GameState.current_run.has("card"):
-		musik_biom = GameState.current_run["card"].biome
+	var karte := _regel_karte()
+	var musik_biom: Enums.Biome = karte.biome if karte != null else Enums.Biome.FOREST
 	Music.play(&"boss" if battle.has_boss() else Music.kampf_track(musik_biom))
 	Sfx.play(&"kampf_start")
 	Settings.kampf_tempo_anwenden(true)
 	# Sonderregel Manaflut: alle MP-Kosten halbiert (Helden und Gegner).
-	var mana_faktor := 1.0
-	if not _dungeon_context.is_empty() and GameState.current_run.has("card"):
-		mana_faktor = Sonderregeln.kosten_mult(GameState.current_run["card"])
+	var mana_faktor: float = Sonderregeln.kosten_mult(karte) if karte != null else 1.0
 	_mana_faktor = mana_faktor
 	for kaempfer in battle.players + battle.enemies:
 		kaempfer.kosten_mult = mana_faktor
 	# Sonderregel Polarität: Element-Schwächen/-Resistenzen der Gegner verstärkt.
 	for gegner in battle.enemies:
-		Sonderregeln.polaritaet_anwenden(_regel_karte(), gegner)
+		Sonderregeln.polaritaet_anwenden(karte, gegner)
 	if battle.has_boss():
 		_boss_auftritt()
 	# Die Banner klingen kurz nach dem Kampfbeginn (kampf_start läuft noch).
@@ -612,11 +609,11 @@ func _item_sperre(actor: Combatant) -> String:
 	return ""
 
 
-## Karte des laufenden Dungeons (null im Menü-Testkampf).
+## Karte der Ebene, auf der gekämpft wird (null im Menü-Testkampf).
 func _regel_karte() -> DungeonCard:
-	if _dungeon_context.is_empty() or not GameState.current_run.has("card"):
+	if _dungeon_context.is_empty():
 		return null
-	return GameState.current_run["card"]
+	return GameState.current_run.get("card") as DungeonCard
 
 
 ## Sperrt eine Sonderregel diesen Befehl (Plan-Art)? "" = erlaubt.
@@ -1553,17 +1550,14 @@ func _on_battle_ended(victory: bool) -> void:
 	var center: CenterContainer = fenster["mitte"]
 	var panel: PanelContainer = fenster["tafel"]
 	# Mehrseitiges Ergebnis (Spieltest: „zu viel Zeug auf einmal“):
-	# Seite 1 = Ausgang + Beute · Seite 2 = Level-Ups + Punkte verteilen ·
-	# Seite 3 = Belohnungskarte wählen. Leere Seiten entfallen.
+	# Seite 1 = Ausgang + Beute · Seite 2 = Level-Ups + Punkte verteilen
+	# (entfällt, wenn sie leer ist).
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(box)
 	var level_box := VBoxContainer.new()
 	level_box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	panel.add_child(level_box)
-	var reward_box := VBoxContainer.new()
-	reward_box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
-	panel.add_child(reward_box)
 
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Sieg!", "Victory!") if victory
 		else Loc.pick("Niederlage …", "Defeat …")))
@@ -1580,8 +1574,13 @@ func _on_battle_ended(victory: bool) -> void:
 
 	# Beute und XP gibt es nur für Dungeon-Kämpfe (der Menü-Testkampf wäre
 	# sonst eine kostenlose Farm).
-	if victory and not _dungeon_context.is_empty():
-		var run_affixes: Array[StringName] = GameState.current_run["card"].card_affix_ids
+	var karte := _regel_karte()
+	if victory and karte != null:
+		var run_affixes: Array[StringName] = karte.card_affix_ids
+		var ebene := int(GameState.current_run.get("floor", 0))
+		# Gegnerstufe der Ebene (endlose Ebenen): Darauf würfelt die Beute, und
+		# daran hängen die Boss-Aufträge und ob ein Boss zählt.
+		var tier := DungeonGenerator.gegner_stufe(karte, ebene)
 		# Jagd-Aufträge des Händlers zählen jeden echten Kill mit.
 		var kill_count := 0
 		for foe in battle.enemies:
@@ -1596,8 +1595,8 @@ func _on_battle_ended(victory: bool) -> void:
 		for foe in battle.enemies:
 			if not foe.is_summon and not foe.is_alive():
 				gefallene.append(foe)
-		GameState.note_kampf_auftraege(gefallene, bool(_dungeon_context["is_boss"]),
-			GameState.current_run.get("card"))
+		MerchantOrders.kampf_zaehlen(GameState.merchant_orders, gefallene,
+			bool(_dungeon_context["is_boss"]), karte, tier)
 		GameState.bilanz_add("kaempfe")
 		GameState.chronik_add("kaempfe")
 		# XP wird auf die Helden im Kampf GETEILT (auch Gefallene bekommen
@@ -1621,9 +1620,12 @@ func _on_battle_ended(victory: bool) -> void:
 			serien_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			serien_label.add_theme_color_override("font_color", UiTheme.INFO)
 			box.add_child(serien_label)
-		# Ob dieser Boss für die Serie zählt, entscheidet das Level VOR den Sieg-XP.
+		# Ob dieser Boss für Serie, Echo und Mini-Medaille zählt, entscheidet das
+		# Level VOR den Sieg-XP.
+		var medaille_moeglich := is_boss_kampf and not GameState.partei_ueberlegen(tier)
 		if is_boss_kampf:
 			GameState.serien_boss_merken(helden_im_kampf)
+			_boss_sieg_buchen(karte, ebene, tier)
 		var xp_total := LootGenerator.xp_fuer(real_foes, is_boss_kampf, run_affixes, -1, serien_faktor)
 		# Nachzügler-Bonus: der niedrigste Held bekommt die Hälfte (VOR dem
 		# Level-Up berechnen — sonst verschiebt der erste Aufstieg die Verteilung).
@@ -1695,20 +1697,18 @@ func _on_battle_ended(victory: bool) -> void:
 		# Kein Verschnaufen (Lutz 2026-11-09): HP und MP bleiben vom Kampfende,
 		# Gefallene bleiben gefallen — Tränke, Schreine und Wiederbeleben zählen.
 
-		# Kampfbeute würfelt auf der Gegnerstufe der Ebene (endlose Ebenen).
-		var tier := DungeonGenerator.gegner_stufe(GameState.current_run["card"],
-			int(GameState.current_run.get("floor", 0)))
 		var rng := RandomNumberGenerator.new()
 		rng.randomize()
 		# Glück der Party zahlt auf die Beute ein (Gold + Drop-Chance).
 		var luck_sum := 0
 		for member in _fighting_party:
 			luck_sum += member.stat(&"luck")
+		# Portal-Karten zählen ihre Ebenen selbst und haben keinen großen Boss.
 		var loot := LootGenerator.roll_battle_loot(
-			real_foes, tier, _dungeon_context["is_boss"], rng,
-			luck_sum / maxi(1, _fighting_party.size()), GameState.current_run["card"].legendary,
-			serien_faktor, _dungeon_context["is_boss"] and DungeonGenerator.ist_grosser_boss(
-				int(GameState.current_run.get("floor", 0))))
+			real_foes, tier, is_boss_kampf, rng,
+			luck_sum / maxi(1, _fighting_party.size()), karte.legendary,
+			serien_faktor, is_boss_kampf and not GameState.im_portal()
+				and DungeonGenerator.ist_grosser_boss(ebene))
 		if &"reich" in run_affixes:
 			loot["gold"] = roundi(loot["gold"] * 1.6)
 		# Blitzsieg (Battle): schneller Sieg ohne Boss bringt mehr Gold.
@@ -1727,20 +1727,6 @@ func _on_battle_ended(victory: bool) -> void:
 			box.add_child(KampfUi.blitzsieg_zeile(blitz, battle.round_number))
 		if int(gedeckelt["anzahl"]) > 0:
 			box.add_child(KampfUi.ueberschuss_zeile(int(gedeckelt["anzahl"]), int(gedeckelt["gold"])))
-		# Kartenhüter: seltene Schatzkarte (episch/legendär).
-		for foe in real_foes:
-			if not foe.get_meta(&"schatzkarte", false) or foe.is_alive():
-				continue
-			var schatz := CardFactory.make_schatzkarte(tier)
-			_klang_spaeter(&"schatzkarte", 1.4)
-			var karten_label := Label.new()
-			karten_label.text = Loc.pick("Schatzkarte erbeutet: %s (Stufe %d, %s)%s",
-				"Treasure map found: %s (tier %d, %s)%s") % [schatz.display_name, schatz.tier,
-				LootGenerator.rarity_name(schatz.card_rarity),
-				"" if GameState.add_card(schatz) else Loc.pick(" — Kartenlager voll!", " — map storage full!")]
-			karten_label.add_theme_color_override("font_color", UiTheme.GOLD)
-			karten_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			_beute_zeile(box, karten_label, &"schatzkarte")
 		var verkauft_anzahl := 0
 		var verkauft_gold := 0
 		for item in gedeckelt["items"]:
@@ -1771,7 +1757,7 @@ func _on_battle_ended(victory: bool) -> void:
 		if verkauft_anzahl > 0:
 			# Eine Sammelzeile statt Dutzender Einzelzeilen.
 			_beute_zeile(box, KampfUi.verkauft_zeile(verkauft_anzahl, verkauft_gold), &"gold")
-		if _dungeon_context["is_boss"] and rng.randf() < 0.3:
+		if medaille_moeglich and rng.randf() < 0.3:
 			GameState.medaille()
 			var medal_label := Label.new()
 			medal_label.text = Loc.pick("+1 Mini-Medaille!", "+1 mini medal!")
@@ -1801,25 +1787,19 @@ func _on_battle_ended(victory: bool) -> void:
 			var items_out: Array = []
 			for item in loot["items"]:
 				items_out.append(item.to_dict())
-			var huerter := 0
-			for foe in real_foes:
-				if foe.get_meta(&"schatzkarte", false) and not foe.is_alive():
-					huerter += 1
+			var im_portal := GameState.im_portal()
 			for peer_id in _coop_fighters:
 				var gast_xp := int(xp_je_held.get(_gast_held(peer_id), 0))
-				# Karten pro Spieler: eigene Schatzkarten der Kartenhüter und nach
-				# dem Boss eine eigene Belohnungskarte; Boss-Medaille eigener Wurf.
-				var karten: Array = []
-				for i in huerter:
-					karten.append(CardFactory.make_schatzkarte(tier).to_dict())
-				if _dungeon_context["is_boss"] and GameState.current_run.has("card"):
-					karten.append(CardFactory.make_reward(GameState.current_run["card"]).to_dict())
-				var medaillen := 1 if _dungeon_context["is_boss"] and rng.randf() < 0.3 else 0
-				Net.award_guest(peer_id, {"xp": gast_xp, "gold": loot["gold"],
-					"materials": mats_out, "items": items_out, "karten": karten,
-					"medaillen": medaillen, "kampf": true, "boss": _dungeon_context["is_boss"],
-					"deckel": loot["deckel"],
-					"blitz": blitz, "blitz_runde": battle.round_number})
+				# Die Boss-Medaille würfelt jeder Spieler für sich.
+				var medaillen := 1 if medaille_moeglich and rng.randf() < 0.3 else 0
+				var gewinn := {"xp": gast_xp, "gold": loot["gold"],
+					"materials": mats_out, "items": items_out,
+					"medaillen": medaillen, "kampf": true, "boss": is_boss_kampf,
+					"portal": im_portal, "deckel": loot["deckel"],
+					"blitz": blitz, "blitz_runde": battle.round_number}
+				if is_boss_kampf and not im_portal:
+					gewinn["boss_ebene"] = ebene  # der Einstieg des Gasts wächst mit
+				Net.award_guest(peer_id, gewinn)
 
 	# Level-Up? Statuspunkte DIREKT hier verteilen — draußen könnte schon
 	# der nächste Gegner warten (Gast-Helden verteilt der Gast bei sich).
@@ -1832,7 +1812,7 @@ func _on_battle_ended(victory: bool) -> void:
 			if member.has_meta(&"guest_peer") or member.stat_points <= 0:
 				continue
 			if gab_aufstieg:
-				# Ohne Speichern: sonst stünde „Boss besiegt“ ohne Belohnungskarte im Stand.
+				# Ohne Speichern: Solange das Ergebnis offen ist, sichert nur das Fenster-X.
 				level_box.add_child(KampfUi.punkte_knopf(panel, level_box, member, false))
 			else:
 				offen.append("%s %d" % [member.display_name, member.stat_points])
@@ -1857,26 +1837,19 @@ func _on_battle_ended(victory: bool) -> void:
 			Blende.zu(MAIN_SCENE, Blende.Art.ORT))
 	elif victory:
 		# Gegner im Run als besiegt markieren, dann zurück in den Dungeon.
-		if _dungeon_context["is_boss"]:
-			GameState.current_run["boss_defeated"] = true
-			var run_card: DungeonCard = GameState.current_run["card"]
-			# Abschluss zählen + Fortschritt sichern (Einstieg nach diesem Boss).
-			GameState.boss_besiegt(run_card, int(GameState.current_run.get("floor", 0)))
-			GameState.note_card_cleared(run_card)
-			GameState.chronik_dungeon(run_card)
-			_offer_reward_choice(reward_box)
-		else:
+		# Ein Boss ist schon gebucht (_boss_sieg_buchen).
+		if not _dungeon_context["is_boss"] and GameState.current_run.get("defeated") is Array:
 			GameState.current_run["defeated"].append(_dungeon_context["enemy_id"])
 		back.text = Loc.pick("Weiter", "Continue")
-		GameState.kampf_abschluss = _finalize_reward  # Fenster-X: Sieg bleibt
+		GameState.kampf_abschluss = func() -> void: pass  # Fenster-X: Sieg und Beute bleiben
+		# Nach einem Boss zeigt der Dungeon das Rastlager bzw. das Ende der
+		# Portal-Karte (current_run["boss_defeated"]).
 		back.pressed.connect(func() -> void:
-			GameState.kampf_abschluss = Callable()
-			_finalize_reward()
 			Blende.zu(DUNGEON_SCENE, Blende.Art.ORT))
 	else:
-		# Wipe: zurück in die Stadt, die Karte bleibt erhalten (siehe Design) —
-		# nur der laufende Besuch (besiegte Gegner etc.) geht verloren. Der
-		# Bildschirm sagt das, solange der Lauf samt Bilanz noch besteht.
+		# Wipe: zurück in die Stadt. Der Lauf endet, auch aus einer Portal-Karte
+		# heraus; XP, Beute und die Einstiege bleiben. Der Bildschirm sagt das,
+		# solange der Lauf samt Bilanz noch besteht.
 		for zeile in GameState.niederlage_zeilen():
 			var zeile_label := Label.new()
 			zeile_label.text = zeile
@@ -1905,12 +1878,10 @@ func _on_battle_ended(victory: bool) -> void:
 	var pages: Array[VBoxContainer] = [box]
 	if level_box.get_child_count() > 0:
 		pages.append(level_box)
-	if reward_box.get_child_count() > 0:
-		pages.append(reward_box)
 	# Alle Seiten liegen übereinander im Panel: leere/verdeckte ausblenden und
 	# Mausklicks durchlassen — sonst schluckte eine leere Seite obendrauf
 	# jeden Klick auf „Weiter“ (Spieltest 2026-10-19).
-	for seite in [box, level_box, reward_box]:
+	for seite in [box, level_box]:
 		seite.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		seite.visible = seite == pages[0]
 	for i in pages.size() - 1:
@@ -1974,7 +1945,7 @@ func _aufstieg_feiern(helden: Array[Combatant], fenster: Control) -> void:
 
 
 ## Beute-Zeile im Sieg-Fenster: kleines Icon links neben dem Text (Symbol
-## für Gold/Medaille/Schatzkarte, sonst Ausrüstung bzw. Material). Ohne
+## für Gold/Medaille, sonst Ausrüstung bzw. Material). Ohne
 ## Studio (Headless-Tests ohne Bühne) nur der Text. Die Icon-Texturen kommen
 ## erst im nächsten Bild (_beute_icons_setzen): der Fensteraufbau mit vielen
 ## Drops bleibt so schnell wie ohne Icons.
@@ -2031,94 +2002,15 @@ func _beute_icons_setzen() -> void:
 			start = Time.get_ticks_usec()
 
 
-## Boss besiegt: ZWEI Belohnungskarten zur Wahl — die Stufe rollt gewichtet
-## −2..+5 um die abgeschlossene Karte, im Schnitt geht es also bergauf.
-## „Weiter“ ohne Wahl nimmt automatisch die höhere Stufe. Mit Serie fällt je
-## Stufe die schlechteste Kartenstufe weg, gerechnet ab der Gegnerstufe der
-## besiegten Boss-Ebene (CardFactory.belohnung_stufen).
-var _reward_choices: Array[DungeonCard] = []
-
-
-func _offer_reward_choice(box: VBoxContainer) -> void:
-	var run_card: DungeonCard = GameState.current_run["card"]
-	var serie := GameState.serie()
-	var erreicht := DungeonGenerator.gegner_stufe(run_card, int(GameState.current_run.get("floor", 0)))
-	_reward_choices = [CardFactory.make_reward(run_card, serie, erreicht),
-		CardFactory.make_reward(run_card, serie, erreicht)]
-	box.add_child(Bildschirm.fenster_titel(Loc.pick("Belohnungskarte wählen", "Choose a reward map")))
-	if serie > 0:
-		var serien_label := Label.new()
-		serien_label.text = Loc.pick("Serie %d: Belohnungskarten ab Stufe %d", "Streak %d: reward maps from tier %d") \
-			% [serie, CardFactory.belohnung_ab_stufe(run_card, serie, erreicht)]
-		serien_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		serien_label.add_theme_color_override("font_color", UiTheme.INFO)
-		box.add_child(serien_label)
-	# Lagerstand vorher sichtbar, nur als Zahl (keine Warnung): bei vollem
-	# Lager verfällt die gewählte Karte (Design, siehe GameState.add_card).
-	var lager := Label.new()
-	lager.text = lager_text(GameState.cards.size(), GameState.card_capacity)
-	lager.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(lager)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_child(row)
-	for card in _reward_choices:
-		var button := Button.new()
-		# Alles Wichtige auf dem Knopf (Tooltips sieht man per Tastatur nicht):
-		# Seltenheit (Farbe), Legacy-Boss, Affixe mit Wirkung, Sonderregel.
-		button.text = "\n".join(_belohnung_zeilen(card))
-		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		button.custom_minimum_size = Vector2(300, 0)
-		var farbe: Color = LootGenerator.RARITY_COLORS[card.card_rarity]
-		for stil in ["font_color", "font_hover_color", "font_focus_color"]:
-			button.add_theme_color_override(stil, farbe)
-		button.pressed.connect(func() -> void:
-			_pick_reward(card)
-			for child in row.get_children():
-				child.disabled = true
-			button.text = "[OK] " + button.text)
-		row.add_child(button)
-
-
-## Lagerstand über der Belohnungswahl: „Kartenlager: 25/25 (voll)“.
-static func lager_text(belegt: int, plaetze: int) -> String:
-	var text := Loc.pick("Kartenlager: %d/%d", "Map storage: %d/%d") % [belegt, plaetze]
-	if belegt >= plaetze:
-		text += Loc.pick(" (voll)", " (full)")
-	return text
-
-
-## Zeilen eines Belohnungs-Knopfs: Kopf, Stufe/Biom, Legacy-Boss, Affixe, Sonderregel.
-static func _belohnung_zeilen(card: DungeonCard) -> Array[String]:
-	var zeilen: Array[String] = [CardFactory.karten_kopf(card),
-		Loc.pick("Stufe %d · %s", "Tier %d · %s") % [card.tier, CardFactory.biome_name(card.biome)]]
-	if card.legendary:
-		zeilen.append(Loc.pick("Legacy-Boss Lv %d", "Legacy boss Lv %d") % CardFactory.legacy_boss_level(card))
-	var affixe := CardFactory.affix_texte(card)
-	if not affixe.is_empty():
-		zeilen.append(", ".join(affixe))
-	if card.sonderregel != &"":
-		zeilen.append(Sonderregeln.zeile(card))
-	return zeilen
-
-
-func _pick_reward(card: DungeonCard) -> void:
-	GameState.current_run["reward"] = card
-	GameState.current_run["reward_added"] = GameState.add_card(card)
-	_reward_choices.clear()
-	Sfx.play(&"bestaetigen")
-
-
-## „Weiter“ ohne Wahl: automatisch die Karte mit der höheren Stufe nehmen.
-func _finalize_reward() -> void:
-	if _reward_choices.is_empty():
+## Boss besiegt, im Haupt-Dungeon wie im Portal: Boss-Merker des Laufs,
+## Einstieg, Echo, Chronik und Boss-Aufträge — einmal je Boss. Beute und
+## Buchung entstehen im selben Bild: Ein Spielstand enthält beides oder nichts.
+func _boss_sieg_buchen(karte: DungeonCard, ebene: int, stufe: int) -> void:
+	if GameState.current_run.get("boss_defeated", false):
 		return
-	var best: DungeonCard = _reward_choices[0]
-	for card in _reward_choices:
-		if card.tier > best.tier:
-			best = card
-	_pick_reward(best)
+	GameState.current_run["boss_defeated"] = true
+	GameState.boss_besiegt(ebene)
+	GameState.note_boss_cleared(karte.biome, stufe)
 
 
 # --- UI-Aufbau --------------------------------------------------------------
@@ -2126,8 +2018,9 @@ func _finalize_reward() -> void:
 func _build_layout() -> void:
 	# Biom-Stil mit der Varianten-Abwandlung der Karte (BiomStil.fuer_karte).
 	var stil := DungeonWelt3D.biom_stil(Enums.Biome.FOREST)
-	if GameState.current_run.has("card"):
-		stil = DungeonWelt3D.karten_stil(GameState.current_run["card"])
+	var karte := GameState.current_run.get("card") as DungeonCard
+	if karte != null:
+		stil = DungeonWelt3D.karten_stil(karte)
 	_buehne = KampfBuehne3D.new()
 	add_child(_buehne)
 	_buehne.aufbauen(stil)

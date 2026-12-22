@@ -5,12 +5,15 @@ extends RefCounted
 ## dagegen), holt beim Händler feste Belohnungen ab — eine je Stufe.
 
 ## [Schwelle, Belohnung] — nach der letzten alle DANACH_ALLE eine Regelrune.
+## Der Index steht im Spielstand (GameState.medaillen_stufen): Reihenfolge und
+## Schwellen nicht umstellen.
 const STUFEN := [
-	[5, &"lager"], [10, &"rune_episch"], [20, &"schatzkarte"], [30, &"rune_regel"],
-	[50, &"rune_legendaer"], [75, &"lager"], [100, &"rune_regel"],
+	[5, &"goldbeutel"], [10, &"rune_episch"], [20, &"materialbuendel"], [30, &"rune_regel"],
+	[50, &"rune_legendaer"], [75, &"goldbeutel"], [100, &"rune_regel"],
 ]
 const DANACH_ALLE := 50
-const LAGER_PLAETZE := 5
+const GOLDBEUTEL_BASIS := 60  ## Grundwert für Scaling.gold_preis
+const BUENDEL_MENGE := 5
 
 
 static func schwelle(index: int) -> int:
@@ -25,12 +28,34 @@ static func belohnung(index: int) -> StringName:
 	return &"rune_regel"
 
 
-static func text(art: StringName) -> String:
+## Gold eines Goldbeutels auf diesem Party-Schnitt.
+static func gold_betrag(level: int) -> int:
+	return Scaling.gold_preis(GOLDBEUTEL_BASIS, maxi(1, level))
+
+
+## Material eines Materialbündels: das erste der höchsten Werkstoff-Stufe auf
+## diesem Party-Schnitt, in der Reihenfolge der Bibliothek (Runen und Splitter
+## zählen nicht).
+static func buendel_material(level: int) -> StringName:
+	var stufe := MaterialLibrary.stufe_fuer_karte(maxi(1, level))
+	for id: StringName in MaterialLibrary.MATERIALS:
+		if MaterialLibrary.stufe(id) == stufe and MaterialLibrary.art(id) not in [&"rune", &"splitter"]:
+			return id
+	return &"eisenerz"
+
+
+## Belohnungstext; mit level (Party-Schnitt) nennen Goldbeutel und
+## Materialbündel ihren Inhalt.
+static func text(art: StringName, level := 0) -> String:
 	match art:
-		&"lager":
-			return Loc.pick("+%d Plätze im Kartenlager", "+%d map storage slots") % LAGER_PLAETZE
-		&"schatzkarte":
-			return Loc.pick("Schatzkarte (episch oder legendär)", "Treasure map (epic or legendary)")
+		&"goldbeutel":
+			if level <= 0:
+				return Loc.pick("Goldbeutel", "Bag of gold")
+			return Loc.pick("%s Gold", "%s gold") % Loc.ganzzahl(gold_betrag(level))
+		&"materialbuendel":
+			if level <= 0:
+				return Loc.pick("Materialbündel", "Material bundle")
+			return "%d× %s" % [BUENDEL_MENGE, MaterialLibrary.display_name(buendel_material(level))]
 	return MaterialLibrary.display_name(art)
 
 
@@ -38,28 +63,20 @@ static func abholbar(gesamt: int, abgeholt: int) -> bool:
 	return gesamt >= schwelle(abgeholt)
 
 
-## Ist die nächste Stufe erreicht, aber ihre Schatzkarte hat keinen Platz im
-## Kartenlager? Dann wartet die Stufe (sie bleibt abholbar), statt dass die
-## Karte ersatzlos verfällt — ein volles Lager ist ein Normalzustand.
-static func wartet_auf_platz(state: Node) -> bool:
-	var index: int = state.medaillen_stufen
-	return abholbar(state.medaillen_gesamt, index) and belohnung(index) == &"schatzkarte" \
-		and state.cards.size() >= state.card_capacity
-
-
 ## Holt die nächste Stufe ab (state = GameState). Gibt den Belohnungstext
-## zurück, leer wenn noch nicht erreicht oder die Stufe auf Platz wartet.
+## zurück, leer wenn noch nicht erreicht.
 static func abholen(state: Node) -> String:
 	var index: int = state.medaillen_stufen
-	if not abholbar(state.medaillen_gesamt, index) or wartet_auf_platz(state):
+	if not abholbar(state.medaillen_gesamt, index):
 		return ""
 	var art := belohnung(index)
+	var level: int = state.average_party_level()
 	match art:
-		&"lager":
-			state.card_capacity += LAGER_PLAETZE
-		&"schatzkarte":
-			state.add_card(CardFactory.make_schatzkarte(maxi(1, roundi(state.average_party_level()))))
+		&"goldbeutel":
+			state.gold += gold_betrag(level)
+		&"materialbuendel":
+			state.add_material(buendel_material(level), BUENDEL_MENGE)
 		_:
 			state.add_material(art, 1)
 	state.medaillen_stufen = index + 1
-	return text(art)
+	return text(art, level)

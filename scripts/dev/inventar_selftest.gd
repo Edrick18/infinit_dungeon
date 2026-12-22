@@ -2,9 +2,9 @@ extends SceneTree
 ## Headless-Selbsttest für Paket „Bedienung und Inventar“: Taschenlimit mit
 ## Warteliste (auch speichern/laden), „Gewöhnliche verkaufen“, das Taschen-
 ## voll-Fenster, Inventar per Tastatur (Fokus, E wählt/legt an, Auswahl ohne
-## Neuaufbau, Seiten), zweiter Klick beim Verkaufen und Karten-Löschen, das
-## Notiz-Fenster (Strg+Enter), die Belohnungs-Knöpfe und die gekürzte
-## Knopfliste der KI-Brücke.
+## Neuaufbau, Seiten), zweiter Klick beim Verkaufen, die Medaillen-Stufen beim
+## Händler, das Zurück-Ziel des Inventars und die gekürzte Knopfliste der
+## KI-Brücke.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/inventar_selftest.gd
 ##
 ## Szenen greifen auf Autoloads zu: sie werden erst nach dem ersten Bild per
@@ -34,15 +34,13 @@ func _initialize() -> void:
 		_test_fund_marken(gs)
 		_test_gast_beute(gs)
 		await _test_gast_helden_gesperrt(gs)
-		await _test_wunschkarte_lager_voll(gs)
-		await _test_stufe_lager_voll(gs)
+		await _test_medaillen_stufen(gs)
 		await _test_traenke_ergebnis(gs)
 		await _test_heldenleiste_zustand(gs)
 		await _test_traenke_umpacken(gs)
 		await _test_fokus_nach_kauf(gs)
 		await _test_bedienung_pruefung(gs)
-		await _test_kartenlager(gs)
-		_test_belohnungs_knoepfe()
+		_test_zurueck_ziel()
 		await _test_ki_knopfliste()
 		_test_ki_nur_quelltext(gs)
 	failures += waechter.fehler_melden()
@@ -763,79 +761,67 @@ func _test_gast_helden_gesperrt(gs: Node) -> void:
 	gast.remove_meta(&"guest_peer")
 
 
-## Händler: Medaillen-Tausch „Wunsch-Karte“ bei vollem Kartenlager ist
-## gesperrt — keine Medaillen weg, keine verfallene Karte.
-func _test_wunschkarte_lager_voll(gs: Node) -> void:
-	print("Händler: Wunsch-Karte bei vollem Kartenlager:")
+## Händler: Goldbeutel und Materialbündel der Medaillen-Stufen. Die Zeile nennt
+## den Inhalt, „Abholen“ schreibt genau ihn gut, eine nicht erreichte Stufe
+## bleibt gesperrt, und jede Stufe gibt es einmal.
+func _test_medaillen_stufen(gs: Node) -> void:
+	print("Händler: Medaillen-Stufen Goldbeutel und Materialbündel:")
 	gs.party = TestContent.make_party()
-	var karten_vorher: Array = gs.cards.duplicate()
-	gs.cards.clear()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
-	while gs.cards.size() < gs.card_capacity:
-		gs.cards.append(CardFactory.make_card(1, rng))
-	var medaillen_vorher: int = gs.medals
-	gs.medals = 9
-	var shop: Node = load("res://scenes/hub/shop_scene.tscn").instantiate()
-	root.add_child(shop)
-	await _bilder(3)
-	var knopf: Button = null
-	for b in shop.find_children("*", "Button", true, false):
-		if (b as Button).text.begins_with(Loc.pick("5 Medaillen", "5 medals")):
-			knopf = b
-	_check(knopf != null and knopf.disabled, "Wunsch-Karte gesperrt, solange das Lager voll ist (%s)" % [knopf.text if knopf else "-"])
-	if knopf != null:
-		knopf.pressed.emit()  # auch erzwungen: nichts passiert
-	_check(gs.medals == 9 and gs.cards.size() == gs.card_capacity, "keine Medaillen abgezogen")
-	shop.queue_free()
-	await _bilder(2)
-	gs.medals = medaillen_vorher
-	gs.cards.clear()
-	gs.cards.append_array(karten_vorher)
-
-
-## Händler: Medaillen-Stufe „Schatzkarte“ bei vollem Kartenlager — der Knopf
-## ist gesperrt und nennt den Zustand; die Stufe bleibt abholbar und klappt,
-## sobald ein Platz frei ist.
-func _test_stufe_lager_voll(gs: Node) -> void:
-	print("Händler: Stufe „Schatzkarte“ bei vollem Kartenlager:")
-	gs.party = TestContent.make_party()
-	var karten_vorher: Array = gs.cards.duplicate()
 	var gesamt_vorher: int = gs.medaillen_gesamt
 	var stufen_vorher: int = gs.medaillen_stufen
-	gs.cards.clear()
-	while gs.cards.size() < gs.card_capacity:
-		gs.cards.append(CardFactory.make_starter_card())
-	gs.medaillen_gesamt = 20
-	gs.medaillen_stufen = 2
+	var medaillen_vorher: int = gs.medals
+	var gold_vorher: int = gs.gold
+	var level: int = gs.average_party_level()
+	var material := MedaillenStufen.buendel_material(level)
+	var material_vorher: int = int(gs.materials.get(material, 0))
+	gs.gold = 100
+	gs.medals = 9
+	gs.medaillen_gesamt = 5
+	gs.medaillen_stufen = 0
 	var shop: Node = load("res://scenes/hub/shop_scene.tscn").instantiate()
 	root.add_child(shop)
 	await _bilder(3)
 	shop._open_section(&"medaillen")
 	await _bilder(1)
+	_check(_knopf_mit(shop, [Loc.pick("5 Medaillen", "5 medals")]) == null, "kein Tausch gegen Wunsch-Karten mehr")
 	# Der erste „Abholen“-Knopf der Medaillen-Liste gehört zu den Medaillen-Stufen.
-	var knopf := _knopf_mit(shop._medal_list, [Loc.pick("Abholen", "Claim")])
-	_check(knopf != null and knopf.disabled and knopf.text.contains(Loc.pick("Kartenlager voll", "map storage full")),
-		"Abholen gesperrt mit Zustandstext (%s)" % [knopf.text if knopf else "-"])
-	if knopf != null:
-		knopf.pressed.emit()  # auch erzwungen: nichts verfällt
-	_check(gs.medaillen_stufen == 2 and gs.cards.size() == gs.card_capacity, "die Stufe bleibt offen, keine Karte verfallen")
-	gs.cards.pop_back()
-	shop._refresh()
-	await _bilder(2)
-	knopf = _knopf_mit(shop._medal_list, [Loc.pick("Abholen", "Claim")])
-	_check(knopf != null and not knopf.disabled and knopf.text == Loc.pick("Abholen", "Claim"),
-		"ein Platz frei: Abholen wieder bedienbar (%s)" % [knopf.text if knopf else "-"])
+	var abholen: Array = [Loc.pick("Abholen", "Claim")]
+	var knopf := _knopf_mit(shop._medal_list, abholen)
+	var betrag := MedaillenStufen.gold_betrag(level)
+	_check(_label_texte(shop._medal_list).contains("5 » " + Loc.pick("%s Gold", "%s gold") % Loc.ganzzahl(betrag)),
+		"die Zeile der ersten Stufe nennt den Goldbetrag (%d)" % betrag)
+	_check(knopf != null and not knopf.disabled, "5 Medaillen gesammelt: Abholen bedienbar")
 	if knopf != null:
 		knopf.pressed.emit()
 		await _bilder(2)
-	_check(gs.medaillen_stufen == 3 and gs.cards.size() == gs.card_capacity, "Schatzkarte liegt im Lager, Stufe abgeholt")
+	_check(gs.gold == 100 + betrag and gs.medaillen_stufen == 1 and gs.medals == 9,
+		"Goldbeutel: genau dieser Betrag gutgeschrieben, keine Medaille abgezogen (%d Gold)" % gs.gold)
+	knopf = _knopf_mit(shop._medal_list, abholen)
+	_check(knopf != null and knopf.disabled, "die nächste Stufe (10) ist noch gesperrt")
+	if knopf != null:
+		knopf.pressed.emit()  # auch erzwungen: nichts passiert
+		await _bilder(2)
+	_check(gs.medaillen_stufen == 1 and gs.gold == 100 + betrag, "erzwungener Druck holt nichts ab")
+	gs.medaillen_gesamt = 20
+	gs.medaillen_stufen = 2
+	shop._refresh()
+	await _bilder(2)
+	var buendel := "%d× %s" % [MedaillenStufen.BUENDEL_MENGE, MaterialLibrary.display_name(material)]
+	_check(_label_texte(shop._medal_list).contains("20 » " + buendel), "die Zeile des Materialbündels nennt Menge und Werkstoff (%s)" % buendel)
+	knopf = _knopf_mit(shop._medal_list, abholen)
+	_check(knopf != null and not knopf.disabled, "Materialbündel abholbar")
+	if knopf != null:
+		knopf.pressed.emit()
+		await _bilder(2)
+	_check(int(gs.materials.get(material, 0)) == material_vorher + MedaillenStufen.BUENDEL_MENGE
+		and gs.medaillen_stufen == 3, "Materialbündel liegt bei den Werkstoffen, Stufe abgeholt")
 	shop.queue_free()
 	await _bilder(2)
 	gs.medaillen_gesamt = gesamt_vorher
 	gs.medaillen_stufen = stufen_vorher
-	gs.cards.clear()
-	gs.cards.append_array(karten_vorher)
+	gs.medals = medaillen_vorher
+	gs.gold = gold_vorher
+	gs.materials[material] = material_vorher
 
 
 ## Wartet die Verzögerung der Tooltip-Tafel ab (echte Zeit, wie die Tafel).
@@ -1202,7 +1188,7 @@ func _test_traenke_umpacken(gs: Node) -> void:
 		"„Zurück in den Vorrat“: ein Trank zurück, Fokus bleibt")
 
 	# Im Dungeon: kein Vorrat, kein Zurücklegen — Geben und Benutzen gehen weiter.
-	gs.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	gs.current_run = TestContent.lauf_dict()
 	szene._refresh()
 	await _bilder(2)
 	_check(not szene._vorrat_tafel.visible and _trank_knoepfe(szene, "vorrat:").is_empty()
@@ -1492,74 +1478,10 @@ func _test_bedienung_pruefung(gs: Node) -> void:
 	await _bilder(2)
 
 
-func _test_kartenlager(gs: Node) -> void:
-	print("Kartenlager: Löschen mit Rückfrage, Notiz per Tastatur:")
-	var karte_a := CardFactory.make_starter_card()
-	var karte_b := CardFactory.make_starter_card()
-	var karten: Array[DungeonCard] = [karte_a, karte_b]
-	gs.cards = karten
-	gs.card_archive.clear()
-	gs.current_run = {}
-	var szene = load("res://scenes/hub/card_storage.tscn").instantiate()
-	root.add_child(szene)
-	await _bilder(2)
-	# Kacheln links, Angaben und Knöpfe der gewählten Karte rechts.
-	var kacheln: Array[Button] = szene._kacheln()
-	_check(kacheln.size() == 2 and kacheln[0].has_focus(), "zwei Kacheln, die erste hat den Fokus")
-	kacheln[1].grab_focus()
-	await _bilder(1)
-	_check(szene._gewaehlt == karte_b, "Fokus auf einer Kachel zeigt diese Karte")
-	kacheln[1].pressed.emit()
-	await _bilder(1)
-	var am_fokus := root.gui_get_focus_owner() as Button
-	_check(am_fokus != null and am_fokus.text == Loc.pick("Betreten", "Enter"), "E auf der Kachel springt auf „Betreten“")
-	var loeschen := _knopf_mit(szene._detail, ["Löschen", "Delete"])
-	_check(loeschen != null, "Löschen-Knopf da")
-	if loeschen != null:
-		loeschen.pressed.emit()
-		_check(gs.cards.size() == 2 and loeschen.text == Loc.pick("Wirklich löschen?", "Really delete?"),
-			"erster Klick fragt nur nach")
-		loeschen.pressed.emit()
-		await _bilder(2)
-		_check(gs.cards.size() == 1, "zweiter Klick löscht")
-	# Notiz-Fenster: Fokus gesperrt, Strg+Enter speichert.
-	var karte: DungeonCard = gs.cards[0]
-	szene._notiz_bearbeiten(karte)
-	await _bilder(2)
-	var feld: TextEdit = szene.find_children("*", "TextEdit", true, false)[0]
-	var zeilen_knopf := _knopf_mit(szene._detail, ["Betreten", "Enter"])
-	_check(zeilen_knopf != null and zeilen_knopf.focus_mode == Control.FOCUS_NONE, "Fokus im Notiz-Fenster gesperrt")
-	feld.text = "Runen-Farm"
-	var taste := InputEventKey.new()
-	taste.keycode = KEY_ENTER
-	taste.ctrl_pressed = true
-	taste.pressed = true
-	feld.gui_input.emit(taste)
-	await _bilder(2)
-	_check(karte.notiz == "Runen-Farm", "Strg+Enter speichert die Notiz")
-	zeilen_knopf = _knopf_mit(szene._detail, ["Betreten", "Enter"])
-	_check(zeilen_knopf != null and zeilen_knopf.focus_mode != Control.FOCUS_NONE, "Sperre nach dem Speichern frei")
-	_check(szene.find_children("*", "TextEdit", true, false).is_empty(), "Notiz-Fenster geschlossen")
-	szene.queue_free()
-	await _bilder(2)
-
-
-func _test_belohnungs_knoepfe() -> void:
-	print("Belohnungskarte: alles auf dem Knopf:")
-	var karte := CardFactory.make_starter_card()
-	karte.card_rarity = Enums.Rarity.EPIC
-	karte.legendary = true
-	karte.card_affix_ids = [&"gefaehrlich"]
-	var zeilen: Array[String] = load("res://scripts/ui/battle_scene.gd")._belohnung_zeilen(karte)
-	var text := "\n".join(zeilen)
-	_check(text.contains("[%s]" % LootGenerator.rarity_name(Enums.Rarity.EPIC)), "Seltenheit im Kopf")
-	_check(text.contains("[LEGACY]") and text.contains("Lv %d" % CardFactory.legacy_boss_level(karte)), "Legacy und Boss-Lv")
-	_check(text.contains(CardFactory.card_affix_desc(&"gefaehrlich")), "Affix mit Wirkung")
-	var battle_skript = load("res://scripts/ui/battle_scene.gd")
-	_check(battle_skript.lager_text(12, 25).ends_with("12/25"), "Kartenlager: nur die Zahl")
-	_check(battle_skript.lager_text(25, 25) == Loc.pick("Kartenlager: 25/25 (voll)", "Map storage: 25/25 (full)"),
-		"volles Lager sachlich vermerkt, ohne Warnung")
-	# Zurück-Knopf im Inventar nennt das echte Ziel (Taschen-voll-Fenster in der Stadt).
+## Der Zurück-Knopf im Inventar nennt das echte Ziel (Taschen-voll-Fenster in
+## der Stadt).
+func _test_zurueck_ziel() -> void:
+	print("Inventar: Zurück-Ziel:")
 	var inventar_skript = load("res://scripts/ui/inventory_scene.gd")
 	_check(inventar_skript.ziel_name("res://scenes/hub/shop_scene.tscn") == Loc.pick("Händler", "Merchant")
 		and inventar_skript.ziel_name("res://scenes/hub/smith.tscn") == Loc.pick("Schmiede", "Smithy")

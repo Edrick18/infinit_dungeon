@@ -73,7 +73,16 @@ func _test_wuerfeln() -> void:
 	_check(zaehler.size() == auf_stufe_10.size(), "alle %d Regeln der Stufe 10 kommen vor (%s)" % [auf_stufe_10.size(), zaehler])
 	_check(gesamt > 100 and gesamt < 400, "etwa jede 10. Karte ab Stufe 3 ist besonders (%d von 2000)" % gesamt)
 	_check(unter_stufe == 0, "unter Stufe 3 keine Sonderregel")
-	_check(CardFactory.make_starter_card().sonderregel == &"", "Startkarte ohne Sonderregel")
+	var haupt_ohne := true
+	for ebene in 200:
+		var haupt := TestContent.haupt_karte(ebene)
+		haupt_ohne = haupt_ohne and haupt.sonderregel == &"" and haupt.sonderregel_2 == &"" and haupt.card_affix_ids.is_empty()
+	_check(haupt_ohne, "Haupt-Dungeon: keine Sonderregel und keine Karten-Affixe (200 Ebenen), das gibt es nur in Portalen")
+	var portal_mit := 0
+	for i in 400:
+		if PortalKarte.fuer_portal(1000 + i, 60).sonderregel != &"":
+			portal_mit += 1
+	_check(portal_mit > 10, "Portal-Karten tragen Sonderregeln (%d von 400)" % portal_mit)
 	var sturm := _karte(Sonderregeln.ELEMENTARSTURM)
 	_check(Sonderregeln.text_von(sturm).contains(BlockLibrary.element_block(Enums.Element.ICE).display_name),
 		"Elementarsturm nennt sein Element: %s" % Sonderregeln.text_von(sturm))
@@ -88,7 +97,7 @@ func _test_speichern() -> void:
 	var alt := card.to_dict()
 	alt.erase("sonderregel")
 	alt.erase("sonder_element")
-	_check(DungeonCard.from_dict(alt).sonderregel == &"", "alte Karten ohne Feld » keine Sonderregel")
+	_check(DungeonCard.from_dict(alt).sonderregel == &"", "Karte ohne Feld (Netz, alter Lauf) » keine Sonderregel")
 
 
 func _test_gegner() -> void:
@@ -244,7 +253,7 @@ func _test_kampfregeln_wuerfeln() -> void:
 	for regel in Sonderregeln.ALLE:
 		var t: Array = Sonderregeln.TEXTE.get(regel, [])
 		_check_still(t.size() == 4 and not String(t[2]).is_empty() and not String(t[3]).is_empty(), "Texte DE+EN für %s" % regel)
-	# Speichern: zweite Regel übersteht den Rundweg, alte Karten haben keine.
+	# Speichern (Portal-Karte im Lauf): zweite Regel übersteht den Rundweg.
 	var card := _karte(Sonderregeln.AUSWEGLOS)
 	card.sonderregel_2 = Sonderregeln.POLARITAET
 	var kopie := DungeonCard.from_dict(JSON.parse_string(JSON.stringify(card.to_dict())))
@@ -252,7 +261,7 @@ func _test_kampfregeln_wuerfeln() -> void:
 		"zwei Regeln überstehen den Speicher-Rundweg")
 	var alt := card.to_dict()
 	alt.erase("sonderregel_2")
-	_check(DungeonCard.from_dict(alt).sonderregel_2 == &"", "alte Karten ohne Feld » keine zweite Regel")
+	_check(DungeonCard.from_dict(alt).sonderregel_2 == &"", "Karte ohne Feld » keine zweite Regel")
 	# Anzeige: beide Regeln mit Namen und Text, in beiden Sprachen.
 	var zeile := Sonderregeln.zeile(card)
 	_check(zeile.contains("Ausweglos: Fliehen") and zeile.contains("Polarität: Element-Schwächen"),

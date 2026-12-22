@@ -1,14 +1,16 @@
 class_name MerchantOrders
 extends RefCounted
-## Händler-Aufträge: 3 rotierende Aufgaben mit Gold, Materialien oder einer
-## WUNSCH-KARTE als Belohnung — gibt gezielten Farm-Loops eine Struktur.
-## Arten: Material liefern (deliver), N Gegner besiegen (hunt), Biom-Karte
-## abschließen (clear) und — mit Bezug zum Bestiarium (2026-11-02) —
-## N Gegner eines Grundtyps (hunt_type), Elite mit Merkmal (elite),
-## Eigenheit auslösen (eigenheit) und einen bestimmten Boss eines Bioms ab
-## Stufe N (boss).
-## Ziele kommen nur aus Gegnern, die auf Karten um den Party-Schnitt
-## vorkommen; Eigenheiten nur bekannte oder dort vorkommende.
+## Händler-Aufträge: 3 rotierende Aufgaben mit Gold oder Materialien als
+## Belohnung — gibt gezielten Farm-Loops eine Struktur.
+## Arten: Material liefern (deliver), N Gegner besiegen (hunt), einen
+## beliebigen Boss eines Bioms ab Stufe N besiegen (clear) und — mit Bezug zum
+## Bestiarium (2026-11-02) — N Gegner eines Grundtyps (hunt_type), Elite mit
+## Merkmal (elite), Eigenheit auslösen (eigenheit) und einen bestimmten Boss
+## eines Bioms ab Stufe N (boss). Bosse zählen im Haupt-Dungeon und in Portalen.
+## Die Welt des Haupt-Dungeons steht fest. Biome, Grundtypen, Merkmale,
+## Eigenheiten, Bosse und Mindeststufen kommen deshalb nur aus Ebenen, die der
+## Spieler vom aktuellen Stand aus erreicht (ziel_ebenen). Portale sind Zufall
+## und zählen dafür nicht.
 
 const ORDER_SLOTS := 3
 
@@ -22,12 +24,24 @@ const ARTEN := [
 const ARTEN_AB := {"elite": 3, "boss": 3, "eigenheit": 2}
 ## Gold-Belohnung je Art (Mühe), Faktor auf den Grundwert.
 const GOLD_FAKTOR := {"hunt_type": 1.3, "elite": 1.5, "eigenheit": 1.4, "boss": 2.0}
+## Arten, die nur ein Boss erfüllt; alle anderen brauchen normale Gegner.
+const BOSS_ARTEN := ["clear", "boss"]
+## Ziele kommen aus dem Abschnitt (zwei normale Ebenen + Boss) des Einstiegs,
+## der zum Party-Schnitt passt, aus so vielen Abschnitten davor …
+const ABSCHNITTE_DAVOR := 2
+## … und so vielen dahinter (9 Ebenen).
+const ABSCHNITTE_TIEFER := 3
+
+## Aus der festen Welt abgelesen und gemerkt, solange das Programm läuft.
+static var _block_karten: Dictionary = {}   ## Block » Karte seiner letzten Ebene
+static var _ebenen_bosse: Dictionary = {}   ## Boss-Ebene (Index) » Grundtyp
+static var _ebenen_gruppen: Dictionary = {} ## normale Ebene (Index) » {"typen", "merkmale"}
 
 
-## state (optional): GameState — für bekannte Eigenheiten.
+## state (optional): GameState, für den tiefsten Einstieg.
 static func make_order(avg_level: int, rng: RandomNumberGenerator, state: Node = null) -> Dictionary:
 	var art := _art_wuerfeln(avg_level, rng)
-	var order := _ziel_wuerfeln(art, avg_level, rng, state)
+	var order := _ziel_wuerfeln(art, avg_level, rng, ziel_ebenen(avg_level, state))
 	if order.is_empty():
 		order = {"type": "hunt", "count": rng.randi_range(6, 11), "progress": 0}
 	order["reward"] = _roll_reward(avg_level, rng, float(GOLD_FAKTOR.get(order["type"], 1.0)))
@@ -43,46 +57,73 @@ static func _art_wuerfeln(avg_level: int, rng: RandomNumberGenerator) -> String:
 	return "hunt"
 
 
-## Biome, deren Karten es um den Party-Schnitt gibt.
-static func biome_fuer(avg_level: int) -> Array:
-	var pool: Array = []
-	for biome in CardFactory.BIOME_UNLOCK_TIER:
-		if avg_level >= CardFactory.BIOME_UNLOCK_TIER[biome] \
-				and avg_level <= CardFactory.BIOME_RETIRE_TIER[biome]:
-			pool.append(biome)
-	if pool.is_empty():
-		pool.append(Enums.Biome.FOREST)
-	return pool
+# --- Erreichbare Ziele -------------------------------------------------------------
+
+## Erste und letzte Ebene (Index), aus denen neue Ziele kommen. Mitte ist der
+## tiefste offene Einstieg, dessen Gegnerstufe höchstens dem Party-Schnitt
+## entspricht (wie GameState.einstieg_vorgabe). Ohne state gilt jeder als offen.
+static func ziel_ebenen(avg_level: int, state: Node = null) -> Vector2i:
+	var mitte := HauptDungeon.abschnitt_fuer_stufe(avg_level)
+	if state != null:
+		mitte = mini(mitte, HauptDungeon.abschnitt(int(state.tiefste_ebene)))
+	return Vector2i(maxi(0, mitte - ABSCHNITTE_DAVOR) * DungeonGenerator.BOSS_ALLE,
+		(mitte + ABSCHNITTE_TIEFER + 1) * DungeonGenerator.BOSS_ALLE - 1)
 
 
-## Normale Grundtypen, die auf Karten um den Party-Schnitt vorkommen.
-static func grundtypen_fuer(avg_level: int) -> Array[StringName]:
-	var result: Array[StringName] = []
-	for biome in biome_fuer(avg_level):
-		for archetype in EnemyLibrary.archetypes_for_biome(biome, false, maxi(1, avg_level)):
-			if archetype.id != &"mimic" and archetype.id not in result:
-				result.append(archetype.id)
-	return result
+## Niedrigste Gegnerstufe, auf der Aufträge zu normalen Gegnern zählen: Darunter
+## ist die Party weit überlegen und siegt sofort, ganz ohne Kampf.
+static func _kampf_ab_stufe(avg_level: int) -> int:
+	return avg_level - DungeonGenerator.UEBERLEGEN_AB + 1
 
 
-## Eigenheiten, die man als Ziel bekommen kann: bekannte (Bestiarium) oder
-## solche von Grundtypen der erreichbaren Biome.
-static func eigenheiten_fuer(avg_level: int, state: Node = null) -> Array[StringName]:
-	var result: Array[StringName] = []
-	var quellen: Array = []
-	for id in grundtypen_fuer(avg_level):
-		quellen.append(String(id))
-	if state != null and "eigenheit_wissen" in state:
-		for id in state.eigenheit_wissen:
-			quellen.append(String(id))
-	for id in quellen:
-		var eigenheit := Eigenheiten.fuer(StringName(id))
-		if eigenheit != &"" and eigenheit not in result:
-			result.append(eigenheit)
-	return result
+## Eine Karte je Block genügt für Seed und Elite-Merkmale, beides gilt im ganzen
+## Block. Die letzte Ebene, weil die ersten Stufen noch keine Merkmale tragen.
+static func _block_karte(ebene: int) -> DungeonCard:
+	var block := HauptDungeon.block(ebene)
+	if not _block_karten.has(block):
+		_block_karten[block] = HauptDungeon.karte_fuer((block + 1) * HauptDungeon.BLOCK - 1)
+	return _block_karten[block]
 
 
-static func _ziel_wuerfeln(art: String, avg_level: int, rng: RandomNumberGenerator, state: Node) -> Dictionary:
+## Gegnerstufe einer Haupt-Ebene samt Zuschlag der dunklen Ebene.
+static func _gegner_stufe(ebene: int) -> int:
+	var karte := _block_karte(ebene)
+	return HauptDungeon.stufe(ebene) + DungeonGenerator.gegner_stufe(karte, ebene) - karte.tier
+
+
+static func _boss_auf(ebene: int) -> StringName:
+	if not _ebenen_bosse.has(ebene):
+		_ebenen_bosse[ebene] = HauptDungeon.boss_figur_id(ebene)
+	return _ebenen_bosse[ebene]
+
+
+## Grundtypen und Elite-Merkmale, die auf einer normalen Ebene wirklich stehen:
+## aus ihren ersten Gruppen, gebaut wie im Spiel (DungeonScene._start_battle).
+## Was der Pool nur erlaubt, kann in den fest gewürfelten Gruppen fehlen. Arenen
+## bleiben leer, ihre Wellen zählen anders.
+static func _gruppen_auf(ebene: int) -> Dictionary:
+	if _ebenen_gruppen.has(ebene):
+		return _ebenen_gruppen[ebene]
+	var typen: Array[StringName] = []
+	var merkmale: Array[StringName] = []
+	var karte := HauptDungeon.karte_fuer(ebene)
+	if DungeonGenerator.ebenen_art(karte, ebene) != DungeonGenerator.EbenenArt.ARENA:
+		for id in DungeonGenerator.gruppen_auf(karte, ebene):
+			var rng := RandomNumberGenerator.new()
+			rng.seed = EnemyFactory.encounter_seed(karte, ebene, id)
+			for gegner in EnemyFactory.make_encounter(karte, rng, false, ebene):
+				if gegner.archetype_id not in typen:
+					typen.append(gegner.archetype_id)
+				for merkmal in gegner.merkmale:
+					if merkmal not in merkmale and traegt_merkmal(gegner, merkmal):
+						merkmale.append(merkmal)
+	_ebenen_gruppen[ebene] = {"typen": typen, "merkmale": merkmale}
+	return _ebenen_gruppen[ebene]
+
+
+## Würfelt erst eine Ebene des Bereichs, dann ein Ziel, das es dort gibt. Leer,
+## wenn keine passt.
+static func _ziel_wuerfeln(art: String, avg_level: int, rng: RandomNumberGenerator, bereich: Vector2i) -> Dictionary:
 	match art:
 		"deliver":
 			var mat_ids: Array = MaterialLibrary.basis_ids()
@@ -90,59 +131,99 @@ static func _ziel_wuerfeln(art: String, avg_level: int, rng: RandomNumberGenerat
 				"count": rng.randi_range(3, 6)}
 		"hunt":
 			return {"type": "hunt", "count": rng.randi_range(6, 11), "progress": 0}
-		"clear":
-			var pool := biome_fuer(avg_level)
-			return {"type": "clear", "biome": pool[rng.randi_range(0, pool.size() - 1)],
-				"min_tier": maxi(1, avg_level - 1), "count": 1, "progress": 0}
-		"hunt_type":
-			var typen := grundtypen_fuer(avg_level)
-			if typen.is_empty():
-				return {}
-			return {"type": "hunt_type", "archetype": typen[rng.randi_range(0, typen.size() - 1)],
-				"count": rng.randi_range(3, 6), "progress": 0}
-		"elite":
-			var merkmale: Array[StringName] = []
-			for modifier in EnemyLibrary.all_modifiers():
-				if modifier.min_tier <= avg_level:
-					merkmale.append(modifier.id)
-			if merkmale.is_empty():
-				return {}
-			return {"type": "elite", "modifier": merkmale[rng.randi_range(0, merkmale.size() - 1)],
-				"count": rng.randi_range(1, 3), "progress": 0}
-		"eigenheit":
-			var eigenheiten := eigenheiten_fuer(avg_level, state)
-			if eigenheiten.is_empty():
-				return {}
-			return {"type": "eigenheit", "eigenheit": eigenheiten[rng.randi_range(0, eigenheiten.size() - 1)],
-				"count": rng.randi_range(1, 3), "progress": 0}
-		"boss":
-			var biome := biome_fuer(avg_level)
-			var biome_id: int = biome[rng.randi_range(0, biome.size() - 1)]
-			var min_tier := maxi(1, avg_level - 2)
-			var bosse := EnemyFactory.boss_pool(biome_id as Enums.Biome, min_tier)
-			if bosse.is_empty():
-				return {}
-			return {"type": "boss", "biome": biome_id, "min_tier": min_tier,
-				"archetype": bosse[rng.randi_range(0, bosse.size() - 1)].id, "count": 1, "progress": 0}
+	var ebenen: Array[int] = []
+	for ebene in range(bereich.x, bereich.y + 1):
+		if DungeonGenerator.ist_boss_ebene(null, ebene) == (art in BOSS_ARTEN) \
+				and (art in BOSS_ARTEN or _gegner_stufe(ebene) >= _kampf_ab_stufe(avg_level)):
+			ebenen.append(ebene)
+	while not ebenen.is_empty():
+		var ebene: int = ebenen.pop_at(rng.randi_range(0, ebenen.size() - 1))
+		if art in BOSS_ARTEN:
+			var order := {"type": art, "biome": int(HauptDungeon.biom_fuer(ebene)),
+				"min_tier": HauptDungeon.stufe(ebene), "count": 1, "progress": 0}
+			if art == "boss":
+				order["archetype"] = _boss_auf(ebene)
+			return order
+		var ziele: Array[StringName] = _gruppen_auf(ebene)["merkmale" if art == "elite" else "typen"]
+		if ziele.is_empty():
+			continue
+		var ziel := ziele[rng.randi_range(0, ziele.size() - 1)]
+		match art:
+			"hunt_type":
+				return {"type": "hunt_type", "archetype": ziel, "count": rng.randi_range(3, 6), "progress": 0}
+			"elite":
+				return {"type": "elite", "modifier": ziel, "count": rng.randi_range(1, 3), "progress": 0}
+			"eigenheit":
+				if Eigenheiten.fuer(ziel) != &"":
+					return {"type": "eigenheit", "eigenheit": Eigenheiten.fuer(ziel),
+						"count": rng.randi_range(1, 3), "progress": 0}
 	return {}
+
+
+## Kann es das Ziel des Auftrags auf dieser Ebene geben? Prüft nur Biom, Pool
+## und Merkmale des Blocks, baut also keine Gruppen. Mimics gehören zu keinem
+## Biom, und ihre Eigenheit löst im Kampf nie aus: Beides fehlt hier zu Recht.
+static func _ziel_moeglich(order: Dictionary, ebene: int) -> bool:
+	var biom := HauptDungeon.biom_fuer(ebene)
+	match order["type"]:
+		"clear":
+			return int(biom) == int(order["biome"])
+		"boss":
+			return int(biom) == int(order["biome"]) and _boss_auf(ebene) == order["archetype"]
+		"elite":
+			return HauptDungeon.stufe(ebene) >= EnemyFactory.ELITE_AB_STUFE \
+				and order["modifier"] in _block_karte(ebene).modifier_ids
+	for archetype in EnemyLibrary.archetypes_for_biome(biom, false, _gegner_stufe(ebene)):
+		if (order["type"] == "hunt_type" and archetype.id == order["archetype"]) \
+				or (order["type"] == "eigenheit" and Eigenheiten.fuer(archetype.id) == order["eigenheit"]):
+			return true
+	return false
+
+
+## Lässt sich der Auftrag auf den Haupt-Ebenen 0 bis `bis` erfüllen? Sucht von
+## der tiefsten Ebene aufwärts und endet, sobald die Stufe zu niedrig wird.
+static func erfuellbar(order: Dictionary, avg_level: int, bis: int) -> bool:
+	if order["type"] in ["deliver", "hunt"]:
+		return true
+	var boss_ziel: bool = order["type"] in BOSS_ARTEN
+	var ab_stufe := int(order["min_tier"]) if boss_ziel else _kampf_ab_stufe(avg_level)
+	for ebene in range(bis, -1, -1):
+		if HauptDungeon.stufe(ebene) + 1 < ab_stufe:  # +1: dunkle Ebenen
+			return false
+		if DungeonGenerator.ist_boss_ebene(null, ebene) == boss_ziel and _gegner_stufe(ebene) >= ab_stufe \
+				and _ziel_moeglich(order, ebene):
+			return true
+	return false
+
+
+## Ein Auftrag ohne Fortschritt, dessen Ziel es bis zur letzten Ebene neuer
+## Ziele nicht gibt (etwa aus einem alten Spielstand). GameState.ensure_orders
+## ersetzt ihn; angefangene und erfüllte bleiben immer.
+static func ist_hinfaellig(order: Dictionary, avg_level: int, state: Node) -> bool:
+	return int(order.get("progress", 0)) <= 0 and not is_complete(order, state) \
+		and not erfuellbar(order, avg_level, ziel_ebenen(avg_level, state).y)
+
+
+# --- Belohnung und Texte -----------------------------------------------------------
+
+## Gold statt einer Wunsch-Karte (Belohnung alter Aufträge): die Gold-Belohnung
+## dieser Stufe mit dem Mittelwert der Zufallsspanne.
+static func karte_in_gold(avg_level: int) -> int:
+	return roundi((40 + avg_level * 12 + 10) * Scaling.factor(avg_level))
 
 
 static func _roll_reward(avg_level: int, rng: RandomNumberGenerator, gold_faktor := 1.0) -> Dictionary:
 	var roll := rng.randf()
-	if roll < 0.45:
+	if roll < 0.6:
 		return {"kind": "gold", "gold": roundi((40 + avg_level * 12 + rng.randi_range(0, 20)) * gold_faktor
 			* Scaling.factor(avg_level))}
-	if roll < 0.75:
-		var mat_ids: Array = MaterialLibrary.basis_ids()
-		var first: StringName = mat_ids[rng.randi_range(0, mat_ids.size() - 1)]
-		var second: StringName = mat_ids[rng.randi_range(0, mat_ids.size() - 1)]
-		var menge := 3 if gold_faktor > 1.0 else 2
-		var mats := {first: menge}
-		mats[second] = mats.get(second, 0) + menge
-		return {"kind": "materials", "materials": mats}
-	# Wunsch-Karte: Biom fix versprochen, Stufe = Party-Schnitt beim Abholen.
-	var biomes: Array = CardFactory.BIOME_NAMES.keys()
-	return {"kind": "card", "biome": biomes[rng.randi_range(0, biomes.size() - 1)]}
+	var mat_ids: Array = MaterialLibrary.basis_ids()
+	var first: StringName = mat_ids[rng.randi_range(0, mat_ids.size() - 1)]
+	var second: StringName = mat_ids[rng.randi_range(0, mat_ids.size() - 1)]
+	var menge := 3 if gold_faktor > 1.0 else 2
+	var mats := {first: menge}
+	mats[second] = mats.get(second, 0) + menge
+	return {"kind": "materials", "materials": mats}
 
 
 static func _grundtyp_name(id: StringName) -> String:
@@ -165,7 +246,7 @@ static func describe(order: Dictionary) -> String:
 			return Loc.pick("Besiege %d Gegner (%d/%d)", "Defeat %d enemies (%d/%d)") % [order["count"],
 				order["progress"], order["count"]]
 		"clear":
-			return Loc.pick("Schließe eine %s-Karte (Stufe %d+) ab%s", "Complete a %s map (tier %d+)%s") % [
+			return Loc.pick("Besiege einen Boss (Biom %s, Stufe %d+)%s", "Defeat a boss (biome %s, tier %d+)%s") % [
 				CardFactory.biome_name(order["biome"]), order["min_tier"],
 				" [OK]" if order["progress"] >= 1 else ""]
 		"hunt_type":
@@ -197,10 +278,6 @@ static func reward_text(order: Dictionary) -> String:
 				parts.append("%d× %s" % [reward["materials"][id],
 					MaterialLibrary.display_name(id)])
 			return ", ".join(parts)
-		"card":
-			return Loc.pick("Wunsch-Karte: %s (Stufe = Party-Schnitt)",
-				"Wish map: %s (tier = party average)") \
-				% CardFactory.biome_name(reward["biome"])
 	return "?"
 
 
@@ -235,8 +312,10 @@ static func traegt_merkmal(gegner: Combatant, modifier_id: StringName) -> bool:
 
 
 ## Gewonnener Kampf: Grundtyp-, Elite- und Boss-Aufträge zählen mit.
-## besiegte = die gefallenen Gegner (ohne Beschwörungen).
-static func kampf_zaehlen(orders: Array, besiegte: Array, is_boss: bool, card: DungeonCard) -> void:
+## besiegte = die gefallenen Gegner (ohne Beschwörungen). stufe = Gegnerstufe
+## der Ebene (DungeonGenerator.gegner_stufe), dieselbe wie für „clear“: Seltene
+## Portal-Karten liegen über card.tier. Ohne Angabe gilt card.tier.
+static func kampf_zaehlen(orders: Array, besiegte: Array, is_boss: bool, card: DungeonCard, stufe := 0) -> void:
 	for order in orders:
 		var vorher := int(order.get("progress", 0))
 		match order["type"]:
@@ -250,7 +329,7 @@ static func kampf_zaehlen(orders: Array, besiegte: Array, is_boss: bool, card: D
 						order["progress"] = int(order["progress"]) + 1
 			"boss":
 				if is_boss and card != null and card.biome == int(order["biome"]) \
-						and card.tier >= int(order["min_tier"]):
+						and (stufe if stufe > 0 else card.tier) >= int(order["min_tier"]):
 					for foe: Combatant in besiegte:
 						if (foe.ist_bossgegner or foe.is_boss) and foe.archetype_id == order["archetype"]:
 							order["progress"] = 1
@@ -282,8 +361,6 @@ static func to_dict(order: Dictionary) -> Dictionary:
 	var reward_out := {"kind": reward["kind"]}
 	if reward.has("gold"):
 		reward_out["gold"] = reward["gold"]
-	if reward.has("biome"):
-		reward_out["biome"] = int(reward["biome"])
 	if reward.has("materials"):
 		var mats := {}
 		for id in reward["materials"]:
@@ -293,7 +370,9 @@ static func to_dict(order: Dictionary) -> Dictionary:
 	return out
 
 
-static func from_dict(data: Dictionary) -> Dictionary:
+## avg_level (Party-Schnitt) bestimmt das Gold, das eine Wunsch-Karte aus
+## einem alten Stand ersetzt.
+static func from_dict(data: Dictionary, avg_level := 1) -> Dictionary:
 	var order := {
 		"type": data.get("type", "hunt"),
 		"count": int(data.get("count", 1)),
@@ -316,16 +395,32 @@ static func from_dict(data: Dictionary) -> Dictionary:
 		order["type"] = "hunt"
 	if order["type"] in ["clear", "boss"] and not order.has("min_tier"):
 		order["min_tier"] = 1
-	var reward_in: Dictionary = data.get("reward", {"kind": "gold", "gold": 50})
-	var reward := {"kind": reward_in.get("kind", "gold")}
-	if reward_in.has("gold"):
-		reward["gold"] = int(reward_in["gold"])
-	if reward_in.has("biome"):
-		reward["biome"] = int(reward_in["biome"])
-	if reward_in.has("materials"):
-		var mats := {}
-		for id_str in reward_in["materials"]:
-			mats[StringName(id_str)] = int(reward_in["materials"][id_str])
-		reward["materials"] = mats
-	order["reward"] = reward
+	order["reward"] = _belohnung_laden(data.get("reward"), avg_level)
 	return order
+
+
+## Belohnung aus dem Spielstand. Wunsch-Karten gibt es nicht mehr: Sie werden zu
+## Gold, ebenso eine Belohnung ohne lesbaren Inhalt. Eine unbekannte Art bleibt
+## stehen (GameState.claim_order löst sie nicht ein).
+static func _belohnung_laden(roh: Variant, avg_level: int) -> Dictionary:
+	var ersatz := {"kind": "gold", "gold": karte_in_gold(avg_level)}
+	if not roh is Dictionary:
+		return ersatz
+	var daten: Dictionary = roh
+	var art := str(daten.get("kind", "gold"))
+	match art:
+		"card":
+			return ersatz
+		"gold":
+			# "amount": Schreibweise der Migration.
+			var betrag: Variant = daten.get("gold", daten.get("amount"))
+			return {"kind": "gold", "gold": int(betrag)} if betrag is int or betrag is float else ersatz
+		"materials":
+			var mats := {}
+			var mats_in: Variant = daten.get("materials")
+			if mats_in is Dictionary:
+				for id_str in mats_in:
+					if mats_in[id_str] is int or mats_in[id_str] is float:
+						mats[StringName(str(id_str))] = int(mats_in[id_str])
+			return {"kind": "materials", "materials": mats} if not mats.is_empty() else ersatz
+	return {"kind": art}

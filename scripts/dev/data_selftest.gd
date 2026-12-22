@@ -19,6 +19,7 @@ func _init() -> void:
 	_test_dungeon_card()
 	_test_lexicon()
 	_test_lexikon_abgleich()
+	_test_lexikon_ohne_kartensystem()
 	_test_bestiary_category()
 	_test_zahl_und_anzahl()
 	_test_kartennamen_sprache()
@@ -183,14 +184,38 @@ func _test_character() -> void:
 	_check(CharacterDef.skill_slots_for_level(23) == 6, "Level 23: 6 Slots")
 
 
+## Die Karte ist der Parametersatz einer Ebene: Im Spielstand steht nur, was
+## eine Portal-Karte braucht. stufe_fest und haupt_ebene gehören zu den
+## flüchtigen Karten des Haupt-Dungeons und dürfen nie aus einer Datei kommen
+## (sonst zählte der Tiefenbonus einer Portal-Karte nicht mehr).
 func _test_dungeon_card() -> void:
 	print("DungeonCard:")
-	var card := DungeonCard.new()
-	card.display_name = "Verwitterte Waldkarte"
-	card.seed = 123456
-	card.tier = 4
-	card.modifier_ids = [&"burning", &"armored"]
-	_check(card.modifier_ids.size() == 2, "Modifikatoren fix auf der Karte gespeichert")
+	var karte := TestContent.portal_karte(9, 4711, 2)
+	karte.modifier_ids = [&"burning", &"armored"]
+	karte.stufe_fest = true
+	karte.haupt_ebene = 12
+	var kopie: DungeonCard = karte.duplicate()
+	_check(kopie.stufe_fest and kopie.haupt_ebene == 12 and kopie.portal_ebenen == 2,
+		"duplicate() nimmt stufe_fest, haupt_ebene und portal_ebenen mit")
+	var daten := karte.to_dict()
+	_check(not daten.has("stufe_fest") and not daten.has("haupt_ebene") and int(daten.get("portal_ebenen", 0)) == 2,
+		"to_dict: portal_ebenen steht drin, stufe_fest und haupt_ebene nie")
+	# Durch JSON, wie Spielstand und Netz: Zahlen kommen als Kommazahlen zurück.
+	var gelesen: Dictionary = JSON.parse_string(JSON.stringify(daten))
+	gelesen["stufe_fest"] = true
+	gelesen["haupt_ebene"] = 12
+	var zurueck := DungeonCard.from_dict(gelesen)
+	_check(zurueck.to_dict() == daten, "Rundweg durch JSON ändert keine Eigenschaft")
+	_check(not zurueck.stufe_fest and zurueck.haupt_ebene == -1,
+		"from_dict übernimmt stufe_fest und haupt_ebene auch dann nicht, wenn sie in den Daten stehen")
+	# Karten aus der Zeit des Kartenlagers (Rohdaten in alten Spielständen).
+	var alt := DungeonCard.from_dict({"seed": 7.0, "tier": 4.0, "biome": 1.0, "fortschritt_ebene": 30,
+		"favorit": true, "notiz": "x", "name_key": "start", "modifier_ids": "kaputt", "name_teile": null})
+	_check(alt.seed == 7 and alt.tier == 4 and alt.biome == Enums.Biome.CAVE and alt.portal_ebenen == 0
+		and alt.modifier_ids.is_empty() and alt.name_teile.is_empty(),
+		"alte und kaputte Felder werden übergangen, der Rest gelesen")
+	_check(DungeonCard.from_dict({"biome": 99, "tier": -3}).biome == Enums.Biome.FOREST
+		and DungeonCard.from_dict({"tier": -3}).tier == 1, "unbekanntes Biom und Stufe unter 1 werden zum Grundwert")
 
 
 func _test_zahl_und_anzahl() -> void:
@@ -264,64 +289,54 @@ func _test_lexikon_lauf_und_training() -> void:
 func _test_kartennamen_sprache() -> void:
 	print("Kartennamen DE/EN:")
 	Loc.set_language("de")
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4711
-	var card := CardFactory.make_card(9, rng)
+	var card := TestContent.portal_karte(9, 4711)
 	var name_de := card.display_name
 	_check(card.name_teile.size() == 3, "neue Karte speichert die Namens-Indizes")
 	_check(name_de.begins_with(CardFactory.NAME_PREFIXES[card.name_teile[0]]), "DE-Name aus dem DE-Pool: " + name_de)
 	Loc.set_language("en")
 	var name_en := card.display_name
-	_check(name_en.begins_with(CardFactory.NAME_PREFIXES_EN[card.name_teile[0]])
+	_check(name_en != name_de and name_en.begins_with(CardFactory.NAME_PREFIXES_EN[card.name_teile[0]])
 		and name_en.ends_with(CardFactory.NAME_SUFFIXES_EN[card.name_teile[2]]),
 		"nach set_language(en) heißt dieselbe Karte englisch: " + name_en)
-	var zurueck := DungeonCard.from_dict(card.to_dict())
+	Loc.set_language("de")
+	# Spielstand und Co-op: Der deutsche Host schickt die Portal-Karte
+	# (Net "portal_start"), der englische Gast liest sie in seiner Sprache.
+	var paket: Dictionary = JSON.parse_string(JSON.stringify(card.to_dict()))
+	_check(String(paket["display_name"]) == name_de, "das Paket trägt den Namen in der Sprache des Hosts")
+	Loc.set_language("en")
+	var zurueck := DungeonCard.from_dict(paket)
 	_check(zurueck.name_teile == card.name_teile and zurueck.display_name == name_en,
-		"Roundtrip to_dict/from_dict behält die Teile")
+		"beim Lesen gelten die Teile, nicht der mitgeschickte Text: " + zurueck.display_name)
 	Loc.set_language("de")
 	_check(zurueck.display_name == name_de, "zurück auf Deutsch: wieder der DE-Name")
-	var rng2 := RandomNumberGenerator.new()
-	rng2.seed = 4711
-	var gleich := CardFactory.make_card(9, rng2)
-	_check(gleich.seed == card.seed and gleich.name_teile == card.name_teile
-		and gleich.modifier_ids == card.modifier_ids, "gleicher RNG » gleiche Karte und Namens-Teile")
+	var gleich := TestContent.portal_karte(9, 4711)
+	_check(gleich.to_dict() == card.to_dict(), "gleicher RNG » gleiche Karte und Namens-Teile")
 
-	# Migration alter Spielstände (nur display_name gespeichert).
-	var alt_de := DungeonCard.from_dict({"display_name": "Blutiger Tempel der Gier",
-		"biome": Enums.Biome.RUINS})
-	_check(alt_de.name_teile == ([3, 0, 3] as Array[int]), "Alt-Name DE wird zerlegt")
-	var alt_en := DungeonCard.from_dict({"display_name": "Bloody Bone Cellar of Doom",
-		"biome": Enums.Biome.CRYPT})
-	_check(alt_en.display_name == "Blutiger Knochenkeller des Unheils", "Alt-Name EN (Ort mit Leerzeichen) » DE: " + alt_en.display_name)
-	var alt_frei := DungeonCard.from_dict({"display_name": "Verwitterte Waldkarte", "biome": Enums.Biome.FOREST})
-	_check(alt_frei.name_teile.is_empty() and alt_frei.display_name == "Verwitterte Waldkarte",
-		"nicht zerlegbarer Alt-Name bleibt als Text")
-	var alt_stern := DungeonCard.from_dict({"display_name": "★ Stiller Hain der Qual", "biome": Enums.Biome.FOREST})
-	_check(alt_stern.name_teile == ([6, 0, 1] as Array[int]), "Stern-Präfix wird vor der Zerlegung entfernt")
-	var falsches_biom := DungeonCard.from_dict({"display_name": "Blutiger Tempel der Gier",
-		"biome": Enums.Biome.FOREST})
-	_check(falsches_biom.name_teile.is_empty(), "Ort passt nicht zum Biom » Text bleibt")
-	var alt_start := DungeonCard.from_dict({"display_name": "Stiller Hain der Anfänge", "biome": Enums.Biome.FOREST})
-	_check(alt_start.name_key == CardFactory.START_NAME_KEY, "alte Startkarte bekommt den Start-Schlüssel")
-	Loc.set_language("en")
-	_check(alt_de.display_name == "Bloody Temple of Greed", "migrierte Karte auf Englisch: " + alt_de.display_name)
-	_check(alt_start.display_name == "Silent Grove of Beginnings", "Startkarte auf Englisch")
-	_check(alt_frei.display_name == "Verwitterte Waldkarte", "fester Text bleibt auch auf Englisch")
-	var start := CardFactory.make_starter_card()
+	# Haupt-Dungeon: ein Name je Block von zehn Ebenen, in beiden Sprachen.
+	for block in [0, 1, 4, 30]:
+		var teile: Array[int] = HauptDungeon.karte_fuer(block * HauptDungeon.BLOCK).name_teile
+		var gemeinsam := teile.size() == 3
+		for i in HauptDungeon.BLOCK:
+			gemeinsam = gemeinsam and HauptDungeon.karte_fuer(block * HauptDungeon.BLOCK + i).name_teile == teile
+		Loc.set_language("de")
+		var block_de := HauptDungeon.karte_fuer(block * HauptDungeon.BLOCK).display_name
+		Loc.set_language("en")
+		var block_en := HauptDungeon.karte_fuer(block * HauptDungeon.BLOCK).display_name
+		_check(gemeinsam and not block_de.is_empty() and not block_en.is_empty() and block_de != block_en,
+			"Block %d: ein Name für alle zehn Ebenen (%s / %s)" % [block, block_de, block_en])
 	Loc.set_language("de")
-	_check(start.display_name == "Stiller Hain der Anfänge", "auf Englisch erzeugte Startkarte heißt auf Deutsch deutsch")
-	var fest := DungeonCard.from_dict(alt_frei.to_dict())
-	_check(fest.name_teile.is_empty() and fest.display_name == "Verwitterte Waldkarte",
-		"fester Text übersteht den Roundtrip (kein zweites Zerlegen)")
-	# Co-op: der Host schickt Namens-Teile (Net._map_offer_data), der Gast baut
-	# den Namen in seiner Sprache (Net "map_opened").
-	var angebot := {"display_name": card.display_name, "biome": card.biome,
-		"name_teile": card.name_teile.duplicate(), "name_key": card.name_key}
-	Loc.set_language("en")
-	_check(DungeonCard.from_dict(angebot).display_name == name_en, "Co-op-Gast sieht den Kartennamen in seiner Sprache")
-	Loc.set_language("de")
+
+	# Fester Text (ohne Namens-Teile) bleibt in jeder Sprache, wie er ist.
 	card.display_name = "Meine Karte"
 	_check(card.name_teile.is_empty() and card.display_name == "Meine Karte", "Text zuweisen setzt einen festen Namen")
+	var fest := DungeonCard.from_dict(card.to_dict())
+	Loc.set_language("en")
+	_check(fest.name_teile.is_empty() and fest.display_name == "Meine Karte",
+		"fester Text übersteht den Rundweg und den Sprachwechsel")
+	Loc.set_language("de")
+	var kaputt := DungeonCard.from_dict({"display_name": "Ersatz", "name_teile": [99, 0, 0]})
+	_check(kaputt.display_name.is_empty() or kaputt.display_name == "Ersatz",
+		"Namens-Teile außerhalb der Pools: kein Absturz („%s“)" % kaputt.display_name)
 
 
 func _test_skillnamen_sprache() -> void:
@@ -422,7 +437,11 @@ func _test_texte_englisch() -> void:
 	var zeilen: Array[String] = [Battle.einsatz_zeile(held, skill), "Dummy takes 5 damage."]
 	_check(WerkstattLogik.ohne_einsatz_zeile(zeilen, held, skill) == (["Dummy takes 5 damage."] as Array[String]),
 		"Skill-Test filtert die Ansage auch auf Englisch")
+	var portal_en := DungeonGenerator.ereignis_hinweis(DungeonGenerator.EventType.PORTAL, "E")
 	Loc.set_language("de")
+	var portal_de := DungeonGenerator.ereignis_hinweis(DungeonGenerator.EventType.PORTAL, "E")
+	_check("portal map" in portal_en and "[E]" in portal_en and "Portal-Karte" in portal_de and "[E]" in portal_de
+		and portal_de != portal_en, "Portal-Hinweis in beiden Sprachen mit Taste (%s / %s)" % [portal_de, portal_en])
 	zeilen = [Battle.einsatz_zeile(held, skill), "x"]
 	_check(WerkstattLogik.ohne_einsatz_zeile(zeilen, held, skill).size() == 1, "… und auf Deutsch")
 
@@ -534,11 +553,15 @@ func _test_lexicon() -> void:
 
 
 ## Text eines festen Lexikon-Eintrags in der aktuellen Sprache (Schlüssel ist
-## der deutsche Titel), leer, wenn es den Eintrag nicht gibt.
+## der deutsche Titel), so wie der Spieler ihn liest: mit eingesetzten Werten.
+## Leer, wenn es den Eintrag nicht gibt.
 func _lexikon_text(titel_de: String) -> String:
 	for entry in LexiconLibrary.all_entries():
 		if entry["t_de"] == titel_de:
-			return Loc.pick(entry["b_de"], entry["b_en"])
+			var titel := Loc.pick(entry["t_de"], entry["t_en"])
+			for eintrag in LexiconLibrary.entries(entry["cat"]):
+				if eintrag["title"] == titel:
+					return String(eintrag["body"])
 	return ""
 
 
@@ -565,7 +588,7 @@ func _kurz(wert: float) -> String:
 ## Boss fehlte in Signaturen und Boss-Beute, die Elite-Modifikatoren fehlten
 ## ganz, die englische Fassung hatte weniger Punkte als die deutsche).
 func _test_lexikon_abgleich() -> void:
-	print("Lexikon gegen den Code (Bosse, Modifikatoren, Schichten, Legacy):")
+	print("Lexikon gegen den Code (Bosse, Modifikatoren, Schichten, Echo):")
 	# Gleiche Gliederung in beiden Sprachen: fehlt drüben ein Punkt oder ein
 	# Absatz, fehlt dort eine Regel.
 	var ungleich: Array[String] = []
@@ -578,22 +601,31 @@ func _test_lexikon_abgleich() -> void:
 	_check(ungleich.is_empty(),
 		"je Eintrag gleich viele Aufzählungspunkte und Absätze in DE und EN %s" % [ungleich])
 
-	# Anteil legendärer Karten: gemessen, weil die Gewichte nur in
-	# CardFactory._roll_card_rarity stehen (fester Seed, also stets dieselbe Zahl).
-	var karten_rng := RandomNumberGenerator.new()
-	karten_rng.seed = 4711
-	var legendaer := 0
-	var wuerfe := 20000
-	for i in wuerfe:
-		if CardFactory.make_card(CardFactory.LEGENDARY_MIN_TIER + 4, karten_rng).legendary:
-			legendaer += 1
-	var legendaer_prozent := roundi(100.0 * legendaer / wuerfe)
-	var legacy_karte := DungeonCard.new()
-	legacy_karte.legendary = true
-	legacy_karte.times_completed = 1
-	var legacy_je_boss := legacy_karte.legacy_boss_bonus()
-	legacy_karte.times_completed = 100000
-	var legacy_deckel := legacy_karte.legacy_boss_bonus()
+	# Echo eines Bosses: an der Karte gemessen statt aus den Konstanten gerechnet,
+	# mit denen auch das Lexikon seine Zahlen einsetzt.
+	var echo_karte := DungeonCard.new()
+	echo_karte.legendary = true
+	echo_karte.times_completed = 1
+	var echo_stufen := echo_karte.legacy_boss_bonus()
+	var echo_beute := roundi((echo_karte.legacy_beute_faktor() - 1.0) * 100)
+	var echo_xp := roundi((echo_karte.legacy_xp_faktor() - 1.0) * 100)
+	echo_karte.times_completed = 100000
+	var echo_stufen_max := echo_karte.legacy_boss_bonus()
+	var echo_beute_max := roundi((echo_karte.legacy_beute_faktor() - 1.0) * 100)
+	var echo_xp_max := roundi((echo_karte.legacy_xp_faktor() - 1.0) * 100)
+	# Der Deckel: so viele Siege, bis nichts mehr wächst, für alle drei Werte gleich.
+	var deckel_siege: Array[int] = []
+	for wert: Array in [[&"legacy_boss_bonus", echo_stufen_max], [&"legacy_beute_faktor", 1.0 + echo_beute_max / 100.0],
+			[&"legacy_xp_faktor", 1.0 + echo_xp_max / 100.0]]:
+		echo_karte.times_completed = 0
+		while echo_karte.times_completed < 1000 and not is_equal_approx(float(echo_karte.call(wert[0])), float(wert[1])):
+			echo_karte.times_completed += 1
+		deckel_siege.append(echo_karte.times_completed)
+	_check(deckel_siege[0] == deckel_siege[1] and deckel_siege[1] == deckel_siege[2],
+		"Echo: Stufen, Beute und Erfahrung enden beim selben Sieg %s" % [deckel_siege])
+
+	# Portale: Spannen aus vielen gewürfelten Portal-Karten.
+	var portal := _portale_messen()
 
 	for sprache in ["de", "en"]:
 		Loc.set_language(sprache)
@@ -627,7 +659,7 @@ func _test_lexikon_abgleich() -> void:
 				"×" + _kurz(BossBesonderheiten.MARKE_FAKTOR), "×" + _kurz(BossBesonderheiten.FENSTER_FAKTOR),
 				_prozent(roundi(BossBesonderheiten.KRAFT_HP * 100)),
 				_prozent(BossBesonderheiten.KRAFT_ANGRIFF),
-				Loc.pick("ab Kartenstufe %d", "from map tier %d") % BossBesonderheiten.AB_STUFE]:
+				Loc.pick("ab Gegnerstufe %d", "from enemy tier %d") % BossBesonderheiten.AB_STUFE]:
 			if not besonder_text.contains(teil):
 				bes_fehlt.append(teil)
 		for id in BossBesonderheiten.OHNE:
@@ -718,29 +750,53 @@ func _test_lexikon_abgleich() -> void:
 			and schichten.contains(Loc.pick("mal %s", "times %s") % _kurz(EnemyFactory.CHAMPION_HP_MULT)),
 			"%s: „Geschichtete Gegner-Generierung“ nennt den Gruppen-Deckel (%s) mit Beispielen" % [sprache, _kurz(deckel)])
 
-		# Legacy-Karten: Mindeststufe, Anteil, Stufenbonus je Boss und sein Deckel.
-		var legacy := _lexikon_text("Legacy-Karten")
-		_check(legacy.to_lower().contains(Loc.pick("ab kartenstufe %d", "from map tier %d") % CardFactory.LEGENDARY_MIN_TIER)
-			and legacy.contains(Loc.pick("etwa %s", "about %s") % _prozent(legendaer_prozent))
-			and legacy.contains(_prozent(roundi(CardFactory.SCHATZKARTE_LEGENDAER * 100)))
-			and legacy.contains(Loc.pick("+%d Stufen", "+%d tiers") % legacy_je_boss)
-			and legacy.contains("+%d" % legacy_deckel)
-			and legacy.contains(_prozent(roundi(BossBeute.CHANCE_LEGACY * 100))),
-			"%s: „Legacy-Karten“ nennt Stufe %d, %s der Karten, +%d je Boss, Deckel +%d"
-			% [sprache, CardFactory.LEGENDARY_MIN_TIER, _prozent(legendaer_prozent), legacy_je_boss, legacy_deckel])
-		# Beute und Erfahrung je besiegtem Boss und ihr gemeinsamer Deckel (DungeonCard.LEGACY_*).
-		var belohnung_deckel := DungeonCard.LEGACY_BELOHNUNG_DECKEL
-		var beute_deckel := roundi(DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * belohnung_deckel * 100)
-		var xp_deckel := roundi(DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * belohnung_deckel * 100)
-		_check(legacy.contains(Loc.pick("+%d %% Beute und +%d %% Erfahrung", "+%d%% loot and +%d%% experience")
-				% [roundi(DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * 100), roundi(DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * 100)])
-			and legacy.contains(Loc.pick("Nach %d besiegten Bossen", "after %d bosses defeated") % belohnung_deckel)
-			and legacy.contains("+%s (×%s)" % [_prozent(beute_deckel), _kurz(1.0 + beute_deckel / 100.0)])
-			and legacy.contains("+%s (×%s)" % [_prozent(xp_deckel), _kurz(1.0 + xp_deckel / 100.0)])
-			and not legacy.contains(Loc.pick("wächst weiter", "keeps growing")),
-			"%s: „Legacy-Karten“ nennt Beute +%d %%/Boss, XP +%d %%/Boss und den Deckel nach %d Bossen (+%d %%, +%d %%)"
-			% [sprache, roundi(DungeonCard.LEGACY_BEUTE_PRO_ABSCHLUSS * 100), roundi(DungeonCard.LEGACY_XP_PRO_ABSCHLUSS * 100),
-			belohnung_deckel, beute_deckel, xp_deckel])
+		# Echo der Bosse: Wirkung je Sieg, die Regel „zählt nicht“ und der Deckel.
+		var echo := _lexikon_text("Echo der Bosse")
+		_check(echo.contains(Loc.pick("+%d Stufen", "+%d tiers") % echo_stufen)
+			and echo.contains(Loc.pick("+%d %% Beute und +%d %% Erfahrung", "+%d%% loot and +%d%% experience") % [echo_beute, echo_xp])
+			and echo.contains(Loc.pick("mit %s statt %s", "with a %s chance instead of %s")
+				% [_prozent(roundi(BossBeute.CHANCE_LEGACY * 100)), _prozent(roundi(BossBeute.CHANCE * 100))])
+			and echo.contains(Loc.pick("%d oder mehr über", "%d or more above") % DungeonGenerator.UEBERLEGEN_AB),
+			"%s: „Echo der Bosse“ nennt je Sieg +%d Stufen, +%d %% Beute, +%d %% Erfahrung, die Boss-Affix-Chance und die Grenze %d Level"
+			% [sprache, echo_stufen, echo_beute, echo_xp, DungeonGenerator.UEBERLEGEN_AB])
+		_check(echo.contains(Loc.pick("Nach %d gezählten Siegen", "after %d counted victories") % deckel_siege[0])
+			and echo.contains("+%d," % echo_stufen_max)
+			and echo.contains("+%s (×%s)" % [_prozent(echo_beute_max), _kurz(1.0 + echo_beute_max / 100.0)])
+			and echo.contains("+%s (×%s)" % [_prozent(echo_xp_max), _kurz(1.0 + echo_xp_max / 100.0)]),
+			"%s: „Echo der Bosse“ nennt den Deckel nach %d Siegen (+%d Stufen, +%d %%, +%d %%)"
+			% [sprache, deckel_siege[0], echo_stufen_max, echo_beute_max, echo_xp_max])
+
+		# Portale & Portal-Karten: Chance, erste Ebene, Länge, Stufen, Legendär.
+		var portale := _lexikon_text("Portale & Portal-Karten")
+		_check(portale.contains(Loc.pick("mit %s Chance", "with a %s chance") % _prozent(portal["chance"]))
+			and portale.contains(Loc.pick("ab Ebene %d und", "from floor %d and") % portal["ab_ebene"])
+			and portale.contains(Loc.pick("%d bis %d normale Ebenen", "%d to %d normal floors") % [portal["ebenen_min"], portal["ebenen_max"]])
+			and portale.contains(Loc.pick("%d bis %d Stufen über", "%d to %d tiers above") % [portal["stufen_min"], portal["stufen_max"]]),
+			"%s: „Portale & Portal-Karten“ nennt die gemessenen Werte %s" % [sprache, portal])
+		_check(portale.contains(Loc.pick("Legendär gibt es ab Stufe %d", "Legendary exists from tier %d") % portal["legendaer_ab"]),
+			"%s: „Portale & Portal-Karten“ nennt die erste Stufe legendärer Karten (%d)" % [sprache, portal["legendaer_ab"]])
+		var affix_fehlt: Array[String] = []
+		for id: StringName in CardFactory.CARD_AFFIXES:
+			if not portale.contains("%s (%s)" % [CardFactory.card_affix_name(id), CardFactory.card_affix_desc(id)]):
+				affix_fehlt.append(String(id))
+		_check(affix_fehlt.is_empty(), "%s: „Portale & Portal-Karten“ führt jeden Karten-Affix mit Wirkung %s" % [sprache, affix_fehlt])
+
+		# Haupt-Dungeon: Gegnerstufen der Beispiel-Ebenen und das Ende der Kurve,
+		# gerechnet wie im Spiel (Karte der Ebene, DungeonGenerator.gegner_stufe).
+		var haupt := _lexikon_text("Der Haupt-Dungeon")
+		var stufen_fehlt: Array[String] = []
+		for ebene: int in [1, 16, 31, 61, 151, 301]:
+			var beispiel := Loc.pick("Ebene %d: %d", "floor %d: %d") % [ebene, HauptDungeon.karte_fuer(ebene - 1).tier]
+			if not haupt.contains(beispiel):
+				stufen_fehlt.append(beispiel)
+		_check(not haupt.is_empty() and stufen_fehlt.is_empty(),
+			"%s: „Der Haupt-Dungeon“ nennt die Gegnerstufen der Beispiel-Ebenen %s" % [sprache, stufen_fehlt])
+		var ende := _erste_zahl_nach(haupt, Loc.pick("Ab Ebene ", "From floor "))
+		var je_bosse := _erste_zahl_nach(haupt, Loc.pick("kommt alle ", ", every "))
+		_check(ende > 0 and je_bosse > 0
+			and HauptDungeon.stufe(ende - 1 + 3 * je_bosse) == HauptDungeon.stufe(ende - 1) + 1
+			and HauptDungeon.stufe(ende - 1 + 30 * je_bosse) == HauptDungeon.stufe(ende - 1) + 10,
+			"%s: ab Ebene %d kommt wirklich alle %d Bosse eine Stufe dazu" % [sprache, ende, je_bosse])
 
 		# Element-Resistenz wirkt in Prozent mit Deckel (Combatant.element_resist).
 		var elemente := _lexikon_text("Elemente & ihre Signaturen")
@@ -777,6 +833,73 @@ func _test_lexikon_abgleich() -> void:
 			if not attribute.contains("[b]%s:[/b]" % label):
 				attr_fehlt.append(label)
 		_check(attr_fehlt.is_empty(), "%s: „Attribute“ nutzt die Namen der Oberfläche %s" % [sprache, attr_fehlt])
+	Loc.set_language("de")
+
+
+## Zahl direkt hinter dem ersten Vorkommen von `anker` (-1 = keine).
+func _erste_zahl_nach(text: String, anker: String) -> int:
+	var treffer := RegEx.create_from_string("%s(\\d+)" % anker).search(text)
+	return int(treffer.get_string(1)) if treffer != null else -1
+
+
+## Portale so, wie das Spiel sie würfelt: Anteil der Ebenen mit Portal, erste
+## Ebene (ab 1), Zahl der normalen Ebenen und Stufen über der Haupt-Ebene.
+func _portale_messen() -> Dictionary:
+	var wuerfe := 0
+	var portale := 0
+	var ab_ebene := 1 << 30
+	for run_seed in range(1, 3001):
+		for ebene in 8:
+			var da := DungeonPortale.hat_portal(ebene, run_seed)
+			if da:
+				ab_ebene = mini(ab_ebene, ebene + 1)
+			if ebene in [3, 4, 6, 7]:  # normale Ebenen ab Ebene 4
+				wuerfe += 1
+				portale += 1 if da else 0
+	var gemessen := {"chance": roundi(100.0 * portale / wuerfe), "ab_ebene": ab_ebene,
+		"ebenen_min": 1 << 30, "ebenen_max": 0, "stufen_min": 1 << 30, "stufen_max": -(1 << 30)}
+	for run_seed in range(1, 401):
+		var karte := PortalKarte.fuer_portal(run_seed, 33)
+		var plus := karte.tier - HauptDungeon.karte_fuer(33).tier
+		gemessen["ebenen_min"] = mini(gemessen["ebenen_min"], karte.portal_ebenen)
+		gemessen["ebenen_max"] = maxi(gemessen["ebenen_max"], karte.portal_ebenen)
+		gemessen["stufen_min"] = mini(gemessen["stufen_min"], plus)
+		gemessen["stufen_max"] = maxi(gemessen["stufen_max"], plus)
+	# Erste Stufe, auf der eine Portal-Karte legendär sein kann.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4711
+	gemessen["legendaer_ab"] = -1
+	for stufe in range(1, 11):
+		for i in 1000:
+			if CardFactory.roll_rarity(stufe, rng) == Enums.Rarity.LEGENDARY:
+				gemessen["legendaer_ab"] = stufe
+				break
+		if int(gemessen["legendaer_ab"]) > 0:
+			break
+	return gemessen
+
+
+## Das Karten-System gibt es nicht mehr: Kein Artikel darf noch auf Lager,
+## Belohnungs- oder Legacy-Karten verweisen, auch nicht über eingesetzte Werte
+## (Medaillen-Stufen).
+func _test_lexikon_ohne_kartensystem() -> void:
+	print("Lexikon ohne altes Karten-System:")
+	var worte := {
+		"de": ["Kartenlager", "Schatzkarte", "Belohnungskarte", "Streifzug", "Legacy", "Wunsch-Karte",
+			"Wunschkarte", "Kartenhüter", "Kartenstufe", "Startkarte", "Karten-Archiv"],
+		"en": ["map storage", "treasure map", "reward map", "foray", "legacy", "wish map", "map keeper",
+			"map tier", "starter map", "map archive"],
+	}
+	for sprache: String in worte:
+		Loc.set_language(sprache)
+		var gefunden: Array[String] = []
+		for category in LexiconLibrary.categories():
+			for eintrag in LexiconLibrary.entries(category["id"]):
+				var text := (String(eintrag["title"]) + "\n" + String(eintrag["body"])).to_lower()
+				for wort: String in worte[sprache]:
+					if text.contains(wort.to_lower()):
+						gefunden.append("%s: %s" % [eintrag["title"], wort])
+		_check(gefunden.is_empty(), "%s: kein Artikel nennt entfallene Begriffe %s" % [sprache, gefunden])
 	Loc.set_language("de")
 
 

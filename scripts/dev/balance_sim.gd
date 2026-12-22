@@ -1,15 +1,22 @@
 extends SceneTree
 ## Balancing-Simulation: spielt Auto-Kämpfe und komplette Dungeon-Läufe
-## (Party Level L vs. Karte Stufe T) und druckt eine Ergebnistabelle.
+## (Party Level L gegen Stufe T) und druckt eine Ergebnistabelle.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
 ## Kein Test (kein OK/FEHLER) — ein Werkzeug, um Skalierungs-Schrauben zu prüfen.
-## Env-Schalter: VERSCHLEISS=1 (Verschleiß über einen Abschnitt mit Tränken,
-## Schreinen und Feldzaubern, siehe unten), URSACHE=1 (welche Gruppen die
+## Zwei Welten: VERSCHLEISS, URSACHE, PFAD und ECHO spielen die echten Ebenen
+## des Haupt-Dungeons (HauptDungeon.karte_fuer). Alle Einzelkampf-Tabellen
+## (BOSS, BOSSDIAG, KURVE …) würfeln breit gestreute Karten einer Stufe mit
+## Seltenheit und Affixen (CardFactory.make_card), wie Portale sie haben: Sie
+## vergleichen Kämpfe, keine Ebenen.
+## Env-Schalter: PFAD=1 (Abstieg von Ebene 1 an: Level der Party gegen die
+## Stufen-Kurve), PORTAL=1 (Portal-Karten gegen Haupt-Abschnitte), ECHO=1
+## (Belohnung und Härte eines Bosses je früherem Sieg), VERSCHLEISS=1
+## (Verschleiß über einen Abschnitt mit Tränken, Schreinen und Feldzaubern;
+## mit VORSPRUNG=-3,0,3 auf anderem Party-Level), URSACHE=1 (welche Gruppen die
 ## Party vor dem Boss besiegen), BOSS=1 (Boss-Tabelle, mit STUFEN=40,50,60 eigene Stufen),
 ## BOSSDIAG=1 (Sieg-% je Boss-Typ; NACH=mods gruppiert nach Modifikatoren),
 ## KURVE=1 (Schaden Party↔Boss pro Runde je Level), SOLO=1 (Schaden je Held allein,
 ## 6 Runden inkl. Brand/Gift), SKILLS=1 (je Skill, NURBOSS=1 ohne Begleiter),
-## LEGACY=1 (Belohnung des Legacy-Bosses je Zahl besiegter Bosse, ohne Kämpfe),
 ## PARTY=1, DIAG=1, EXTREME=1. Die Helden spielen wie Spieler (_spieler_zug).
 
 const RUNS_PER_CELL := 60
@@ -26,13 +33,13 @@ var _wiederbelebt := 0  ## GEFAHR: Wiederbelebungen (Zauber + Elixier)
 
 
 func _init() -> void:
-	print("Party-Level vs. Kartenstufe — %d Läufe pro Zelle" % RUNS_PER_CELL)
+	print("Party-Level gegen Stufe der Karte — %d Läufe pro Zelle" % RUNS_PER_CELL)
 	print("Lauf = %d Kämpfe + Boss ohne Heilung dazwischen, keine Tränke (genauer: VERSCHLEISS=1)" % BATTLES_PER_RUN)
 	print("")
 	print("  L=Level T=Tier | Einzelkampf% | Lauf geschafft% | Ø Runden/Kampf")
 	var pairs := [[1, 1], [3, 3], [5, 5], [8, 8], [12, 12], [5, 3], [5, 8], [10, 13],
 			# Endgame-Zellen (Exponential-Skalierung): hält die Balance auch
-			# auf hohen Stufen? [Level, Kartenstufe] — Gear = eigenes Level.
+			# auf hohen Stufen? [Level, Stufe] — Gear = eigenes Level.
 			[25, 25], [50, 50], [100, 100], [200, 200],
 			# Karte über dem eigenen Stand » muss spürbar wehtun.
 			[50, 60], [100, 120]]
@@ -47,18 +54,22 @@ func _init() -> void:
 		_ursache()
 		quit(0)
 		return
-	# BOSS=1: Gegner-Druck pro Kartenstufe — normale Kämpfe vs. Boss (DQ9-Prinzip:
+	# BOSS=1: Gegner-Druck pro Stufe — normale Kämpfe vs. Boss (DQ9-Prinzip:
 	# normale Gegner sind Alltag, der Boss ist die Hürde).
 	if OS.get_environment("GEFAHR") == "1":
 		_gefahr()
 		quit(0)
 		return
-	if OS.get_environment("TIEFE") == "1":
-		_tiefenlauf()
+	if OS.get_environment("PFAD") == "1":
+		_pfad()
 		quit(0)
 		return
-	if OS.get_environment("LEGACY") == "1":
-		_legacy_belohnung()
+	if OS.get_environment("PORTAL") == "1":
+		_portal_vergleich()
+		quit(0)
+		return
+	if OS.get_environment("ECHO") == "1":
+		_echo_tabelle()
 		quit(0)
 		return
 	if OS.get_environment("WAFFEN_PARTY") == "1":
@@ -645,7 +656,7 @@ var _gear_salz := 0  ## GEARMIX=1: Kampf-Index als Gear-Seed-Zusatz
 var _gear_wahl := maxi(1, int(OS.get_environment("GEARWAHL")))  ## GEARWAHL=n: Würfe je Slot
 
 
-## Pro Kartenstufe T (Party-Level = T): normale Kämpfe (Sieg-%, HP-Verlust
+## Pro Stufe T (Party-Level = T): normale Kämpfe (Sieg-%, HP-Verlust
 ## der Party) und der Boss der Karte (letzte Ebene) aus voller Gesundheit —
 ## einmal auf gleichem Level, einmal mit 10 Leveln Vorsprung (Farmen).
 func _boss_tabelle() -> void:
@@ -1260,231 +1271,368 @@ func _koerper_messen() -> void:
 
 
 ## Endlose Ebenen (2026-11-09): Die Messungen vergleichen weiter den Boss der
-## früher tiefsten Ebene (Kartenstufe + bis zu 4 Stufen). Ein normaler
+## früher tiefsten Ebene (Stufe der Karte + bis zu 4 Stufen). Ein normaler
 ## Ebenen-Index des passenden Abschnitts — kein großer Boss, keine Tiefe.
 static func _alte_boss_ebene(card: DungeonCard) -> int:
 	return DungeonGenerator.BOSS_ALLE * (clampi(1 + (card.tier - 1) / 4, 1, 5) - 1)
 
 
-# --- TIEFE=1: Tiefenlauf über endlose Ebenen (nur Messung) ---------------------
+# --- PFAD=1: Abstieg durch den Haupt-Dungeon -----------------------------------------
 
-## Eine Party steigt von Ebene 1 bis TIEFE_EBENEN (60) ab: je normaler Ebene
-## TIEFE_KAEMPFE Kämpfe, jede dritte Ebene der Boss. Keine Heilung nach dem
-## Kampf und keine am Rastlager: HP und MP bleiben, bis ein Aufstieg voll
-## heilt. XP mit der echten Formel (geteilt auf 4 Helden, Level-Faktor); die
-## Ausrüstung folgt dem eigenen Level (wie gefundene Beute). Eine Niederlage
-## beendet den Lauf. Dasselbe auf einer legendären Karte (Legacy +2 je Boss,
-## Deckel +40). Die Tabelle zeigt, wie Party- und Gegnerlevel über viele
-## Ebenen auseinanderlaufen; wie weit eine versorgte Party wirklich kommt,
-## misst VERSCHLEISS=1.
-## Nicht abgebildet: Tränke, Schreine, Feldzauber, bleibende Zustände
-## (_run_battle löscht sie je Kampf), Bank-Helden, Kampfregeln der Tiefe (die
-## Sim nutzt keine Befehlssperren), Sofortsiege und Flucht.
-##   TIEFE=1 [TIEFE_STUFEN=1,10,30] [LAEUFE=5] [TIEFE_EBENEN=60] [TIEFE_KAEMPFE=5]
-const TIEFE_BLOCK := 10
+## Zeitmodell (Annahme, keine Messung am Spiel): 0,9 s je Zug und 0,54 s je
+## Runde wie die Kampfszene bei normalem Tempo, dazu die Zeit für Befehle und
+## für Übergang und Ergebnis eines Kampfs. Nur für Vergleiche untereinander.
+const ZEIT_ZUG := 0.9
+const ZEIT_RUNDE := 0.54
+const ZEIT_BEFEHLE := 4.0
+const ZEIT_KAMPF := 8.0
+
+## So oft wiederholt die Party einen Abschnitt, bevor der Lauf als
+## festgefahren gilt.
+const PFAD_VERSUCHE := 12
 
 
-func _tiefenlauf() -> void:
-	var stufen: Array = [1, 10, 30]
-	if OS.get_environment("TIEFE_STUFEN") != "":
-		stufen = Array(OS.get_environment("TIEFE_STUFEN").split(",")).map(func(t): return int(t))
-	var laeufe := int(OS.get_environment("LAEUFE")) if OS.get_environment("LAEUFE") != "" else 5
-	var ebenen := int(OS.get_environment("TIEFE_EBENEN")) if OS.get_environment("TIEFE_EBENEN") != "" else 60
-	var kaempfe := int(OS.get_environment("TIEFE_KAEMPFE")) if OS.get_environment("TIEFE_KAEMPFE") != "" else 5
-	print("Tiefenlauf: %d Läufe je Zeile, %d Kämpfe je Ebene, Boss alle %d Ebenen, bis Ebene %d"
-		% [laeufe, kaempfe, DungeonGenerator.BOSS_ALLE, ebenen])
-	for stufe in stufen:
-		for legendaer in [false, true]:
-			_tiefen_tabelle(stufe, legendaer, laeufe, ebenen, kaempfe)
-
-
-func _tiefen_tabelle(stufe: int, legendaer: bool, laeufe: int, ebenen: int, kaempfe: int) -> void:
-	var bloecke := ceili(float(ebenen) / TIEFE_BLOCK)
-	# Je Block: Summen über alle Läufe, die den Block erreicht haben.
-	var daten := []
-	for b in bloecke:
-		daten.append({"erreicht": 0, "party": 0.0, "gegner": 0.0, "boss_lv": 0.0, "bosse": 0,
-			"kampf": 0, "kampf_sieg": 0, "boss": 0, "boss_sieg": 0})
-	var tiefste: Array[int] = []
+## Eine Party (Level 1, vier Helden) steigt Abschnitt für Abschnitt ab, ohne
+## Vorgabe ihres Levels: Es ergibt sich aus der XP der bekämpften Gruppen. So
+## zeigt sich, ob HauptDungeon.KURVE zum Tempo der Party passt. Jeder Abschnitt
+## läuft wie bei VERSCHLEISS=1 (Regeln dort). Nach einer Niederlage beginnt
+## derselbe Abschnitt neu, die XP bleibt.
+## Vor jedem Abschnitt geht die Party in die Stadt (STADT=0: nur nach einer
+## Niederlage, sonst Kette mit Serie): volle Heilung, Ausstattung aufgefüllt.
+## Ausrüstung: Stufe des zuletzt geschafften Abschnitts (Beute hat die Stufe der
+## Gegner), wie bei VERSCHLEISS Selten in jedem Slot.
+## Portale: Jede normale Ebene kann eins haben (DungeonPortale), die Party
+## nimmt jedes am Ende der Ebene (PORTALE=0: keins). Eine Niederlage darin
+## beendet den Versuch wie im Spiel.
+##   PFAD=1 [LAEUFE=4] [PFAD_VON=0] [PFAD_BIS=60] (Abschnitte) [ANTEIL=1.0]
+##       [STADT=1] [PORTALE=1] [VORSPRUNG=0] (Start-Level gegen die Kurve)
+##       [AUSSTATTUNG=standard] [BLOCK=5] (Abschnitte je Zeile)
+## Gemessen beim ersten Versuch jedes Abschnitts: Level der Party am Anfang des
+## Abschnitts minus Stufe („Vorsprung“), Stand beim Boss und Boss-Sieg.
+## Nicht abgebildet: Gold und Einkauf (die Ausstattung ist immer bezahlbar),
+## Truhen-Ausrüstung, nur ein Held am Anfang, Bank, gezieltes Farmen.
+func _pfad() -> void:
+	var laeufe := _zahl("LAEUFE", 4)
+	var von := _zahl("PFAD_VON", 0)
+	var bis := _zahl("PFAD_BIS", 60)
+	var anteil := float(OS.get_environment("ANTEIL")) if OS.get_environment("ANTEIL") != "" else 1.0
+	var stadt := OS.get_environment("STADT") != "0"
+	var portale := OS.get_environment("PORTALE") != "0"
+	var ausstattung := OS.get_environment("AUSSTATTUNG") if OS.get_environment("AUSSTATTUNG") != "" else "standard"
+	var breite := maxi(1, _zahl("BLOCK", 5))
+	print("Abstieg im Haupt-Dungeon: %d Läufe, Abschnitte %d bis %d, %s Gruppen, Ausstattung „%s“, %s, %s"
+		% [laeufe, von, bis - 1, "alle" if anteil >= 1.0 else "%.0f %% der" % (anteil * 100.0), ausstattung,
+		"vor jedem Abschnitt in die Stadt" if stadt else "ohne Stadt bis zur Niederlage",
+		"mit Portalen" if portale else "ohne Portale"])
+	var bloecke := {}
+	var enden: Array[String] = []
 	for lauf in laeufe:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 700000 + lauf * 811 + stufe * 37 + (1 if legendaer else 0)
-		var card := CardFactory.make_card(stufe, rng)
-		card.sonderregel = &""
-		card.sonderregel_2 = &""
-		card.card_affix_ids = []
-		card.card_rarity = Enums.Rarity.LEGENDARY if legendaer else Enums.Rarity.COMMON
-		card.legendary = legendaer
-		card.times_completed = 0
-		var level := stufe
-		var xp := 0
-		var party := _make_party(level, level)
-		var erreicht := 0
-		var lebt := true
-		for ebene in ebenen:
-			var block: Dictionary = daten[ebene / TIEFE_BLOCK]
-			if ebene % TIEFE_BLOCK == 0:
-				block["erreicht"] += 1
-				block["party"] += level
-				block["gegner"] += DungeonGenerator.gegner_stufe(card, ebene)
-			erreicht = ebene + 1
-			var boss := DungeonGenerator.ist_boss_ebene(card, ebene)
-			for k in (1 if boss else kaempfe):
-				var foes := EnemyFactory.make_encounter(card, rng, boss, ebene)
-				if boss:
-					block["boss_lv"] += foes[0].level
-					block["bosse"] += 1
-				var ergebnis := _run_battle(party, foes, rng.randi())
-				block["boss" if boss else "kampf"] += 1
-				if not ergebnis["won"]:
-					lebt = false
-					break
-				block["boss_sieg" if boss else "kampf_sieg"] += 1
-				# XP wie im Spiel: Kampf-XP mit Level-Faktor, geteilt auf 4 Helden.
-				xp += maxi(1, roundi(LootGenerator.xp_fuer(foes, boss, [], level) / 4.0))
-				var vorher := level
-				while xp >= Combatant.xp_bedarf(level):
-					xp -= Combatant.xp_bedarf(level)
-					level += 1
-				if level != vorher:
-					party = _make_party(level, level)  # Aufstieg heilt voll
-				else:
-					# Keine Heilung nach dem Kampf, auch nicht am Rastlager
-					# (Lutz 2026-11-09) — nur Brand/Gift/Blutung bleiben.
-					for held in party:
-						held.reset_for_battle(false)
-			if not lebt:
-				break
-			if boss:
-				card.times_completed += 1
-		tiefste.append(erreicht)
-	tiefste.sort()
-	print("")
-	print("Kartenstufe %d%s — erreichte Ebene je Lauf: %s" % [stufe, " (legendär)" if legendaer else "",
-		", ".join(tiefste.map(func(e): return str(e)))])
-	print("  Ebenen  | Läufe | Ø Party-Lv | Ø Gegner-Lv | Abstand | Ø Boss-Lv | Kämpfe Sieg | Boss Sieg")
-	for b in bloecke:
-		var d: Dictionary = daten[b]
-		if d["erreicht"] == 0:
-			continue
-		var n := float(d["erreicht"])
-		print("  %2d–%2d   | %5d | %10.1f | %11.1f | %+7.1f | %9s | %10.0f %% | %6s" % [
-			b * TIEFE_BLOCK + 1, mini(ebenen, (b + 1) * TIEFE_BLOCK), d["erreicht"],
-			d["party"] / n, d["gegner"] / n, d["party"] / n - d["gegner"] / n,
-			"%.1f" % (d["boss_lv"] / d["bosse"]) if d["bosse"] > 0 else "–",
-			100.0 * d["kampf_sieg"] / maxi(1, d["kampf"]),
-			"%d/%d" % [d["boss_sieg"], d["boss"]]])
+		enden.append(_pfad_lauf(lauf, von, bis, anteil, stadt, portale, ausstattung, breite, bloecke))
+	print("Abschnitte | Ebenen    | Stufe     | Party-Lv | Vorsprung (min / max) | Boss erreicht | HP / MP beim Boss | Boss-Sieg | großer Boss | Versuche | Level je Abschnitt | Stufen je Abschnitt | Minuten | Portale (geschafft)")
+	for nr: int in bloecke:
+		var w: Dictionary = bloecke[nr]
+		var n := float(w["n"])
+		var erreicht := maxf(1.0, w["erreicht"])
+		print("%4d–%-4d  | %4d–%-4d | %3d–%-3d   | %8.1f | %+8.1f (%+.1f / %+.1f) | %11.0f %% | %6.0f / %3.0f %%    | %7.0f %% | %5d/%-5d | %8.2f | %18.2f | %19.2f | %7.1f | %d (%d)" % [
+			nr * breite, mini(bis, (nr + 1) * breite) - 1, nr * breite * 3 + 1, mini(bis, (nr + 1) * breite) * 3,
+			HauptDungeon.stufe_fuer_abschnitt(maxi(von, nr * breite)), HauptDungeon.stufe_fuer_abschnitt(mini(bis, (nr + 1) * breite) - 1),
+			w["level"] / n, w["vorsprung"] / n, w["min"], w["max"], 100.0 * w["erreicht"] / n,
+			100.0 * w["hp"] / erreicht, 100.0 * w["mp"] / erreicht, 100.0 * w["sieg"] / erreicht, w["gross_sieg"], w["gross"],
+			w["versuche"] / n, w["zuwachs"] / n, w["stufen"] / n, w["zeit"] / n / 60.0, w["portale"], w["portal_sieg"]])
+	for ende in enden:
+		print("  " + ende)
 
 
-# --- LEGACY=1: Belohnung des Legacy-Bosses (nur Messung, keine Kämpfe) ----------
+func _pfad_lauf(lauf: int, von: int, bis: int, anteil: float, stadt: bool, portale: bool, ausstattung: String,
+		breite: int, bloecke: Dictionary) -> String:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5300000 + lauf * 7919 + von * 131
+	var start_stufe := HauptDungeon.stufe_fuer_abschnitt(von)
+	var level := maxi(1, start_stufe + _zahl("VORSPRUNG", 0))
+	_gear_salz = lauf + 1
+	var party := _make_party(level, start_stufe)
+	_gear_salz = 0
+	var z := _zustand(party, ausstattung)
+	z["portale"] = portale
+	z["abschnitt"] = 1  # keine Zähler des ersten Abschnitts
+	var stunden := 0.0
+	var versuche_gesamt := 0
+	var ergebnis := ""
+	for b in range(von, bis):
+		var stufe := HauptDungeon.stufe_fuer_abschnitt(b)
+		var gear := HauptDungeon.stufe_fuer_abschnitt(maxi(von, b - 1))
+		var anfang := _level_schnitt(party)
+		var w: Dictionary = bloecke.get_or_add(b / breite, {"n": 0, "level": 0.0, "vorsprung": 0.0, "min": 1e9, "max": -1e9,
+			"erreicht": 0, "hp": 0.0, "mp": 0.0, "sieg": 0, "gross": 0, "gross_sieg": 0, "versuche": 0.0, "zuwachs": 0.0,
+			"stufen": 0.0, "zeit": 0.0, "portale": 0, "portal_sieg": 0})
+		z["zeit"] = 0.0
+		z["portal_zahl"] = 0
+		z["portal_siege"] = 0
+		var geschafft := false
+		var versuche := 0
+		while not geschafft and versuche < PFAD_VERSUCHE:
+			versuche += 1
+			if stadt or versuche > 1 or b == von:
+				_stadt(z, ausstattung, gear, rng)
+			z["wurf"] = lauf * 1000 + versuche
+			z["run_seed"] = rng.randi_range(1, 0xFFFFFFFF)
+			var a := _abschnitt_spielen(z, b * DungeonGenerator.BOSS_ALLE, anteil)
+			geschafft = a["sieg"]
+			if versuche == 1:
+				var gross := DungeonGenerator.ist_grosser_boss(b * 3 + 2)
+				w["erreicht"] += 1 if a["boss_erreicht"] else 0
+				w["hp"] += a["hp"]
+				w["mp"] += a["mp"]
+				w["sieg"] += 1 if geschafft else 0
+				if gross and a["boss_erreicht"]:
+					w["gross"] += 1
+					w["gross_sieg"] += 1 if geschafft else 0
+		w["n"] += 1
+		w["level"] += anfang
+		w["vorsprung"] += anfang - stufe
+		w["min"] = minf(w["min"], anfang - stufe)
+		w["max"] = maxf(w["max"], anfang - stufe)
+		w["versuche"] += versuche
+		w["zuwachs"] += _level_schnitt(party) - anfang
+		w["stufen"] += HauptDungeon.stufe_fuer_abschnitt(b + 1) - stufe
+		w["zeit"] += z["zeit"]
+		w["portale"] += z["portal_zahl"]
+		w["portal_sieg"] += z["portal_siege"]
+		stunden += float(z["zeit"]) / 3600.0
+		versuche_gesamt += versuche
+		if OS.get_environment("VERLAUF") == "1":
+			print("    Lauf %d, Abschnitt %d (Stufe %d): Level %.1f » %.1f, %d Versuche" % [lauf, b, stufe, anfang, _level_schnitt(party), versuche])
+		if not geschafft:
+			ergebnis = "festgefahren in Abschnitt %d (Ebene %d, Stufe %d)" % [b, b * 3 + 1, stufe]
+			break
+		_nach_kampf(party)
+		if not stadt:
+			if z["boss_zaehlt"]:
+				z["serie"] += 1
+			_ausruestung_erneuern(party, rng, stufe)
+	if ergebnis.is_empty():
+		ergebnis = "Ziel erreicht"
+	(z["lager"] as Node).free()
+	return "Lauf %d: %s, Party Lv %.1f, %.2f Versuche je Abschnitt, %.1f Stunden (Zeitmodell)" % [lauf, ergebnis,
+		_level_schnitt(party), float(versuche_gesamt) / maxi(1, bis - von), stunden]
 
-## Was der Boss einer legendären Karte je Zahl besiegter Bosse an XP, Gold und
-## Material bringt, im Verhältnis zu einem normalen Kampf derselben Karte. Der
-## Boss steht jedes Mal auf derselben Ebene (der ersten Boss-Ebene), damit nur
-## der Legacy-Zuwachs wirkt. Gold = Kampfgold plus Gold der Funde über dem
+
+## Zahl aus einem Env-Schalter, sonst der Grundwert.
+static func _zahl(schalter: String, sonst: int) -> int:
+	return int(OS.get_environment(schalter)) if OS.get_environment(schalter) != "" else sonst
+
+
+## Zahlenliste aus einem Env-Schalter („10,30“), sonst der Grundwert.
+static func _zahlen(schalter: String, sonst: Array) -> Array:
+	if OS.get_environment(schalter) == "":
+		return sonst
+	return Array(OS.get_environment(schalter).split(",")).map(func(t: String) -> int: return int(t))
+
+
+## Level der Party im Schnitt, angefangene Level anteilig.
+static func _level_schnitt(party: Array[Combatant]) -> float:
+	var summe := 0.0
+	for held in party:
+		summe += held.level + float(held.xp) / held.xp_to_next()
+	return summe / party.size()
+
+
+## Rückkehr in die Stadt: Heilung, Ausstattung aufgefüllt (selbst gebraute
+## Tränke bleiben, soweit Platz ist), Ausrüstung auf Stufe `gear`, Serie weg.
+func _stadt(z: Dictionary, ausstattung: String, gear: int, rng: RandomNumberGenerator) -> void:
+	var party: Array[Combatant] = z["party"]
+	z["serie"] = 0
+	z["segen"] = &""
+	for held in party:
+		held.items.clear()
+		for id: String in AUSSTATTUNGEN[ausstattung]:
+			held.item_einstecken(StringName(id))
+	_ausruestung_erneuern(party, rng, gear)
+	for held in party:
+		held.reset_for_battle(true)
+
+
+# --- PORTAL=1: Portal-Karten gegen Haupt-Abschnitte -----------------------------------
+
+## Portal-Karten (PortalKarte.fuer_portal, wie im Spiel gewürfelt) je Zuschlag
+## +0 bis +3, gegen Haupt-Abschnitte derselben Stufe. Die Party beginnt beides
+## voll, auf der Stufe der Haupt-Ebene (VORSPRUNG=n), Ausstattung „standard“.
+## Im Spiel kommt sie mit den Wunden der Ebene ins Portal und danach ohne
+## Heilung zurück: Die Werte sind also eher zu gut.
+## XP und Gold je Minute (Zeitmodell wie PFAD) mit Truhengold und
+## Abschlussprämie, über alle Läufe samt Niederlagen; „×“ gegen Haupt-Abschnitte.
+##   PORTAL=1 [STUFEN=10,30,60,100] [LAEUFE=24] (je Zuschlag) [VORSPRUNG=0]
+func _portal_vergleich() -> void:
+	var laeufe := _zahl("LAEUFE", 24)
+	print("Portal-Karten gegen Haupt-Abschnitte, %d Läufe je Zeile, Party-Level = Stufe %+d" % [laeufe, _zahl("VORSPRUNG", 0)])
+	print("Stufe | Inhalt       | Gegner Ø | Boss erreicht | Boss-Sieg | geschafft | Minuten | XP/min | ×Haupt | Gold/min | ×Haupt | Funde/min | ×Haupt")
+	for stufe: int in _zahlen("STUFEN", [10, 30, 60, 100]):
+		var haupt := _ertrag_leer()
+		for lauf in laeufe:
+			var ebene := _abschnitt_nahe(stufe, lauf) * DungeonGenerator.BOSS_ALLE
+			_ertrag_messen(haupt, ebene, lauf, null)
+		_ertrag_zeile(stufe, "Haupt", haupt, haupt)
+		var alle := _ertrag_leer()
+		var je_rarity := {}
+		for delta in PortalKarte.DELTA_GEWICHTE.size():
+			var werte := _ertrag_leer()
+			var run_seed := 0
+			while int(werte["n"]) < laeufe:
+				run_seed += 1
+				var ebene := _abschnitt_nahe(stufe, run_seed) * DungeonGenerator.BOSS_ALLE + run_seed % 2
+				var karte := PortalKarte.fuer_portal(run_seed * 7919, ebene)
+				if karte.tier - HauptDungeon.stufe(ebene) != delta:
+					continue
+				var rarity: Dictionary = je_rarity.get_or_add(karte.card_rarity, _ertrag_leer())
+				# Der Schnitt aller Portale gewichtet die Zuschläge wie das Spiel.
+				_ertrag_messen(werte, ebene, run_seed, karte, [[rarity, 1.0], [alle, float(PortalKarte.DELTA_GEWICHTE[delta])]])
+			_ertrag_zeile(stufe, "Portal +%d" % delta, werte, haupt)
+		for rarity: int in Enums.Rarity.values():
+			if je_rarity.has(rarity):
+				_ertrag_zeile(stufe, "  %s (%d)" % [String(Enums.Rarity.keys()[rarity]).capitalize(), int(je_rarity[rarity]["n"])],
+					je_rarity[rarity], haupt)
+		_ertrag_zeile(stufe, "Portal Ø", alle, haupt)
+
+
+static func _ertrag_leer() -> Dictionary:
+	return {"n": 0.0, "stufe": 0.0, "erreicht": 0.0, "sieg": 0.0, "zeit": 0.0, "xp": 0.0, "gold": 0.0, "funde": 0.0}
+
+
+## Spielt ein Portal (karte) oder den Haupt-Abschnitt ab `ebene` mit einer
+## frischen Party und zählt das Ergebnis zu `ziel` und den Paaren
+## [Ziel, Gewicht] aus `weitere`.
+func _ertrag_messen(ziel: Dictionary, ebene: int, lauf: int, karte: DungeonCard, weitere: Array = []) -> void:
+	var stufe := HauptDungeon.stufe(ebene)
+	_gear_salz = lauf + 1
+	var party := _make_party(maxi(1, stufe + _zahl("VORSPRUNG", 0)), stufe)
+	_gear_salz = 0
+	var z := _zustand(party, "standard")
+	z["wurf"] = lauf
+	z["abschnitt"] = 1
+	var a := _abschnitt_spielen(z, ebene, 1.0) if karte == null else _portal_spielen(z, karte)
+	var probe: DungeonCard = karte if karte != null else HauptDungeon.karte_fuer(ebene)
+	var werte := {"n": 1.0, "stufe": float(DungeonGenerator.gegner_stufe(probe, karte.portal_ebenen if karte != null else ebene + 2 - ebene % 3)),
+		"erreicht": 1.0 if a["boss_erreicht"] else 0.0, "sieg": 1.0 if a["sieg"] else 0.0,
+		"zeit": z["zeit"], "xp": z["xp"], "gold": z["gold"], "funde": z["funde"]}
+	(z["lager"] as Node).free()
+	for paar: Array in [[ziel, 1.0]] + weitere:
+		for schluessel: String in werte:
+			paar[0][schluessel] += float(werte[schluessel]) * float(paar[1])
+
+
+static func _ertrag_zeile(stufe: int, name: String, w: Dictionary, haupt: Dictionary) -> void:
+	var minuten := float(w["zeit"]) / 60.0
+	var haupt_minuten := float(haupt["zeit"]) / 60.0
+	var teile := ""
+	for wert: String in ["xp", "gold", "funde"]:
+		var rate := float(w[wert]) / maxf(0.001, minuten)
+		teile += " | %8.1f | %5.2f" % [rate, rate / maxf(0.001, float(haupt[wert]) / maxf(0.001, haupt_minuten))]
+	print("%5d | %-12s | %8.1f | %11.0f %% | %7.0f %% | %7.0f %% | %7.1f%s" % [stufe, name, w["stufe"] / w["n"],
+		100.0 * w["erreicht"] / w["n"], 100.0 * w["sieg"] / maxf(1.0, w["erreicht"]), 100.0 * w["sieg"] / w["n"],
+		minuten / w["n"], teile])
+
+
+# --- ECHO=1: Bosse des Haupt-Dungeons je früherem Sieg ---------------------------------
+
+## Was derselbe Boss mit wachsendem Echo (GameState.echo, wirkt über
+## DungeonCard.legendary und times_completed) an Gegnerstufe, Beute und XP
+## bringt und wie schwer er wird. Die Haupt-Bosse sind fest, darum Mittel über
+## BOSSE benachbarte Boss-Ebenen. Gold = Kampfgold plus Gold der Funde über dem
 ## Deckel (funde_deckeln, ohne Auto-Verkauf); XP vor der Teilung auf die Helden,
-## mit dem Level-Faktor eines Helden auf der Gegnerstufe der Ebene. „Anteil“ =
-## Anteil des Bosses an Boss plus den normalen Kämpfen der zwei Ebenen davor.
-## „Teile“ = Funde nach dem Deckel (funde_deckeln); „Besondere“ = gewürfelte Teile
-## mit Boss-, Regelbruch- oder Wandel-Affix (BeuteFilter.ist_besonders), die der
-## Deckel nie umwandelt.
+## mit dem Level-Faktor eines Helden auf der Stufe der Ebene. „×Normal“: gegen
+## eine gewöhnliche Gruppe der Ebene davor. „Besondere“ = gewürfelte Teile mit
+## Boss-, Regelbruch- oder Wandel-Affix (BeuteFilter.ist_besonders).
 ## „Lv/Held“ = Teil einer Stufe, den ein Held von der Boss-XP bekommt (vier
-## Helden teilen), auf der Gegnerstufe der Ebene und auf dem Level des Bosses.
-## Der Boss hat Begleiter (und die sind je Karte anders, bis hin zum
-## Metallschleim-Stapel mit ×12 XP): darum Mittel über KARTEN Karten derselben
-## Stufe.
-##   LEGACY=1 [STUFEN=10,30,60] [ABSCHLUESSE=0,5,10,20,40,100] [WUERFE=480] [KARTEN=24] [DETAIL=1]
-const LEGACY_NORMAL_GRUPPEN := 40  ## Gruppen, über die der normale Kampf gemittelt wird
+## Helden teilen).
+## Boss-Sieg: einzelner Bosskampf ohne Tränke (_run_battle), Party auf der Stufe
+## der Ebene und mit dem größten Vorsprung, bei dem der Sieg noch fürs Echo
+## zählt (UEBERLEGEN_AB − 1), Ausrüstung auf der Stufe der Ebene.
+##   ECHO=1 [STUFEN=10,30,60,100] [SIEGE=0,1,3,5,10,20] [BOSSE=8] [WUERFE=20] (je Boss) [KAEMPFE=6] (je Boss)
+const ECHO_NORMAL_GRUPPEN := 40  ## Gruppen, über die der normale Kampf gemittelt wird
 
 
-func _legacy_belohnung() -> void:
-	var stufen: Array = [10, 30, 60]
-	if OS.get_environment("STUFEN") != "":
-		stufen = Array(OS.get_environment("STUFEN").split(",")).map(func(t): return int(t))
-	var abschluesse: Array = [0, 5, 10, 20, 40, 100]
-	if OS.get_environment("ABSCHLUESSE") != "":
-		abschluesse = Array(OS.get_environment("ABSCHLUESSE").split(",")).map(func(t): return int(t))
-	var wuerfe := int(OS.get_environment("WUERFE")) if OS.get_environment("WUERFE") != "" else 480
-	var karten_zahl := int(OS.get_environment("KARTEN")) if OS.get_environment("KARTEN") != "" else 24
-	var je_karte := maxi(1, wuerfe / karten_zahl)
-	print("Legacy-Boss: Belohnung je besiegtem Boss (Mittel über %d Karten mit je %d Würfen), Boss auf Ebene %d, normale Kämpfe auf Ebene %d"
-		% [karten_zahl, je_karte, DungeonGenerator.BOSS_ALLE, DungeonGenerator.BOSS_ALLE - 1])
-	for stufe in stufen:
-		var karten: Array[DungeonCard] = []
-		for k in karten_zahl:
-			var rng := RandomNumberGenerator.new()
-			rng.seed = 910000 + stufe * 37 + k * 101
-			var card := CardFactory.make_card(stufe, rng)
-			card.sonderregel = &""
-			card.sonderregel_2 = &""
-			card.card_affix_ids = []
-			card.card_rarity = Enums.Rarity.LEGENDARY
-			card.legendary = true
-			card.times_completed = 0
-			karten.append(card)
-		var boss_ebene := DungeonGenerator.BOSS_ALLE - 1
-		var held_level := DungeonGenerator.gegner_stufe(karten[0], boss_ebene)
-		var normal := _legacy_messen(karten, boss_ebene - 1, false, je_karte, held_level)
-		var gruppen := float(DungeonGenerator.gruppen_auf(karten[0], boss_ebene - 1) * (DungeonGenerator.BOSS_ALLE - 1))
-		var lv_xp := float(Combatant.xp_bedarf(held_level))
+func _echo_tabelle() -> void:
+	var siege: Array = _zahlen("SIEGE", [0, 1, 3, 5, 10, 20])
+	var bosse := maxi(1, _zahl("BOSSE", 8))
+	var wuerfe := maxi(1, _zahl("WUERFE", 20))
+	var kaempfe := _zahl("KAEMPFE", 6)
+	var vorsprung := DungeonGenerator.UEBERLEGEN_AB - 1
+	print("Echo: Mittel über %d benachbarte Bosse des Haupt-Dungeons, je %d Beutewürfe und %d Kämpfe" % [bosse, wuerfe, kaempfe])
+	for stufe: int in _zahlen("STUFEN", [10, 30, 60, 100]):
+		var ebenen: Array[int] = []
+		for i in bosse:
+			ebenen.append((maxi(0, HauptDungeon.abschnitt_fuer_stufe(stufe) - bosse / 2) + i) * 3 + 2)
+		var normal := _echo_messen(ebenen, 0, false, wuerfe)
 		print("")
-		print("Kartenstufe %d (legendär), Helden Lv %d, ein normaler Kampf: XP %.0f, Gold %.0f (%.0f direkt), %.1f Material, %.2f Besondere; %.0f Gruppen je Abschnitt"
-			% [stufe, held_level, normal["xp"], normal["gold"], normal["direkt"], normal["material"], normal["besonders"], gruppen])
-		print("  Abschl | Boss-Lv | Beute× |   XP× |  XP Boss | ×Normal | Anteil | Lv/Held | Lv/Held auf Boss-Lv | Gold Boss | ×Normal | Anteil | davon Überschuss | Material | Teile | Besondere")
-		for n in abschluesse:
-			for card in karten:
-				card.times_completed = n
-			var boss := _legacy_messen(karten, boss_ebene, true, je_karte, held_level)
-			if OS.get_environment("DETAIL") == "1":
-				for card in karten.slice(0, 3):
-					var detail_rng := RandomNumberGenerator.new()
-					detail_rng.seed = EnemyFactory.encounter_seed(card, boss_ebene, -1)
-					for foe in EnemyFactory.make_encounter(card, detail_rng, true, boss_ebene):
-						print("    %s: Lv %d, XP× %.2f, Beute× %.2f, Basis-XP %.1f" % [foe.display_name, foe.level, foe.xp_mult,
-							foe.loot_mult, 8 + foe.level * 4 + foe.level * foe.level / 20.0])
-			# Held auf dem Level des Bosses: ohne den Level-Faktor (+50 % bei 10 Level Abstand).
-			var xp_gleich: float = boss["xp"] / LootGenerator.xp_level_faktor(held_level, roundi(boss["level"]))
-			print("  %6d | %7d | %6.2f | %5.2f | %8.0f | %7.1f | %5.0f %% | %6.0f %% | %18.0f %% | %9.0f | %7.1f | %5.0f %% | %16.0f | %8.1f | %5.2f | %9.2f"
-				% [n, boss["level"], boss["loot_mult"], boss["xp_mult"], boss["xp"], boss["xp"] / normal["xp"],
-				100.0 * boss["xp"] / (boss["xp"] + gruppen * normal["xp"]),
-				100.0 * boss["xp"] / 4.0 / lv_xp,
-				100.0 * xp_gleich / 4.0 / float(Combatant.xp_bedarf(roundi(boss["level"]))),
-				boss["gold"], boss["gold"] / normal["gold"],
-				100.0 * boss["gold"] / (boss["gold"] + gruppen * normal["gold"]),
-				boss["ueberschuss"], boss["material"], boss["teile"], boss["besonders"]])
+		print("Stufe %d (Ebenen %d bis %d), eine gewöhnliche Gruppe: XP %.0f, Gold %.0f, %.1f Material"
+			% [stufe, ebenen[0] + 1, ebenen[-1] + 1, normal["xp"], normal["gold"], normal["material"]])
+		print("  Siege | Boss-Lv | Beute× |  XP× | XP Boss | ×Normal | Lv/Held | Gold Boss | ×Normal | Material | Teile | Besondere | Boss-Sieg gleiches Level | mit +%d" % vorsprung)
+		for n: int in siege:
+			var w := _echo_messen(ebenen, n, true, wuerfe)
+			print("  %5d | %7.1f | %6.2f | %4.2f | %7.0f | %7.1f | %5.0f %% | %9.0f | %7.1f | %8.1f | %5.2f | %9.2f | %22.0f %% | %5.0f %%" % [n, w["level"],
+				w["loot_mult"], w["xp_mult"], w["xp"], w["xp"] / normal["xp"], 100.0 * w["lv_held"], w["gold"], w["gold"] / normal["gold"],
+				w["material"], w["teile"], w["besonders"], _echo_sieg(ebenen, n, 0, kaempfe), _echo_sieg(ebenen, n, vorsprung, kaempfe)])
 
 
-## Mittel einer Begegnung dieser Ebene über alle Karten: Boss (je Karte eine feste
-## Gruppe, nur die Beute wird neu gewürfelt) oder normale Gruppen (reihum
-## LEGACY_NORMAL_GRUPPEN), je_karte Würfe.
-func _legacy_messen(karten: Array[DungeonCard], ebene: int, boss: bool, je_karte: int, held_level: int) -> Dictionary:
-	var summe := {"level": 0.0, "loot_mult": 0.0, "xp_mult": 0.0, "xp": 0.0, "gold": 0.0,
-		"direkt": 0.0, "ueberschuss": 0.0, "material": 0.0, "teile": 0.0, "besonders": 0.0}
-	for card in karten:
-		var tier := DungeonGenerator.gegner_stufe(card, ebene)
-		for i in je_karte:
+## Karte einer Boss-Ebene mit dem Echo von n früheren Siegen (wie
+## GameState.ebenen_karte_bauen).
+static func _echo_karte(ebene: int, n: int) -> DungeonCard:
+	var karte := HauptDungeon.karte_fuer(ebene)
+	karte.legendary = n > 0
+	karte.times_completed = n
+	return karte
+
+
+## Mittel einer Begegnung über alle Boss-Ebenen: der Boss mit n Siegen im Echo
+## (feste Gruppe, nur die Beute wird neu gewürfelt) oder reihum gewöhnliche
+## Gruppen der Ebene davor.
+func _echo_messen(ebenen: Array[int], n: int, boss: bool, wuerfe: int) -> Dictionary:
+	var summe := {"level": 0.0, "loot_mult": 0.0, "xp_mult": 0.0, "xp": 0.0, "lv_held": 0.0, "gold": 0.0,
+		"material": 0.0, "teile": 0.0, "besonders": 0.0}
+	for boss_ebene in ebenen:
+		var ebene := boss_ebene if boss else boss_ebene - 1
+		var karte := _echo_karte(ebene, n)
+		var stufe := HauptDungeon.stufe(ebene)
+		for i in wuerfe:
 			var rng := RandomNumberGenerator.new()
-			rng.seed = EnemyFactory.encounter_seed(card, ebene, -1 if boss else i % LEGACY_NORMAL_GRUPPEN)
-			var gegner := EnemyFactory.make_encounter(card, rng, boss, ebene)
+			rng.seed = EnemyFactory.encounter_seed(karte, ebene, -1 if boss else i % ECHO_NORMAL_GRUPPEN)
+			var gegner := EnemyFactory.make_encounter(karte, rng, boss, ebene)
 			var wurf := RandomNumberGenerator.new()
 			wurf.seed = 5150 + i * 131
-			var beute := LootGenerator.roll_battle_loot(gegner, tier, boss, wurf, 0, boss and card.legendary)
+			var beute := LootGenerator.roll_battle_loot(gegner, DungeonGenerator.gegner_stufe(karte, ebene), boss, wurf, 0,
+				boss and karte.legendary, 1.0, boss and DungeonGenerator.ist_grosser_boss(ebene))
 			var gedeckelt := LootGenerator.funde_deckeln(beute["items"], int(beute["deckel"]))
+			var xp := LootGenerator.xp_fuer(gegner, boss, [], stufe)
 			summe["level"] += gegner[0].level
 			summe["loot_mult"] += gegner[0].loot_mult
 			summe["xp_mult"] += gegner[0].xp_mult
-			summe["xp"] += LootGenerator.xp_fuer(gegner, boss, [], held_level)
+			summe["xp"] += xp
+			summe["lv_held"] += xp / 4.0 / Combatant.xp_bedarf(stufe)
 			summe["gold"] += int(beute["gold"]) + int(gedeckelt["gold"])
-			summe["direkt"] += int(beute["gold"])
-			summe["ueberschuss"] += int(gedeckelt["gold"])
 			summe["material"] += (beute["materials"] as Array).size()
 			summe["teile"] += (gedeckelt["items"] as Array).size()
 			for item: ItemInstance in beute["items"]:
 				if BeuteFilter.ist_besonders(item):
 					summe["besonders"] += 1
 	for schluessel in summe:
-		summe[schluessel] /= karten.size() * je_karte
+		summe[schluessel] /= ebenen.size() * wuerfe
 	return summe
+
+
+func _echo_sieg(ebenen: Array[int], n: int, vorsprung: int, kaempfe: int) -> float:
+	var siege := 0
+	for ebene in ebenen:
+		var karte := _echo_karte(ebene, n)
+		var stufe := HauptDungeon.stufe(ebene)
+		for i in kaempfe:
+			_gear_salz = i + 1
+			var party := _make_party(stufe + vorsprung, stufe)
+			var rng := RandomNumberGenerator.new()
+			rng.seed = EnemyFactory.encounter_seed(karte, ebene, -1)
+			var gegner := EnemyFactory.make_encounter(karte, rng, true, ebene)
+			siege += 1 if _run_battle(party, gegner, 880000 + ebene * 97 + i * 613)["won"] else 0
+	_gear_salz = 0
+	return 100.0 * siege / maxi(1, ebenen.size() * kaempfe)
 
 
 # --- VERSCHLEISS=1: Verschleiß über einen Abschnitt -----------------------------
@@ -1492,18 +1640,23 @@ func _legacy_messen(karten: Array[DungeonCard], ebene: int, boss: bool, je_karte
 ## Seit „keine Heilung nach dem Kampf“ (Lutz 2026-11-09) entscheidet nicht der
 ## einzelne Kampf, sondern was von HP, MP und Tränken beim Boss noch da ist.
 ## Diese Messung spielt deshalb ganze Abschnitte (zwei normale Ebenen und die
-## Boss-Ebene) ohne Auffrischen, so nah am Spiel wie die Sim es kann:
+## Boss-Ebene) ohne Auffrischen, so nah am Spiel wie die Sim es kann. Sie
+## spielt die echten Ebenen des Haupt-Dungeons: Weil jede Ebene fest ist,
+## verteilen sich die Läufe einer Stufe auf alle Abschnitte in ihrer Nähe
+## (_abschnitt_nahe; jeder fünfte hat einen großen Boss), die Party steht
+## jeweils auf der Stufe ihres Abschnitts.
 ##   VERSCHLEISS=1 [STUFEN=10,30,50,100] [LAEUFE=60] [ABSCHNITTE=6] [VERLAUF=1]
+##       [VORSPRUNG=-3,0,3] (Party-Level gegen die Stufe, Ausrüstung bleibt auf der Stufe)
 ##       [AUSSTATTUNG=standard] [ANTEIL=1.0]   (nur diese Zeilen, für schnelle Vergleiche)
 ##       [RASTSTAETTE=0] (ohne Raststätte: der Stand vor ihrem Einbau)
 ##       [KRAEUTER=0] (Startbestand je Kraut: Heilkraut, Manablüte, Reinigungssalz)
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless -s scripts/dev/balance_sim.gd
 ## Ausgabe: je Anteil bekämpfter Gruppen (alle / jede zweite) eine Tabelle mit
-## einer Zeile je Kartenstufe und Ausstattung (die volle Tabelle braucht rund
+## einer Zeile je Stufe und Ausstattung (die volle Tabelle braucht rund
 ## 10 Minuten). VERLAUF=1 druckt zusätzlich je Lauf, wo er endete (Ebene, Zahl
 ## der Kämpfe, Stand der Party).
 ##
-## Aus dem Spielcode (keine Kopien): Karte (CardFactory.make_card), Ebenen mit
+## Aus dem Spielcode (keine Kopien): Karte (HauptDungeon.karte_fuer), Ebenen mit
 ## Gruppen, Schreinen und Wegen (DungeonGenerator.generate), Gruppen und Boss
 ## mit dem Seed des Spiels (EnemyFactory.encounter_seed/make_encounter),
 ## Gegnerstufe, Boss-Ebene und Serienfaktor (DungeonGenerator), XP mit
@@ -1518,7 +1671,7 @@ func _legacy_messen(karten: Array[DungeonCard], ebene: int, boss: bool, je_karte
 ## vergleicht sie mit dem Spiel): Lauftempo und Tick-Takt, Schrein-Wirkung,
 ## Sofortsieg-Anteil und die Frage, ob ein Boss für die Serie zählt.
 ##
-## Ablauf eines Laufs: Die Party startet voll auf Level = Kartenstufe mit
+## Ablauf eines Laufs: Die Party startet voll auf Level = Stufe des Abschnitts mit
 ## eigener gewürfelter Ausrüstung je Lauf; jeder Held trägt die Tränke der
 ## Ausstattung (AUSSTATTUNGEN). Je normaler Ebene läuft sie die Gruppen der
 ## echten Karte ab (immer zur nächstgelegenen, dann zur Treppe) und bekämpft
@@ -1555,9 +1708,11 @@ func _legacy_messen(karten: Array[DungeonCard], ebene: int, boss: bool, je_karte
 ## Skills nach PARTY_BAU. Eine Niederlage beendet den Lauf.
 ## Nach dem Boss geht es ohne Stadt weiter hinab (Serie +1, wenn der Boss
 ## zählt), bis zur Niederlage oder ABSCHNITTE Abschnitten; am Rastlager legt
-## die Party Ausrüstung auf ihrem neuen Level an (wie gefundene Beute).
+## die Party Ausrüstung auf der Stufe des geschafften Abschnitts an (Beute hat
+## die Stufe der Gegner). Eine Arena kämpft sie Welle für Welle leer.
 ##
-## Nicht abgebildet: Kampfregeln der Sonder-Dungeons und der Tiefe,
+## Nicht abgebildet: Kampfregeln der Sonder-Dungeons und der Tiefe (ab Stufe 15
+## gilt im Haupt-Dungeon je zehn Ebenen eine), Portale (dafür PFAD und PORTAL),
 ## Erstschlag und Hinterhalt, Flucht, Mimics und Risiko-Truhen, Opferstein,
 ## fahrender Händler, Gefangene, nachrückende Gegner, Gold und Einkauf,
 ## Materialien aus Truhen (jede zweite Truhe 1–2), Opferstein und
@@ -1608,16 +1763,41 @@ const SCHREIN_ARTEN := [DungeonGenerator.EventType.SHRINE_HEAL, DungeonGenerator
 var _ebenen_cache := {}
 
 
+## Party-Level minus Stufe des Abschnitts in _verschleiss_lauf.
+var _vorsprung := 0
+
+
+## Abschnitt des Haupt-Dungeons für den Lauf `lauf` einer Messung auf dieser
+## Stufe: reihum alle, deren Stufe höchstens NAHE_STUFEN abweicht, die
+## passenden zuerst. In der Tiefe steigt die Kurve flacher, dort sind es mehr
+## (Stufe 10 und 30: fünf, Stufe 100: rund zwanzig). Fünf feste Bosse allein
+## wären dort Zufall.
+const NAHE_STUFEN := 3
+
+static func _abschnitt_nahe(stufe: int, lauf: int) -> int:
+	var mitte := HauptDungeon.abschnitt_fuer_stufe(stufe)
+	var nahe: Array[int] = [mitte]
+	var schritt := 1
+	while true:
+		var dazu := false
+		for b: int in [mitte - schritt, mitte + schritt]:
+			if b >= 0 and absi(HauptDungeon.stufe_fuer_abschnitt(b) - stufe) <= NAHE_STUFEN:
+				nahe.append(b)
+				dazu = true
+		if not dazu:
+			return nahe[lauf % nahe.size()]
+		schritt += 1
+	return mitte
+
+
 func _verschleiss() -> void:
-	var stufen: Array = VERSCHLEISS_STUFEN
-	if OS.get_environment("STUFEN") != "":
-		stufen = Array(OS.get_environment("STUFEN").split(",")).map(func(t): return int(t))
-	var laeufe := int(OS.get_environment("LAEUFE")) if OS.get_environment("LAEUFE") != "" else VERSCHLEISS_LAEUFE
-	var abschnitte := int(OS.get_environment("ABSCHNITTE")) if OS.get_environment("ABSCHNITTE") != "" \
-		else VERSCHLEISS_ABSCHNITTE
-	print("Verschleiß über einen Abschnitt (2 Ebenen + Boss), Party-Level = Kartenstufe, %d Läufe je Zeile" % laeufe)
+	var stufen: Array = _zahlen("STUFEN", VERSCHLEISS_STUFEN)
+	var laeufe := _zahl("LAEUFE", VERSCHLEISS_LAEUFE)
+	var abschnitte := _zahl("ABSCHNITTE", VERSCHLEISS_ABSCHNITTE)
+	print("Verschleiß über einen Abschnitt des Haupt-Dungeons (2 Ebenen + Boss), %d Läufe je Zeile" % laeufe)
+	print("Vorspr.: Party-Level minus Stufe des Abschnitts (die Ausrüstung bleibt auf der Stufe).")
 	print("HP/MP: Stand der Party beim Boss-Start in % (Mittel ± Streuung der Läufe, die ihn erreichen).")
-	print("Boss-Sieg: Anteil dieser Läufe. Tränke, Level-Ups (je Held) und Gefallene: Mittel im ersten Abschnitt.")
+	print("Boss-Sieg: Anteil dieser Läufe, groß: davon Siege gegen große Bosse. Tränke, Level-Ups (je Held) und Gefallene: Mittel im ersten Abschnitt.")
 	print("Jäh: Anteil der Niederlagen vor dem Boss, deren letzter Kampf mit mindestens %d %% HP begann (– = keine)."
 		% roundi(JAEH_AB * 100))
 	print("Weiter hinab: geschaffte Bosse in Folge ohne Stadt (Median, höchstens %d)." % abschnitte)
@@ -1630,25 +1810,33 @@ func _verschleiss() -> void:
 	for anteil: float in anteile:
 		print("")
 		print("Bekämpfte Gruppen: %s" % ("alle" if anteil >= 1.0 else "jede zweite"))
-		print("Stufe | Ausstattung | Boss erreicht |   Jäh | HP beim Boss | MP beim Boss | Boss-Sieg |  Tränke | Level-Ups | Gefallene | Weiter hinab |     Kräuter H/M/S |   Gebraut Mana / Heilung")
+		print("Stufe | Vorspr. | Ausstattung | Boss erreicht |   Jäh | HP beim Boss | MP beim Boss | Boss-Sieg |  groß |  Tränke | Level-Ups | Gefallene | Weiter hinab |     Kräuter H/M/S |   Gebraut Mana / Heilung")
 		for stufe in stufen:
-			for ausstattung: String in AUSSTATTUNGEN:
-				if OS.get_environment("AUSSTATTUNG") not in ["", ausstattung]:
-					continue
-				var start := Time.get_ticks_msec()
-				var m := _verschleiss_messen(stufe, ausstattung, anteil, laeufe, abschnitte)
-				print("%5d | %-11s | %11.0f %% | %5s | %5.0f ± %2.0f %% | %5.0f ± %2.0f %% | %7.0f %% | %4.1f/%2d | %9.1f | %9.1f | %12.1f | %5.1f/%5.1f/%5.1f | %4.1f+%4.1f / %4.1f+%4.1f   (%d s)" % [
-					stufe, ausstattung, m["boss_erreicht"], "%.0f %%" % m["jaeh"] if m["boss_erreicht"] < 100.0 else "–",
-					m["hp"], m["hp_streuung"], m["mp"], m["mp_streuung"],
-					m["boss_sieg"], m["traenke"], (AUSSTATTUNGEN[ausstattung] as Array).size() * PARTY_BAU.size(),
-					m["aufstiege"], m["gefallene"], m["abschnitte"],
-					m["heilkraut"], m["manabluete"], m["reinigungssalz"],
-					m["grosser_manatrank"], m["manatrank"], m["grosser_heiltrank"], m["heiltrank"],
-					(Time.get_ticks_msec() - start) / 1000])
+			for vorsprung: int in _zahlen("VORSPRUNG", [0]):
+				_vorsprung = vorsprung
+				for ausstattung: String in AUSSTATTUNGEN:
+					if OS.get_environment("AUSSTATTUNG") not in ["", ausstattung]:
+						continue
+					_verschleiss_zeile(stufe, ausstattung, anteil, laeufe, abschnitte)
+			_vorsprung = 0
+
+
+func _verschleiss_zeile(stufe: int, ausstattung: String, anteil: float, laeufe: int, abschnitte: int) -> void:
+	var start := Time.get_ticks_msec()
+	var m := _verschleiss_messen(stufe, ausstattung, anteil, laeufe, abschnitte)
+	print("%5d | %+7d | %-11s | %11.0f %% | %5s | %5.0f ± %2.0f %% | %5.0f ± %2.0f %% | %7.0f %% | %2d/%-2d | %4.1f/%2d | %9.1f | %9.1f | %12.1f | %5.1f/%5.1f/%5.1f | %4.1f+%4.1f / %4.1f+%4.1f   (%d s)" % [
+		stufe, _vorsprung, ausstattung, m["boss_erreicht"], "%.0f %%" % m["jaeh"] if m["boss_erreicht"] < 100.0 else "–",
+		m["hp"], m["hp_streuung"], m["mp"], m["mp_streuung"],
+		m["boss_sieg"], m["gross_sieg"], m["gross"], m["traenke"], (AUSSTATTUNGEN[ausstattung] as Array).size() * PARTY_BAU.size(),
+		m["aufstiege"], m["gefallene"], m["abschnitte"],
+		m["heilkraut"], m["manabluete"], m["reinigungssalz"],
+		m["grosser_manatrank"], m["manatrank"], m["grosser_heiltrank"], m["heiltrank"],
+		(Time.get_ticks_msec() - start) / 1000])
 
 
 ## `laeufe` Läufe einer Zelle. Rückgabe: boss_erreicht und boss_sieg in %
-## (Sieg unter den Läufen, die den Boss erreichen), jaeh in % der Niederlagen
+## (Sieg unter den Läufen, die den Boss erreichen), gross und gross_sieg als
+## Zahl der Kämpfe gegen einen großen Boss, jaeh in % der Niederlagen
 ## vor dem Boss (siehe JAEH_AB), hp/mp mit Streuung in % beim Boss-Start, traenke, aufstiege (je Held) und gefallene als Mittel im
 ## ersten Abschnitt, abschnitte als Median der geschafften Bosse in Folge.
 ## Dazu je Kraut (KRAEUTER) die im ersten Abschnitt gefallene Zahl und je
@@ -1657,6 +1845,8 @@ func _verschleiss_messen(stufe: int, ausstattung: String, anteil: float, laeufe:
 		max_abschnitte: int) -> Dictionary:
 	var erreicht := 0
 	var siege := 0
+	var gross := 0
+	var gross_sieg := 0
 	var jaeh := 0
 	var hp: Array[float] = []
 	var mp: Array[float] = []
@@ -1675,6 +1865,9 @@ func _verschleiss_messen(stufe: int, ausstattung: String, anteil: float, laeufe:
 			mp.append(e["mp"])
 			if e["boss_sieg"]:
 				siege += 1
+			if e["gross"]:
+				gross += 1
+				gross_sieg += 1 if e["boss_sieg"] else 0
 		elif float(e["hp_letzter_kampf"]) >= JAEH_AB:
 			jaeh += 1
 		traenke += e["traenke"]
@@ -1688,7 +1881,7 @@ func _verschleiss_messen(stufe: int, ausstattung: String, anteil: float, laeufe:
 	var hp_werte := _mittel_streuung(hp)
 	var mp_werte := _mittel_streuung(mp)
 	var m := {"boss_erreicht": 100.0 * erreicht / laeufe, "boss_sieg": 100.0 * siege / maxi(1, erreicht),
-		"jaeh": 100.0 * jaeh / maxi(1, laeufe - erreicht),
+		"jaeh": 100.0 * jaeh / maxi(1, laeufe - erreicht), "gross": gross, "gross_sieg": gross_sieg,
 		"hp": hp_werte[0], "hp_streuung": hp_werte[1], "mp": mp_werte[0], "mp_streuung": mp_werte[1],
 		"traenke": traenke / laeufe, "aufstiege": aufstiege / laeufe, "gefallene": gefallene / laeufe,
 		"abschnitte": median}
@@ -1715,17 +1908,60 @@ static func _mittel_streuung(werte: Array[float]) -> Array[float]:
 func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int,
 		max_abschnitte: int) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
-	# Ohne Ausstattung und Anteil im Seed: alle Varianten spielen dieselbe
-	# Karte mit derselben Ausrüstung, die Zeilen sind direkt vergleichbar.
+	# Ohne Ausstattung und Anteil im Seed: alle Varianten spielen dieselben
+	# Kämpfe mit derselben Ausrüstung, die Zeilen sind direkt vergleichbar.
 	rng.seed = 4200000 + lauf * 7919 + stufe * 131
-	var card := CardFactory.make_card(stufe, rng)
-	card.sonderregel = &""
-	card.sonderregel_2 = &""
-	card.times_completed = 0
+	var b := _abschnitt_nahe(stufe, lauf)
+	var ziel := HauptDungeon.stufe_fuer_abschnitt(b)
+	var level := maxi(1, ziel + _vorsprung)
 	# Je Lauf eine andere Ausrüstung (ein einzelner Satz verfälscht die Messung).
 	_gear_salz = lauf + 1
-	var party := _make_party(stufe, stufe)
+	var party := _make_party(level, ziel)
 	_gear_salz = 0
+	var z := _zustand(party, ausstattung)
+	z["wurf"] = lauf
+	var zaehler: Dictionary = z["zaehler"]
+	var e := {"boss_erreicht": false, "boss_sieg": false, "gross": DungeonGenerator.ist_grosser_boss(b * 3 + 2),
+		"hp": 0.0, "mp": 0.0, "traenke": 0,
+		"aufstiege": 0.0, "gefallene": 0, "abschnitte": 0, "hp_letzter_kampf": 0.0, "raststaette": zaehler}
+	var traenke_start := _traenke(party)
+	while int(e["abschnitte"]) < max_abschnitte:
+		var a := _abschnitt_spielen(z, b * DungeonGenerator.BOSS_ALLE, anteil)
+		if int(e["abschnitte"]) == 0:
+			e["boss_erreicht"] = a["boss_erreicht"]
+			e["hp"] = a["hp"]
+			e["mp"] = a["mp"]
+			e["boss_sieg"] = a["sieg"]
+			e["hp_letzter_kampf"] = z["hp_vor_kampf"]
+			e["traenke"] = traenke_start + int(z["gebraut"]) - _traenke(party)
+			e["raststaette"] = zaehler.duplicate()
+			e["gefallene"] = z["gefallene"]
+			var gewonnen := 0
+			for held in party:
+				gewonnen += held.level - level
+			e["aufstiege"] = float(gewonnen) / party.size()
+		if not a["sieg"]:
+			break
+		e["abschnitte"] += 1
+		z["abschnitt"] = e["abschnitte"]
+		_nach_kampf(party)
+		if z["boss_zaehlt"]:
+			z["serie"] += 1
+		_ausruestung_erneuern(party, rng, HauptDungeon.stufe_fuer_abschnitt(b))
+		b += 1
+	if OS.get_environment("VERLAUF") == "1":
+		print("    Lauf %2d: Ende in Abschnitt %d (Ebene %d) nach %d Kämpfen, %d Bosse, Party Lv %.1f, HP %.0f %%, MP %.0f %%, %d Tränke übrig"
+			% [lauf, b, b * 3 + 1, z["kaempfe"], e["abschnitte"], _level_schnitt(party),
+			100.0 * _stand(party, true), 100.0 * _stand(party, false), _traenke(party)])
+	(z["lager"] as Node).free()
+	return e
+
+
+## Zustand eines Laufs: Party mit ihrer Ausstattung, Lager und Zähler.
+## "lager" gibt der Aufrufer frei. "wurf" unterscheidet Wiederholungen derselben
+## festen Ebene (Kampfverlauf und Beute); xp (Summe aller Helden), gold, funde
+## und zeit (Sekunden, Zeitmodell bei PFAD) laufen mit.
+func _zustand(party: Array[Combatant], ausstattung: String) -> Dictionary:
 	for held in party:
 		for id: String in AUSSTATTUNGEN[ausstattung]:
 			held.item_einstecken(StringName(id))
@@ -1742,63 +1978,75 @@ func _verschleiss_lauf(stufe: int, ausstattung: String, anteil: float, lauf: int
 	for rezept: Array in RAST_REZEPTE:
 		zaehler[rezept[0]] = 0
 		zaehler[rezept[1]] = 0
-	var z := {"karte": card, "party": party, "serie": 0, "segen": &"", "gefallene": 0, "boss_zaehlt": false,
+	return {"portal": null, "karten": {}, "party": party, "serie": 0, "segen": &"", "gefallene": 0, "boss_zaehlt": false,
 		"kaempfe": 0, "hp_vor_kampf": 1.0, "abschnitt": 0, "lager": lager, "zaehler": zaehler, "gebraut": 0,
-		"rast": OS.get_environment("RASTSTAETTE") != "0"}
-	var e := {"boss_erreicht": false, "boss_sieg": false, "hp": 0.0, "mp": 0.0, "traenke": 0,
-		"aufstiege": 0.0, "gefallene": 0, "abschnitte": 0, "hp_letzter_kampf": 0.0, "raststaette": zaehler}
-	var traenke_start := _traenke(party)
-	var ebene := 0
-	while int(e["abschnitte"]) < max_abschnitte:
-		var erster := int(e["abschnitte"]) == 0
-		var lebt := true
-		while lebt and not DungeonGenerator.ist_boss_ebene(card, ebene):
-			lebt = _verschleiss_ebene(z, ebene, anteil)
-			ebene += 1
-		if lebt:
-			_laufen(party, float(_ebene_lesen(card, ebene)["ziel"]))
-			_versorgen(party, VERSORGUNG_HP_BOSS, VERSORGUNG_MP_BOSS)
-			if erster:
-				e["boss_erreicht"] = true
-				e["hp"] = _stand(party, true)
-				e["mp"] = _stand(party, false)
-			lebt = _verschleiss_gruppe(z, ebene, -1, true)
-			if erster:
-				e["boss_sieg"] = lebt
-		if erster:
-			e["hp_letzter_kampf"] = z["hp_vor_kampf"]
-			e["traenke"] = traenke_start + int(z["gebraut"]) - _traenke(party)
-			e["raststaette"] = zaehler.duplicate()
-			e["gefallene"] = z["gefallene"]
-			var gewonnen := 0
-			for held in party:
-				gewonnen += held.level - stufe
-			e["aufstiege"] = float(gewonnen) / party.size()
-		if not lebt:
-			break
-		e["abschnitte"] += 1
-		z["abschnitt"] = e["abschnitte"]
-		# Wie GameState.boss_besiegt: der Legacy-Boss einer legendären Karte wächst.
-		card.times_completed += 1
-		_nach_kampf(party)
-		if z["boss_zaehlt"]:
-			z["serie"] += 1
-		_ausruestung_erneuern(party, rng)
+		"rast": OS.get_environment("RASTSTAETTE") != "0", "wurf": 0, "zeit": 0.0, "xp": 0.0, "gold": 0.0, "funde": 0.0,
+		"portale": false, "run_seed": 0, "portal_zahl": 0, "portal_siege": 0}
+
+
+## Karte der Ebene, auf der die Party steht: im Portal die Portal-Karte, sonst
+## die feste Karte des Haupt-Dungeons (ohne Echo).
+static func _karte(z: Dictionary, ebene: int) -> DungeonCard:
+	if z["portal"] != null:
+		return z["portal"]
+	var karten: Dictionary = z["karten"]
+	if not karten.has(ebene):
+		karten[ebene] = HauptDungeon.karte_fuer(ebene)
+	return karten[ebene]
+
+
+## Von `ebene` bis zum nächsten Boss, wie sie steht (ohne Heilung davor).
+## {"boss_erreicht", "sieg", "hp", "mp"} (hp/mp: Stand beim Boss-Start, 0 bis 1).
+func _abschnitt_spielen(z: Dictionary, ebene: int, anteil: float) -> Dictionary:
+	var party: Array[Combatant] = z["party"]
+	var a := {"boss_erreicht": false, "sieg": false, "hp": 0.0, "mp": 0.0}
+	while not DungeonGenerator.ist_boss_ebene(_karte(z, ebene), ebene):
+		if not _verschleiss_ebene(z, ebene, anteil) or not _portal_der_ebene(z, ebene):
+			return a
 		ebene += 1
-	if OS.get_environment("VERLAUF") == "1":
-		var level := 0
-		for held in party:
-			level += held.level
-		print("    Lauf %2d: Ende auf Ebene %d nach %d Kämpfen, %d Bosse, Party Lv %.1f, HP %.0f %%, MP %.0f %%, %d Tränke übrig"
-			% [lauf, ebene + 1, z["kaempfe"], e["abschnitte"], float(level) / party.size(),
-			100.0 * _stand(party, true), 100.0 * _stand(party, false), _traenke(party)])
-	lager.free()
-	return e
+	_laufen(z, float(_ebene_lesen(_karte(z, ebene), ebene)["ziel"]))
+	_versorgen(party, VERSORGUNG_HP_BOSS, VERSORGUNG_MP_BOSS)
+	a["boss_erreicht"] = true
+	a["hp"] = _stand(party, true)
+	a["mp"] = _stand(party, false)
+	a["sieg"] = _verschleiss_gruppe(z, ebene, -1, true)
+	return a
+
+
+## Steht im Lauf z["run_seed"] auf dieser Haupt-Ebene ein Portal, nimmt die
+## Party es. false = sie wurde darin besiegt.
+func _portal_der_ebene(z: Dictionary, ebene: int) -> bool:
+	if not z["portale"] or z["portal"] != null or not DungeonPortale.hat_portal(ebene, int(z["run_seed"])) \
+			or DungeonGenerator.ebenen_art(_karte(z, ebene), ebene) == DungeonGenerator.EbenenArt.ARENA:
+		return true
+	z["portal_zahl"] += 1
+	var sieg: bool = _portal_spielen(z, PortalKarte.fuer_portal(int(z["run_seed"]), ebene))["sieg"]
+	z["portal_siege"] += 1 if sieg else 0
+	return sieg
+
+
+## Eine Portal-Karte von ihrer ersten Ebene bis zum Boss, danach die
+## Abschlussprämie. Serie und Segen des Haupt-Laufs ruhen solange.
+func _portal_spielen(z: Dictionary, karte: DungeonCard) -> Dictionary:
+	var vorher := [z["serie"], z["segen"], z["boss_zaehlt"]]
+	z["serie"] = 0
+	z["segen"] = &""
+	z["portal"] = karte
+	var a := _abschnitt_spielen(z, 0, 1.0)
+	if a["sieg"]:
+		_nach_kampf(z["party"])
+		var praemie: Dictionary = (z["lager"] as Node).portal_praemie(karte)
+		z["gold"] += int(praemie["gold"])
+	z["portal"] = null
+	z["serie"] = vorher[0]
+	z["segen"] = vorher[1]
+	z["boss_zaehlt"] = vorher[2]
+	return a
 
 
 ## Eine normale Ebene. false = die Party wurde besiegt.
 func _verschleiss_ebene(z: Dictionary, ebene: int, anteil: float) -> bool:
-	var card: DungeonCard = z["karte"]
+	var card := _karte(z, ebene)
 	var party: Array[Combatant] = z["party"]
 	var info := _ebene_lesen(card, ebene)
 	var gruppen: Array = info["gruppen"]
@@ -1812,7 +2060,7 @@ func _verschleiss_ebene(z: Dictionary, ebene: int, anteil: float) -> bool:
 		# Der Anteil verteilt sich gleichmäßig über den Weg (0,5 = jede zweite).
 		if floori((i + 1) * anteil) == floori(i * anteil):
 			continue
-		_laufen(party, weg)
+		_laufen(z, weg)
 		weg = 0.0
 		# Schrein j von S liegt hinter dem Anteil (j + 1) / (S + 1) der Gruppen.
 		while not schreine.is_empty() \
@@ -1824,7 +2072,8 @@ func _verschleiss_ebene(z: Dictionary, ebene: int, anteil: float) -> bool:
 		if not _verschleiss_gruppe(z, ebene, int(gruppen[i][0]), false):
 			return false
 		_nach_kampf(party)
-	_laufen(party, weg + float(info["ziel"]))
+	_laufen(z, weg + float(info["ziel"]))
+	z["gold"] += info["truhengold"]
 	am_weg.append_array(schreine)
 	_schreine_nutzen(z, am_weg, vor_boss, true)
 	if z["rast"]:
@@ -1868,15 +2117,19 @@ static func _traenke_der_art(held: Combatant, rezept: Array) -> int:
 ## Materialien aus der Kampfbeute ins Lager (wie battle_scene: Gegnerstufe
 ## der Ebene, Glück der Party, Serienfaktor). Eigener Würfel je Gruppe.
 func _beute_einsammeln(z: Dictionary, gegner: Array[Combatant], ebene: int, gegner_id: int, boss: bool) -> void:
-	var card: DungeonCard = z["karte"]
+	var card := _karte(z, ebene)
 	var party: Array[Combatant] = z["party"]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, ebene, gegner_id, "beute"])
+	rng.seed = hash([card.seed, ebene, gegner_id, "beute", int(z["wurf"])])
 	var glueck := 0
 	for held in party:
 		glueck += held.stat(&"luck")
 	var beute := LootGenerator.roll_battle_loot(gegner, DungeonGenerator.gegner_stufe(card, ebene), boss, rng,
-		glueck / maxi(1, party.size()), card.legendary, DungeonGenerator.serien_faktor(int(z["serie"])))
+		glueck / maxi(1, party.size()), card.legendary, DungeonGenerator.serien_faktor(int(z["serie"])),
+		boss and card.portal_ebenen == 0 and DungeonGenerator.ist_grosser_boss(ebene))
+	var gedeckelt := LootGenerator.funde_deckeln(beute["items"], int(beute["deckel"]))
+	z["gold"] += int(beute["gold"]) + int(gedeckelt["gold"])
+	z["funde"] += (gedeckelt["items"] as Array).size()
 	for id: StringName in beute["materials"]:
 		(z["lager"] as Node).add_material(id)
 		if int(z["abschnitt"]) == 0 and (z["zaehler"] as Dictionary).has(id):
@@ -1886,7 +2139,7 @@ func _beute_einsammeln(z: Dictionary, gegner: Array[Combatant], ebene: int, gegn
 ## Eine Gruppe (oder der Boss) wie im Spiel: Gegner aus dem Seed der Karte,
 ## Kampf, XP. false = die Party wurde besiegt.
 func _verschleiss_gruppe(z: Dictionary, ebene: int, gegner_id: int, boss: bool) -> bool:
-	var card: DungeonCard = z["karte"]
+	var card := _karte(z, ebene)
 	var party: Array[Combatant] = z["party"]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = EnemyFactory.encounter_seed(card, ebene, gegner_id)
@@ -1902,9 +2155,10 @@ func _verschleiss_gruppe(z: Dictionary, ebene: int, gegner_id: int, boss: bool) 
 		var ursache := {}
 		if _ursache_messen and not boss and int(z["abschnitt"]) == 0:
 			ursache = _gruppen_merkmale(card, gegner, party, stufe)
-		var kampf := _verschleiss_kampf(party, gegner, hash([card.seed, ebene, gegner_id, "kampf"]), z["segen"])
+		var kampf := _verschleiss_kampf(party, gegner, hash([card.seed, ebene, gegner_id, "kampf", int(z["wurf"])]), z["segen"])
 		z["segen"] = &""
 		var battle: Battle = kampf["battle"]
+		z["zeit"] += ZEIT_KAMPF + int(kampf["zuege"]) * ZEIT_ZUG + battle.round_number * (ZEIT_RUNDE + ZEIT_BEFEHLE)
 		z["gefallene"] += maxi(0, lebend - _lebende(party))
 		if not ursache.is_empty():
 			_ursache_abschliessen(ursache, battle, not kampf["won"])
@@ -1926,6 +2180,7 @@ func _verschleiss_gruppe(z: Dictionary, ebene: int, gegner_id: int, boss: bool) 
 	var xp := LootGenerator.xp_fuer_helden(gegner, boss, card.card_affix_ids, party,
 		DungeonGenerator.serien_faktor(int(z["serie"])))
 	for i in party.size():
+		z["xp"] += int(xp[party[i]]) * xp_anteil
 		if party[i].gain_xp(roundi(int(xp[party[i]]) * xp_anteil)) > 0:
 			_aufstieg_einarbeiten(party[i], PARTY_BAU[i])
 	return true
@@ -1996,7 +2251,8 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 		zuege += 1
 	_elixiere.erase(battle)
 	_spur["mp_ende"] = _mp_roh(party)
-	return {"won": battle.is_over and not battle._living(party).is_empty(), "battle": battle, "geflohen": geflohen}
+	return {"won": battle.is_over and not battle._living(party).is_empty(), "battle": battle, "geflohen": geflohen,
+		"zuege": zuege}
 
 
 ## Trank aus dem eigenen Inventar statt des normalen Zugs? true = getrunken.
@@ -2077,7 +2333,9 @@ static func _stand(party: Array[Combatant], hp: bool) -> float:
 
 ## Laufen im Dungeon: je DOT_TAKT Sekunden ein Tick von Brand, Gift und
 ## Blutung (Battle.feld_tick, nie tödlich).
-func _laufen(party: Array[Combatant], sekunden: float) -> void:
+func _laufen(z: Dictionary, sekunden: float) -> void:
+	var party: Array[Combatant] = z["party"]
+	z["zeit"] += sekunden
 	for tick in int(sekunden / DOT_TAKT):
 		var schaden := 0
 		for held in party:
@@ -2202,29 +2460,34 @@ func _schreine_nutzen(z: Dictionary, am_weg: Array, vor_boss: bool, ebenen_ende:
 
 
 ## Gruppen in Laufreihenfolge mit Laufzeit dorthin, Laufzeit zum Ziel der
-## Ebene (Treppe bzw. Boss) und die Schreine — aus der echten Karte.
-## {"gruppen": [[Gegner-ID, Sekunden], …], "ziel": Sekunden, "schreine": [Typ, …]}
+## Ebene (Treppe bzw. Boss), die Schreine und das Gold aller Truhen — aus der
+## echten Karte. In einer Arena folgen die Wellen aufeinander.
+## {"gruppen": [[Gegner-ID, Sekunden], …], "ziel": Sekunden, "schreine": [Typ, …], "truhengold": Gold}
 func _ebene_lesen(card: DungeonCard, ebene: int) -> Dictionary:
 	var schluessel := "%d:%d" % [card.seed, ebene]
 	if _ebenen_cache.has(schluessel):
 		return _ebenen_cache[schluessel]
 	var map := DungeonGenerator.generate(card, ebene)
-	var info := {"gruppen": [], "ziel": 0.0, "schreine": []}
+	var info := {"gruppen": [], "ziel": 0.0, "schreine": [], "truhengold": 0}
 	var ort := map.spawn
 	if map.has_boss:
 		info["ziel"] = _laufzeit(int(map.distances_from(ort).get(map.boss_cell, 0)))
 	else:
-		var offen: Array = map.enemies.duplicate()
-		while not offen.is_empty():
-			var dist := map.distances_from(ort)
-			var naechste: Dictionary = offen[0]
-			for gruppe: Dictionary in offen:
-				if int(dist.get(gruppe["cell"], 1 << 30)) < int(dist.get(naechste["cell"], 1 << 30)):
-					naechste = gruppe
-			(info["gruppen"] as Array).append([int(naechste["id"]), _laufzeit(int(dist.get(naechste["cell"], 0)))])
-			ort = naechste["cell"]
-			offen.erase(naechste)
-		info["ziel"] = _laufzeit(int(map.distances_from(ort).get(map.stairs_cell, 0)))
+		var arena := map.ebenen_art == DungeonGenerator.EbenenArt.ARENA
+		for welle: Array in (map.arena_wellen if arena else [map.enemies]):
+			var offen: Array = welle.duplicate()
+			while not offen.is_empty():
+				var dist := map.distances_from(ort)
+				var naechste: Dictionary = offen[0]
+				for gruppe: Dictionary in offen:
+					if int(dist.get(gruppe["cell"], 1 << 30)) < int(dist.get(naechste["cell"], 1 << 30)):
+						naechste = gruppe
+				(info["gruppen"] as Array).append([int(naechste["id"]), _laufzeit(int(dist.get(naechste["cell"], 0)))])
+				ort = naechste["cell"]
+				offen.erase(naechste)
+		info["ziel"] = _laufzeit(int(map.distances_from(ort).get(map.arena_treppe if arena else map.stairs_cell, 0)))
+		for truhe: Dictionary in map.chests + ([map.arena_truhe] if arena else []):
+			info["truhengold"] += int(truhe.get("gold", 0))
 		for ereignis in map.events:
 			if int(ereignis["type"]) in SCHREIN_ARTEN:
 				(info["schreine"] as Array).append(int(ereignis["type"]))
@@ -2259,16 +2522,17 @@ func _aufstieg_einarbeiten(held: Combatant, bau: Dictionary) -> void:
 	held.mp = held.max_mp
 
 
-## Rastlager: Ausrüstung auf dem eigenen Level anlegen (wie gefundene Beute).
-## Heilt nicht: HP und MP bleiben, höchstens bis zum neuen Höchstwert.
-func _ausruestung_erneuern(party: Array[Combatant], rng: RandomNumberGenerator) -> void:
+## Rastlager oder Stadt: neue Ausrüstung auf Stufe `gear` anlegen (Beute hat die
+## Stufe der Gegner). Heilt nicht: HP und MP bleiben, höchstens bis zum neuen
+## Höchstwert.
+func _ausruestung_erneuern(party: Array[Combatant], rng: RandomNumberGenerator, gear: int) -> void:
 	for i in party.size():
 		var held := party[i]
 		var hp := held.hp
 		var mp := held.mp
 		for slot: Enums.EquipSlot in held.equipment.keys():
 			held.unequip(slot)
-		_ausruesten(held, held.level, rng, PARTY_BAU[i]["ausruestung"])
+		_ausruesten(held, gear, rng, PARTY_BAU[i]["ausruestung"])
 		held.recompute_derived()
 		held.hp = mini(hp, held.max_hp)
 		held.mp = mini(mp, held.max_mp)
@@ -2326,7 +2590,7 @@ func _ursache_auswerten(stufe: int, laeufe: int, m: Dictionary) -> void:
 	var alle := _ursachen.size()
 	var toedlich: Array = _ursachen.filter(func(e: Dictionary) -> bool: return e["toedlich"])
 	print("")
-	print("Kartenstufe %d: %d Läufe, %d normale Kämpfe, %d Niederlagen vor dem Boss (%.1f %% der Kämpfe), Boss erreicht %.0f %%"
+	print("Stufe %d: %d Läufe, %d normale Kämpfe, %d Niederlagen vor dem Boss (%.1f %% der Kämpfe), Boss erreicht %.0f %%"
 		% [stufe, laeufe, alle, toedlich.size(), 100.0 * toedlich.size() / maxi(1, alle), m["boss_erreicht"]])
 	if toedlich.is_empty():
 		return
@@ -2396,7 +2660,7 @@ func _gruppen_merkmale(card: DungeonCard, gegner: Array[Combatant], party: Array
 		if foe.has_meta(&"variante"):
 			einzeln["Variante: %s" % foe.get_meta(&"variante")] = true
 		if foe.get_meta(&"gulden", false) or foe.has_meta(&"sonder"):
-			einzeln["Sondergegner (gülden, strahlend, Kartenhüter)"] = true
+			einzeln["Sondergegner (gülden, strahlend)"] = true
 		# Elite-Merkmale stehen in eckigen Klammern im Namen.
 		if foe.display_name.contains("["):
 			for merkmal in foe.display_name.get_slice("[", 1).get_slice("]", 0).split(", "):

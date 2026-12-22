@@ -27,6 +27,9 @@ const DE_MD5 := "95a7c670a8d01f0d74d1160aa5daa810"
 ## Namen sichert; ihre eigenen Namen prüft die Stichprobe darunter.
 const NACH_PRUEFSUMME: Array[StringName] = [&"triefend", &"felsig", &"flutabwehr", &"steinabwehr"]
 
+## Ebenen-Index der Dungeon-Szenen: Ebene 16, Gegnerstufe 8.
+const EBENE := 15
+
 var failures := 0
 
 
@@ -448,14 +451,14 @@ func _ki_ersatz() -> Node:
 ## sondern an die Party-Karte; die KI-Brücke bekommt die Zeile weiter.
 func _test_laufschaden(gs: Node) -> void:
 	print("Dungeon: Schaden beim Laufen steht an der Party-Karte, der Segen als Chip:")
-	var card := DungeonCard.new()
-	card.seed = 777
-	card.tier = 8
 	gs.first_time("dungeon")  # Onboarding-Hinweis nicht ins Bild
 	var run_vorher: Dictionary = gs.current_run
 	var party_vorher: Array[Combatant] = gs.party
+	var tiefste_vorher: int = gs.tiefste_ebene
 	gs.party = TestContent.make_party()
-	gs.start_run(card)
+	gs.tiefste_ebene = EBENE
+	gs.start_run(EBENE, 777)
+	gs.tiefste_ebene = tiefste_vorher
 	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
 	root.add_child(szene)
 	szene._enemies.clear()
@@ -515,19 +518,19 @@ func _test_laufschaden(gs: Node) -> void:
 func _test_dungeon_rueckmeldung(gs: Node) -> void:
 	print("Dungeon: Rückmeldung an der Figur, Wände senken sich vor dem Helden:")
 	var sfx: Node = root.get_node(^"Sfx")
-	var card := DungeonCard.new()
-	card.seed = 777
-	card.tier = 8
 	gs.first_time("dungeon")
 	var run_vorher: Dictionary = gs.current_run
 	var party_vorher: Array[Combatant] = gs.party
+	var tiefste_vorher: int = gs.tiefste_ebene
 	var gold_vorher: int = gs.gold
 	var medaillen_vorher: int = gs.medals
 	var taschen_vorher: Array[ItemInstance] = gs.inventory.duplicate()
 	var warteliste_vorher: Array[ItemInstance] = gs.beute_warteliste.duplicate()
 	var material_vorher: Dictionary = gs.materials.duplicate()
 	gs.party = TestContent.make_party()
-	gs.start_run(card)
+	gs.tiefste_ebene = EBENE
+	gs.start_run(EBENE, 777)
+	gs.tiefste_ebene = tiefste_vorher
 	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
 	root.add_child(szene)
 	szene._enemies.clear()
@@ -593,6 +596,17 @@ func _test_dungeon_rueckmeldung(gs: Node) -> void:
 	szene._open_chest(selten)
 	_check(welt._scheine == 1, "seltene Truhe: Lichtsäule in der Seltenheitsfarbe")
 	_check(szene._hud.find_children("*", "BeuteSchild", false, false).size() == 2, "seltene Truhe: zweites Namensschild")
+
+	# Tresor: Fundstück, Gold und Medaille als Icons; einer überlegenen Party
+	# gibt er keine Medaille, dann fehlt auch ihr Icon.
+	for ueberlegen in [false, true]:
+		for h: Combatant in gs.party:
+			h.level = 90 if ueberlegen else 1
+		var medaillen: int = gs.medals
+		szene._tresor_oeffnen()
+		var mehr: int = gs.medals - medaillen
+		_check(szene._hud.meldung_icons() == 2 + mehr and mehr == (0 if ueberlegen else 1),
+			"Tresor%s: %d Icons, %d Medaille" % [" (Party überlegen)" if ueberlegen else "", szene._hud.meldung_icons(), mehr])
 
 	# Sicht-Regel: nur Wände zwischen Held und Kamera senken sich.
 	var zelle := Vector2i(-1, -1)
@@ -675,12 +689,11 @@ func _test_schmiede_icons(gs: Node) -> void:
 
 
 func _test_quelltext() -> void:
-	print("Truhen-, Tresor- und Risiko-Meldungen geben Icons mit:")
+	print("Truhen- und Risiko-Meldungen geben Icons mit:")
 	var quelle := FileAccess.get_file_as_string("res://scripts/dungeon/dungeon_scene.gd")
 	_check(quelle.contains("_show_message(message, icons)"), "normale Truhe")
-	_check(quelle.contains("_show_message(DungeonGenerator.risiko_truhe_meldung(gold, item), ["), "Risiko-Truhe")
-	_check(quelle.contains("[{\"base\": item.base, \"item\": item}, {\"symbol\": &\"gold\"}, {\"symbol\": &\"medaille\"}]"),
-		"Tresor")
+	_check(quelle.contains("_show_message(DungeonGenerator.risiko_truhe_meldung(gold, item), icons)")
+		and quelle.contains("var icons: Array = [{\"symbol\": &\"gold\"}, {\"base\": item.base, \"item\": item}]"), "Risiko-Truhe")
 	var hud_quelle := FileAccess.get_file_as_string("res://scripts/ui/dungeon_hud.gd")
 	_check(hud_quelle.contains("GegenstandIcons.textur_item(_studio, eintrag[\"item\"])"),
 		"Meldung zeigt Stufe und Seltenheit des Fundstücks")

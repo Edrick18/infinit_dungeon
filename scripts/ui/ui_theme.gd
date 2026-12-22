@@ -178,7 +178,7 @@ static func get_theme() -> Theme:
 
 
 ## Pergament-Tooltips umbrechen (Rest Paket 5): Godots Standard-Tooltip
-## bricht nie um — lange Erklärungen (Werkstatt, Optionen, Kartenlager)
+## bricht nie um — lange Erklärungen (Werkstatt, Optionen)
 ## liefen als EINE Zeile quer über den Bildschirm. Ein Haken auf
 ## SceneTree.node_added bricht den Text des Tooltip-Labels um, bevor Godot
 ## die Größe des Pergaments misst (das Label kommt mit Text in den Baum).

@@ -1,7 +1,7 @@
 extends Control
 ## Altes Hub (scenes/main.tscn) — seit 2026-11-09 nur noch eine Weiche. Alle
 ## Wege „zurück ins Menü“ (Titel » Fortsetzen, Spielstand laden, Kampf,
-## Kartenlager, Werkstatt, Co-op …) landen hier und werden weitergeleitet:
+## Werkstatt, Co-op …) landen hier und werden weitergeleitet:
 ##   ohne Helden » Taverne (den ersten Helden erstellen),
 ##   mit laufendem eigenem Dungeon » zurück in den Dungeon,
 ##   sonst » die begehbare Stadt — auch Co-op-Gäste (gemeinsamer Platz,

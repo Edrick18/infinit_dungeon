@@ -191,12 +191,12 @@ func _test_minimap() -> void:
 ## entfernt, damit kein Kampf (Szenenwechsel) dazwischenkommt.
 func _test_dungeon_szene(gs: Node) -> void:
 	print("Dungeon-Szene: stehender Held zeichnet und schreibt nichts neu:")
-	var card := DungeonCard.new()
-	card.seed = 777
-	card.tier = 8
-	gs.first_time("dungeon")  # Onboarding-Hinweis nicht ins Bild
+	var card := TestContent.karte(777, 8)
+	for hinweis in ["dungeon", "portal"]:
+		gs.first_time(hinweis)  # Onboarding-Hinweise nicht ins Bild
 	var run_vorher: Dictionary = gs.current_run
-	gs.start_run(card)
+	gs.start_run()
+	gs.current_run["card"] = card
 	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
 	root.add_child(szene)
 	szene._enemies.clear()
@@ -600,7 +600,7 @@ func _test_ruhiger_grund() -> void:
 	# Menüs wie Kampf- und Dungeon-HUD.
 	var winzig := RegEx.create_from_string("font_size\", *([0-9]+)\\)")
 	var zu_klein: Array[String] = []
-	for datei in ["ui_holz.gd", "ui_theme.gd", "bildschirm.gd", "title_scene.gd", "card_storage.gd", "inventory_scene.gd",
+	for datei in ["ui_holz.gd", "ui_theme.gd", "bildschirm.gd", "title_scene.gd", "inventory_scene.gd",
 			"options_scene.gd", "shop_scene.gd", "skill_workshop.gd", "stat_allocator.gd", "smith_scene.gd", "tavern_scene.gd",
 			"saves_scene.gd", "lexicon_scene.gd", "stadt_scene.gd", "training_scene.gd", "item_info.gd", "taschen_voll.gd",
 			"battle_scene.gd", "coop_battle_scene.gd", "kampf_ui.gd", "dungeon_hud.gd", "party_zustand.gd", "haendler_fenster.gd",
@@ -774,7 +774,7 @@ func _test_icon_pass() -> void:
 		n.free()
 	gleich = _alle_verschieden(namen, unterschriften)
 	_check(gleich == "", "jeder Trank auch ohne Farbe an der Form erkennbar%s" % ("" if gleich == "" else ", gleich: " + gleich))
-	# Symbole (Gold, Mini-Medaille, Schatzkarte): gebaut, verschieden, im
+	# Symbole (Gold, Mini-Medaille, Portal-Karte): gebaut, verschieden, im
 	# geteilten Speicher und mit Mipmaps.
 	namen.clear()
 	unterschriften.clear()
@@ -786,7 +786,7 @@ func _test_icon_pass() -> void:
 		unterschriften.append(_form_unterschrift(n))
 		n.free()
 	_check(symbole_ok and vorrat.SYMBOLE.size() == 3 and _alle_verschieden(namen, unterschriften) == "",
-		"Gold, Mini-Medaille und Schatzkarte haben eigene Icons")
+		"Gold, Mini-Medaille und Portal-Karte haben eigene Icons")
 	_check(studio_skript.ist_geteilt("symbol|gold") and studio_skript.mit_mipmaps("symbol|gold"),
 		"Symbol-Icons im geteilten Icon-Speicher, mit Mipmaps")
 	# Erze und Leder füllen die Kachel (vorher bei 32 px zu klein), ohne

@@ -1,8 +1,10 @@
 class_name DungeonGenerator
 extends RefCounted
 ## Prozedurale Dungeon-Generierung, komplett deterministisch aus dem Seed
-## der DungeonCard: gleiche Karte = gleiches Layout, gleiche Gegner- und
-## Truhen-Positionen — die Grundlage für wiederholbare, farmbare Karten.
+## der DungeonCard und dem Ebenen-Index: gleiche Karte = gleiches Layout,
+## gleiche Gegner- und Truhen-Positionen. Damit ist der Haupt-Dungeon
+## (HauptDungeon.karte_fuer) bei jedem Spieler gleich: hier nie Spielerwerte,
+## globalen Zufall oder Godots hash() verwenden (Seeds über WeltHash).
 ##
 ## Drei Layout-Stile, pro Ebene deterministisch gewählt (Abwechslung!):
 ##   CAVES   — organische Höhlen (Drunkard's Walk)
@@ -24,8 +26,10 @@ enum EbenenArt { NORMAL, SCHATZ, ARENA, LABYRINTH, DUNKEL }
 ## hinten angehängt.
 ## WAECHTER_TRUHE/BRUNNEN (2026-12-18): bewachte Truhe und Wunschbrunnen aus
 ## DungeonEreignisse.platzieren_zusatz (eigener Würfel, ganz hinten angehängt).
+## PORTAL (2026-12-21): Eingang in eine Portal-Karte (DungeonPortale), hängt am
+## Lauf statt am Karten-Seed.
 enum EventType { SHRINE_HEAL, SHRINE_MANA, SHRINE_POWER, SHRINE_WARD, SACRIFICE, RISK_CHEST,
-	HAENDLER, GEFANGENER, RASTSTAETTE, WAECHTER_TRUHE, BRUNNEN }
+	HAENDLER, GEFANGENER, RASTSTAETTE, WAECHTER_TRUHE, BRUNNEN, PORTAL }
 
 const FLOOR_RATIO := 0.30       ## Zielanteil Boden (CAVES)
 const TUNNEL_RATIO := 0.22      ## Zielanteil Boden (TUNNELS — enger)
@@ -75,9 +79,7 @@ static func layout_for(card: DungeonCard, floor_index: int) -> Layout:
 ## gewichtet die drei Layout-Stile — Stollen, Gänge und Pfade eher Tunnel,
 ## Hain, Hof und Keller eher Räume, Spalten und Schächte eher Höhlen.
 ## Index = Ort in CardFactory.BIOME_PLACES[Biom]. Gilt nur für Karten ab
-## Grundriss-Version 1 (DungeonCard.grundriss_version) — ältere Karten
-## behalten ihren Grundriss (eine laufende Ebene wird aus dem Seed neu
-## erzeugt und muss gleich bleiben).
+## Grundriss-Version 1 (DungeonCard.grundriss_version).
 const ORT_GRUNDRISS := {
 	Enums.Biome.FOREST: [Layout.ROOMS, Layout.CAVES, Layout.TUNNELS],          # Hain, Forst, Pfad
 	Enums.Biome.CAVE: [Layout.TUNNELS, Layout.CAVES, Layout.CAVES],            # Stollen, Schacht, Spalt
@@ -88,8 +90,8 @@ const ORT_GRUNDRISS := {
 const ORT_GEWICHT := 3
 
 
-## Bevorzugter Layout-Stil der Karte, -1 = keine Neigung (alte Karte,
-## Startkarte, fester Name).
+## Bevorzugter Layout-Stil der Karte, -1 = keine Neigung (fester Name oder
+## Grundriss-Version 0).
 static func grundriss_neigung(card: DungeonCard) -> int:
 	if card.grundriss_version < 1 or card.name_teile.size() != 3:
 		return -1
@@ -127,7 +129,7 @@ static func groessen_schritte(card: DungeonCard) -> int:
 const GRUPPEN_BASIS := 4
 const GRUPPEN_JE_GROESSE := 4.0 / 3.0
 const GRUPPEN_ERTRAG := 8          ## Maß für XP/Gold/Beute je Ebene (Stand bis 2026-12-11)
-## Auftakt: Auf der Startkarte stehen bis zum ersten Boss noch weniger Gruppen.
+## Auftakt: Auf den Ebenen 1 und 2 des Haupt-Dungeons stehen noch weniger Gruppen.
 const AUFTAKT_GRUPPEN := 3
 const GRUPPEN_ALT_DECKEL := 68  ## so viele passten früher höchstens auf eine Ebene
 
@@ -145,7 +147,7 @@ static func beute_faktor(tier: int) -> float:
 
 
 static func ist_auftakt(card: DungeonCard, floor_index: int) -> bool:
-	return card != null and card.name_key == CardFactory.START_NAME_KEY \
+	return card != null and card.haupt_ebene >= 0 and card.haupt_ebene < BOSS_ALLE - 1 \
 		and floor_index >= 0 and floor_index < BOSS_ALLE - 1
 
 
@@ -181,19 +183,24 @@ static func ebenen_art(card: DungeonCard, floor_index: int) -> int:
 	if card == null or floor_index < EBENEN_ART_AB or ist_boss_ebene(card, floor_index):
 		return EbenenArt.NORMAL
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, "ebenenart"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, "ebenenart"])
 	var wurf := rng.randf()
 	var art := rng.randi_range(0, 3)
 	if wurf >= EBENEN_ART_CHANCE:
 		return EbenenArt.NORMAL
+	# Einstiegsebenen des Haupt-Dungeons sind nie Schatzebenen: Die Welt steht
+	# fest, man könnte sie sonst durch erneutes Betreten beliebig oft leeren.
+	if art == 0 and card.haupt_ebene >= 0 and floor_index % BOSS_ALLE == 0:
+		return EbenenArt.NORMAL
 	return [EbenenArt.SCHATZ, EbenenArt.ARENA, EbenenArt.LABYRINTH, EbenenArt.DUNKEL][art]
 
 
-## Endlose Ebenen (Lutz 2026-11-09): Jede Karte hat unendlich viele Ebenen.
-## Jede dritte Ebene (Ebene 3, 6, 9 … = Index 2, 5, 8 …) ist eine Boss-Ebene;
-## danach geht es per Treppe weiter. Die Gegner steigen alle drei Ebenen um
-## eine Stufe (ein „Abschnitt“ = zwei normale Ebenen + Boss-Ebene), jeder
-## fünfte Boss ist ein großer Boss, alle zehn Ebenen beginnt eine neue Tiefe.
+## Endlose Ebenen (Lutz 2026-11-09): Jede dritte Ebene (Ebene 3, 6, 9 … =
+## Index 2, 5, 8 …) ist eine Boss-Ebene; danach geht es per Treppe weiter. Ein
+## „Abschnitt“ = zwei normale Ebenen + Boss-Ebene mit derselben Gegnerstufe
+## (HauptDungeon.stufe), jeder fünfte Boss ist ein großer Boss, alle zehn
+## Ebenen beginnt eine neue Tiefe. Portal-Karten enden dagegen mit ihrem Boss
+## nach DungeonCard.portal_ebenen normalen Ebenen.
 const BOSS_ALLE := 3
 const GROSSER_BOSS_ALLE := 5
 const TIEFE_ALLE := 10
@@ -207,7 +214,9 @@ const BOSS_GANG_BREITE := 3
 const BOSS_RAUM := 9
 
 
-static func ist_boss_ebene(_card: DungeonCard, floor_index: int) -> bool:
+static func ist_boss_ebene(card: DungeonCard, floor_index: int) -> bool:
+	if card != null and card.portal_ebenen > 0:
+		return floor_index == card.portal_ebenen
 	return floor_index >= 0 and (floor_index + 1) % BOSS_ALLE == 0
 
 
@@ -223,15 +232,19 @@ static func ist_grosser_boss(floor_index: int) -> bool:
 
 
 ## Stufen-Bonus der Ebene: +1 alle drei Ebenen (Boss gehört zu seinem Abschnitt).
+## Gilt nur für Karten ohne feste Stufe (DungeonCard.stufe_fest).
 static func tiefen_bonus(floor_index: int) -> int:
 	return maxi(0, floor_index) / BOSS_ALLE
 
 
-## Gegnerstufe einer Ebene: Kartenstufe + Tiefen-Bonus + Raritäts-Bonus.
-## Gilt auch für Truhen, Tresor und Kampfbeute dieser Ebene.
+## Gegnerstufe einer Ebene, auch für Truhen, Tresor und Kampfbeute. Im
+## Haupt-Dungeon ist card.tier schon die Stufe der Ebene (stufe_fest); sonst
+## Kartenstufe + Tiefen-Bonus + Raritäts-Bonus.
 static func gegner_stufe(card: DungeonCard, floor_index: int) -> int:
 	# Dunkle Ebene: Gegner (und damit Truhen und Beute) eine Stufe höher.
 	var dunkel := 1 if ebenen_art(card, floor_index) == EbenenArt.DUNKEL else 0
+	if card.stufe_fest:
+		return card.tier + dunkel
 	return card.tier + tiefen_bonus(floor_index) + card.rarity_level_bonus() + dunkel
 
 
@@ -323,8 +336,10 @@ static func _gang_pinsel(map: DungeonMap, mitte: Vector2i) -> void:
 			map.set_floor(mitte + Vector2i(dx, dy))
 
 
+## Baut eine Ebene. run_seed != 0 (Seed des Laufs) setzt im Haupt-Dungeon
+## zusätzlich die Dungeon-Portale; ohne ihn entsteht die reine Welt.
 static func generate(card: DungeonCard, floor_index := 0,
-		width := -1, height := -1) -> DungeonMap:
+		width := -1, height := -1, run_seed := 0) -> DungeonMap:
 	if ist_boss_ebene(card, floor_index):
 		return _boss_ebene()
 	var art := ebenen_art(card, floor_index)
@@ -405,9 +420,13 @@ static func generate(card: DungeonCard, floor_index := 0,
 	DungeonEreignisse.platzieren(map, card, floor_index, dist)
 	# Raststätte: eine je normaler Ebene, zuletzt (alle anderen IDs bleiben).
 	Raststaette.platzieren(map, card, floor_index)
-	# Bewachte Truhe und Wunschbrunnen: ganz zuletzt, eigener Würfel — alle
+	# Bewachte Truhe und Wunschbrunnen: eigener Würfel, hinten angehängt — alle
 	# bisherigen Ereignisse einer Karte behalten Ort und ID.
 	DungeonEreignisse.platzieren_zusatz(map, card, floor_index, dist)
+	# Dungeon-Portal: immer der letzte Schritt. Es hängt am Lauf, alles davor
+	# nur an der Welt.
+	if run_seed != 0 and card.haupt_ebene >= 0:
+		DungeonPortale.platzieren(map, card, floor_index, run_seed, dist)
 	return map
 
 
@@ -425,7 +444,7 @@ static func _place_tresor(map: DungeonMap, card: DungeonCard, floor_index: int, 
 	if gegner_stufe(card, floor_index) < TRESOR_AB_STUFE or map.enemies.is_empty():
 		return
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, "tresor"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, "tresor"])
 	var chance := TRESOR_CHANCE_SONDER if card.sonderregel != &"" else TRESOR_CHANCE
 	if &"verschlossen" in card.card_affix_ids:
 		chance = 1.0  # Karten-Affix: jede Ebene hat einen Tresor
@@ -620,7 +639,7 @@ const LABYRINTH_TRUHE_GOLD := 2.0
 
 static func _labyrinth_truhe(map: DungeonMap, card: DungeonCard, floor_index: int) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, "labyrinth"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, "labyrinth"])
 	var wurf := rng.randf()
 	var ab_start := map.distances_from(map.spawn)
 	var ab_treppe := map.distances_from(map.stairs_cell)
@@ -668,7 +687,7 @@ const ARENA_TRUHE_GOLD := 3.0
 
 static func _arena_ebene(card: DungeonCard, floor_index: int) -> DungeonMap:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, "arena"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, "arena"])
 	var map := DungeonMap.new()
 	map.ebenen_art = EbenenArt.ARENA
 	map.width = ARENA_BREITE
@@ -789,7 +808,7 @@ static func _place_chests(map: DungeonMap, rng: RandomNumberGenerator,
 	var karten_rng := RandomNumberGenerator.new()
 	var karten_bonus := 0
 	if card != null:
-		karten_rng.seed = hash([card.seed, floor_index, "truhen"])
+		karten_rng.seed = WeltHash.mische([card.seed, floor_index, "truhen"])
 		karten_bonus = int(card.card_rarity)
 	var used: Array[Vector2i] = [map.boss_cell, map.stairs_cell]
 	for enemy in map.enemies:
@@ -953,6 +972,9 @@ static func ereignis_hinweis(typ: int, taste: String) -> String:
 		EventType.BRUNNEN:
 			return Loc.pick("Wunschbrunnen [%s]: eine Münze Gold gegen einen Wunsch. Mögliche Ergebnisse: Segen, Tränke, ein Gegenstand oder nichts.",
 				"Wishing well [%s]: a gold coin for a wish. Possible results: blessing, potions, an item or nothing.") % taste
+		EventType.PORTAL:
+			return Loc.pick("Portal [%s]: führt in eine Portal-Karte. Danach Rückkehr zu dieser Ebene.",
+				"Portal [%s]: leads into a portal map. Afterwards you return to this floor.") % taste
 	return ""
 
 
@@ -983,16 +1005,20 @@ static func opfer_meldung(gold: int) -> String:
 
 # --- Endlose Ebenen: Anzeige und Licht der Tiefe ---------------------------------
 
-## HUD-Text der Ebene: „Ebene 4  (Gegner +1)“, „Boss-Ebene 6“, „Großer Boss · Ebene 15“,
-## ab Tiefe 1 mit „· Tiefe 1“.
-static func boss_ziel_text(ebene: int, boss_ebene: bool) -> String:
+## „Boss auf Ebene 6“ (leer auf der Boss-Ebene). In Portal-Karten wartet er auf
+## der letzten Ebene, dafür muss die Karte mitkommen.
+static func boss_ziel_text(ebene: int, boss_ebene: bool, card: DungeonCard = null) -> String:
 	if boss_ebene:
 		return ""
+	if card != null and card.portal_ebenen > 0:
+		return Loc.pick("Boss auf Ebene %d", "Boss on floor %d") % (card.portal_ebenen + 1)
 	@warning_ignore("integer_division")
 	var boss := (ebene / BOSS_ALLE + 1) * BOSS_ALLE
 	return Loc.pick("Boss auf Ebene %d", "Boss on floor %d") % boss
 
 
+## HUD-Text der Ebene: „Ebene 4“, „Boss-Ebene 6“, „Großer Boss · Ebene 15“,
+## ab Tiefe 1 mit „· Tiefe 1“.
 static func ebenen_text(ebene: int, boss_ebene: bool) -> String:
 	var text: String
 	if boss_ebene and ist_grosser_boss(ebene):
@@ -1001,9 +1027,6 @@ static func ebenen_text(ebene: int, boss_ebene: bool) -> String:
 		text = Loc.pick("Boss-Ebene %d", "Boss floor %d") % (ebene + 1)
 	else:
 		text = Loc.pick("Ebene %d", "Floor %d") % (ebene + 1)
-	var bonus := tiefen_bonus(ebene)
-	if bonus > 0:
-		text += Loc.pick("  (Gegner +%d)", "  (enemies +%d)") % bonus
 	var tiefe := tiefe(ebene)
 	if tiefe > 0:
 		text += Loc.pick("  · Tiefe %d", "  · depth %d") % tiefe

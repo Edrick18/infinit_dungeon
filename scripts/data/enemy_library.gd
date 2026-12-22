@@ -320,7 +320,7 @@ static func _build_archetypes() -> void:
 
 	# Höllenschlund-Familie (2026-11-02): Peiniger (Kettenpeitsche, jagt
 	# Geschwächte) und Aschekoloss (glühender Stachelpanzer, auch Boss).
-	# Peiniger ab Stufe 1, damit Wunsch-Karten unter Stufe 20 Gegner haben.
+	# Peiniger ab Stufe 1, damit das Biom auch unter Stufe 20 Gegner hat.
 	var peiniger := _archetype(&"peiniger", Loc.pick("Peiniger", "Tormentor"),
 		[Enums.Biome.INFERNAL],
 		_stats(9, 3, 8, 4, 7, 2), _stats(2, 0, 2, 1, 1, 0), 2, 3,

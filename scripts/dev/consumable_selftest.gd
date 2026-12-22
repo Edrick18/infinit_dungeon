@@ -202,7 +202,7 @@ func _test_helden_inventar() -> void:
 		"Trank zurück in den Vorrat gelegt")
 
 	# Im Dungeon: der Vorrat ist nicht erreichbar, Verschieben zwischen Helden geht.
-	state.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	state.current_run = TestContent.lauf_dict()
 	_check(not state.vorrat_erreichbar(), "im Dungeon ist der Vorrat nicht erreichbar")
 	_check(not state.in_inventar_legen(a, &"heiltrank") and a.items.size() == 8
 		and state.consumable_count(&"heiltrank") == 3, "im Dungeon: nichts aus dem Vorrat ins Inventar")
@@ -253,7 +253,7 @@ func _test_raststaette() -> void:
 	b.display_name = "B"
 	state.party.append(a)
 	state.party.append(b)
-	state.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	state.current_run = TestContent.lauf_dict()
 	state.add_consumable(&"manatrank", 3)
 	state.add_consumable(&"brandsalbe", 5)
 	var vorrat_vorher: Dictionary = state.consumables.duplicate()

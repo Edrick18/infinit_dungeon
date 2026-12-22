@@ -52,7 +52,7 @@ func _card(seed_value: int, tier := 1) -> DungeonCard:
 
 
 func _test_determinism() -> void:
-	print("Determinismus (Kern des Kartensystems):")
+	print("Determinismus (Kern der festen Welt):")
 	var a := DungeonGenerator.generate(_card(12345))
 	var b := DungeonGenerator.generate(_card(12345))
 	_check(a.cells == b.cells, "gleicher Seed » identisches Layout")
@@ -85,23 +85,29 @@ func _test_placements() -> void:
 	_check("3" in DungeonGenerator.boss_ziel_text(0, false) and "3" in DungeonGenerator.boss_ziel_text(1, false)
 		and "6" in DungeonGenerator.boss_ziel_text(3, false) and DungeonGenerator.boss_ziel_text(2, true).is_empty(),
 		"Kopfzeile nennt die nächste Boss-Ebene")
-	var start := CardFactory.make_starter_card()
-	var auftakt := DungeonGenerator.generate(start, 0)
-	# Die Startkarte hat einen zufälligen Seed: eine gewöhnliche Ebene nach dem
-	# Auftakt nehmen (besondere Ebenen verteilen die Gegner anders).
+	# Haupt-Dungeon: Ebene 1 und 2 haben weniger Gruppen, danach eine gewöhnliche
+	# Ebene nehmen (besondere Ebenen verteilen die Gegner anders).
+	var auftakt_ok := true
+	for ebene in 2:
+		auftakt_ok = auftakt_ok and DungeonGenerator.generate(TestContent.haupt_karte(ebene), ebene).enemies.size() \
+			== DungeonGenerator.AUFTAKT_GRUPPEN
 	var danach_ebene := 3
-	for ebene in [3, 4, 6, 7, 9]:
-		if DungeonGenerator.ebenen_art(start, ebene) == DungeonGenerator.EbenenArt.NORMAL:
-			danach_ebene = ebene
-			break
-	var danach := DungeonGenerator.generate(start, danach_ebene)
-	_check(auftakt.enemies.size() == DungeonGenerator.AUFTAKT_GRUPPEN
-		and danach.enemies.size() == DungeonGenerator.gegner_gruppen(start.tier),
-		"Startkarte: %d Gruppen bis zum ersten Boss, danach %d" % [auftakt.enemies.size(), danach.enemies.size()])
-	_check(is_equal_approx(DungeonGenerator.auftakt_faktor(start, 0) * auftakt.enemies.size(),
+	while DungeonGenerator.ist_boss_ebene(null, danach_ebene) or DungeonGenerator.ebenen_art(
+			TestContent.haupt_karte(danach_ebene), danach_ebene) != DungeonGenerator.EbenenArt.NORMAL:
+		danach_ebene += 1
+	var start := TestContent.haupt_karte(0)
+	var danach_karte := TestContent.haupt_karte(danach_ebene)
+	var danach := DungeonGenerator.generate(danach_karte, danach_ebene)
+	_check(auftakt_ok and danach.enemies.size() == DungeonGenerator.gegner_gruppen(danach_karte.tier),
+		"Haupt-Dungeon: %d Gruppen bis zum ersten Boss, auf Ebene %d dann %d"
+		% [DungeonGenerator.AUFTAKT_GRUPPEN, danach_ebene + 1, danach.enemies.size()])
+	_check(is_equal_approx(DungeonGenerator.auftakt_faktor(start, 0) * DungeonGenerator.AUFTAKT_GRUPPEN,
 		float(DungeonGenerator.gegner_gruppen(start.tier)))
-		and DungeonGenerator.auftakt_faktor(start, 3) == 1.0,
+		and DungeonGenerator.auftakt_faktor(danach_karte, danach_ebene) == 1.0,
 		"Auftakt: je Ebene gleich viel XP und Beute")
+	var portal := TestContent.portal_karte(1, 5)
+	_check(DungeonGenerator.gruppen_auf(portal, 0) >= DungeonGenerator.gegner_gruppen(1)
+		and DungeonGenerator.auftakt_faktor(portal, 0) == 1.0, "Portal-Karten haben keinen Auftakt")
 	_check(DungeonGenerator.gegner_gruppen(1) == 4 and DungeonGenerator.gegner_gruppen(200) == 9
 		and DungeonGenerator.beute_faktor(200) > 3.5,
 		"4 bis 9 Gruppen, dafür lohnendere Gegner (Faktor %.2f)" % DungeonGenerator.beute_faktor(200))
@@ -135,7 +141,7 @@ func _test_floors() -> void:
 	_check(not weiter.has_boss and weiter.stairs_cell.x >= 0, "Ebene 4: nach dem Boss geht es weiter")
 	_check(top.cells != mid.cells, "jede Ebene hat ein eigenes Layout")
 	var top_again := DungeonGenerator.generate(card, 0)
-	_check(top.cells == top_again.cells, "Ebenen sind pro Karte deterministisch")
+	_check(top.cells == top_again.cells, "Ebenen sind je Seed deterministisch")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1
 
@@ -204,40 +210,34 @@ func _test_layout_variety() -> void:
 	_check(true, "alle Stile: jede Bodenzelle vom Spawn erreichbar (6 Seeds)")
 
 
-## Karten-Varianten (2026-11-02): der Ort im Namen neigt den Grundriss —
-## nur ab Grundriss-Version 1, alte Karten behalten ihr Layout.
+## Der Ort im Namen neigt den Grundriss (Grundriss-Version 1), im Haupt-Dungeon
+## und in Portalen. Schlichte Karten ohne Version würfeln gleichverteilt.
 func _test_grundriss_neigung() -> void:
 	print("Grundriss-Neigung je Ort:")
-	var alt_gleich := true
 	var treffer := 0
 	var gesamt := 0
 	for i in 60:
 		var card := _card(i * 13 + 5, 9)
-		var vorher := DungeonGenerator.layout_for(card, 0)
 		card.biome = Enums.Biome.CAVE
 		card.name_teile = [0, 0, 0]  # Stollen » Tunnel
-		alt_gleich = alt_gleich and DungeonGenerator.layout_for(card, 0) == vorher  # Version 0
 		card.grundriss_version = 1
 		for f in 3:
 			gesamt += 1
 			if DungeonGenerator.layout_for(card, f) == DungeonGenerator.Layout.TUNNELS:
 				treffer += 1
-	_check(alt_gleich, "Version 0 (alte Karten): Layout unverändert trotz Namensteilen")
 	_check(treffer > gesamt / 2 and treffer < gesamt, "Stollen meist Tunnel, aber nicht immer (%d/%d)" % [treffer, gesamt])
 	for biome in Enums.Biome.values():
 		var orte: Array = DungeonGenerator.ORT_GRUNDRISS.get(biome, [])
 		_check(orte.size() == (CardFactory.BIOME_PLACES[biome] as Array).size(),
 			"Biom %d: jeder Ort hat eine Grundriss-Neigung" % biome)
-	var neu := CardFactory.make_card(5, _rng(4))
-	_check(neu.grundriss_version == CardFactory.GRUNDRISS_VERSION and DungeonGenerator.grundriss_neigung(neu) >= 0,
-		"neue Karten tragen die Grundriss-Version")
-	var geladen := DungeonCard.from_dict({"seed": 3, "biome": 1, "name_teile": [0, 0, 0]})
-	_check(geladen.grundriss_version == 0 and DungeonGenerator.grundriss_neigung(geladen) == -1,
-		"alter Spielstand ohne Feld: Version 0, keine Neigung")
-	_check(DungeonCard.from_dict(neu.to_dict()).grundriss_version == neu.grundriss_version,
-		"Grundriss-Version übersteht Speichern/Laden")
-	var start := CardFactory.make_starter_card()
-	_check(DungeonGenerator.grundriss_neigung(start) == -1, "Startkarte ohne Neigung")
+	var alle := true
+	for ebene in range(0, 200, 10):
+		alle = alle and DungeonGenerator.grundriss_neigung(TestContent.haupt_karte(ebene)) >= 0
+	var portal := TestContent.portal_karte(5, 4)
+	_check(alle and DungeonGenerator.grundriss_neigung(portal) >= 0, "jeder Block und jede Portal-Karte hat eine Neigung")
+	_check(DungeonGenerator.grundriss_neigung(_card(3)) == -1, "schlichte Karte ohne Namensteile: keine Neigung")
+	_check(DungeonGenerator.grundriss_neigung(DungeonCard.from_dict(portal.to_dict())) == DungeonGenerator.grundriss_neigung(portal),
+		"Neigung einer Portal-Karte übersteht Speichern/Laden")
 
 
 func _rng(seed_value: int) -> RandomNumberGenerator:
@@ -507,8 +507,7 @@ func _test_map_growth() -> void:
 
 func _test_gegner_nachschub() -> void:
 	print("Dynamische Gegner (Höchstzahl, Nachrücken, Bestand):")
-	var card := CardFactory.make_starter_card()
-	var map := DungeonGenerator.generate(card)
+	var map := DungeonGenerator.generate(TestContent.haupt_karte(0), 0)
 	var run := {"defeated": []}
 	var bestand := GegnerNachschub.bestand(run, map, 0, 1000)
 	_check(bestand.size() == map.enemies.size() and run.has("gegner_by_floor"),
@@ -602,7 +601,7 @@ func _test_boss_ebene() -> void:
 
 
 ## Die Boss-Figur auf der Boss-Ebene ist derselbe Grundtyp wie der Boss im
-## Kampf — über alle Biome, Raritäten, Stufen und legendäre Abschlüsse.
+## Kampf — über alle Biome, Raritäten, Stufen und Echo-Stärken.
 func _test_boss_figur() -> void:
 	print("Boss-Figur = Boss im Kampf:")
 	var geprueft := 0
@@ -630,7 +629,7 @@ func _test_boss_figur() -> void:
 						unterschiedlich[figur] = true
 	_check(abweichungen == 0, "%d Karten: Figur und Kampf-Boss gleich (%d Abweichungen)" % [geprueft, abweichungen])
 	_check(unterschiedlich.size() >= 4, "verschiedene Bosse kommen vor (%d Grundtypen)" % unterschiedlich.size())
-	# Startkarte (Stufe 1, gewöhnlich): Fallback = frühester Boss, nie zufällig.
+	# Stufe 1, gewöhnlich: Fallback = frühester Boss, nie zufällig.
 	var start := _card(1, 1)
 	var figuren := {}
 	for seed_value in 40:
@@ -655,9 +654,14 @@ func _test_boss_figur() -> void:
 ## Ebenen) hatten denselben Hash, nur die 138 besonderen Ebenen wichen ab.
 ## 2026-12-19: weniger Gegnergruppen je Ebene (vorher 2472090848). Gegenprobe:
 ## mit den alten Gruppenzahlen kommt wieder exakt die alte Summe heraus.
-const KARTEN_PRUEFSUMME := 1366291706
+## 2026-12-21 (Haupt-Dungeon): neu gemessen (vorher 1366291706), weil die
+## Seeds von Ebenenart, Tresor, Truhen und Ereignissen über WeltHash statt hash()
+## laufen. Gegenprobe: mit hash() an diesen Stellen kommt wieder exakt die alte
+## Summe heraus.
+const KARTEN_PRUEFSUMME := 1870633188
 const SPAETE_ARTEN: Array[int] = [DungeonGenerator.EventType.RASTSTAETTE,
-	DungeonGenerator.EventType.WAECHTER_TRUHE, DungeonGenerator.EventType.BRUNNEN]
+	DungeonGenerator.EventType.WAECHTER_TRUHE, DungeonGenerator.EventType.BRUNNEN,
+	DungeonGenerator.EventType.PORTAL]
 
 
 func _karten_pruefsumme() -> int:
@@ -988,6 +992,16 @@ func _test_ebenen_arten() -> void:
 			== karte.tier + DungeonGenerator.tiefen_bonus(ebene) + karte.rarity_level_bonus() + 1 \
 			and DungeonGenerator.generate(karte, ebene).ebenen_art == Art.DUNKEL
 	_check(dunkel_ok, "Dunkle Ebene: Gegnerstufe +1")
+	var haupt_dunkel := 0
+	var haupt_ok := true
+	for ebene in 300:
+		var karte := TestContent.haupt_karte(ebene)
+		var dunkel := DungeonGenerator.ebenen_art(karte, ebene) == Art.DUNKEL
+		haupt_dunkel += 1 if dunkel else 0
+		haupt_ok = haupt_ok and DungeonGenerator.gegner_stufe(karte, ebene) \
+			== HauptDungeon.stufe(ebene) + (1 if dunkel else 0)
+	_check(haupt_ok and haupt_dunkel > 0,
+		"Haupt-Dungeon: ebenso, sonst genau die Stufe der Kurve (300 Ebenen, %d dunkel)" % haupt_dunkel)
 	var normal := _card(5, 5)
 	_check(DungeonGenerator.generate(normal, 0).ebenen_art == Art.NORMAL, "gewöhnliche Ebene: Art 0")
 
@@ -1241,12 +1255,13 @@ func _test_seltene_ereignisse() -> void:
 	_check(en.begins_with("Captive hero") and en.contains(" for "), "Texte englisch: %s" % en)
 	# Getauschte Angebote überstehen Speichern/Laden (kein zweiter Tausch).
 	var gs: Node = load("res://autoload/game_state.gd").new()
-	var lauf := {"card": wald, "haendler_genutzt": {"1004": [0, 2]},
-		"defeated": [DungeonEreignisse.WAECHTER_ID + 1007]}
+	var lauf := TestContent.lauf_dict(1)
+	lauf["haendler_genutzt"] = {"1004": [0, 2]}
+	lauf["defeated"] = [DungeonEreignisse.WAECHTER_ID + 1007]
 	var zurueck: Dictionary = gs._run_from_dict(JSON.parse_string(JSON.stringify(gs._run_to_dict(lauf))))
 	_check(zurueck.get("haendler_genutzt", {}).get("1004", []) == [0, 2]
-		and DungeonEreignisse.WAECHTER_ID + 1007 in zurueck["defeated"],
+		and DungeonEreignisse.WAECHTER_ID + 1007 in zurueck.get("defeated", []),
 		"Händler-Tausch und besiegte Wächter überstehen den Speicher-Rundweg")
-	var alt_lauf: Dictionary = gs._run_from_dict(JSON.parse_string(JSON.stringify(gs._run_to_dict({"card": wald}))))
-	_check(not alt_lauf.has("haendler_genutzt"), "alter Lauf ohne Händler lädt")
+	var ohne: Dictionary = gs._run_from_dict(JSON.parse_string(JSON.stringify(gs._run_to_dict(TestContent.lauf_dict(1)))))
+	_check(not ohne.is_empty() and not ohne.has("haendler_genutzt"), "Lauf ohne Händler lädt")
 	gs.free()

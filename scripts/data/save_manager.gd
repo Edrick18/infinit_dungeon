@@ -17,6 +17,11 @@ extends RefCounted
 ## (form_fehler): apply_save_dict bräche daran mittendrin ab, und der halb
 ## geladene Zustand überschriebe die Datei. Ein Stand aus einer neueren
 ## Spielversion ist ZU_NEU: Er wird weder geladen noch überschrieben.
+##
+## Ein Stand aus einer älteren Speicherversion wird vor dem ersten
+## Überschreiben als <pfad>.v<version>.sicherung aufgehoben (nur echte Slots):
+## Die .bak hält ihn nur bis zum übernächsten Speichern. Ohne diese Kopie
+## schreibt save() nicht. delete_save() lässt sie liegen.
 
 const SAVE_PATH := "user://savegame.json"
 const SLOT_COUNT := 5
@@ -26,7 +31,9 @@ const SLOT_COUNT := 5
 ## Stände hebt GameState.stand_migrieren() auf die aktuelle Form.
 ## 2: Helden-Inventare (Feld "items" je Held). Ein Spiel der Version 1 ließe
 ## das Feld beim Speichern fallen — die Tränke in den Inventaren wären weg.
-const VERSION := 2
+## 3: ein Haupt-Dungeon statt Karten (Felder "tiefste_ebene", "echo",
+## "karten_alt"); die Umwandlung steht in StandMigration.
+const VERSION := 3
 
 ## Zustände von lesen().
 const LEER := "leer"
@@ -61,6 +68,11 @@ const FELD_FORM := {
 	"funde": TEXTE,
 	"consumables": ZAHLEN,
 	"materials": ZAHLEN,
+	"tiefste_ebene": ZAHL,
+	"echo": OBJEKT,
+	"karten_alt": OBJEKTE,
+	"karten_alt_archiv": OBJEKTE,
+	# Nur in Ständen bis Version 2 (Eingabe der Migration).
 	"cards": OBJEKTE,
 	"card_capacity": ZAHL,
 	"card_archive": OBJEKTE,
@@ -89,6 +101,9 @@ static var active_slot := 1
 ## Speichern; wurde die Datei inzwischen von außen geändert, wird wieder
 ## geprüft (sonst landete eine kaputte Datei als .bak über der Sicherung).
 static var _lesbar := {}
+## Pfad » Fingerabdruck der Hauptdatei nach dem letzten eigenen Speichern:
+## Solange er stimmt, liegt dort kein älterer Stand (_altstand_sichern).
+static var _ohne_altstand := {}
 
 
 static func path_for_slot(slot: int) -> String:
@@ -126,7 +141,9 @@ static func info_aus_pfad(path: String) -> Dictionary:
 		"party": data.get("party", []),  # für die Porträts der Slot-Liste
 		"reserve_count": data.get("reserve", []).size(),
 		"gold": int(data.get("gold", 0)),
-		"cards": data.get("cards", []).size(),
+		"tiefste_ebene": StandMigration.tiefste_ebene_aus_alt(data) if StandMigration.braucht_migration(data)
+			else maxi(0, int(data.get("tiefste_ebene", 0))),
+		"cards": data.get("cards", []).size(),  # nur alte Stände, sonst 0
 		"saved_at": String(data.get("saved_at", "")),
 		"playtime_s": float(data.get("playtime_s", 0.0)),
 		"sicherung": ergebnis["zustand"] == SICHERUNG,
@@ -140,8 +157,12 @@ static func has_save(path: String = SAVE_PATH) -> bool:
 
 
 ## Schreibt atomar: <pfad>.tmp » alte Hauptdatei wird <pfad>.bak (nur wenn
-## ladbar; sonst <pfad>.defekt) » .tmp wird zur Hauptdatei.
+## ladbar; sonst <pfad>.defekt) » .tmp wird zur Hauptdatei. false, wenn ein
+## älterer Stand nicht vorher gesichert werden konnte: Dann bleibt alles liegen.
 static func save(data: Dictionary, path: String = SAVE_PATH) -> bool:
+	# Vor der .tmp: Nach einem Abbruch beim Umbenennen ist sie der alte Stand.
+	if not _altstand_sichern(path):
+		return false
 	var tmp := path + ".tmp"
 	var file := FileAccess.open(tmp, FileAccess.WRITE)
 	if file == null:
@@ -164,7 +185,60 @@ static func save(data: Dictionary, path: String = SAVE_PATH) -> bool:
 	if DirAccess.rename_absolute(tmp, path) != OK:
 		return false
 	_lesbar[path] = _fingerabdruck(path)
+	_ohne_altstand[path] = _lesbar[path]
 	return true
+
+
+## Hebt den Stand auf, den lesen() laden würde, wenn er aus einer älteren
+## Speicherversion stammt: Hauptdatei, ohne sie die .tmp, sonst die .bak (auch
+## bei einer defekten Hauptdatei — das zweite Speichern ersetzt die .bak).
+## Nur für die Slots des Spielers, nicht für Test- und Dev-Pfade.
+## false = nötig, aber misslungen.
+static func _altstand_sichern(path: String) -> bool:
+	if not _ist_spieler_slot(path):
+		return true
+	if _ohne_altstand.has(path) and _ohne_altstand[path] == _fingerabdruck(path):
+		return true
+	var quellen: Array[String] = [path if has_save(path) else path + ".tmp", path + ".bak"]
+	for quelle in quellen:
+		var data: Variant = _lies_ladbar(quelle)
+		if not data is Dictionary:
+			continue
+		var version := int((data as Dictionary).get("version", 1))
+		if version < VERSION:
+			return _sicherung_anlegen(quelle, "%s.v%d" % [path, version])
+	return true
+
+
+static func _ist_spieler_slot(path: String) -> bool:
+	for slot in range(1, SLOT_COUNT + 1):
+		if path == path_for_slot(slot):
+			return true
+	return false
+
+
+## Kopiert quelle nach <basis>.sicherung und prüft die Kopie. Liegt dort schon
+## derselbe Inhalt, ist nichts zu tun; ein anderer (früher gesicherter) Stand
+## bleibt, die neue Kopie heißt dann <basis>.2.sicherung und so weiter.
+static func _sicherung_anlegen(quelle: String, basis: String) -> bool:
+	var summe := FileAccess.get_sha256(quelle)
+	if summe.is_empty():
+		return false
+	var ziel := basis + ".sicherung"
+	var nummer := 2
+	while FileAccess.file_exists(ziel):
+		if FileAccess.get_sha256(ziel) == summe:
+			return true
+		ziel = "%s.%d.sicherung" % [basis, nummer]
+		nummer += 1
+	# Erst unter anderem Namen: Ein Abbruch hinterlässt keine halbe Sicherung.
+	var roh := ziel + ".tmp"
+	if DirAccess.copy_absolute(quelle, roh) == OK and FileAccess.get_sha256(roh) == summe \
+			and DirAccess.rename_absolute(roh, ziel) == OK:
+		return true
+	if FileAccess.file_exists(roh):
+		DirAccess.remove_absolute(roh)
+	return false
 
 
 ## [Änderungszeit, Größe] einer Datei (leer, wenn sie fehlt).
@@ -301,9 +375,11 @@ static func _lies_datei(path: String) -> Variant:
 	return json.data
 
 
-## Entfernt den Slot ganz: Hauptdatei, Sicherung und Reste.
+## Entfernt den Slot ganz: Hauptdatei, Sicherung und Reste. Die Kopie eines
+## Stands aus einer älteren Speicherversion (.v2.sicherung) bleibt.
 static func delete_save(path: String = SAVE_PATH) -> void:
 	for pfad in [path, path + ".bak", path + ".tmp", path + ".defekt"]:
 		if FileAccess.file_exists(pfad):
 			DirAccess.remove_absolute(pfad)
 	_lesbar.erase(path)
+	_ohne_altstand.erase(path)

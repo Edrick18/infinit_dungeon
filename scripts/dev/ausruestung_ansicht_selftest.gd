@@ -272,7 +272,7 @@ func _test_inventar(gs: Node, sprache: String) -> void:
 	_check(aktionen_ok and szene._inventory_list.size.x <= links.size.x + 0.5,
 		"Benutzen, Geben und Zurück in den Vorrat passen nebeneinander in die Tafel (%d Knöpfe)" % aktionen.size())
 	# Im Dungeon: kein Vorrat, die Inventare nutzen die ganze Breite.
-	gs.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	gs.current_run = TestContent.lauf_dict()
 	szene._refresh()
 	await _bilder(4)
 	raus = _ausserhalb(szene)

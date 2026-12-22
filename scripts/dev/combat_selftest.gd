@@ -717,32 +717,42 @@ func _test_spieltest5() -> void:
 	_check(Anschleichen.ueberraschung(Vector2(20, 0), Vector2(-1, 0), gegner) != Battle.ERSTSCHLAG,
 		"jagender Gegner: kein Erstschlag, auch wenn sein Kurs noch wegzeigt")
 
-	# Erste Karten (Stufe 1–2): keine Eliten, auch wenn die Karte Merkmale trägt.
+	# Erste Ebenen (Stufe 1–2): keine Eliten, auch wenn die Karte Merkmale trägt.
+	var frueh: Array[int] = []
+	for ebene in 30:
+		if HauptDungeon.stufe(ebene) < EnemyFactory.ELITE_AB_STUFE:
+			frueh.append(ebene)
+	_check(frueh.has(0) and frueh.has(2), "der erste Abschnitt liegt unter der Elite-Schwelle (Ebenen-Index %s)" % [frueh])
 	var eliten := 0
+	var ohne_merkmale := true
 	for s in 30:
+		var ebene: int = frueh[s % frueh.size()]
+		if DungeonGenerator.ist_boss_ebene(null, ebene):
+			continue
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 700 + s
-		var karte := CardFactory.make_card(1, rng)
+		var karte := TestContent.haupt_karte(ebene)
+		ohne_merkmale = ohne_merkmale and karte.modifier_ids.is_empty()
 		karte.modifier_ids = EnemyLibrary.roll_modifiers(5, rng)
-		for feind in EnemyFactory.make_encounter(karte, rng):
+		for feind in EnemyFactory.make_encounter(karte, rng, false, ebene):
 			if "[" in feind.display_name:
 				eliten += 1
-	_check(eliten == 0, "Stufe 1: keine Elite-Gegner (%d gefunden)" % eliten)
-	# Auch der Boss: kein Merkmal auf Stufe 1–2; Level wie auf der tiefsten normalen Ebene.
+	_check(ohne_merkmale, "frühe Haupt-Ebenen tragen keine Merkmale")
+	_check(eliten == 0, "Stufe 1–2: keine Elite-Gegner (%d gefunden)" % eliten)
+	# Auch der Boss: kein Merkmal auf Stufe 1–2.
 	var boss_elite := 0
 	for s in 20:
 		var rng2 := RandomNumberGenerator.new()
 		rng2.seed = 900 + s
-		var karte1 := CardFactory.make_card(1, rng2)
+		var karte1 := TestContent.haupt_karte(2)
 		karte1.modifier_ids = EnemyLibrary.roll_modifiers(5, rng2)
-		if "[" in EnemyFactory.make_encounter(karte1, rng2, true, 1)[0].display_name:
+		if "[" in EnemyFactory.make_encounter(karte1, rng2, true, 2)[0].display_name:
 			boss_elite += 1
 	_check(boss_elite == 0, "Stufe 1: der Boss trägt kein Elite-Merkmal (%d gefunden)" % boss_elite)
 	# Keine Flucht vor jedem Boss, auch ohne Mechaniken (Stufe 1–2).
 	var rng4 := RandomNumberGenerator.new()
 	rng4.seed = 11
-	var karte4 := CardFactory.make_card(1, rng4)
-	var boss1 := EnemyFactory.make_encounter(karte4, rng4, true, 0)
+	var boss1 := EnemyFactory.make_encounter(TestContent.haupt_karte(2), rng4, true, 2)
 	var flieher := _fighter("Flieher", 1, true)
 	var fluchtkampf := _make_battle()
 	fluchtkampf.start([flieher] as Array[Combatant], boss1)
@@ -754,6 +764,12 @@ func _test_spieltest5() -> void:
 	var tief := EnemyFactory.make_encounter(karte2, RandomNumberGenerator.new(), true, 1)[0].level
 	var boss_ebene := EnemyFactory.make_encounter(karte2, RandomNumberGenerator.new(), true, 2)[0].level
 	_check(tief == boss_ebene, "Boss auf der Boss-Ebene hat das Level der Ebenen seines Abschnitts (%d)" % boss_ebene)
+	var abschnitt_ok := true
+	for ebene in [2, 5, 29, 59, 149, 299]:
+		var boss_karte := TestContent.haupt_karte(ebene)
+		abschnitt_ok = abschnitt_ok and boss_karte.tier == TestContent.haupt_karte(ebene - 1).tier \
+			and EnemyFactory.make_encounter(boss_karte, RandomNumberGenerator.new(), true, ebene)[0].level == boss_karte.tier
+	_check(abschnitt_ok, "Haupt-Dungeon: ebenso, der Boss hat die Stufe der zwei Ebenen vor ihm")
 
 
 ## Abgewehrte Kontrolle und Ausweichen melden sich als eigenes Ereignis an die

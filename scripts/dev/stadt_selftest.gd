@@ -1,12 +1,13 @@
 extends SceneTree
 ## Headless-Selbsttest „Begehbare Stadt“ (Paket 6a, Stufe b 2026-11-09):
-## Die Stadt ist das Hub. Die Szene lädt; Taverne, Händler, Schmiede, Portal
-## und Lagerfeuer stehen auf dem Platz, Türpunkte sind begehbar, Gebäude,
-## Feuer und Brunnen blockieren, WASD läuft und gleitet an Wänden entlang,
-## das Schild erscheint nur vor einem Ort. E vor einem Gebäude öffnet sein
-## Menü, Zurück führt vor dieselbe Tür. Das Portal öffnet das Kartenlager
-## (davor der letzte Lauf; ein laufender Dungeon wird nur im Dungeon mit Esc
-## verlassen und endet damit), das Lagerfeuer die
+## Die Stadt ist das Hub. Die Szene lädt; Taverne, Händler, Schmiede,
+## Dungeon-Tor und Lagerfeuer stehen auf dem Platz, Türpunkte sind begehbar,
+## Gebäude, Feuer und Brunnen blockieren, WASD läuft und gleitet an Wänden
+## entlang, das Schild erscheint nur vor einem Ort. E vor einem Gebäude öffnet
+## sein Menü, Zurück führt vor dieselbe Tür. Das Dungeon-Tor öffnet das
+## Einstiegsfenster (tiefster Boss, letzter Lauf, Wahl der Einstiegsebene per
+## A/D, ‹ › oder Sprungknopf; ein laufender Dungeon wird nur im Dungeon mit
+## Esc verlassen und endet damit), das Lagerfeuer die
 ## Wahl Werkstatt/Ausrüstung; zurück steht der Held wieder dort. Esc öffnet
 ## das Stadt-Menü (hält den Helden an); das Lexikon kehrt an dieselbe
 ## Stelle zurück. Das alte Hub ist eine Weiche (Taverne/Gast-Ansicht/Stadt).
@@ -23,7 +24,6 @@ const ZIELE := {
 	&"haendler": "res://scenes/hub/shop_scene.tscn",
 	&"schmiede": "res://scenes/hub/smith.tscn",
 }
-const KARTENLAGER := "res://scenes/hub/card_storage.tscn"
 const DUNGEON := "res://scenes/dungeon/dungeon_scene.tscn"
 const WERKSTATT := "res://scenes/workshop/skill_workshop.tscn"
 const INVENTAR := "res://scenes/inventory/inventory_scene.tscn"
@@ -40,16 +40,19 @@ func _initialize() -> void:
 	if gs != null:
 		gs.slot_gesperrt = true
 		SaveManager.active_slot = 99
-		for hinweis in ["menu", "schmiede", "haendler", "taverne", "inventar", "werkstatt", "lexikon", "kartenlager"]:
+		for hinweis in ["menu", "schmiede", "haendler", "taverne", "inventar", "werkstatt", "lexikon", "dungeon", "portal"]:
 			gs.first_time(hinweis)
 		gs.lade_hinweis = {}
 		if gs.party.is_empty():
 			gs.recruit("Probe", load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()[0])
 		_test_geometrie()
 		_test_weiche()
+		_test_stand_zeile(gs)
 		await _test_szene()
 		await _test_rundgang()
 		await _test_portal(gs)
+		await _test_einstieg(gs)
+		await _test_gast_tor(gs)
 		await _test_start_im_dungeon(gs)
 		await _test_lagerfeuer()
 		await _test_stadt_menue()
@@ -108,7 +111,7 @@ func _test_geometrie() -> void:
 	var kulisse_skript = load("res://scripts/stil3d/stadt_kulisse.gd")
 	var orte: Dictionary = kulisse_skript.ORTE
 	_check(orte.size() == 5 and orte.has(&"taverne") and orte.has(&"haendler") and orte.has(&"schmiede")
-		and orte.has(&"portal") and orte.has(&"lagerfeuer"), "drei Gebäude, Portal und Lagerfeuer %s" % [orte.keys()])
+		and orte.has(&"portal") and orte.has(&"lagerfeuer"), "drei Gebäude, Dungeon-Tor und Lagerfeuer %s" % [orte.keys()])
 	for id in orte:
 		var tuer: Vector2 = kulisse_skript.tuer(id)
 		_check(stadt_skript.frei(tuer), "Türpunkt %s ist begehbar %s" % [id, tuer])
@@ -120,9 +123,9 @@ func _test_geometrie() -> void:
 					"Schilder von %s und %s überlappen nicht" % [id, anderer])
 	_check(not stadt_skript.frei(kulisse_skript.BRUNNEN), "Brunnen blockiert")
 	_check(not stadt_skript.frei(Vector2(0, stadt_skript.LAUF_RADIUS + 0.2)), "Platzrand blockiert")
-	# Die Kamera schaut von Süden: das Portal steht nördlich seiner Tür, nicht davor.
+	# Die Kamera schaut von Süden: das Dungeon-Tor steht nördlich seiner Tür, nicht davor.
 	_check((orte[&"portal"]["pos"] as Vector2).y < kulisse_skript.tuer(&"portal").y,
-		"Portal steht hinter seiner Tür (verdeckt den Helden nicht)")
+		"Dungeon-Tor steht hinter seiner Tür (verdeckt den Helden nicht)")
 
 
 ## Das alte Hub leitet weiter: ohne Helden Taverne, sonst Stadt (auch Gäste).
@@ -140,6 +143,22 @@ func _test_weiche() -> void:
 	_check(menue.weiche_ziel(true, false, true) == ZIELE[&"taverne"], "ohne Helden » Taverne, auch mit Lauf")
 
 
+## Stand der Kopftafel: Gold, tiefster Boss, Medaillen; nichts mehr von Karten.
+func _test_stand_zeile(gs: Node) -> void:
+	print("Stand-Zeile:")
+	var stadt_skript = load("res://scripts/ui/stadt_scene.gd")
+	var tiefste_vorher: int = gs.tiefste_ebene
+	gs.tiefste_ebene = 0
+	_check(stadt_skript.stand_text().contains(Loc.pick("Noch kein Boss besiegt", "No boss defeated yet")),
+		"ohne Boss (%s)" % stadt_skript.stand_text())
+	gs.tiefste_ebene = 27
+	var text: String = stadt_skript.stand_text()
+	_check(text.contains(Loc.pick("Tiefster Boss: Ebene 27", "Deepest boss: floor 27"))
+		and text.contains("Gold %d" % gs.gold) and not text.contains(Loc.pick("Karten", "maps")),
+		"nach dem Boss auf Ebene 27 (%s)" % text)
+	gs.tiefste_ebene = tiefste_vorher
+
+
 func _test_szene() -> void:
 	print("Stadt-Szene:")
 	var stadt: Node = load(STADT).instantiate()
@@ -154,10 +173,12 @@ func _test_szene() -> void:
 			gebaut += 1
 	_check(gebaut == 5, "fünf Orte gebaut (%d)" % gebaut)
 	_check(kulisse._held != null and kulisse._held.is_inside_tree(), "Held steht auf dem Platz")
-	_check(stadt.held_pos.distance_to(kulisse.tuer(&"portal")) < 0.01, "ohne Herkunft: Ankunft am Portal")
+	_check(stadt.held_pos.distance_to(kulisse.tuer(&"portal")) < 0.01, "ohne Herkunft: Ankunft am Dungeon-Tor")
 	_check(stadt._nah == &"portal" and stadt._schild.visible
-		and stadt._schild.text.begins_with(stadt.ort_name(&"portal")), "Schild „Portal“ sichtbar")
-	_check(stadt._info.text.contains("Gold"), "Stand unter dem Titel (%s)" % stadt._info.text)
+		and stadt._schild.text.contains(Loc.pick("Dungeon-Tor", "Dungeon Gate"))
+		and stadt._schild.text.contains(Loc.pick("Dungeon betreten", "Enter the dungeon")),
+		"Schild „Dungeon-Tor“ mit „Dungeon betreten“ (%s)" % stadt._schild.text.replace("\n", " | "))
+	_check(stadt._info.text == stadt.stand_text(), "Stand unter dem Titel (%s)" % stadt._info.text)
 
 	var fokus_knoepfe := 0
 	for k in stadt.find_children("*", "BaseButton", true, false):
@@ -258,42 +279,72 @@ func _zeilen(wurzel: Node) -> Array[String]:
 	return texte
 
 
-## Portal: ohne letzten Lauf direkt ins Kartenlager, sonst erst dessen Zeilen.
+## Taste drücken und loslassen, zugestellt wie von der Tastatur.
+func _taste(code: Key) -> void:
+	for gedrueckt in [true, false]:
+		var ereignis := InputEventKey.new()
+		ereignis.keycode = code
+		ereignis.physical_keycode = code
+		ereignis.pressed = gedrueckt
+		Input.parse_input_event(ereignis)
+		Input.flush_buffered_events()
+		await process_frame
+	await process_frame
+
+
+## Sichtbare Knöpfe eines Fensters in Lesereihenfolge.
+func _knopf_texte(wurzel: Node) -> Array[String]:
+	var texte: Array[String] = []
+	for k in wurzel.find_children("*", "Button", true, false):
+		if (k as Button).is_visible_in_tree():
+			texte.append((k as Button).text)
+	return texte
+
+
+## Dungeon-Tor ohne besiegten Boss: das Einstiegsfenster hat nichts zu wählen.
 ## Verlassen ist verlassen: Esc im Dungeon fragt nach und beendet den Lauf;
-## „Dungeon fortsetzen“ und „Lauf beenden“ gibt es am Portal nicht mehr.
+## danach stehen seine Zeilen im Einstiegsfenster.
 func _test_portal(gs: Node) -> void:
-	print("Portal:")
+	print("Dungeon-Tor:")
 	gs.clear_run()
 	gs.letzter_lauf = {}
+	gs.tiefste_ebene = 0
 	change_scene_to_file(STADT)
 	await _bilder(4)
-	_vor_ort_e(current_scene, &"portal")
-	await _bilder(4)
-	_check(current_scene != null and current_scene.scene_file_path == KARTENLAGER, "ohne Dungeon: E öffnet das Kartenlager")
-	if current_scene == null or current_scene.scene_file_path != KARTENLAGER:
-		return
-	var zurueck := _knopf(current_scene, "‹ ")
-	_check(zurueck != null and zurueck.text == "‹ " + Loc.pick("Stadt", "Town"), "Kartenlager: Zurück heißt „Stadt“")
-	if zurueck == null:
-		return
-	zurueck.pressed.emit()
-	await _bilder(6)  # über das alte Hub (Weiche) in die Stadt
 	var stadt: Node = current_scene
-	_check(stadt != null and stadt.scene_file_path == STADT and stadt._nah == &"portal",
-		"Kartenlager » Zurück: Held steht am Portal")
-	if stadt == null or stadt.scene_file_path != STADT:
+	stadt.held_pos = stadt._kulisse.tuer(&"portal")
+	stadt.laufen(Vector2.ZERO, 0.016)
+	await _taste(KEY_E)
+	await _bilder(2)
+	_check(current_scene == stadt and stadt.eigenes_fenster_offen(), "ohne Dungeon: E öffnet das Einstiegsfenster")
+	if not stadt.fenster_offen():
 		return
+	var start: String = stadt.einstieg_knopf_text(0)
+	var zurueck_text := Loc.pick("Zurück (Esc)", "Back (Esc)")
+	_check(_knopf_texte(stadt._fenster) == ([start, zurueck_text] as Array[String]),
+		"ohne besiegten Boss: nur Start ab Ebene 1 und Zurück %s" % [_knopf_texte(stadt._fenster)])
+	var erste_zeilen := _zeilen(stadt._fenster)
+	_check(erste_zeilen.has(Loc.pick("Noch kein Boss besiegt.", "No boss defeated yet."))
+		and erste_zeilen.has(stadt.einstieg_vorschau_text(0)) and erste_zeilen.has(Loc.pick("Dungeon-Tor", "Dungeon Gate")),
+		"Zeilen: Titel, „Noch kein Boss besiegt.“, Vorschau %s" % [erste_zeilen])
+	_check(not "\n".join(erste_zeilen).contains(Loc.pick("Letzter Lauf", "Last run")), "ohne letzten Lauf keine Zeile dazu")
+	_check(root.gui_get_focus_owner() == _knopf(stadt._fenster, start), "Fokus auf dem Start-Knopf")
+	await _taste(KEY_D)
+	_check(stadt.einstieg_ebene == 0, "D ohne Auswahl: es bleibt bei Ebene 1")
+	await _taste(KEY_ESCAPE)
+	_check(not stadt.fenster_offen() and gs.current_run.is_empty() and current_scene == stadt,
+		"Esc schließt das Fenster, kein Lauf gestartet")
 	# Verlassen ist verlassen: In der Stadt gibt es keinen laufenden Dungeon.
 	# Steht hier doch einer (Randfall: nach einer Co-op-Sitzung als Gast), führt
-	# das Portal ohne Wahl in ihn zurück — verlassen wird er dort mit Esc.
+	# das Tor ohne Wahl in ihn zurück — verlassen wird er dort mit Esc.
 	if gs.party.size() < 2:
 		gs.recruit("Zweite Probe", load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()[0])
 	_check(gs.party.size() >= 2, "zwei Helden für den Party-Zustand")
 	if gs.party.size() < 2:
 		return
 	gs.first_time("dungeon")
-	gs.start_run(CardFactory.make_starter_card())
-	gs.current_run["floor"] = 1
+	gs.start_run()
+	gs.ebene_wechseln(1)
 	gs.bilanz_add("xp", 40)
 	var wunder: Combatant = gs.party[0]
 	var gefallener: Combatant = gs.party[1]
@@ -304,7 +355,7 @@ func _test_portal(gs: Node) -> void:
 	await _bilder(6)
 	var dungeon: Node = current_scene
 	_check(dungeon != null and dungeon.scene_file_path == DUNGEON,
-		"laufender Lauf: das Portal führt ohne Wahl zurück in den Dungeon")
+		"laufender Lauf: das Tor führt ohne Wahl zurück in den Dungeon")
 	if dungeon == null or dungeon.scene_file_path != DUNGEON:
 		return
 	_check(wunder.hp < wunder.max_hp and not gefallener.is_alive(), "der Weg zurück in den Dungeon heilt nicht")
@@ -354,13 +405,13 @@ func _test_portal(gs: Node) -> void:
 	await _bilder(8)  # über die Weiche in die Stadt
 	stadt = current_scene
 	_check(stadt != null and stadt.scene_file_path == STADT and stadt._nah == &"portal",
-		"danach steht der Held in der Stadt am Portal")
+		"danach steht der Held in der Stadt am Dungeon-Tor")
 	if stadt == null or stadt.scene_file_path != STADT:
 		return
 	_vor_ort_e(stadt, &"portal")
 	await _bilder(2)
-	# Ohne laufenden Dungeon: die Zeilen des letzten Laufs über dem Kartenlager-Knopf.
-	_check(stadt.fenster_offen(), "das Portal-Fenster zeigt den letzten Lauf")
+	# Ohne laufenden Dungeon: die Zeilen des letzten Laufs über dem Start-Knopf.
+	_check(stadt.fenster_offen(), "das Einstiegsfenster zeigt den letzten Lauf")
 	if not stadt.fenster_offen():
 		return
 	texte = _zeilen(stadt._fenster)
@@ -369,31 +420,155 @@ func _test_portal(gs: Node) -> void:
 	for zeile in letzter.slice(1):
 		if not texte.has(zeile):
 			fehlend.append(zeile)
-	_check(fehlend.is_empty() and "\n".join(texte).contains(Loc.pick("Letzter Lauf: ", "Last run: ") + letzter[0])
-		and "\n".join(texte).contains("+40 XP"), "letzter Lauf mit Karte, Ebene, Ausgang und Bilanz — fehlend: %s" % [fehlend])
-	var lager := _knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage"))
-	_check(_held_frei(stadt), "Portal-Fenster verdeckt den Helden nicht")
+	_check(fehlend.is_empty() and texte.has(Loc.pick("Letzter Lauf: ", "Last run: ") + letzter[0])
+		and letzter[0] == Loc.pick("Einstieg ab Ebene 1", "Entered at floor 1") and "\n".join(texte).contains("+40 XP"),
+		"letzter Lauf mit Einstieg, Ebene, Ausgang und Bilanz — fehlend: %s" % [fehlend])
+	_check(_held_frei(stadt), "Einstiegsfenster verdeckt den Helden nicht")
 	_check(not stadt._info.text.contains("HP"), "die Kopftafel bleibt beim Stand (kein Party-Zustand)")
 	# Fenster hält den Helden an und schluckt E.
 	var vorher: Vector2 = stadt.held_pos
 	stadt._process(0.5)
 	stadt._unhandled_input(_taste_e())
 	_check(stadt.held_pos == vorher and stadt.fenster_offen(), "offenes Fenster: Held steht, E am Platz wirkt nicht")
-	_check(lager != null and _knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon")) == null
-		and _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run")) == null
-		and stadt.get_viewport().gui_get_focus_owner() == lager, "ohne Dungeon: nur Kartenlager (Fokus) und Zurück")
+	_check(_knopf(stadt._fenster, Loc.pick("Dungeon fortsetzen", "Resume dungeon")) == null
+		and _knopf(stadt._fenster, Loc.pick("Lauf beenden", "End run")) == null, "kein „Fortsetzen“, kein „Lauf beenden“")
+	# Ein Stand aus der Zeit der Karten nennt keinen Einstieg.
 	stadt._esc()
 	await _bilder(1)
+	gs.letzter_lauf = {"ebene": 7, "ausgang": "niederlage", "bilanz": {}, "karte": "Alte Karte", "ende_s": 0.0}
 	_vor_ort_e(stadt, &"portal")
 	await _bilder(2)
-	_check(stadt.fenster_offen() and _zeilen(stadt._fenster).has(letzter[1]), "E am Portal zeigt den letzten Lauf erneut")
-	if not stadt.fenster_offen():
-		return
-	_knopf(stadt._fenster, Loc.pick("Kartenlager", "Map storage")).pressed.emit()
-	await _bilder(4)
-	_check(current_scene != null and current_scene.scene_file_path == KARTENLAGER, "von dort öffnet „Kartenlager“ das Lager")
+	texte = _zeilen(stadt._fenster) if stadt.fenster_offen() else ([] as Array[String])
+	_check(texte.has(Loc.pick("Letzter Lauf", "Last run")) and "\n".join(texte).contains(Loc.pick("Erreicht: Ebene 7", "Reached: floor 7"))
+		and not "\n".join(texte).contains("Alte Karte"), "Lauf aus einem alten Stand: ohne Einstieg und Kartenname %s" % [texte])
+	stadt._esc()
+	await _bilder(1)
 	gs.clear_run()
 	gs.letzter_lauf = {}
+
+
+## Einstieg wählen, wenn Bosse besiegt sind: A/D auf dem Start-Knopf, ‹ › für
+## die Maus, Sprünge an beide Enden; überall gelten nur erlaubte Einstiege.
+## Der Start beginnt den Lauf genau dort, mit voller Party.
+func _test_einstieg(gs: Node) -> void:
+	print("Einstiegsfenster mit Auswahl:")
+	gs.letzter_lauf = {}
+	gs.tiefste_ebene = 9
+	change_scene_to_file(STADT)
+	await _bilder(4)
+	var stadt: Node = current_scene
+	_vor_ort_e(stadt, &"portal")
+	await _bilder(2)
+	_check(stadt.fenster_offen(), "das Einstiegsfenster ist offen")
+	if not stadt.fenster_offen():
+		return
+	var tief := Loc.pick("Tiefster Einstieg (10)", "Deepest entry (10)")
+	var knoepfe := _knopf_texte(stadt._fenster)
+	_check(knoepfe == (["‹", stadt.einstieg_knopf_text(gs.einstieg_vorgabe()), "›", Loc.pick("Ebene 1", "Floor 1"), tief,
+		Loc.pick("Zurück (Esc)", "Back (Esc)")] as Array[String]), "Auswahl, Sprünge und Zurück %s" % [knoepfe])
+	_check(_zeilen(stadt._fenster).has(Loc.pick("Tiefster besiegter Boss: Ebene 9", "Deepest boss defeated: floor 9")),
+		"der tiefste besiegte Boss steht da")
+	# Vorgabe: der tiefste Einstieg, dessen Gegnerstufe der Party-Schnitt trägt.
+	var schnitt: int = gs.average_party_level()
+	var erwartet := 0
+	for ebene in [0, 3, 6, 9]:
+		if HauptDungeon.stufe(ebene) <= schnitt:
+			erwartet = ebene
+	_check(stadt.einstieg_ebene == erwartet, "Vorgabe nach dem Party-Schnitt %d: Ebene %d" % [schnitt, stadt.einstieg_ebene + 1])
+	var start: Button = stadt._einstieg_knopf
+	_check(root.gui_get_focus_owner() == start, "Fokus auf dem Start-Knopf")
+	# A bis über den Anfang hinaus, dann D durch alle Einstiege und übers Ende.
+	for i in 4:
+		await _taste(KEY_A)
+	_check(stadt.einstieg_ebene == 0 and root.gui_get_focus_owner() == start, "A am Anfang: bleibt bei Ebene 1, Fokus bleibt")
+	var reihe: Array[int] = []
+	var passt := true
+	for i in 5:
+		await _taste(KEY_D)
+		reihe.append(stadt.einstieg_ebene)
+		passt = passt and start.text == stadt.einstieg_knopf_text(stadt.einstieg_ebene) \
+			and stadt._einstieg_vorschau.text == stadt.einstieg_vorschau_text(stadt.einstieg_ebene) \
+			and root.gui_get_focus_owner() == start
+	_check(reihe == ([3, 6, 9, 9, 9] as Array[int]), "D geht je einen Abschnitt weiter und hält am tiefsten Einstieg %s" % [reihe])
+	_check(passt, "Knopf und Vorschau ziehen mit, der Fokus bleibt auf dem Start-Knopf")
+	_check(stadt._einstieg_vorschau.text.contains(Loc.pick("Gegnerstufe %d", "Enemy tier %d") % HauptDungeon.stufe(9))
+		and stadt._einstieg_vorschau.text.contains(Loc.pick("Boss auf Ebene 12", "boss on floor 12")),
+		"Vorschau nennt Gegnerstufe und nächsten Boss (%s)" % stadt._einstieg_vorschau.text)
+	_knopf(stadt._fenster, "‹").pressed.emit()
+	_check(stadt.einstieg_ebene == 6, "‹ geht einen Einstieg zurück")
+	_knopf(stadt._fenster, "›").pressed.emit()
+	_check(stadt.einstieg_ebene == 9, "› geht einen Einstieg weiter")
+	await _taste(KEY_S)
+	_check(root.gui_get_focus_owner() == _knopf(stadt._fenster, Loc.pick("Ebene 1", "Floor 1"))
+		or root.gui_get_focus_owner() == _knopf(stadt._fenster, tief), "S führt zu den Sprungknöpfen")
+	_knopf(stadt._fenster, Loc.pick("Ebene 1", "Floor 1")).pressed.emit()
+	await _bilder(1)
+	_check(stadt.einstieg_ebene == 0 and root.gui_get_focus_owner() == start, "„Ebene 1“ springt an den Anfang, Fokus zurück auf Start")
+	_knopf(stadt._fenster, tief).pressed.emit()
+	await _bilder(1)
+	_check(stadt.einstieg_ebene == 9 and root.gui_get_focus_owner() == start, "„Tiefster Einstieg“ springt ans Ende")
+	await _taste(KEY_A)
+	_check(stadt.einstieg_ebene == 6 and _held_frei(stadt), "A zurück auf Ebene 7; das Fenster verdeckt den Helden nicht")
+	# E startet genau dort; der Start heilt.
+	gs.party[0].hp = 1
+	await _taste(KEY_E)
+	await _bilder(6)
+	_check(current_scene != null and current_scene.scene_file_path == DUNGEON
+		and int(gs.current_run.get("floor", -1)) == 6 and int(current_scene.get("floor_index")) == 6,
+		"E startet den Lauf auf Ebene 7")
+	_check(gs.party[0].hp == gs.party[0].max_hp and gs.tiefste_ebene == 9, "der Start heilt und lässt den tiefsten Einstieg stehen")
+	# Für die KI-Brücke: an den Ort stellen und öffnen, was E dort öffnet.
+	gs.clear_run()
+	gs.letzter_lauf = {}
+	change_scene_to_file(STADT)
+	await _bilder(4)
+	stadt = current_scene
+	stadt.held_pos = Vector2(-1.5, 2.8)
+	_check(not stadt.ki_gehe_zu(&"burg") and not stadt.fenster_offen(), "KI-Brücke: unbekannter Ort abgelehnt")
+	_check(stadt.ki_gehe_zu(&"portal") and stadt.eigenes_fenster_offen() and stadt._nah == &"portal",
+		"KI-Brücke: ans Dungeon-Tor stellen öffnet das Einstiegsfenster")
+	_check(not stadt.ki_gehe_zu(&"taverne"), "KI-Brücke: bei offenem Fenster abgelehnt")
+	stadt._esc()
+	await _bilder(1)
+	gs.tiefste_ebene = 0
+
+
+## Co-op-Gast am Dungeon-Tor: ohne Dungeon des Hosts ein Hinweis, mit Dungeon
+## der Beitritt; ist der Host in einer Portal-Karte, geht der Beitritt nicht.
+func _test_gast_tor(gs: Node) -> void:
+	print("Dungeon-Tor als Co-op-Gast:")
+	var net: Node = root.get_node("Net")
+	change_scene_to_file(STADT)
+	await _bilder(4)
+	var stadt: Node = current_scene
+	stadt.held_pos = stadt._kulisse.tuer(&"portal")
+	stadt.laufen(Vector2.ZERO, 0.016)
+	var rolle_vorher: int = net.role
+	var angebot_vorher: Dictionary = net._offener_dungeon
+	for fall in [["leer", {}], ["offen", {"host": "Aldric", "ebene": 6, "in_portal": false}],
+			["portal", {"host": "Aldric", "ebene": 6, "in_portal": true}]]:
+		net.role = net.Role.GUEST
+		net._offener_dungeon = fall[1]
+		stadt._unhandled_input(_taste_e())
+		net.role = rolle_vorher
+		var offen: bool = stadt.eigenes_fenster_offen()
+		var knoepfe := _knopf_texte(stadt._fenster) if offen else ([] as Array[String])
+		var zeilen := "\n".join(_zeilen(stadt._fenster)) if offen else ""
+		var beitreten := Loc.pick("Dungeon von Aldric beitreten", "Join Aldric's dungeon")
+		match fall[0]:
+			"leer":
+				_check(offen and knoepfe.size() == 1 and zeilen.contains(Loc.pick("keinen Dungeon geöffnet", "no dungeon open")),
+					"ohne Dungeon des Hosts: Hinweis, nur Zurück")
+			"offen":
+				_check(offen and knoepfe.has(beitreten) and zeilen.contains(Loc.pick("Ebene 7", "Floor 7")),
+					"Dungeon des Hosts offen: Beitritt auf Ebene 7 %s" % [knoepfe])
+			"portal":
+				_check(offen and not knoepfe.has(beitreten) and knoepfe.size() == 1
+					and zeilen.contains(Loc.pick("Portal-Karte", "portal map")), "Host in einer Portal-Karte: kein Beitritt, mit Grund")
+		stadt._esc()
+		await _bilder(1)
+	net._offener_dungeon = angebot_vorher
+	_check(gs.current_run.is_empty(), "als Gast startet das Tor keinen eigenen Lauf")
 
 
 ## Spiel im Dungeon beendet (oder alter Stand mit pausiertem Lauf): „Titel »
@@ -402,7 +577,8 @@ func _test_portal(gs: Node) -> void:
 func _test_start_im_dungeon(gs: Node) -> void:
 	print("Start mit laufendem Dungeon:")
 	gs.first_time("dungeon")
-	gs.start_run(CardFactory.make_starter_card(), 1)
+	gs.start_run()
+	gs.ebene_wechseln(1)
 	var held: Combatant = gs.party[0]
 	held.hp = maxi(1, held.max_hp / 2)
 	change_scene_to_file(HUB)

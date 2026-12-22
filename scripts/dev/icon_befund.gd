@@ -270,7 +270,7 @@ func _blaetter() -> void:
 		z.add_child(_label("%s [%s]" % [MaterialLibrary.display_name(m), m], 12))
 		gm.add_child(z)
 	inhalt.add_child(_tafel(gm))
-	inhalt.add_child(_label("BIOME (Kartenlager) — 60 px  ·  SYMBOLE (Gold, Mini-Medaille, Schatzkarte) — 60 / 28 px", 14, UiTheme.GOLD))
+	inhalt.add_child(_label("BIOME — 60 px  ·  SYMBOLE (Gold, Mini-Medaille, Portal-Karte) — 60 / 28 px", 14, UiTheme.GOLD))
 	var gb := _zeile(18)
 	for biome in 4:
 		gb.add_child(UiHolz.icon(VorratIcons.biom(_studio, biome), 60))

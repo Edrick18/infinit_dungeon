@@ -2,10 +2,18 @@ extends Node
 ## Dev-Werkzeug: startet eine echte Spielszene (Standard: Dungeon) und
 ## speichert einen Screenshot.
 ##   godot --path . res://scripts/dev/dungeon_shot.tscn -- --shot=<pfad.png>
-##     [--frames=60] [--zoom=10.5] [--stufe=S] [--taste=move_up] [--szene=res://…]
+##     [--frames=60] [--zoom=10.5] [--taste=move_up] [--szene=res://…]
+##     Lauf: [--ebene=N] (Ebenen-Index ab 0 des Haupt-Dungeons) [--stufe=S] (stattdessen eine
+##            Testkarte dieser Gegnerstufe; --ebene ist dann ihre Ebene)
+##            [--party=L] (vier Helden auf Level L mit Ausrüstung, nur im Speicher)
+##     Portal: [--portal=ebene|frage|karte|ergebnis] (ein Lauf, in dem ab --ebene (Standard 3) ein Portal
+##            steht; der Held steht daneben | die Rückfrage ist offen | die Party ist in der
+##            Portal-Karte | ihr Boss ist besiegt, das Ergebnisfenster steht)
+##            [--rastlager] (Dungeon mit --ebene=2, 5, 8 …: der Boss ist besiegt, das Rastlager steht)
+##     Stadt: [--einstieg] (Einstiegsfenster am Dungeon-Tor) [--tiefste=N] (tiefster Einstieg, Index)
 ##     Kampf: [--feinde=wolf,baer,schleim] (feste Archetypen) [--boss] [--schmuck] [--animtest] [--ueberraschung=1|-1] [--wissen]
 ##     Optik: [--biom=0..4] (Wald, Höhle, Ruinen, Krypta, Höllenschlund; mit --stufe)
-##            [--namen=P,O,S] (Namensteile = Karten-Variante) [--kartenseed=N] [--grundriss=0|1]
+##            [--namen=P,O,S] (Namensteile = Varianten der Umgebung) [--kartenseed=N]
 ##            [--neben-treppe] (Held zwei Felder neben der Treppe, ohne sie zu betreten)
 ##            [--boss-raum] (mit --ebene=Boss-Ebene: Held am Eingang der Boss-Arena)
 ##            [--boss-gang] (Boss-Ebene: Held einige Felder vor der Arena im Gang)
@@ -27,8 +35,7 @@ extends Node
 ##     Wiederbesuch: [--zweimal] (Szene bauen, verwerfen, NEU bauen — gemessen wird der
 ##            zweite Besuch: szenenübergreifende Caches)
 
-## Eigener Speicher-Slot: das Werkzeug liest den echten Spielstand (Party,
-## Karten), schreibt aber NIE hinein (2026-10-19 überschrieb ein Testlauf
+## Eigener Speicher-Slot: das Werkzeug schreibt NIE in einen echten Spielstand (2026-10-19 überschrieb ein Testlauf
 ## Lutz' laufenden Run). Slot 99 taucht in der Spielstand-Übersicht nicht auf.
 const TEST_SLOT := 99
 
@@ -48,7 +55,8 @@ func _ready() -> void:
 			frames = int(arg.substr(9))
 		elif arg.begins_with("--zoom="):
 			zoom = float(arg.substr(7))
-	GameState.first_time("dungeon")  # Onboarding-Hinweise nicht ins Bild
+	for hinweis in ["dungeon", "portal", "menu"]:
+		GameState.first_time(hinweis)  # Onboarding-Hinweise nicht ins Bild
 	if "--ohne-vsync" in OS.get_cmdline_user_args():
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		Engine.max_fps = 0
@@ -64,6 +72,10 @@ func _ready() -> void:
 	if "--ohne-party" in OS.get_cmdline_user_args():
 		# Hauptmenü: Heldenerstellung zeigen (nur im Speicher, Slot 99).
 		GameState.party.clear()
+	if _wert("party") != "":
+		_test_party(int(_wert("party")))
+	if _wert("tiefste") != "":
+		GameState.tiefste_ebene = maxi(0, int(_wert("tiefste")))
 	var szenen_pfad := "res://scenes/dungeon/dungeon_scene.tscn"
 	var biom := -1  # --biom=N erzwingt das Biom der --stufe-Karte (nur Optik-Vergleich)
 	for arg in OS.get_cmdline_user_args():
@@ -73,7 +85,8 @@ func _ready() -> void:
 		if arg.begins_with("--stufe="):
 			var rng := RandomNumberGenerator.new()
 			rng.seed = 4711
-			GameState.start_run(CardFactory.make_card(int(arg.substr(8)), rng, biom))
+			GameState.start_run()
+			GameState.current_run["card"] = CardFactory.make_card(int(arg.substr(8)), rng, biom)
 		elif arg.begins_with("--szene="):
 			szenen_pfad = arg.substr(8)
 	# --namen=P,O,S: Namensteile der --stufe-Karte setzen (Karten-Varianten,
@@ -86,22 +99,27 @@ func _ready() -> void:
 			GameState.current_run["card"].name_teile = teile
 		elif arg.begins_with("--kartenseed=") and GameState.current_run.has("card"):
 			GameState.current_run["card"].seed = int(arg.substr(13))
-		elif arg.begins_with("--grundriss=") and GameState.current_run.has("card"):
-			# 0 = alter Grundriss ohne Ort-Neigung (Leistung vorher/nachher auf derselben Karte)
-			GameState.current_run["card"].grundriss_version = int(arg.substr(12))
-	# --karte=N: Karte N aus dem Kartenlager des Spielstands betreten.
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--karte="):
-			GameState.start_run(GameState.cards[int(arg.substr(8))])
+	# Ohne Testkarte: der Haupt-Dungeon. Ein Portal sucht sich seinen Lauf selbst.
+	if "dungeon" in szenen_pfad or "battle" in szenen_pfad:
+		if _wert("portal") != "":
+			_portal_vorbereiten()
+		elif GameState.current_run.is_empty():
+			_haupt_lauf(int(_wert("ebene", "0")))
 	# --verletzt: Party auf halbe HP (Heilschrein testen).
 	if "--verletzt" in OS.get_cmdline_user_args():
 		for held in GameState.party:
 			held.hp = maxi(1, held.max_hp / 2)
-	# --ebene=N: direkt auf Ebene N (0-basiert) der Karte starten.
+	# --ebene=N mit --stufe: direkt auf Ebene N (0-basiert) der Testkarte starten.
 	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--ebene=") and GameState.current_run.has("card"):
+		if arg.begins_with("--ebene=") and _wert("stufe") != "" and GameState.current_run.has("card"):
 			GameState.current_run["floor"] = int(arg.substr(8))
 			GameState.current_run["player_pos"] = Vector2.ZERO
+	# --rastlager: der Boss der Ebene ist besiegt (Bilanz und Serie als Beispiel).
+	if "--rastlager" in OS.get_cmdline_user_args() and GameState.current_run.has("card"):
+		_bilanz_fuellen()
+		GameState.current_run["boss_defeated"] = true
+		GameState.boss_besiegt(int(GameState.current_run["floor"]))
+		GameState.serien_boss_merken(GameState.party)
 	# --treppe: Held steht neben der Treppe der aktuellen Ebene (Ebenenwechsel testen).
 	if "--treppe" in OS.get_cmdline_user_args() and GameState.current_run.has("card"):
 		var treppen_karte := DungeonGenerator.generate(GameState.current_run["card"],
@@ -180,12 +198,10 @@ func _ready() -> void:
 			if feinde.size() > 2:
 				feinde[2].set_meta(&"rang", "champion")
 		if "--sonder" in OS.get_cmdline_user_args():
-			# Sondergegner-Optik: 1. gülden, 2. strahlend, 3. Kartenhüter.
+			# Sondergegner-Optik: 1. gülden, 2. strahlend.
 			EnemyFactory._gild(feinde[0])
 			if feinde.size() > 1:
 				EnemyFactory._strahlen(feinde[1])
-			if feinde.size() > 2:
-				EnemyFactory._kartenhueter(feinde[2])
 		if "--vielbeute" in OS.get_cmdline_user_args():
 			# Sieg-Fenster mit viel Beute (nur im Speicher): 8-fache Drop-Chance.
 			for feind: Combatant in feinde:
@@ -234,6 +250,8 @@ func _ready() -> void:
 	add_child(szene)
 	if "--bildzeit" in OS.get_cmdline_user_args():
 		print("Bildzeit Szenenaufbau (_ready): %.1f ms" % ((Time.get_ticks_usec() - aufbau_start) / 1000.0))
+	if _wert("portal") != "" and "_enemies" in szene:
+		_umgebung_raeumen(szene)
 	if zoom > 0.0 and "_welt" in szene:
 		szene._welt._zoom = zoom
 	var taste := ""
@@ -447,15 +465,6 @@ func _ready() -> void:
 			feinde[2].hp = 0
 		for i in 5:
 			await get_tree().process_frame
-	if "--notiztest" in OS.get_cmdline_user_args() and szene.has_method(&"_notiz_bearbeiten") 			and not GameState.cards.is_empty():
-		# Kartenlager: Notiz nur im Speicher setzen und das Notiz-Fenster öffnen.
-		GameState.cards[1 if GameState.cards.size() > 1 else 0].notiz = "Hexenmeisterin als Boss — gut zum Runen-Farmen"
-		szene._refresh()
-		await get_tree().process_frame
-		if not "--nurchip" in OS.get_cmdline_user_args():
-			szene._notiz_bearbeiten(GameState.cards[0])
-		for i in 5:
-			await get_tree().process_frame
 	if "--ringtest" in OS.get_cmdline_user_args() and szene.has_method(&"_auf_slot_ablegen"):
 		# Inventar: einen Ring per Drop-Logik in Ring 2 legen und seine Karte zeigen
 		# (nur im Speicher — die Szene speichert dabei nicht).
@@ -491,6 +500,17 @@ func _ready() -> void:
 			offen = ["3 chests", "Vault (key found)"]
 		szene._treppe_fragen(offen)
 		for i in 40:  # die Tafel ploppt erst auf (Bewegung)
+			await get_tree().process_frame
+	if _wert("portal") == "frage" and szene.has_method(&"_portal_fragen"):
+		for event: Dictionary in szene._events:
+			if event["type"] == DungeonGenerator.EventType.PORTAL:
+				szene._portal_fragen(event)
+		for i in 40:  # die Tafel ploppt erst auf (Bewegung)
+			await get_tree().process_frame
+	if "--einstieg" in OS.get_cmdline_user_args() and szene.has_method(&"ki_gehe_zu"):
+		_letzter_lauf_beispiel()
+		szene.ki_gehe_zu(&"portal")
+		for i in 40:
 			await get_tree().process_frame
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--abschnitt=") and szene.has_method(&"_open_section"):
@@ -694,6 +714,105 @@ func _ready() -> void:
 	if pfad != "":
 		get_viewport().get_texture().get_image().save_png(pfad)
 	get_tree().quit()
+
+
+func _wert(name: String, standard := "") -> String:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--%s=" % name):
+			return arg.substr(name.length() + 3)
+	return standard
+
+
+## --party=L: vier Helden auf Level L mit seltener Ausrüstung, nur im Speicher.
+func _test_party(level: int) -> void:
+	GameState.party.clear()
+	GameState.reserve.clear()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4711
+	var kits := HeroLibrary.STARTER_LOADOUTS.keys()
+	var namen := ["Aldric", "Mira", "Talin", "Runa"]
+	for i in namen.size():
+		GameState.recruit(namen[i], kits[i % kits.size()])
+	for held: Combatant in GameState.party:
+		while held.level < level:
+			held.gain_xp(held.xp_to_next())
+		for i in 8:
+			held.equip(LootGenerator.roll_item_with_rarity(clampi(level, 1, 60), Enums.Rarity.RARE, rng))
+		held.stat_points = 0
+		held.recompute_derived()
+		held.hp = held.max_hp
+		held.mp = held.max_mp
+	GameState.gold = 4321
+	GameState.medals = 7
+
+
+## Lauf im Haupt-Dungeon, der auf dieser Ebene (Index) steht.
+func _haupt_lauf(ebene: int, run_seed := 1) -> void:
+	var einstieg := ebene - ebene % DungeonGenerator.BOSS_ALLE
+	GameState.tiefste_ebene = maxi(GameState.tiefste_ebene, einstieg)
+	GameState.start_run(einstieg, run_seed)
+	if ebene != einstieg:
+		GameState.ebene_wechseln(ebene)
+
+
+## Bilanz und Wunden eines längeren Laufs (Beispielwerte für die Fenster).
+func _bilanz_fuellen() -> void:
+	GameState.current_run["bilanz"] = {"gold": 1840, "xp": 5230, "items": {Enums.Rarity.RARE: 3, Enums.Rarity.MAGIC: 6,
+		Enums.Rarity.COMMON: 4}, "medaillen": 1, "materialien": 14, "kaempfe": 11, "level_auf": 3, "portale": 0,
+		"start_s": GameState.spielzeit_s - 1500.0, "teilweise": false}
+	GameState.current_run["serie"] = 1
+	for i in GameState.party.size():
+		var held: Combatant = GameState.party[i]
+		held.hp = maxi(1, held.max_hp * (i + 2) / 6)
+		held.mp = held.max_mp / (i + 1)
+
+
+func _letzter_lauf_beispiel() -> void:
+	_haupt_lauf(maxi(0, GameState.tiefste_ebene - 3))
+	_bilanz_fuellen()
+	GameState.current_run["bilanz"]["portale"] = 1
+	GameState.clear_run(GameState.AUSGANG_NIEDERLAGE)
+
+
+## --portal: einen Lauf suchen, in dem auf der gewünschten oder der nächsten
+## passenden Ebene ein Portal steht, und den Helden daneben stellen. Für „karte“
+## und „ergebnis“ ist die Party schon hindurch.
+func _portal_vorbereiten() -> void:
+	var ebene := maxi(DungeonPortale.AB_EBENE, int(_wert("ebene", "3")))
+	while DungeonGenerator.ist_boss_ebene(null, ebene) or DungeonGenerator.ebenen_art(
+			HauptDungeon.karte_fuer(ebene), ebene) != DungeonGenerator.EbenenArt.NORMAL:
+		ebene += 1
+	for run_seed in range(1, 5000):
+		if not DungeonPortale.hat_portal(ebene, run_seed) or PortalKarte.fuer_portal(run_seed, ebene).portal_ebenen != 2:
+			continue
+		var map := DungeonGenerator.generate(HauptDungeon.karte_fuer(ebene), ebene, -1, -1, run_seed)
+		for event: Dictionary in map.events:
+			if event["type"] != DungeonGenerator.EventType.PORTAL:
+				continue
+			# Der Held steht vor dem Portal, nicht dahinter (die Kamera schaut aus +x/+z).
+			for versatz: Vector2i in [Vector2i(1, 1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(2, 1)]:
+				if not map.is_floor(event["cell"] + versatz):
+					continue
+				print("PORTAL Ebene %d, Lauf %d, Zelle %s" % [ebene + 1, run_seed, event["cell"]])
+				_haupt_lauf(ebene, run_seed)
+				GameState.current_run["player_pos"] = DungeonMap.cell_center_px(event["cell"] + versatz)
+				if _wert("portal") in ["karte", "ergebnis"]:
+					GameState.portal_betreten(PortalKarte.fuer_portal(run_seed, ebene), int(event["id"]), ebene)
+				if _wert("portal") == "ergebnis":
+					_bilanz_fuellen()
+					# Die Dauer zählt sonst ab dem Laden der ersten Portal-Ebene.
+					GameState.current_run["portal"]["bilanz_start"]["start_s"] = GameState.spielzeit_s - 540.0
+					GameState.ebene_wechseln((GameState.current_run["card"] as DungeonCard).portal_ebenen)
+					GameState.current_run["boss_defeated"] = true
+				return
+
+
+## Keine Gegner in der Nähe des Helden und kein Nachschub: Ein Kampf mitten in
+## der Aufnahme wechselte die Szene, und das Werkzeug wartete ewig.
+func _umgebung_raeumen(szene: Node) -> void:
+	szene._gegner_max = 0
+	szene._enemies.assign(szene._enemies.filter(func(e: Dictionary) -> bool:
+		return (e["pos"] as Vector2).distance_to(szene.player_pos) > 12.0 * DungeonMap.TILE_SIZE))
 
 
 ## Testereignisse für --fxtest/--fxschleife: je Gegner ein Element (mit

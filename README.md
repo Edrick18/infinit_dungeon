@@ -4,7 +4,7 @@ Version 0.1.0 · Windows · Deutsch und Englisch · [English version below](#eng
 
 ## Deutsch
 
-Mapbound Depths ist ein klassenloses, rundenbasiertes JRPG mit prozedural erzeugten Dungeons und einer Party aus bis zu vier Helden. Die Skills baut man selbst aus Klötzen; Ausrüstung, Waffen-Training und die eigenen Skills bestimmen, welche Rolle ein Held spielt.
+Mapbound Depths ist ein klassenloses, rundenbasiertes JRPG mit einem endlosen, prozedural erzeugten Dungeon und einer Party aus bis zu vier Helden. Die Skills baut man selbst aus Klötzen; Ausrüstung, Waffen-Training und die eigenen Skills bestimmen, welche Rolle ein Held spielt.
 
 Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 
@@ -12,8 +12,9 @@ Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 
 - **Skill-Bau aus Klötzen:** Quelle, Element, Form, Effekte und Eigenschaften werden in Sockel gesetzt. Es gibt keine Abklingzeiten, Skills kosten nur Mana.
 - **Rundenkampf mit Befehlsphase:** Erst planen alle Helden, dann handeln alle nach Zugreihenfolge. Was ein Gegner vorhat, zeigt das Spiel nicht an; nur besonders starke Boss-Angriffe werden angekündigt.
-- **Dungeons als Karten:** Jede Karte ist ein gespeicherter, wiederholbarer Dungeon mit Stufe, Biom, Seltenheit und festem Seed. Hinter den normalen Ebenen liegt eine eigene Boss-Ebene.
-- **Fortschritt ohne Obergrenze:** kein Level-Cap, ab Level 100 Wiedergeburt. Kein Permadeath; nach einer Niederlage bleiben XP, Beute und die Karte.
+- **Ein endloser Dungeon:** Er ist für alle Spieler gleich, wird mit der Tiefe stärker und wechselt alle zehn Ebenen den Abschnitt. Jede dritte Ebene ist eine Boss-Ebene. Neue Läufe beginnen auf Ebene 1 oder direkt nach einem schon besiegten Boss.
+- **Portale:** Auf manchen Ebenen steht ein Portal zu einer kurzen Portal-Karte mit eigenem Biom, eigener Seltenheit und manchmal einer Sonderregel. Danach geht der Lauf auf derselben Ebene weiter.
+- **Fortschritt ohne Obergrenze:** kein Level-Cap, ab Level 100 Wiedergeburt. Kein Permadeath; nach einer Niederlage bleiben XP, Beute und die erreichten Einstiegsebenen.
 - **Raststätten:** Auf jeder normalen Ebene steht eine Raststätte. Dort braut man aus gesammelten Materialien Tränke und packt Tränke zwischen den Helden um. Sie heilt nicht.
 - **Stadt:** Taverne (Helden anlegen, Bank, Training), Händler & Alchemist, Schmiede.
 - **Koop:** bis zu vier Spieler über LAN oder direkte IP; jeder Gast bringt einen eigenen Helden aus seinem Spielstand mit.
@@ -24,11 +25,11 @@ Ein Solo-Hobbyprojekt, gebaut mit der Godot Engine 4.7.
 | Taste | Funktion |
 |---|---|
 | W A S D oder Pfeiltasten | Bewegen; in Menüs die Auswahl bewegen |
-| E | Interagieren (Schreine, Opferstein, Raststätte); in Menüs bestätigen (auch Enter und Leertaste) |
+| E | Interagieren (Schreine, Opferstein, Raststätte, Portal); in Menüs bestätigen (auch Enter und Leertaste) |
 | I | Inventar öffnen (im Dungeon) |
 | K | Skill-Werkstatt öffnen (im Dungeon) |
-| Q | Tränke und Feldzauber über der Karte (im Dungeon) |
-| Esc | Zurück; im Dungeon: Dungeon verlassen (nach Rückfrage, der Lauf endet) |
+| Q | Fenster für Tränke und Feldzauber öffnen (im Dungeon) |
+| Esc | Zurück; im Dungeon: Dungeon verlassen (nach Rückfrage, der Lauf endet); in einer Portal-Karte zurück in den Haupt-Dungeon |
 
 Die Tasten für Bewegen, Interagieren, Inventar, Werkstatt und Tränke/Zauber lassen sich unter Optionen » Steuerung neu belegen. Menüs sind auch mit der Maus bedienbar. Die Sprache stellt man unter Optionen » Spiel um.
 
@@ -88,8 +89,9 @@ A solo hobby project, made with Godot Engine 4.7.
 
 - **Skill building from blocks:** source, element, shape, effects and properties go into sockets. There are no cooldowns; skills only cost mana.
 - **Turn-based combat with a command phase:** all heroes plan first, then everyone acts in turn order. The game does not show what an enemy is about to do; only especially strong boss attacks are announced.
-- **Dungeons as maps:** every map is a saved, repeatable dungeon with a level, a biome, a rarity and a fixed seed. Behind the normal floors lies a separate boss floor.
-- **Progress without a ceiling:** no level cap, rebirth from level 100. No permadeath; after a defeat you keep XP, loot and the map.
+- **One endless dungeon:** it is the same for every player, grows stronger with depth and changes its section every ten floors. Every third floor is a boss floor. New runs start on floor 1 or right after a boss you have already defeated.
+- **Portals:** some floors hold a portal to a short portal map with its own biome, its own rarity and sometimes a special rule. Afterwards the run continues on the same floor.
+- **Progress without a ceiling:** no level cap, rebirth from level 100. No permadeath; after a defeat you keep XP, loot and the entry floors you have reached.
 - **Rest sites:** every normal floor has a rest site. There you brew potions from collected materials and move potions between heroes. It does not heal.
 - **Town:** tavern (create heroes, bench, training), merchant & alchemist, smithy.
 - **Co-op:** up to four players over LAN or direct IP; every guest brings a hero from their own save.
@@ -100,10 +102,10 @@ A solo hobby project, made with Godot Engine 4.7.
 | Key | Function |
 |---|---|
 | W A S D or arrow keys | Move; move the selection in menus |
-| E | Interact (shrines, sacrifice stone, rest site); confirm in menus (also Enter and Space) |
+| E | Interact (shrines, sacrifice stone, rest site, portal); confirm in menus (also Enter and Space) |
 | I | Open the inventory (in the dungeon) |
 | K | Open the skill workshop (in the dungeon) |
-| Esc | Back; in the dungeon: leave the dungeon (after a confirmation, the run ends) |
+| Esc | Back; in the dungeon: leave the dungeon (after a confirmation, the run ends); in a portal map back to the main dungeon |
 
 The keys for moving, interacting, inventory and workshop can be rebound under Options » Controls. Menus also work with the mouse. The language is switched under Options » Game.
 

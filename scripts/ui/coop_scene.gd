@@ -2,7 +2,7 @@ extends Control
 ## Co-op-Lobby (DQ9-Stil): Welt öffnen (Host) oder per IP beitreten (Gast).
 ## Der Gast wählt, welchen seiner Helden er mitbringt — der belegt beim Host
 ## einen freien Party-Slot. Beute-Regel: XP/Gold/Items/Materialien nimmt der
-## Gast mit nach Hause, Karten bleiben beim Host.
+## Gast mit nach Hause, der Dungeon läuft beim Host.
 
 const MAIN_SCENE := "res://scenes/main.tscn"
 
@@ -52,8 +52,8 @@ func _build_layout() -> void:
 	var b := Bildschirm.bauen(self, Loc.pick("Co-op — gemeinsam in den Dungeon", "Co-op — into the dungeon together"),
 		&"lager", func() -> void: Blende.zu(MAIN_SCENE, Blende.Art.MENUE), Loc.pick("Menü", "Menu"))
 	b.setze_untertitel(Loc.pick(
-		"Ein Gast bringt seinen eigenen Helden mit und belegt einen freien Party-Slot.\nBeute-Regel: XP, Gold, Items und Materialien nimmt der Gast mit nach Hause — Dungeon-Karten bleiben beim Host.",
-		"A guest brings their own hero and takes a free party slot.\nLoot rule: guests take XP, gold, items and materials home — dungeon maps stay with the host."))
+		"Ein Gast bringt seinen eigenen Helden mit und belegt einen freien Party-Slot.\nBeute-Regel: XP, Gold, Items und Materialien nimmt der Gast mit nach Hause. Der Dungeon läuft beim Host.",
+		"A guest brings their own hero and takes a free party slot.\nLoot rule: guests take XP, gold, items and materials home. The dungeon runs on the host."))
 	var root := b.inhalt
 
 	var columns := HBoxContainer.new()

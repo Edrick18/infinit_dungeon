@@ -1,6 +1,6 @@
 extends SceneTree
-## Headless-Selbsttest für die Preise im Dorf: Tränke, Werkstoffe, Umskillen,
-## Lagerausbau und Händler-Aufträge wachsen mit der Stufe wie das Gold aus
+## Headless-Selbsttest für die Preise im Dorf: Tränke, Werkstoffe, Umskillen
+## und Händler-Aufträge wachsen mit der Stufe wie das Gold aus
 ## Kämpfen (Scaling.gold_preis). Auf Stufe 1 bleibt alles wie früher.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/preise_selftest.gd
 
@@ -95,7 +95,7 @@ func _test_traenke() -> void:
 
 
 func _test_sonstiges() -> void:
-	print("Werkstoffe, Umskillen, Lager:")
+	print("Werkstoffe, Umskillen:")
 	for id in Haendler.MATERIAL_PREIS:
 		_check(Haendler.material_preis(id, 1) == Haendler.MATERIAL_PREIS[id], "Stufe 1: %s wie früher" % id)
 		_check(Haendler.material_preis(id, 30) == Scaling.gold_preis(Haendler.MATERIAL_PREIS[id], 30),
@@ -103,16 +103,10 @@ func _test_sonstiges() -> void:
 	_check(Haendler.material_preis(&"gibt_es_nicht", 30) == 0, "unbekannter Werkstoff hat keinen Preis")
 	var neu := _zustand(1)
 	_check(neu.umskill_kosten(0) == 100 and neu.umskill_kosten(10) == 300, "Stufe 1: Umskillen 100 + 20 je Punkt wie früher")
-	_check(neu.storage_expansion_cost() == 100, "Stufe 1: erster Lagerausbau 100 G wie früher")
 	neu.free()
 	var weit := _zustand(40)
 	var faktor := Scaling.factor(40)
 	_check(weit.umskill_kosten(10) == roundi(300 * faktor), "Stufe 40: Umskillen wächst mit der Welt")
-	_check(weit.storage_expansion_cost() == roundi(100 * faktor), "Stufe 40: Lagerausbau wächst mit der Welt")
-	var vorher: int = weit.storage_expansion_cost()
-	weit.gold = vorher + 5
-	_check(weit.expand_storage() and weit.gold == 5, "Lagerausbau bucht den Stufenpreis ab")
-	_check(weit.storage_expansion_cost() > vorher, "der nächste Ausbau bleibt teurer")
 	weit.free()
 
 

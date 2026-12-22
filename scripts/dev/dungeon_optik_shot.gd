@@ -4,7 +4,7 @@ extends Node
 ## Die Welt steht dabei still (Gegner laufen nicht) — Vorher/Nachher-Bilder
 ## zeigen so dasselbe Motiv.
 ##   godot --path . res://scripts/dev/dungeon_optik_shot.tscn -- --shot=<pfad.png>
-##     [--biom=0..4] [--stufe=S] [--zoom=10.5] [--frames=90]
+##     [--biom=0..4] [--stufe=S] (Testkarte statt Haupt-Dungeon) [--zoom=10.5] [--frames=90]
 ##     [--motiv=wand|uebersicht] (wand: Zelle mit den meisten Wänden vor dem Helden)
 ##     [--wahl=N] (N-beste Zelle statt der besten) [--zelle=x,y] (feste Zelle)
 ##     [--leiden=brand|gift|blutung] (Leidens-Blitz an der Heldenfigur, Bild im Blitz)
@@ -30,7 +30,7 @@ func _ready() -> void:
 	SaveManager.active_slot = TEST_SLOT
 	if _wert("helligkeit") != "":
 		Settings.helligkeit = clampi(int(_wert("helligkeit")), 0, Settings.HELLIGKEITEN.size() - 1)
-	for h in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne"]:
+	for h in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne", "portal"]:
 		GameState.first_time(h)
 	GameState.party.clear()
 	GameState.reserve.clear()
@@ -42,7 +42,8 @@ func _ready() -> void:
 	rng.seed = 4711
 	seed(4711)
 	var karte := CardFactory.make_card(int(_wert("stufe", "20")), rng, int(_wert("biom", "-1")))
-	GameState.start_run(karte)
+	GameState.start_run()
+	GameState.current_run["card"] = karte
 	var map := DungeonGenerator.generate(karte, 0)
 	var zelle := map.spawn
 	if _wert("motiv", "wand") == "wand":

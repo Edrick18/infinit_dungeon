@@ -41,7 +41,7 @@ func _ablauf() -> void:
 	SaveManager.active_slot = TEST_SLOT
 	if "--englisch" in _args:
 		GameState.language = "en"
-	for h in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne", "stadt"]:
+	for h in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne", "stadt", "portal"]:
 		GameState.first_time(h)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4711
@@ -50,7 +50,8 @@ func _ablauf() -> void:
 	var nach := _wert("nach", "res://scenes/inventory/inventory_scene.tscn")
 	var stufe := int(_wert("stufe", "20"))
 	if von in [DUNGEON, KAMPF] or nach in [DUNGEON, KAMPF]:
-		GameState.start_run(CardFactory.make_card(stufe, rng))
+		GameState.start_run()
+		GameState.current_run["card"] = CardFactory.make_card(stufe, rng)
 	if von == KAMPF:
 		_kampf_vormerken(rng)
 	Blende.sofort = true

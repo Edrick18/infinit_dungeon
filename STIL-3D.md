@@ -162,8 +162,9 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   (Meta `saeule_weit`) — Wegweiser schon aus dem Gang. Übrige Säulen bleiben
   dezent und nur nahe sichtbar. Der Gang davor bekommt
   Fackeln und Banner (Banner nur an Wandseiten, die zur Kamera zeigen).
-- **Karten-Varianten** (Lutz 2026-11-02, `BiomStil.fuer_karte`): jede Karte
-  wandelt ihren Biom-Stil ab — deterministisch aus Namensteilen und Seed,
+- **Karten-Varianten** (Lutz 2026-11-02, `BiomStil.fuer_karte`): jeder
+  10-Ebenen-Block des Haupt-Dungeons und jede Portal-Karte wandelt ihren
+  Biom-Stil ab — deterministisch aus Namensteilen und Seed,
   reine Anzeige, im Dungeon UND auf der Kampfbühne. Präfix = Stimmung
   (Verwitterter Risse/Trümmer/Bruchkanten, Zerklüfteter zerrissene Platten
   und zackige Wandhöhen, Alter ausgeblichen, Blutiger rote Fugen und Lachen,
@@ -198,9 +199,9 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   Grundrisses, nicht der Variante. Höllenschlund Stufe 20: 482/468 FPS.
 - **Grundriss-Neigung je Ort** (`DungeonGenerator.ORT_GRUNDRISS`): Stollen,
   Totengang, Pfad und Turm eher Tunnel, Hain, Hof, Tempel und Knochenkeller
-  eher Räume, Spalt, Schacht und Forst eher Höhlen (3 von 5 Ebenen). Nur
-  für Karten ab `grundriss_version` 1 — ältere Karten behalten ihren
-  Grundriss, weil eine laufende Ebene beim Laden aus dem Seed neu entsteht.
+  eher Räume, Spalt, Schacht und Forst eher Höhlen (3 von 5 Ebenen). Gilt
+  ab `DungeonCard.grundriss_version` 1; Haupt-Dungeon und Portal-Karten
+  tragen sie immer.
 
 ## 6. Kontur
 - Dunkle Kontur `#14141f`, Dicke 0.022, um jede Figur und jedes Objekt
@@ -486,8 +487,9 @@ Seltenheit: `LootGenerator.RARITY_COLORS` ist ihre Quelle.
   roter Doppelring mit sechs Zacken plus Hörnerstummel am Kopf
   (Segmentketten, `Gliederpuppe.kette`; Figuren mit eigenen Hörnern
   nicht), Strahlend = Glanz nur auf Körpern (nie auf Konturen) plus
-  Silberring, Kartenhüter = Schriftrolle quer auf dem Rücken plus
-  gestrichelter lila Ring (über dem Kopf bleibt Platz für Status und
+  Silberring, Kartenhüter (kommt im Spiel nicht vor, nur im
+  Showcase) = Schriftrolle quer auf dem Rücken plus gestrichelter lila Ring
+  (über dem Kopf bleibt Platz für Status und
   Marker). **Boss** (Parameter `boss`): Boss-Krone am Kopf-Anker (Reif, fünf
   Zacken, Drachenblut-Steine, 10° schräg; vorhandene Kronen werden zur
   Großkrone mit sieben Zacken und Mittelstein; Urgolem: Kristallkrone; ein
@@ -606,8 +608,7 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
   im Balken. Titel „eingraviert“ (Kontur in Kerbenfarbe,
   `Bildschirm._eingraviert`), Knopftext mit dünner Kontur, Untertitel über
   der Kulisse mit Kontur statt bloßer Transparenz. Gefahr-Knöpfe (Löschen)
-  mit Schrift in Warnrot (`UiTheme.gefahr`, auch mit Fokus; Kartenlager und
-  Spielstände).
+  mit Schrift in Warnrot (`UiTheme.gefahr`, auch mit Fokus; Spielstände).
 - **Menü-Kulisse** (`UiTheme.make_background(ort, ruhig, versatz)` →
   `MenueKulisse`): Steininsel mit Ruinenbogen, Fackeln und der **eigenen
   Party**, Herzstück je Ort: `lager` (Lagerfeuer mit warmem Bodenschein,
@@ -639,7 +640,7 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
   Seltenheitsfarbe) und das **Item-Level** als Messing-Chip
   (`UiHolz.level_chip`), nie direkt auf der Grafik. Icons stehen in
   Inventar (Ausrüstung, Tränke, Materialien), Händler (Tränke, Werkstoffe,
-  Alchemie), Kartenlager (Biom), Kampf-Item-Menü (Host + Gast), Werkstatt.
+  Alchemie), Kampf-Item-Menü (Host + Gast), Werkstatt.
   **Szenenübergreifender Icon-Cache** (Rest Paket 5): jede Szene hat ihr
   eigenes `PortraitStudio`; Icons mit den Präfixen `item|`, `klotz|`,
   `trank|`, `material|`, `biom|` kommen nach dem Auslesen zusätzlich in
@@ -709,15 +710,14 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
     (alle Icons in Anzeigegröße auf echten Kacheln, Rohbilder 128 px,
     Filtervergleich; `--modus=inventar [--fenster=WxH]` echtes Inventar);
     Test: `oberflaeche_selftest` „Icon-Pass“ (keine zwei Icons gleich,
-    Rand, Armbrust im Bild, Mipmaps/Filter). Aufbau Inventar/Händler/
-    Kartenlager und längstes Bild unverändert (erster wie zweiter Besuch).
+    Rand, Armbrust im Bild, Mipmaps/Filter). Aufbau Inventar/Händler
+    und längstes Bild unverändert (erster wie zweiter Besuch).
   Zweiter Besuch (`--zweimal --bildzeit --ohne-vsync`): Händler Aufbau
-  24 » 20 ms, längstes Bild 9,8 » 4,3 ms; Kartenlager 59 » 49 ms /
-  23,8 » 19,0 ms; Inventar 28 » 24,5 ms / 11 » 10 ms; Werkstatt 64 »
+  24 » 20 ms, längstes Bild 9,8 » 4,3 ms; Inventar 28 » 24,5 ms / 11 » 10 ms; Werkstatt 64 »
   53 ms / 9 » 5,3 ms (Bild 1).
   **Icon-Pass 2 (2026-11):**
   - *Mehr Stellen mit Icon:* Sieg-Fenster (jede Beute-Zeile: Gold,
-    Schatzkarte, Ausrüstung, Mini-Medaille, Material), „Taschen voll“
+    Ausrüstung, Mini-Medaille, Material), „Taschen voll“
     (wartende Teile), Händler-Ausrüstung (Knopf je Art mit
     `GegenstandIcons.kategorie`), Schmiede („Kann werden“ als Icon-Liste)
     und die Item-Karte (`ItemInfo.karte(…, studio)`: Icon links neben Name
@@ -834,7 +834,7 @@ einer Tafel steht auf **ruhigem Grund** (kaum Maserung hinter dem Text).
     24) — nie unter die Minimap; kurze Meldungen bleiben einzeilig.
   - Party-Namen (HUD, Kampf-Karten) mit „…“ statt hartem Abschneiden,
     im Kampf voller Name als Tooltip.
-  - Alle Scroll-Listen (Händler, Kartenlager, Taverne, Lexikon, Training,
+  - Alle Scroll-Listen (Händler, Taverne, Lexikon, Training,
     Werkstatt, Inventar-Werte, `Bildschirm.scroll_liste`) mit `follow_focus`
     — vorher blieb S am letzten sichtbaren Eintrag hängen (Godot sucht
     Fokus-Nachbarn nur im sichtbaren Ausschnitt). Namensfelder (LineEdit)

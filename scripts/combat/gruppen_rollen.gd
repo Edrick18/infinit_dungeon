@@ -66,12 +66,12 @@ static func vergeben(gruppe: Array[Combatant], tier: int, zustand: int,
 	if tier < AB_STUFE or gruppe.size() < MIN_GRUPPE:
 		return
 	var w := RandomNumberGenerator.new()
-	w.seed = hash([zustand, "gruppen_rolle"])
+	w.seed = WeltHash.mische([zustand, "gruppen_rolle"])
 	var wurf := w.randf()
 	var rolle: StringName = rollen[w.randi_range(0, rollen.size() - 1)]
 	var kandidaten: Array[Combatant] = []
 	for gegner in gruppe:
-		# Sondergegner (Güldene, Strahlende, Kartenhüter) behalten ihre eigene Rolle.
+		# Sondergegner (Güldene, Strahlende) behalten ihre eigene Rolle.
 		if not gegner.has_meta(&"gulden") and not gegner.has_meta(&"sonder"):
 			kandidaten.append(gegner)
 	var pick := w.randi_range(0, maxi(0, kandidaten.size() - 1))

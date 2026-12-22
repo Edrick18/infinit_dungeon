@@ -47,7 +47,7 @@ func _test_bilanz() -> void:
 	_check(not state.current_run.has("bilanz") and state.chronik_wert("gold") == 50,
 		"ohne Lauf: keine Bilanz, verdientes Gold zählt nur in der Chronik")
 	state.spielzeit_s = 600.0
-	state.start_run(CardFactory.make_starter_card())
+	state.start_run()
 	var bilanz: Dictionary = state.current_run["bilanz"]
 	_check(not bilanz["teilweise"] and is_equal_approx(float(bilanz["start_s"]), 600.0),
 		"start_run legt eine volle Bilanz an (Startzeit 600 s)")
@@ -76,7 +76,7 @@ func _test_bilanz() -> void:
 		"Zeile 1: Kämpfe, XP, Gold (%s)" % zeilen[0])
 	_check(text.contains("1 Episch") and text.contains("2 Selten") and text.find("Episch") < text.find("Selten"),
 		"Zeile 2: Items, die seltensten zuerst (%s)" % zeilen[1])
-	_check(text.contains("+2 Mini-Medaillen") and text.contains("2 Level-Aufstiege") and text.contains("23 Min."),
+	_check(text.contains("+2 Mini-Medaillen") and text.contains("2 Levelaufstiege") and text.contains("23 Min."),
 		"Zeile 3: Medaillen, Aufstiege, Dauer (%s)" % zeilen[2])
 	Loc.set_language("en")
 	_check("\n".join(state.bilanz_zeilen(bilanz, 600.0)).contains("Battles 2"), "auch auf Englisch")
@@ -90,7 +90,7 @@ func _test_bilanz() -> void:
 func _test_bilanz_alter_stand() -> void:
 	print("Bilanz und alte Spielstände:")
 	var state := _state()
-	state.start_run(CardFactory.make_starter_card())
+	state.start_run()
 	var daten: Dictionary = state.to_save_dict()
 	(daten["current_run"] as Dictionary).erase("bilanz")
 	var alt := _state()
@@ -114,7 +114,7 @@ func _test_bilanz_alter_stand() -> void:
 func _test_spielzeit_kampftempo() -> void:
 	print("Spielzeit bei Kampftempo:")
 	var state := _state()
-	state.start_run(CardFactory.make_starter_card())
+	state.start_run()
 	Engine.time_scale = 3.0
 	for i in 23 * 60:
 		state._process(3.0)  # eine echte Sekunde bei 3×
@@ -147,64 +147,48 @@ func _test_letzter_lauf() -> void:
 	state.clear_run()
 	_check(state.letzter_lauf.is_empty(), "clear_run ohne Lauf merkt nichts")
 
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
-	var karte := CardFactory.make_card(3, rng)
-	state.cards.append(karte)
+	state.tiefste_ebene = 3
 	state.spielzeit_s = 100.0
-	state.start_run(karte, 3)
-	state.current_run["floor"] = 4
+	state.start_run(3)
+	state.ebene_wechseln(4)
 	state.bilanz_add("gold", 70)
 	state.bilanz_add("kaempfe")
 	state.bilanz_item(Enums.Rarity.RARE)
 	state.spielzeit_s = 100.0 + 12 * 60.0
 	var zeilen: Array[String] = state.lauf_zeilen(state.lauf_stand())
-	_check(zeilen.size() >= 5 and zeilen[0] == "%s (Stufe %d)" % [karte.display_name, karte.tier]
-		and zeilen[1] == "Erreicht: Ebene 5", "laufender Lauf: Karte mit Stufe, erreichte Ebene (%s | %s)"
-		% [zeilen[0] if zeilen.size() > 0 else "", zeilen[1] if zeilen.size() > 1 else ""])
+	_check(zeilen.size() >= 5 and zeilen[0] == "Einstieg ab Ebene 4" and zeilen[1] == "Erreicht: Ebene 5",
+		"laufender Lauf: Einstieg und erreichte Ebene %s" % [zeilen.slice(0, 2)])
 	_check("\n".join(zeilen).contains("+70 Gold") and "\n".join(zeilen).contains("12 Min."),
 		"darunter die Bilanz mit Dauer")
 
-	# Niederlage: was bleibt, wo die Karte wieder beginnt, dass die Stadt heilt.
-	karte.fortschritt_ebene = 3
+	# Niederlage: was bleibt, bis wohin der Einstieg geht, dass die Stadt heilt.
 	var niederlage: Array[String] = state.niederlage_zeilen()
-	_check(niederlage.size() >= 3 and niederlage[0] == "Der Lauf endet. XP, Beute und die Karte bleiben."
-		and niederlage[1] == "Wiedereinstieg ab Ebene 4." and niederlage[2] == "Die Party wird geheilt.",
+	_check(niederlage.size() >= 3 and niederlage[0] == "Der Lauf endet. XP und Beute bleiben."
+		and niederlage[1] == "Wiedereinstieg bis Ebene 4." and niederlage[2] == "Die Party wird geheilt.",
 		"Niederlage: drei sachliche Zeilen %s" % [niederlage.slice(0, 3)])
 	_check(niederlage.has("Erreicht: Ebene 5") and "\n".join(niederlage).contains("+70 Gold"),
 		"Niederlage: danach erreichte Ebene und Bilanz")
-	karte.fortschritt_ebene = 0
+	state.tiefste_ebene = 0
 	_check(not "\n".join(state.niederlage_zeilen()).contains("Wiedereinstieg"),
-		"ohne gesicherten Fortschritt: keine Zeile zum Wiedereinstieg")
-	karte.fortschritt_ebene = 3
-	state.cards.erase(karte)
-	_check(not "\n".join(state.niederlage_zeilen()).contains("Wiedereinstieg"),
-		"Karte nicht im Lager (Streifzug): keine Zeile zum Wiedereinstieg")
-	_check(state.niederlage_zeilen()[0] == "Der Lauf endet. XP und Beute bleiben.",
-		"Karte nicht im Lager: die Karte bleibt nicht („%s“)" % state.niederlage_zeilen()[0])
-	state.cards.append(karte)
+		"noch kein Boss besiegt: keine Zeile zum Wiedereinstieg")
+	state.tiefste_ebene = 3
+	_check(not "\n".join(niederlage).contains("Portal-Karte"), "außerhalb eines Portals: keine Zeile zur Portal-Karte")
 	state.coop_guest_run = true
 	var als_gast := "\n".join(state.niederlage_zeilen())
 	_check(not als_gast.contains("Wiedereinstieg") and not als_gast.contains("Erreicht")
 		and als_gast.contains("Die Party wird geheilt."),
 		"Co-op-Gast: weder Wiedereinstieg noch fremde Bilanz")
-	_check(state.niederlage_zeilen()[0] == "Der Lauf endet. XP und Beute bleiben.",
-		"Co-op-Gast: die Karte des Hosts bleibt ihm nicht („%s“)" % state.niederlage_zeilen()[0])
 	state.coop_guest_run = false
 	Loc.set_language("en")
-	state.cards.erase(karte)
-	_check(state.niederlage_zeilen()[0] == "The run ends. XP and loot are kept.", "ohne Lagerkarte auch auf Englisch")
-	state.cards.append(karte)
-	Loc.set_language("de")
-	Loc.set_language("en")
-	_check(state.niederlage_zeilen()[1] == "Re-entry from floor 4."
+	_check(state.niederlage_zeilen()[0] == "The run ends. XP and loot are kept."
+		and state.niederlage_zeilen()[1] == "Re-entry up to floor 4."
 		and state.niederlage_zeilen().has("Reached: floor 5"), "Niederlage-Zeilen auch auf Englisch")
 	Loc.set_language("de")
 
 	# Serie: Niederlage und Verlassen nennen ihr Ende, vor der Zeile zur Heilung.
 	state.current_run["serie"] = 2
 	var mit_serie: Array[String] = state.lauf_ende_zeilen()
-	var erwartet: Array[String] = ["Der Lauf endet. XP, Beute und die Karte bleiben.", "Wiedereinstieg ab Ebene 4.",
+	var erwartet: Array[String] = ["Der Lauf endet. XP und Beute bleiben.", "Wiedereinstieg bis Ebene 4.",
 		"Serie 2 endet.", "Die Party wird geheilt."]
 	_check(mit_serie == erwartet, "Ende des Laufs mit Serie 2: %s" % [mit_serie])
 	_check(state.niederlage_zeilen().has("Serie 2 endet.")
@@ -215,14 +199,12 @@ func _test_letzter_lauf() -> void:
 		"Serie auch auf Englisch")
 	Loc.set_language("de")
 	state.coop_guest_run = true
-	_check(not "
-".join(state.lauf_ende_zeilen()).contains("Serie") and state.serie() == 0 and state.serie_gespeichert() == 0,
+	_check(not "\n".join(state.lauf_ende_zeilen()).contains("Serie") and state.serie() == 0 and state.serie_gespeichert() == 0,
 		"Co-op-Gast: der Lauf des Hosts trägt keine eigene Serie")
 	state.coop_guest_run = false
 	_check(state.serie() == 2, "danach gilt die eigene Serie wieder")
 	state.current_run["serie"] = 0
-	_check(not "
-".join(state.niederlage_zeilen()).contains("Serie"), "Serie 0: keine Zeile zur Serie")
+	_check(not "\n".join(state.niederlage_zeilen()).contains("Serie"), "Serie 0: keine Zeile zur Serie")
 
 	var held: Combatant = state.party[0]
 	held.hp = 1
@@ -230,14 +212,14 @@ func _test_letzter_lauf() -> void:
 	var letzter: Dictionary = state.letzter_lauf
 	_check(state.current_run.is_empty() and held.hp == held.max_hp, "clear_run beendet den Lauf und heilt")
 	_check(String(letzter.get("ausgang", "")) == "niederlage" and int(letzter.get("ebene", 0)) == 5
-		and int(letzter.get("stufe", 0)) == karte.tier, "letzter Lauf: Niederlage auf Ebene 5 gemerkt")
+		and int(letzter.get("einstieg", 0)) == 4, "letzter Lauf: Niederlage auf Ebene 5, Einstieg 4 gemerkt")
 	state.spielzeit_s += 3600.0  # Stunden später in der Stadt
 	zeilen = state.lauf_zeilen(state.letzter_lauf)
 	_check(zeilen.size() >= 5 and zeilen[1] == "Erreicht: Ebene 5  ·  Niederlage"
 		and "\n".join(zeilen).contains("+70 Gold") and "\n".join(zeilen).contains("12 Min."),
 		"letzter Lauf: Ausgang, Bilanz und die Dauer bis zum Ende (%s)" % [zeilen])
 
-	# Über JSON wie die echte Datei; die Karte heißt danach in jeder Sprache richtig.
+	# Über JSON wie die echte Datei.
 	var daten: Dictionary = JSON.parse_string(JSON.stringify(state.to_save_dict()))
 	var neu := _state()
 	neu.apply_save_dict(daten)
@@ -245,30 +227,42 @@ func _test_letzter_lauf() -> void:
 		"letzter Lauf übersteht den JSON-Rundweg (%s)" % [neu.lauf_zeilen(neu.letzter_lauf)])
 	Loc.set_language("en")
 	var englisch: Array[String] = neu.lauf_zeilen(neu.letzter_lauf)
-	_check(englisch[0] == "%s (tier %d)" % [karte.display_name, karte.tier]
-		and englisch[1] == "Reached: floor 5  ·  defeat", "auf Englisch mit englischem Kartennamen (%s)" % [englisch.slice(0, 2)])
+	_check(englisch[0] == "Entered at floor 4" and englisch[1] == "Reached: floor 5  ·  defeat",
+		"auf Englisch (%s)" % [englisch.slice(0, 2)])
 	Loc.set_language("de")
 	daten.erase("letzter_lauf")
 	neu.apply_save_dict(daten)
 	_check(neu.letzter_lauf.is_empty(), "alter Spielstand ohne den Schlüssel: kein letzter Lauf, kein Absturz")
+	# Letzter Lauf aus der Zeit der Karten: ohne Einstieg, die Karte entfällt.
+	daten["letzter_lauf"] = {"karte": {"display_name": "Alter Wald", "tier": 6}, "stufe": 6, "ebene": 8,
+		"ausgang": "sieg", "bilanz": letzter["bilanz"], "ende_s": letzter["ende_s"]}
+	neu.apply_save_dict(JSON.parse_string(JSON.stringify(daten)))
+	zeilen = neu.lauf_zeilen(neu.letzter_lauf)
+	_check(zeilen.size() >= 4 and zeilen[0] == "Erreicht: Ebene 8  ·  Boss besiegt" and "\n".join(zeilen).contains("+70 Gold")
+		and not "\n".join(zeilen).contains("Alter Wald"), "letzter Lauf eines alten Stands: Ebene und Bilanz (%s)" % [zeilen])
+	for kaputt: Variant in [5, "x", [], {"ebene": 2}, {"karte": 3, "bilanz": "x"}]:
+		daten["letzter_lauf"] = kaputt
+		neu.apply_save_dict(daten)
+		neu.lauf_zeilen(neu.letzter_lauf)
+		_check(neu._stand_uebernommen, "letzter Lauf = %s: der Stand lädt trotzdem" % JSON.stringify(kaputt))
 
 	# Ausgang ohne Angabe: Boss der Ebene besiegt (Rastlager » Stadt) oder vorher beendet.
-	state.start_run(karte)
-	state.current_run["floor"] = 2
+	state.start_run()
+	state.ebene_wechseln(2)
 	state.current_run["boss_defeated"] = true
 	state.clear_run()
 	_check(String(state.letzter_lauf["ausgang"]) == "sieg"
-		and state.lauf_zeilen(state.letzter_lauf)[1] == "Erreicht: Ebene 3  ·  Boss besiegt",
+		and state.lauf_zeilen(state.letzter_lauf).slice(0, 2) == ["Einstieg ab Ebene 1", "Erreicht: Ebene 3  ·  Boss besiegt"],
 		"Rückkehr nach dem Bosssieg (%s)" % state.lauf_zeilen(state.letzter_lauf)[1])
-	state.start_run(karte)
-	state.current_run["floor"] = 1
+	state.start_run()
+	state.ebene_wechseln(1)
 	state.clear_run()
 	_check(String(state.letzter_lauf["ausgang"]) == "abbruch"
 		and state.lauf_zeilen(state.letzter_lauf)[1] == "Erreicht: Ebene 2  ·  beendet",
 		"vorher beendet (%s)" % state.lauf_zeilen(state.letzter_lauf)[1])
 	# Dungeon verlassen (Esc) mit Serie: Ausgang „beendet“, der letzte Lauf
 	# nennt die Serie, auch nach dem JSON-Rundweg.
-	state.start_run(karte, 3)
+	state.start_run(3)
 	state.current_run["serie"] = 3
 	held.hp = 1
 	state.clear_run(state.AUSGANG_ABBRUCH)
@@ -279,19 +273,21 @@ func _test_letzter_lauf() -> void:
 	_check(typeof(neu.letzter_lauf.get("serie")) == TYPE_INT and int(neu.letzter_lauf["serie"]) == 3
 		and neu.lauf_zeilen(neu.letzter_lauf) == state.lauf_zeilen(state.letzter_lauf),
 		"letzter Lauf mit Serie übersteht den JSON-Rundweg")
-	# Sicherung: Startet doch eine Karte, während ein Lauf läuft, wird er gemerkt.
-	state.start_run(karte)
-	state.current_run["floor"] = 7
+	# Sicherung: Beginnt doch ein Lauf, während einer läuft, wird er gemerkt.
+	state.start_run()
+	state.ebene_wechseln(7)
 	state.bilanz_add("xp", 33)
-	state.start_run(CardFactory.make_starter_card())
+	state.start_run()
 	_check(int(state.letzter_lauf["ebene"]) == 8 and String(state.letzter_lauf["ausgang"]) == "abbruch"
 		and int(state.letzter_lauf["bilanz"]["xp"]) == 33 and int(state.current_run["floor"]) == 0,
 		"verworfener Lauf wird gemerkt, der neue läuft")
 	# Co-op-Gast: der Lauf des Hosts ist nicht der eigene.
-	state.koop_lauf_beginnen({"card": CardFactory.make_starter_card(), "floor": 9, "boss_defeated": true})
+	var host_run: Dictionary = state.lauf_dict_neu(9, 5)
+	host_run["boss_defeated"] = true
+	state.koop_lauf_beginnen(host_run)
 	state.clear_run()
 	_check(int(state.letzter_lauf["ebene"]) == 8 and int(state.current_run.get("floor", -1)) == 0,
-		"Gast verlässt die Karte des Hosts: letzter Lauf unverändert, eigener Lauf zurück")
+		"Gast verlässt den Dungeon des Hosts: letzter Lauf unverändert, eigener Lauf zurück")
 	state.reset_to_new_game()
 	_check(state.letzter_lauf.is_empty(), "neues Spiel: kein letzter Lauf")
 	state.free()
@@ -301,17 +297,30 @@ func _test_letzter_lauf() -> void:
 func _test_chronik() -> void:
 	print("Chronik-Zähler:")
 	var state := _state()
-	var karte := CardFactory.make_starter_card()
-	karte.tier = 7
-	state.chronik_dungeon(karte)
-	karte.tier = 4
-	state.chronik_dungeon(karte)
+	state.party = TestContent.make_party()
+	state.start_run()
+	_check(state.chronik_wert("hoechste_ebene") == 1, "Start auf Ebene 1: tiefste betretene Ebene 1")
+	state.ebene_wechseln(1)
+	state.ebene_wechseln(2)
+	state.boss_besiegt(2)
+	_check(state.chronik_wert("bosse") == 1 and state.chronik_wert("hoechste_stufe") == HauptDungeon.stufe(2),
+		"Boss im Haupt-Dungeon zählt mit seiner Stufe")
+	# Eine Portal-Karte: der Boss zählt, die Ebene des Haupt-Dungeons nicht.
+	var karte := TestContent.portal_karte(7, 3, 1)
+	state.ebene_wechseln(3)
+	state.portal_betreten(karte, 3002)
+	state.ebene_wechseln(1)
+	state.boss_besiegt(1)
+	state.portal_verlassen(true)
+	_check(state.chronik_wert("bosse") == 2 and state.chronik_wert("portale") == 1
+		and state.chronik_wert("hoechste_ebene") == 4, "Portal-Karte: Boss und Abschluss zählen, tiefste Ebene bleibt 4")
+	state.start_run()
+	state.ebene_wechseln(1)
+	_check(state.chronik_wert("hoechste_stufe") == EnemyFactory.boss_stufe(karte, 1) and state.chronik_wert("hoechste_ebene") == 4,
+		"die Höchstwerte bleiben bei einem flacheren Lauf")
 	state.chronik_add("kaempfe", 3)
 	state.chronik_add("helden_gefallen")
 	state.chronik_add("wiedergeburten")
-	_check(state.chronik_wert("dungeons") == 2 and state.chronik_wert("bosse") == 2,
-		"Dungeons und Bosse zählen je Abschluss")
-	_check(state.chronik_wert("hoechste_stufe") == 7, "höchste Kartenstufe bleibt das Maximum (7)")
 	_check(state.chronik_wert("kaempfe") == 3 and state.chronik_wert("helden_gefallen") == 1
 		and state.chronik_wert("wiedergeburten") == 1 and state.chronik_wert("unbekannt") == 0,
 		"Kämpfe, gefallene Helden, Wiedergeburten; Unbekanntes = 0")
@@ -319,7 +328,8 @@ func _test_chronik() -> void:
 	var alles := ""
 	for eintrag in eintraege:
 		alles += String(eintrag["title"]) + "\n" + String(eintrag["body"]) + "\n"
-	_check(alles.contains("Abgeschlossene Dungeons:[/b] 2") and alles.contains("Kartenstufe:[/b] 7")
+	_check(alles.contains("Besiegte Bosse:[/b] 2") and alles.contains("besiegten Bosses:[/b] %d" % EnemyFactory.boss_stufe(karte, 1))
+		and alles.contains("Tiefste betretene Ebene:[/b] 4") and alles.contains("Abgeschlossene Portal-Karten:[/b] 1")
 		and alles.contains("Gefallene Helden:[/b] 1"), "Lexikon-Kategorie Chronik zeigt die Zahlen")
 	_check(LexiconLibrary.chronik_entries(null).size() == eintraege.size(), "ohne Spielstand: alles 0, kein Absturz")
 	var gefunden := false
@@ -332,21 +342,18 @@ func _test_chronik() -> void:
 func _test_chronik_alter_stand() -> void:
 	print("Chronik aus alten Spielständen:")
 	var state := _state()
-	var a := CardFactory.make_starter_card()
-	a.tier = 9
-	a.times_completed = 3
-	var b := CardFactory.make_starter_card()
-	b.tier = 12
-	var c := CardFactory.make_starter_card()
-	c.tier = 5
-	c.times_completed = 1
-	state.cards.append(a)
-	state.cards.append(b)
-	state.card_archive.append(c)
 	state.party = TestContent.make_party()
 	state.party[0].rebirths = 2
-	var daten: Dictionary = state.to_save_dict()
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(state.to_save_dict()))
 	daten.erase("chronik")
+	var neu := _state()
+	neu.apply_save_dict(daten)
+	_check(neu.chronik_wert("wiedergeburten") == 2 and neu.chronik_wert("bosse") == 0 and neu.chronik_wert("helden_gefallen") == 0,
+		"Stand ohne Chronik: Wiedergeburten aus den Helden, der Rest beginnt bei 0")
+	# Stand aus der Zeit der Karten: die Abschlüsse stehen nur an den Karten.
+	daten["version"] = 2
+	daten["cards"] = [{"tier": 9, "times_completed": 3}, {"tier": 12}]
+	daten["card_archive"] = [{"tier": 5, "times_completed": 1}]
 	var alt := _state()
 	alt.apply_save_dict(daten)
 	_check(alt.chronik_wert("dungeons") == 4 and alt.chronik_wert("bosse") == 4,
@@ -355,6 +362,7 @@ func _test_chronik_alter_stand() -> void:
 	_check(alt.chronik_wert("wiedergeburten") == 2 and alt.chronik_wert("helden_gefallen") == 0,
 		"Wiedergeburten aus den Helden, gefallene Helden starten bei 0")
 	state.free()
+	neu.free()
 	alt.free()
 
 
@@ -469,7 +477,7 @@ func _test_speicher_rundweg() -> void:
 	state.chronik_add("bosse", 7)
 	state.chronik_add("helden_gefallen", 2)
 	state.spielzeit_s = 50.0
-	state.start_run(CardFactory.make_starter_card())
+	state.start_run()
 	state.bilanz_add("gold", 99)
 	state.bilanz_item(Enums.Rarity.LEGENDARY)
 	# Über JSON wie die echte Datei (Schlüssel werden zu Strings).

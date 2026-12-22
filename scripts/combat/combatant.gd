@@ -1119,9 +1119,8 @@ func reset_for_battle(full_heal := true) -> void:
 ## XP-Schwelle für den nächsten Level-Up: quadratische Grundkurve × ein
 ## wachsender Faktor (Lutz 2026-10-15). Die XP eines Kampfs wird auf die
 ## Party geteilt; mit 4 Helden bringt ein Lauf auf eigener Stufe ~+4 Level
-## auf 10-20, ~+2 auf 50, ~+0,7 auf 100, ~+0,3 auf 200. Belohnungskarten
-## steigen ~2,5 Stufen pro Lauf — bis ~Stufe 45 hält man mit, AB STUFE 50
-## BEGINNT DER GRIND. Wer einen Helden gezielt leveln will, setzt den Rest
+## auf 10-20, ~+2 auf 50, ~+0,7 auf 100, ~+0,3 auf 200. Die Gegnerstufe des
+## Haupt-Dungeons folgt dieser Rate (HauptDungeon.KURVE). Wer einen Helden gezielt leveln will, setzt den Rest
 ## auf die Bank (er bekommt dann die ganze XP).
 const XP_KURVE_FAKTOR := 0.42
 const XP_KURVE_EXPONENT := 1.15

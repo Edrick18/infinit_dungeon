@@ -1404,6 +1404,6 @@ func _test_schritte_und_orte() -> void:
 	var wechsel := _abschnitt(stadt, "func _wechseln", "\nfunc ")
 	_check(wechsel.contains("Sfx.play(&\"tuer\")") and wechsel.contains("Sfx.play(&\"treppe\")")
 		and wechsel.contains("Sfx.play(&\"menue\")"),
-		"Gebäude betreten, Portal und Kartenlager klingen")
+		"Gebäude, Dungeon-Tor und Menüs klingen")
 	_check(_abschnitt(dungeon, "func _show_completion", "\nfunc ").contains("Sfx.play(&\"rastlager\")"),
 		"das Rastlager-Fenster öffnet mit Klang")

@@ -33,7 +33,7 @@ static func platzieren(map: DungeonMap, card: DungeonCard, floor_index: int) -> 
 	if map.stairs_cell.x < 0:
 		return
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, floor_index, "raststaette"])
+	rng.seed = WeltHash.mische([card.seed, floor_index, "raststaette"])
 	var used: Array[Vector2i] = [map.boss_cell, map.stairs_cell, map.spawn, map.tresor_cell]
 	var next_id := 0
 	for liste in [map.enemies, map.chests, map.events]:

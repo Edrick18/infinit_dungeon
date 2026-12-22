@@ -1,6 +1,6 @@
 extends Node
 ## Autoload "GameState": persistenter Spielzustand über Szenenwechsel hinweg —
-## Party, Gold, Karten, Inventar, Wissen — gespeichert über SaveManager.
+## Party, Gold, Inventar, Wissen, Dungeon-Fortschritt — gespeichert über SaveManager.
 
 var gold := 150
 ## Altbestand: Klötze, die in alten Spielständen am (gestrichenen)
@@ -35,13 +35,17 @@ var _inventar_rest: Array[StringName] = []
 ## Crafting-Materialien (droppen von Gegnern/Truhen): ID » Anzahl.
 var materials: Dictionary = {}
 
-## Kartenlager: begrenzt, aber gegen Gold erweiterbar (siehe Design).
-var cards: Array[DungeonCard] = []
-var card_capacity := 25
-## Archiv: aufbewahrte Lieblings-/Farmkarten außerhalb des Lagers (eigene Plätze).
-var card_archive: Array[DungeonCard] = []
-const ARCHIV_PLAETZE := 15
-var storage_expansions := 0
+## Fortschritt im Haupt-Dungeon: Ebenen-Index (ab 0) direkt nach dem tiefsten
+## besiegten Boss, immer ein Vielfaches von 3; 0 = noch keiner besiegt. Bis
+## dorthin geht der Einstieg (einstiegs_ebenen). Wächst nur.
+var tiefste_ebene := 0
+## Echo: Boss-Nummer (int, ab 1) » Siege, die zählen (partei_ueberlegen). Jeder
+## macht diesen Boss stärker und seine Beute besser (DungeonCard.LEGACY_*).
+var echo: Dictionary = {}
+## Rohdaten der Karten aus Ständen vor dem Haupt-Dungeon (Lager und Archiv).
+## Das Spiel liest sie nicht; to_save_dict schreibt sie unverändert zurück.
+var karten_alt: Array = []
+var karten_alt_archiv: Array = []
 
 ## Händler-Aufträge: 3 rotierende Aufgaben (siehe MerchantOrders).
 var merchant_orders: Array[Dictionary] = []
@@ -70,9 +74,12 @@ var bestiarium_stufen := 0
 var farben_frei: Array[StringName] = []
 
 ## Chronik (Lexikon „Chronik“, keine Belohnung): Zähler über den ganzen
-## Spielstand — "dungeons", "bosse", "hoechste_stufe", "kaempfe",
-## "helden_gefallen", "wiedergeburten", "gold" (verdient). Alte Stände
-## starten aus den vorhandenen Daten (_chronik_aus_altbestand).
+## Spielstand — "bosse" (Haupt-Dungeon und Portale), "hoechste_stufe" (eines
+## besiegten Bosses), "hoechste_ebene" (betreten, ab 1), "portale"
+## (abgeschlossene Portal-Karten), "kaempfe", "helden_gefallen",
+## "wiedergeburten", "gold" (verdient). "dungeons" ist ein Altwert aus der Zeit
+## der Karten: bleibt im Stand, zählt nicht weiter. Ständen ohne Chronik füllt
+## sie StandMigration.
 var chronik: Dictionary = {}
 
 
@@ -84,27 +91,17 @@ func chronik_wert(schluessel: String) -> int:
 	return int(chronik.get(schluessel, 0))
 
 
-## Eigener Dungeon abgeschlossen (Boss der Karte besiegt).
-func chronik_dungeon(card: DungeonCard) -> void:
-	chronik_add("dungeons")
-	chronik_add("bosse")
-	chronik["hoechste_stufe"] = maxi(chronik_wert("hoechste_stufe"), card.tier)
+## Eigenen Haupt-Lauf auf dieser Ebene (Index) begonnen oder fortgesetzt.
+func _chronik_ebene(ebene: int) -> void:
+	chronik["hoechste_ebene"] = maxi(chronik_wert("hoechste_ebene"), ebene + 1)
 
 
-## Alte Spielstände ohne Chronik: was sich aus Karten und Helden ablesen
-## lässt (Abschlüsse der noch vorhandenen Karten, Wiedergeburten), sonst 0.
+## Stände ohne Chronik: was sich aus den Helden ablesen lässt, sonst 0.
 func _chronik_aus_altbestand() -> Dictionary:
-	var abschluesse := 0
-	var hoechste := 0
-	for card in cards + card_archive:
-		abschluesse += card.times_completed
-		if card.times_completed > 0:
-			hoechste = maxi(hoechste, card.tier)
 	var wiedergeburten := 0
 	for member in party + reserve:
 		wiedergeburten += member.rebirths
-	return {"dungeons": abschluesse, "bosse": abschluesse, "hoechste_stufe": hoechste,
-		"wiedergeburten": wiedergeburten}
+	return {"wiedergeburten": wiedergeburten}
 
 
 ## Grundtypen, die mindestens einmal besiegt wurden (Bestiarium-Fortschritt).
@@ -209,14 +206,21 @@ var language := "de":
 		language = value
 		Loc.set_language(value)
 
-## Laufender Dungeon-Besuch: {"card": DungeonCard, "defeated": Array[int],
-## "opened": Array[int], "player_pos": Vector2, "boss_defeated": bool,
-## "explored_by_floor": {floor_index: Dictionary[Vector2i, bool]}}.
-## Leer = kein aktiver Run. Nur die Karte + Fortschritt werden gehalten,
-## das Layout selbst kommt deterministisch aus dem Karten-Seed.
+## Laufender Dungeon-Besuch, leer = keiner. Schlüssel (lauf_dict_neu):
+##  "card" DungeonCard der Ebene (Haupt-Dungeon: ebenen_karte_bauen, wird nie
+##  gespeichert; im Portal die Portal-Karte), "floor" Ebenen-Index ab 0 (im
+##  Portal der lokale Index 0..portal_ebenen), "run_seed" (bestimmt die Portale
+##  des Laufs), "einstieg" (Ebenen-Index beim Start), "defeated", "opened",
+##  "events_used", "player_pos", "boss_defeated", "serie", "boss_zaehlt",
+##  "neuer_rekord" (der Boss dieser Ebene hob tiefste_ebene), "bilanz",
+##  "explored_by_floor" {Ebene: {Vector2i: true}}, "gegner_by_floor",
+##  "blessing", "tresore", "hinweise", "schluessel", "haendler_genutzt".
+## Nur im Portal: "portal" {"ebene", "event_id", "ort_id", "bilanz_start"} und
+## "stapel" [der beiseitegelegte Haupt-Lauf, lebend]. Das Layout kommt
+## deterministisch aus Karte und Ebene.
 ## explored_by_floor hält den Fog-of-War-Fortschritt über Szenenwechsel
 ## (z.B. Kämpfe) hinweg am Leben — er wird nur bei einer neuen Ebene oder
-## einem neuen Dungeon-Run zurückgesetzt, nicht nach jedem Kampf.
+## einem neuen Lauf zurückgesetzt, nicht nach jedem Kampf.
 var current_run: Dictionary = {}
 
 ## Der zuletzt beendete eigene Lauf (leer = noch keiner), gespeichert. Das
@@ -241,17 +245,24 @@ var coop_guest_run := false
 var eigener_run: Dictionary = {}
 
 
-## Gast tritt der Karte des Hosts bei: den eigenen Run beiseitelegen.
+## Gast tritt dem Dungeon des Hosts bei: den eigenen Run beiseitelegen.
 func koop_lauf_beginnen(run: Dictionary) -> void:
 	if not coop_guest_run and not current_run.is_empty():
 		eigener_run = current_run
 	current_run = run
 	coop_guest_run = true
+	# lauf_dict_neu lief noch als eigener Lauf: die Karte ohne das eigene Echo.
+	var karte: Variant = run.get("card")
+	if karte is DungeonCard and karte.haupt_ebene >= 0 and not _ist_portal_lauf(run):
+		run["card"] = ebenen_karte_bauen(int(run.get("floor", 0)))
 
 
-## Gast verlässt die Karte des Hosts (Esc, Karte zu, Session weg): der
-## eigene Run (falls einer lief) ist wieder da.
+## Gast verlässt den Dungeon des Hosts (Esc, Dungeon zu, Session weg): der
+## eigene Run (falls einer lief) ist wieder da. Der Lauf des Hosts verfällt
+## ganz, auch mit einem Portal (Stapel und Portal-Karte liegen in ihm).
 func koop_lauf_beenden() -> void:
+	if not coop_guest_run:
+		return  # der laufende Run ist schon der eigene
 	current_run = eigener_run
 	eigener_run = {}
 	coop_guest_run = false
@@ -285,8 +296,9 @@ var spielzeit_s := 0.0
 ## Ergebnis des letzten Ladens, falls es etwas zu melden gibt: {"slot",
 ## "zustand"} (SaveManager-Zustand oder LADEN_ABGEBROCHEN), dazu je nach Fall
 ## "zeit" (geladene Sicherung), "grund" (falsch geformtes Feld),
-## "unbekannte_items" und "unbekannte_affixe" (Anzahl). Das Hauptmenü zeigt es
-## einmal an und leert es.
+## "unbekannte_items" und "unbekannte_affixe" (Anzahl), "umbau" (Bericht von
+## StandMigration), "lauf_verworfen" und "portal_verworfen" (true). Das
+## Hauptmenü zeigt es einmal an und leert es.
 var lade_hinweis := {}
 ## Der aktive Slot wird nicht überschrieben: Seine Datei ist nicht ladbar und
 ## hat keine Sicherung, sie stammt aus einer neueren Spielversion, oder die
@@ -403,10 +415,6 @@ func _ki_bruecke_einhaengen() -> void:
 
 ## Startausstattung eines neuen Spielstands (auch beim Slot-Neustart).
 func _provision_fresh_start() -> void:
-	if cards.is_empty():
-		# Zwei Startkarten, damit es direkt losgehen kann.
-		cards.append(CardFactory.make_starter_card())
-		cards.append(CardFactory.make_starter_card())
 	if materials.is_empty():
 		add_material(&"heilkraut", 2)
 
@@ -424,10 +432,10 @@ func reset_to_new_game() -> void:
 	funde.clear()
 	consumables.clear()
 	materials.clear()
-	cards.clear()
-	card_capacity = 25
-	card_archive.clear()
-	storage_expansions = 0
+	tiefste_ebene = 0
+	echo.clear()
+	karten_alt = []
+	karten_alt_archiv = []
 	merchant_orders.clear()
 	bestiary.clear()
 	element_wissen.clear()
@@ -1001,78 +1009,20 @@ func craft(def: ConsumableDef) -> bool:
 	return true
 
 
-## Karte ins Lager legen. false, wenn das Lager voll ist (Karte verfällt —
-## bewusste Design-Konsequenz des begrenzten Lagers).
-func add_card(card: DungeonCard) -> bool:
-	if cards.size() >= card_capacity:
-		return false
-	cards.append(card)
-	return true
-
-
-func delete_card(card: DungeonCard) -> void:
-	cards.erase(card)
-	card_archive.erase(card)
-
-
-## „Alle löschen“ im Kartenlager: alle Lagerkarten außer Favoriten. Das
-## Archiv bleibt unberührt (es bewahrt Karten bewusst auf). Gibt die Anzahl
-## gelöschter Karten zurück.
-func delete_all_cards() -> int:
-	var behalten: Array[DungeonCard] = []
-	for card in cards:
-		if card.favorit:
-			behalten.append(card)
-	var geloescht := cards.size() - behalten.size()
-	cards = behalten
-	return geloescht
-
-
-## Karte ins Archiv legen (false: Archiv voll).
-func archive_card(card: DungeonCard) -> bool:
-	if card_archive.size() >= ARCHIV_PLAETZE or not cards.has(card):
-		return false
-	cards.erase(card)
-	card_archive.append(card)
-	return true
-
-
-## Karte aus dem Archiv zurück ins Lager (false: Lager voll).
-func unarchive_card(card: DungeonCard) -> bool:
-	if cards.size() >= card_capacity or not card_archive.has(card):
-		return false
-	card_archive.erase(card)
-	cards.append(card)
-	return true
-
-
-func storage_expansion_cost() -> int:
-	return roundi((100 + storage_expansions * 50) * Scaling.factor(preisstufe()))
-
-
-func can_expand_storage() -> bool:
-	return gold >= storage_expansion_cost()
-
-
-## Lager gegen Gold um 5 Slots erweitern.
-func expand_storage() -> bool:
-	if not can_expand_storage():
-		return false
-	gold -= storage_expansion_cost()
-	card_capacity += 5
-	storage_expansions += 1
-	return true
-
-
 # --- Händler-Aufträge ----------------------------------------------------------
 
 ## Freie Auftrags-Slots nachfüllen (beim Betreten des Händlers und beim
-## Start eines Laufs).
+## Start eines Laufs). Aufträge ohne Fortschritt, deren Ziel es auf den
+## erreichbaren Ebenen nicht gibt, weichen dabei neuen.
 func ensure_orders() -> void:
+	var schnitt := average_party_level()
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
+	for i in merchant_orders.size():
+		if MerchantOrders.ist_hinfaellig(merchant_orders[i], schnitt, self):
+			merchant_orders[i] = MerchantOrders.make_order(schnitt, rng, self)
 	while merchant_orders.size() < MerchantOrders.ORDER_SLOTS:
-		merchant_orders.append(MerchantOrders.make_order(average_party_level(), rng, self))
+		merchant_orders.append(MerchantOrders.make_order(schnitt, rng, self))
 
 
 ## Erfüllten Auftrag abgeben: zieht bei Lieferaufträgen die Materialien ein,
@@ -1080,23 +1030,22 @@ func ensure_orders() -> void:
 func claim_order(order: Dictionary) -> bool:
 	if order not in merchant_orders or not MerchantOrders.is_complete(order, self):
 		return false
-	var reward: Dictionary = order["reward"]
-	# Wunsch-Karte braucht Platz im Lager — sonst bleibt der Auftrag offen.
-	if reward["kind"] == "card" and cards.size() >= card_capacity:
+	var reward: Dictionary = order.get("reward", {})
+	var art := String(reward.get("kind", ""))
+	# Vor dem Abbuchen: Für eine unbekannte Belohnung wird nichts eingezogen.
+	if art not in ["gold", "materials"]:
+		push_warning("Auftrag mit unbekannter Belohnung „%s“ bleibt offen" % art)
 		return false
 	if order["type"] == "deliver":
 		if not pay({"materials": {order["material"]: order["count"]}}):
 			return false
-	match reward["kind"]:
+	match art:
 		"gold":
-			gold += reward["gold"]
+			gold += int(reward.get("gold", 0))
 		"materials":
-			for id in reward["materials"]:
-				add_material(id, reward["materials"][id])
-		"card":
-			var rng := RandomNumberGenerator.new()
-			rng.randomize()
-			add_card(CardFactory.make_card(average_party_level(), rng, reward["biome"]))
+			var mats: Dictionary = reward.get("materials", {})
+			for id in mats:
+				add_material(id, mats[id])
 	merchant_orders.erase(order)
 	ensure_orders()
 	return true
@@ -1109,33 +1058,29 @@ func note_kills(count: int) -> void:
 			order["progress"] = mini(int(order["count"]), int(order["progress"]) + count)
 
 
-## Kampf gewonnen » Grundtyp-, Elite- und Boss-Aufträge zählen mit
-## (besiegte = gefallene Gegner ohne Beschwörungen).
-func note_kampf_auftraege(besiegte: Array, is_boss: bool, card: DungeonCard) -> void:
-	MerchantOrders.kampf_zaehlen(merchant_orders, besiegte, is_boss, card)
-
-
 ## Eine Gegner-Eigenheit hat im Kampf gewirkt » Eigenheits-Aufträge zählen mit.
 func note_eigenheit(eigenheit: StringName) -> void:
 	MerchantOrders.eigenheit_zaehlen(merchant_orders, eigenheit)
 
 
-## Karte abgeschlossen (Boss besiegt) » passende Abschluss-Aufträge erfüllen.
-func note_card_cleared(card: DungeonCard) -> void:
+## Boss besiegt (Haupt-Dungeon oder Portal) » passende Boss-Aufträge
+## „clear“ (Biom ab Stufe) erfüllen.
+func note_boss_cleared(biome: int, stufe: int) -> void:
 	for order in merchant_orders:
 		if order["type"] == "clear" and int(order["progress"]) < 1 \
-				and card.biome == int(order["biome"]) and card.tier >= int(order["min_tier"]):
+				and biome == int(order["biome"]) and stufe >= int(order["min_tier"]):
 			order["progress"] = 1
 
 
 # --- Bilanz eines Laufs ----------------------------------------------------------
 
 ## Bilanz für „Dungeon abgeschlossen“: Summen über den Lauf. items =
-## Rarität (int) » Anzahl; start_s = Spielzeit beim Start; teilweise = der
-## Lauf begann in einem älteren Stand ohne Bilanz.
+## Rarität (int) » Anzahl; portale = abgeschlossene Portal-Karten; start_s =
+## Spielzeit beim Start; teilweise = der Lauf begann in einem älteren Stand
+## ohne Bilanz.
 func neue_bilanz(teilweise := false) -> Dictionary:
 	return {"gold": 0, "xp": 0, "items": {}, "medaillen": 0, "materialien": 0,
-		"kaempfe": 0, "level_auf": 0, "start_s": spielzeit_s, "teilweise": teilweise}
+		"kaempfe": 0, "level_auf": 0, "portale": 0, "start_s": spielzeit_s, "teilweise": teilweise}
 
 
 ## Zählt in der Bilanz des laufenden Laufs mit (ohne Lauf: nichts).
@@ -1185,7 +1130,7 @@ static func bilanz_zeilen(bilanz: Dictionary, spielzeit: float) -> Array[String]
 	zeilen.append(Loc.pick("Items: %s", "Items: %s") % (", ".join(teile) if not teile.is_empty()
 		else Loc.pick("keine", "none")))
 	var minuten := maxi(0, roundi((spielzeit - float(bilanz.get("start_s", spielzeit))) / 60.0))
-	zeilen.append(Loc.pick("+%d Mini-Medaillen  ·  +%d Materialien  ·  %d Level-Aufstiege  ·  %d Min.",
+	zeilen.append(Loc.pick("+%d Mini-Medaillen  ·  +%d Materialien  ·  %d Levelaufstiege  ·  %d Min.",
 		"+%d mini medals  ·  +%d materials  ·  %d level-ups  ·  %d min") % [int(bilanz.get("medaillen", 0)),
 		int(bilanz.get("materialien", 0)), int(bilanz.get("level_auf", 0)), minuten])
 	if bilanz.get("teilweise", false):
@@ -1203,34 +1148,33 @@ const AUSGANG_NIEDERLAGE := "niederlage"
 const AUSGANG_ABBRUCH := "abbruch"
 
 
-## Momentaufnahme des laufenden eigenen Laufs: {"karte": Namensdaten der
-## Karte, "stufe", "ebene" (erreichte Ebene, ab 1), "ausgang" (AUSGANG_*, leer
-## = läuft noch), "serie" (gespeicherte Serie), "bilanz", "ende_s" (Spielzeit
-## der Aufnahme)}. Leer ohne Lauf und als Co-op-Gast — dessen Lauf gehört der
-## Welt des Hosts.
+## Momentaufnahme des laufenden eigenen Laufs: {"einstieg" (Ebene, ab 1),
+## "ebene" (erreichte Ebene des Haupt-Dungeons, ab 1), "ausgang" (AUSGANG_*,
+## leer = läuft noch), "serie" (gespeicherte Serie), "bilanz", "ende_s"
+## (Spielzeit der Aufnahme), "portale" (abgeschlossene Portal-Karten)}. Leer
+## ohne Lauf und als Co-op-Gast — dessen Lauf gehört der Welt des Hosts.
 func lauf_stand(ausgang := "") -> Dictionary:
-	var karte: Variant = current_run.get("card")
-	if coop_guest_run or not karte is DungeonCard:
+	if coop_guest_run or not current_run.get("card") is DungeonCard:
 		return {}
-	var card: DungeonCard = karte
+	var bilanz: Dictionary = current_run.get("bilanz", {})
 	return {
-		# Namens-Bausteine statt des fertigen Texts: der Name folgt der Sprache.
-		"karte": {"display_name": card.display_name, "biome": card.biome,
-			"name_teile": card.name_teile.duplicate(), "name_key": card.name_key},
-		"stufe": card.tier,
-		"ebene": int(current_run.get("floor", 0)) + 1,
+		"einstieg": int(_haupt_lauf().get("einstieg", 0)) + 1,
+		"ebene": haupt_ebene() + 1,
 		"ausgang": ausgang,
 		"serie": serie_gespeichert(),
-		"bilanz": (current_run.get("bilanz", {}) as Dictionary).duplicate(true),
+		"bilanz": bilanz.duplicate(true),
 		"ende_s": spielzeit_s,
+		"portale": int(bilanz.get("portale", 0)),
 	}
 
 
-## „Alter Forst (Stufe 3)“ zu einem Lauf-Stand.
-static func lauf_name(lauf: Dictionary) -> String:
-	var namen: Dictionary = lauf.get("karte", {})
-	return Loc.pick("%s (Stufe %d)", "%s (tier %d)") % [DungeonCard.from_dict(namen).display_name,
-		int(lauf.get("stufe", 1))]
+## „Einstieg ab Ebene 4“ zu einem Lauf-Stand; leer bei Läufen aus der Zeit der
+## Karten (ohne "einstieg").
+static func einstieg_text(lauf: Dictionary) -> String:
+	var einstieg := int(lauf.get("einstieg", 0))
+	if einstieg <= 0:
+		return ""
+	return Loc.pick("Einstieg ab Ebene %d", "Entered at floor %d") % einstieg
 
 
 static func ausgang_text(ausgang: String) -> String:
@@ -1244,15 +1188,17 @@ static func ausgang_text(ausgang: String) -> String:
 	return ""
 
 
-## Sachliche Zeilen zu einem Lauf-Stand (leer ohne Stand): Karte mit Stufe,
+## Sachliche Zeilen zu einem Lauf-Stand (leer ohne Stand): Einstieg,
 ## erreichte Ebene — bei einem beendeten Lauf mit Ausgang, mit Serie auch
-## sie —, dann die Bilanz.
+## sie —, abgeschlossene Portal-Karten, dann die Bilanz.
 ## Die Dauer zählt bis zur Aufnahme, nicht bis jetzt.
 static func lauf_zeilen(lauf: Dictionary) -> Array[String]:
 	var zeilen: Array[String] = []
 	if lauf.is_empty():
 		return zeilen
-	zeilen.append(lauf_name(lauf))
+	var einstieg := einstieg_text(lauf)
+	if not einstieg.is_empty():
+		zeilen.append(einstieg)
 	var erreicht := Loc.pick("Erreicht: Ebene %d", "Reached: floor %d") % int(lauf.get("ebene", 1))
 	var ausgang := ausgang_text(String(lauf.get("ausgang", "")))
 	if not ausgang.is_empty():
@@ -1261,34 +1207,29 @@ static func lauf_zeilen(lauf: Dictionary) -> Array[String]:
 	if serie_stand > 0:
 		erreicht += "  ·  " + Loc.pick("Serie %d", "streak %d") % serie_stand
 	zeilen.append(erreicht)
+	if int(lauf.get("portale", 0)) > 0:
+		zeilen.append(Loc.pick("Portal-Karten: %d", "Portal maps: %d") % int(lauf["portale"]))
 	zeilen.append_array(bilanz_zeilen(lauf.get("bilanz", {}), float(lauf.get("ende_s", 0.0))))
 	return zeilen
 
 
 ## Was das Ende des laufenden Laufs bedeutet (Niederlage, Dungeon verlassen):
-## was bleibt, wo die Karte wieder beginnt, dass eine Serie endet und dass das
-## Ende heilt.
-## Nur eine Lagerkarte bleibt und merkt sich den Fortschritt: Die Karte eines
-## Streifzugs wird nie gespeichert, die eines Co-op-Hosts liegt nicht im
-## eigenen Lager, und eine Lagerkarte kann während des Laufs gelöscht sein.
+## was bleibt, bis zu welcher Ebene der Einstieg geht, dass eine Serie endet,
+## dass das Ende heilt und dass eine Portal-Karte mit dem Lauf endet.
+## Der Lauf eines Co-op-Gasts gehört dem Host: ohne Zeile zum Einstieg.
 func lauf_ende_zeilen() -> Array[String]:
-	var karte: Variant = current_run.get("card")
-	var im_lager: DungeonCard = lager_karte(karte) if karte is DungeonCard and not coop_guest_run else null
-	var zeilen: Array[String] = []
-	if im_lager != null:
-		zeilen.append(Loc.pick("Der Lauf endet. XP, Beute und die Karte bleiben.",
-			"The run ends. XP, loot and the map are kept."))
-		if im_lager.fortschritt_ebene > 0:
-			zeilen.append(Loc.pick("Wiedereinstieg ab Ebene %d.", "Re-entry from floor %d.")
-				% (im_lager.fortschritt_ebene + 1))
-	else:
-		zeilen.append(Loc.pick("Der Lauf endet. XP und Beute bleiben.", "The run ends. XP and loot are kept."))
+	var zeilen: Array[String] = [
+		Loc.pick("Der Lauf endet. XP und Beute bleiben.", "The run ends. XP and loot are kept.")]
+	if tiefste_ebene > 0 and not coop_guest_run:
+		zeilen.append(Loc.pick("Wiedereinstieg bis Ebene %d.", "Re-entry up to floor %d.") % (tiefste_ebene + 1))
 	# Die gespeicherte Serie, nicht die wirksame: Auch der Lauf eines
 	# Co-op-Hosts verliert sie, obwohl sie online ruht.
 	var serie_ende := DungeonGenerator.serie_endet_zeile(serie_gespeichert())
 	if not serie_ende.is_empty():
 		zeilen.append(serie_ende)
 	zeilen.append(Loc.pick("Die Party wird geheilt.", "The party is healed."))
+	if im_portal():
+		zeilen.append(Loc.pick("Die Portal-Karte endet mit dem Lauf.", "The portal map ends with the run."))
 	return zeilen
 
 
@@ -1301,18 +1242,24 @@ func niederlage_zeilen() -> Array[String]:
 
 
 ## Hält den endenden eigenen Lauf als letzter_lauf fest. Ohne Angabe zählt,
-## ob der Boss der Ebene besiegt ist (Rastlager » Stadt) oder nicht.
+## ob der Boss der Haupt-Ebene besiegt ist (Rastlager » Stadt) oder nicht.
 func _lauf_merken(ausgang := "") -> void:
 	if ausgang.is_empty():
-		ausgang = AUSGANG_SIEG if current_run.get("boss_defeated", false) else AUSGANG_ABBRUCH
+		ausgang = AUSGANG_SIEG if _haupt_lauf().get("boss_defeated", false) else AUSGANG_ABBRUCH
 	var stand := lauf_stand(ausgang)
 	if not stand.is_empty():
 		letzter_lauf = stand
 
 
-## Endlose Ebenen (2026-11-09): Läufe mit dieser Version kennen die neue
-## Ebenen-Zählung (jede dritte Ebene Boss); ältere werden beim Laden beendet.
-const EBENEN_VERSION := 2
+## Form der gespeicherten Läufe. 3: ein Haupt-Dungeon, die Ebene folgt aus
+## "floor", Portale mit Stapel. Ältere Läufe gehören zu Karten, die es nicht
+## mehr gibt: StandMigration beendet sie, das Laden verwirft Reste.
+const EBENEN_VERSION := 3
+## So viele Läufe liegen höchstens auf dem Stapel (kein Portal im Portal).
+const STAPEL_TIEFE_MAX := 1
+## Ort-ID eines Portals = PORTAL_ORT_BASIS + laufende Nummer. Gleicher Wert wie
+## Net.PORTAL_ORT_BASIS; hier eigens, weil Net erst nach GameState entsteht.
+const PORTAL_ORT_BASIS := 1000000
 
 
 ## Läuft gerade ein eigener Dungeon (nicht der eines Co-op-Hosts)? Verlassen
@@ -1324,41 +1271,225 @@ func eigener_lauf_aktiv() -> bool:
 	return not current_run.is_empty() and not coop_guest_run
 
 
-## ab_ebene: Einstieg (0 = Ebene 1, sonst der gesicherte Fortschritt der Karte).
-func start_run(card: DungeonCard, ab_ebene := 0) -> void:
-	# Liefe noch ein Dungeon, verwürfe ihn die neue Karte: als letzten Lauf merken.
-	_lauf_merken()
-	# Der Start eines Laufs heilt: frische Party (HP und MP voll).
-	heal_party()
-	# Aufträge zählen ab dem ersten Lauf mit, auch ohne Händlerbesuch davor.
-	ensure_orders()
-	card.tiefen_regel = &""
-	current_run = {
-		"card": card,
-		"floor": maxi(0, ab_ebene),
+## Frischer Haupt-Lauf ab Ebenen-Index ab_ebene. run_seed 0 = würfeln (immer
+## 1 bis 2^32 - 1).
+func lauf_dict_neu(ab_ebene: int, run_seed := 0) -> Dictionary:
+	var ebene := maxi(0, ab_ebene)
+	return {
+		"card": ebenen_karte_bauen(ebene),
+		"floor": ebene,
+		"einstieg": ebene,
+		"run_seed": _run_seed_gueltig(run_seed),
 		"defeated": [],
 		"opened": [],
 		"events_used": [],
 		"player_pos": Vector2.ZERO,
 		"boss_defeated": false,
 		"serie": 0,
+		"explored_by_floor": {},
 		"bilanz": neue_bilanz(),
 	}
+
+
+## 32 Bit (geht so exakt durch JSON) und nie 0; 0 heißt „würfeln“.
+static func _run_seed_gueltig(run_seed: int) -> int:
+	var wert := run_seed & 0xFFFFFFFF
+	return wert if wert != 0 else maxi(1, randi())
+
+
+## EINZIGE Quelle der Karte einer Haupt-Ebene (Start, Ebenenwechsel, Laden,
+## Co-op-Beitritt): die Welt-Karte, auf Boss-Ebenen mit dem eigenen Echo. Im
+## Lauf eines Co-op-Hosts zählt das Echo des Gasts nicht.
+func ebenen_karte_bauen(ebene: int) -> DungeonCard:
+	var karte := HauptDungeon.karte_fuer(maxi(0, ebene))
+	var siege := 0 if coop_guest_run else echo_siege(DungeonGenerator.boss_nummer(maxi(0, ebene)))
+	if siege > 0 and karte != null:
+		karte.legendary = true
+		karte.times_completed = siege
+	return karte
+
+
+## Startet einen Lauf im Haupt-Dungeon. ab_ebene: Ebenen-Index des Einstiegs,
+## begrenzt auf den nächsten erlaubten darunter (einstiegs_ebenen).
+func start_run(ab_ebene := 0, run_seed := 0) -> void:
+	# Liefe noch ein Dungeon, verwürfe ihn der neue: als letzten Lauf merken.
+	_lauf_merken()
+	# Der Start eines Laufs heilt: frische Party (HP und MP voll).
+	heal_party()
+	# Aufträge zählen ab dem ersten Lauf mit, auch ohne Händlerbesuch davor.
+	ensure_orders()
+	var einstieg := 0
+	for ebene in einstiegs_ebenen():
+		if ebene <= ab_ebene:
+			einstieg = maxi(einstieg, ebene)
+	# Vor dem Bau der Karte: Im eigenen Lauf gilt das eigene Echo.
 	coop_guest_run = false
-	# Co-op: „Karte von (Spielername) — joinen“ an alle Gäste.
+	current_run = lauf_dict_neu(einstieg, run_seed)
+	_chronik_ebene(einstieg)
+	# Co-op: „Dungeon von (Spielername) — joinen“ an alle Gäste.
 	var net := _net()
 	if net != null:
-		net.notify_map_opened()
+		net.notify_dungeon_opened()
+
+
+## Alle Einstiege (Ebenen-Index): Ebene 1 und jeder Abschnitt nach einem
+## besiegten Boss.
+func einstiegs_ebenen() -> Array[int]:
+	return HauptDungeon.einstiegsebenen(tiefste_ebene)
+
+
+## Vorgewählter Einstieg: der tiefste, dessen Gegnerstufe höchstens dem
+## Party-Schnitt entspricht (mindestens Ebene 1).
+func einstieg_vorgabe() -> int:
+	var schnitt := average_party_level()
+	var vorgabe := 0
+	for ebene in einstiegs_ebenen():
+		if HauptDungeon.stufe(ebene) <= schnitt:
+			vorgabe = maxi(vorgabe, ebene)
+	return vorgabe
+
+
+# --- Portale: der Haupt-Lauf liegt solange auf dem Stapel --------------------------
+
+static func _ist_portal_lauf(run: Dictionary) -> bool:
+	var stapel: Variant = run.get("stapel")
+	return run.get("portal") is Dictionary and stapel is Array \
+		and not (stapel as Array).is_empty() and stapel[0] is Dictionary
+
+
+## Ist die Party gerade in einer Portal-Karte?
+func im_portal() -> bool:
+	return _ist_portal_lauf(current_run)
+
+
+## Der Lauf im Haupt-Dungeon, auch während eines Portals.
+func _haupt_lauf() -> Dictionary:
+	return current_run["stapel"][0] if im_portal() else current_run
+
+
+## Ebenen-Index im Haupt-Dungeon; im Portal der Ebene, auf der es steht. Ohne
+## Lauf 0.
+func haupt_ebene() -> int:
+	return int(_haupt_lauf().get("floor", 0))
+
+
+## Wo die Party steht, eindeutig fürs Netz: Haupt-Ebene = ihr Index, Portal =
+## PORTAL_ORT_BASIS + Nummer, ohne Lauf -1.
+func ort_id_aktuell() -> int:
+	if current_run.is_empty():
+		return -1
+	if im_portal():
+		return PORTAL_ORT_BASIS + int(current_run["portal"].get("ort_id", 0))
+	return haupt_ebene()
+
+
+## Betritt eine Portal-Karte: Der Haupt-Lauf kommt unverändert auf den Stapel,
+## der Portal-Lauf beginnt auf seiner Ebene 0 und teilt mit ihm Bilanz, Serie
+## und Lauf-Seed. Ein Segen gilt für den nächsten Kampf und geht deshalb mit,
+## auf dem Rückweg ebenso. event_id: ID des Portals, wie
+## sie in "events_used" steht (Ebenen-ID). false (nichts geändert): kein Lauf,
+## schon im Portal, Portal verbraucht oder keine Portal-Karte. Heilt nicht und ruft Net nicht.
+func portal_betreten(karte: DungeonCard, event_id: int, ort_id := 0) -> bool:
+	if karte == null or karte.portal_ebenen <= 0 or current_run.is_empty() \
+			or (current_run.get("stapel", []) as Array).size() >= STAPEL_TIEFE_MAX \
+			or event_id in (current_run.get("events_used", []) as Array):
+		return false
+	var haupt := current_run
+	var bilanz := _bilanz()
+	current_run = {
+		"card": karte,
+		"floor": 0,
+		"run_seed": int(haupt.get("run_seed", 0)),
+		"defeated": [],
+		"opened": [],
+		"events_used": [],
+		"player_pos": Vector2.ZERO,
+		"boss_defeated": false,
+		"serie": _serie_lesen(haupt.get("serie", 0)),
+		"explored_by_floor": {},
+		"bilanz": bilanz,
+		"portal": {"ebene": int(haupt.get("floor", 0)), "event_id": event_id, "ort_id": ort_id,
+			"bilanz_start": bilanz.duplicate(true)},
+		"stapel": [haupt],
+	}
+	_segen_mitnehmen(haupt, current_run)
+	flee_grace_enemy = -1  # gehört zu einem Gegner der Haupt-Ebene
+	return true
+
+
+func _segen_mitnehmen(von: Dictionary, nach: Dictionary) -> void:
+	if von.has("blessing"):
+		nach["blessing"] = von["blessing"]
+		von.erase("blessing")
+
+
+const PORTAL_GOLD_BASIS := 20  ## Grundwert für Scaling.gold_preis
+const PORTAL_MATERIAL_MENGE := 2
+
+
+## Zurück in den Haupt-Dungeon, genau an die Stelle vor dem Portal; das Portal
+## ist verbraucht. erfolg = Portal-Boss besiegt: Abschlussprämie und Chronik.
+## Rückgabe: {"erfolg", "gold", "material_id", "material_menge", "ebene"
+## (Index der Haupt-Ebene)}. Außerhalb eines Portals passiert nichts (erfolg
+## false). Heilt nicht und ruft Net nicht.
+func portal_verlassen(erfolg: bool) -> Dictionary:
+	var ergebnis := {"erfolg": false, "gold": 0, "material_id": &"", "material_menge": 0,
+		"ebene": haupt_ebene()}
+	if not im_portal():
+		return ergebnis
+	var karte: Variant = current_run.get("card")
+	var haupt := _haupt_lauf()
+	haupt["bilanz"] = _bilanz()
+	haupt["serie"] = _serie_lesen(current_run.get("serie", 0))
+	_segen_mitnehmen(current_run, haupt)
+	var event_id := int(current_run["portal"].get("event_id", -1))
+	if not haupt.has("events_used"):
+		haupt["events_used"] = []
+	if event_id >= 0 and event_id not in haupt["events_used"]:
+		haupt["events_used"].append(event_id)
+	current_run = haupt
+	flee_grace_enemy = -1
+	if not erfolg or not karte is DungeonCard:
+		return ergebnis
+	var praemie := portal_praemie(karte)
+	ergebnis.merge(praemie, true)
+	ergebnis["erfolg"] = true
+	gold += int(praemie["gold"])
+	add_material(praemie["material_id"], int(praemie["material_menge"]))
+	# Nach dem Rücksprung: Die Prämie steht in der Bilanz des Haupt-Laufs.
+	bilanz_add("gold", int(praemie["gold"]))
+	bilanz_add("materialien", int(praemie["material_menge"]))
+	bilanz_add("portale")
+	chronik_add("portale")
+	return ergebnis
+
+
+## Prämie einer abgeschlossenen Portal-Karte (ohne Zufall): Gold nach Stufe und
+## Seltenheit, dazu der Werkstoff ihrer Stufe, den die Gegner ihres Bioms am
+## häufigsten tragen.
+static func portal_praemie(karte: DungeonCard) -> Dictionary:
+	var anzahl := {&"erz": 0, &"leder": 0, &"kristall": 0}
+	for archetype in EnemyLibrary.archetypes_for_biome(karte.biome, false, maxi(1, karte.tier)):
+		var art: StringName = LootGenerator.ARCHETYPE_MATERIALS.get(archetype.id, &"")
+		if anzahl.has(art):
+			anzahl[art] += 1
+	var haeufigste := &"erz"
+	for art: StringName in anzahl:
+		if anzahl[art] > anzahl[haeufigste]:
+			haeufigste = art
+	return {
+		"gold": roundi(Scaling.gold_preis(PORTAL_GOLD_BASIS, karte.tier) * karte.rarity_loot_mult()),
+		"material_id": MaterialLibrary.werkstoff(haeufigste, MaterialLibrary.stufe_fuer_karte(karte.tier)),
+		"material_menge": PORTAL_MATERIAL_MENGE,
+	}
 
 
 ## Beendet den Lauf (Rastlager » Stadt, Niederlage, Dungeon verlassen) und
 ## heilt die Party. ausgang: AUSGANG_NIEDERLAGE nach einem Wipe, AUSGANG_ABBRUCH
-## beim Verlassen, sonst leer (siehe _lauf_merken).
+## beim Verlassen, sonst leer (siehe _lauf_merken). Gilt auch im Portal: Der
+## Haupt-Lauf auf dem Stapel endet mit.
 func clear_run(ausgang := "") -> void:
 	_lauf_merken(ausgang)
-	var karte: Variant = current_run.get("card")
-	if karte is DungeonCard:
-		karte.tiefen_regel = &""  # gehört nur zum laufenden Besuch
 	# Co-op-Gast: der eigene Run (falls einer lief) kommt zurück.
 	current_run = eigener_run if coop_guest_run else {}
 	eigener_run = {}
@@ -1369,35 +1500,40 @@ func clear_run(ausgang := "") -> void:
 	heal_party()
 	var net := _net()
 	if net != null:
-		net.notify_map_closed()
+		net.notify_dungeon_closed()
 
 
 ## Zur nächsten Ebene: Es geht nie zurück nach oben, deshalb fallen alle
 ## Daten der alten Ebene weg (besiegte Gegner, Truhen, Events, erkundete
 ## Felder, Tresor …) — so wächst der Spielstand bei endlosen Ebenen nicht mit.
-## Bilanz und Belohnung des Laufs bleiben bis zur Rückkehr in die Stadt.
+## Die Bilanz des Laufs bleibt bis zur Rückkehr in die Stadt.
 const EBENEN_DATEN := ["defeated", "opened", "events_used", "tresore", "hinweise", "schluessel"]
 
 
+## neue_ebene: Ebenen-Index; im Portal der lokale Index der Portal-Karte. Dort
+## bleiben Karte, Serie und Fortschritt, wie sie sind.
 func ebene_wechseln(neue_ebene: int) -> void:
 	if current_run.is_empty():
 		return
-	# Vor dem Zurücksetzen: „Weiter hinab“ nach einem Boss, der zählt, erhöht
-	# die Serie. Der Lauf eines Co-op-Hosts gehört nicht diesem Spielstand.
-	if not coop_guest_run:
-		current_run["serie"] = serie_nach_abstieg()
-	current_run.erase("boss_zaehlt")
-	current_run["floor"] = maxi(0, neue_ebene)
-	_boss_ebene_merken(maxi(0, neue_ebene))
+	var ziel := maxi(0, neue_ebene)
+	if not im_portal():
+		if not coop_guest_run:
+			# Vor dem Zurücksetzen: „Weiter hinab“ nach einem Boss, der zählt, erhöht
+			# die Serie. Der Lauf eines Co-op-Hosts gehört nicht diesem Spielstand.
+			current_run["serie"] = serie_nach_abstieg()
+			var alt := int(current_run.get("floor", 0))
+			if current_run.get("boss_defeated", false) and DungeonGenerator.boss_nummer(alt) > 0:
+				tiefste_ebene = maxi(tiefste_ebene, alt + 1)
+			_chronik_ebene(ziel)
+		current_run["card"] = ebenen_karte_bauen(ziel)
+	current_run["floor"] = ziel
 	current_run["player_pos"] = Vector2.ZERO
 	current_run["boss_defeated"] = false
 	for liste in EBENEN_DATEN:
 		current_run[liste] = []
 	current_run["explored_by_floor"] = {}
-	current_run.erase("gegner_by_floor")
-	current_run.erase("haendler_genutzt")
-	current_run.erase("reward")
-	current_run.erase("reward_added")
+	for schluessel in ["boss_zaehlt", "neuer_rekord", "gegner_by_floor", "haendler_genutzt"]:
+		current_run.erase(schluessel)
 
 
 # --- Serie: Bosse in Folge ohne Rückkehr in die Stadt -----------------------------
@@ -1417,18 +1553,22 @@ func _serie_ruht() -> bool:
 	return coop_guest_run or (net != null and net.is_online())
 
 
-## Wirksame Serie für Bonus, HUD-Chip und Belohnungskarte.
+## Wirksame Serie für Bonus und HUD-Chip. In einer Portal-Karte gilt sie nicht.
 func serie() -> int:
-	return 0 if _serie_ruht() else serie_gespeichert()
+	return 0 if im_portal() or _serie_ruht() else serie_gespeichert()
 
 
 ## Beim Bosssieg entscheiden, ob er für die Serie zählt, und im Lauf merken
 ## (helden = wer gekämpft hat, mit dem Level vor den Sieg-XP). Erst im
 ## Rastlager zu prüfen ließe Platz, die Party vorher umzustellen; ein online
-## besiegter Boss zählt auch dann nicht, wenn es offline weitergeht.
+## besiegter Boss zählt auch dann nicht, wenn es offline weitergeht. Der Boss
+## einer Portal-Karte zählt nie.
 func serien_boss_merken(helden: Array) -> void:
 	var karte: Variant = current_run.get("card")
 	if coop_guest_run or not karte is DungeonCard:
+		return
+	if im_portal():
+		current_run["boss_zaehlt"] = false
 		return
 	var stufe := DungeonGenerator.gegner_stufe(karte, int(current_run.get("floor", 0)))
 	current_run["boss_zaehlt"] = not _serie_ruht() and serien_boss_zaehlt(helden, stufe)
@@ -1459,40 +1599,49 @@ static func _serie_lesen(wert: Variant) -> int:
 	return maxi(0, int(wert)) if wert is int or wert is float else 0
 
 
-## Boss der Ebene besiegt: zählt als Abschluss der Karte und sichert den
-## Fortschritt (Einstieg direkt nach diesem Boss). Gilt auch für die Karte im
-## Lager, falls der Lauf eine Kopie trägt (nach dem Laden eines Spielstands).
-func boss_besiegt(run_card: DungeonCard, ebene: int) -> void:
-	var karten: Array[DungeonCard] = [run_card]
-	var im_lager := lager_karte(run_card)
-	if im_lager != null and im_lager != run_card:
-		karten.append(im_lager)
-	for karte in karten:
-		karte.times_completed += 1
-		karte.fortschritt_ebene = maxi(karte.fortschritt_ebene, ebene + 1)
-
-
-## Wer eine Boss-Ebene erreicht hat, steigt nach einer Niederlage dort wieder
-## ein (Lutz 2026-12-11: Härte ja, Zeitverlust nein). Gilt nur für Karten im
-## eigenen Lager; der Streifzug und der Lauf eines Co-op-Hosts merken nichts.
-func _boss_ebene_merken(ebene: int) -> void:
-	var karte: Variant = current_run.get("card")
-	if coop_guest_run or not karte is DungeonCard or not DungeonGenerator.ist_boss_ebene(karte, ebene):
+## Boss der Ebene (current_run["floor"]) besiegt. Zählt in der Chronik; im
+## Haupt-Dungeon geht der Einstieg danach bis hinter diesen Boss, und sein Echo
+## wächst, wenn die Party nicht überlegen war. Im Lauf eines Co-op-Hosts
+## passiert nichts (Gäste: tiefste_ebene_gutschreiben, Chronik über Net).
+func boss_besiegt(ebene: int) -> void:
+	if coop_guest_run:
 		return
-	var im_lager := lager_karte(karte)
-	for eintrag: DungeonCard in [karte, im_lager]:
-		if eintrag != null:
-			eintrag.fortschritt_ebene = maxi(eintrag.fortschritt_ebene, ebene)
+	var karte: Variant = current_run.get("card")
+	chronik_add("bosse")
+	if karte is DungeonCard:
+		chronik["hoechste_stufe"] = maxi(chronik_wert("hoechste_stufe"), EnemyFactory.boss_stufe(karte, ebene))
+	var nummer := DungeonGenerator.boss_nummer(ebene)
+	if im_portal() or nummer <= 0:
+		return
+	if ebene + 1 > tiefste_ebene:
+		tiefste_ebene = ebene + 1
+		current_run["neuer_rekord"] = true
+	var stufe := DungeonGenerator.gegner_stufe(karte, ebene) if karte is DungeonCard \
+		else HauptDungeon.stufe(ebene)
+	if not partei_ueberlegen(stufe):
+		echo[nummer] = echo_siege(nummer) + 1
 
 
-## Dieselbe Karte in Lager oder Archiv (gleicher Seed), sonst null — z.B.
-## beim Streifzug, dessen Karte nie gespeichert wird.
-func lager_karte(card: DungeonCard) -> DungeonCard:
-	for liste in [cards, card_archive]:
-		for karte: DungeonCard in liste:
-			if karte == card or karte.seed == card.seed:
-				return karte
-	return null
+## Co-op-Gast hat als Kämpfer den Boss auf boss_ebene (Index) mitbesiegt: Der
+## eigene Einstieg wächst mit, aber höchstens um einen Abschnitt.
+func tiefste_ebene_gutschreiben(boss_ebene: int) -> void:
+	if DungeonGenerator.boss_nummer(boss_ebene) <= 0:
+		return
+	tiefste_ebene = maxi(tiefste_ebene, mini(boss_ebene + 1, tiefste_ebene + DungeonGenerator.BOSS_ALLE))
+
+
+## Siege, die für das Echo dieses Bosses (Nummer ab 1) zählen.
+func echo_siege(boss_nr: int) -> int:
+	return int(echo.get(boss_nr, 0))
+
+
+## Liegt das höchste Level der Party mindestens UEBERLEGEN_AB über der Stufe?
+## Dann zählt ein Sieg weder für das Echo noch für Mini-Medaillen.
+func partei_ueberlegen(ebenenstufe: int) -> bool:
+	var hoechstes := 0
+	for held in party:
+		hoechstes = maxi(hoechstes, held.level)
+	return hoechstes - ebenenstufe >= DungeonGenerator.UEBERLEGEN_AB
 
 
 ## Das Net-Autoload, falls vorhanden (Selbsttests laufen ohne Autoloads).
@@ -1699,6 +1848,15 @@ func lade_hinweis_text() -> String:
 		LADEN_ABGEBROCHEN:
 			text = Loc.pick("Slot %d: Spielstand konnte nicht vollständig geladen werden.",
 				"Slot %d: save file could not be loaded completely.") % slot + gesperrt
+	var zusatz: Array[String] = []
+	if lade_hinweis.get("umbau") is Dictionary:
+		zusatz.append(_umbau_text(lade_hinweis["umbau"]))
+	if lade_hinweis.has("lauf_verworfen"):
+		zusatz.append(Loc.pick("Der laufende Dungeon war nicht lesbar und ist beendet.",
+			"The current dungeon run was unreadable and has ended."))
+	if lade_hinweis.has("portal_verworfen"):
+		zusatz.append(Loc.pick("Die Portal-Karte war nicht lesbar. Der Lauf geht vor dem Portal weiter.",
+			"The portal map was unreadable. The run continues in front of the portal."))
 	var unbekannt: Array[String] = []
 	if int(lade_hinweis.get("unbekannte_items", 0)) > 0:
 		unbekannt.append(Loc.pick("Unbekannte Gegenstände: %d.", "Unknown items: %d.")
@@ -1706,11 +1864,48 @@ func lade_hinweis_text() -> String:
 	if int(lade_hinweis.get("unbekannte_affixe", 0)) > 0:
 		unbekannt.append(Loc.pick("Unbekannte Affixe: %d.", "Unknown affixes: %d.")
 			% int(lade_hinweis["unbekannte_affixe"]))
-	if unbekannt.is_empty():
+	if not unbekannt.is_empty():
+		unbekannt.append(Loc.pick("Sie bleiben im Spielstand erhalten und sind in dieser Spielversion nicht verfügbar.",
+			"They are kept in the save file and are not available in this game version."))
+	zusatz.append_array(unbekannt)
+	if zusatz.is_empty():
 		return text
-	unbekannt.append(Loc.pick("Sie bleiben im Spielstand erhalten und sind in dieser Spielversion nicht verfügbar.",
-		"They are kept in the save file and are not available in this game version."))
-	return (text if not text.is_empty() else "Slot %d:" % slot) + " " + " ".join(unbekannt)
+	return (text if not text.is_empty() else "Slot %d:" % slot) + " " + " ".join(zusatz)
+
+
+## Was StandMigration aus den Karten gemacht hat (Bericht "_migration").
+static func _umbau_text(bericht: Dictionary) -> String:
+	var saetze: Array[String] = [Loc.pick("Das Karten-System ist durch einen Haupt-Dungeon ersetzt.",
+		"The map system has been replaced by one main dungeon.")]
+	var karten := int(bericht.get("karten", 0))
+	if karten > 0:
+		saetze.append(Loc.pick("%s umgewandelt: +%s Gold, +%d Mini-Medaillen.",
+			"%s converted: +%s gold, +%d mini medals.") % [
+			Loc.anzahl(karten, "Karte", "Karten", "map", "maps"),
+			Loc.ganzzahl(int(bericht.get("gold", 0))), int(bericht.get("medaillen", 0))])
+	var erstattung := int(bericht.get("erstattung", 0))
+	if erstattung > 0:
+		saetze.append(Loc.pick("Lager-Erweiterungen erstattet: +%s Gold.", "Storage expansions refunded: +%s gold.")
+			% Loc.ganzzahl(erstattung))
+	var auftraege := int(bericht.get("auftraege_gewandelt", 0))
+	if auftraege > 0:
+		saetze.append(Loc.pick("Aufträge mit Gold statt Karte als Belohnung: %d.",
+			"Orders now paying gold instead of a map: %d.") % auftraege)
+	if bericht.get("lauf_beendet", false):
+		saetze.append(Loc.pick("Der laufende Dungeon ist beendet, die Party ist geheilt.",
+			"The current dungeon run has ended, the party is healed."))
+	saetze.append(Loc.pick("Einstieg bis Ebene %d.", "Entry up to floor %d.")
+		% (int(bericht.get("tiefste_ebene", 0)) + 1))
+	return " ".join(saetze)
+
+
+## Ergänzt lade_hinweis beim Übernehmen eines Stands.
+func _lade_vermerk(schluessel: String, wert: Variant) -> void:
+	if not lade_hinweis.has("slot"):
+		lade_hinweis["slot"] = SaveManager.active_slot
+	if not lade_hinweis.has("zustand"):
+		lade_hinweis["zustand"] = SaveManager.LESBAR
+	lade_hinweis[schluessel] = wert
 
 
 ## Affixe an den Gegenständen im Spiel, die dieses Spiel nicht kennt (Lager,
@@ -1816,12 +2011,9 @@ func to_save_dict() -> Dictionary:
 	for id in materials:
 		materials_dict[String(id)] = materials[id]
 
-	var cards_list: Array = []
-	for card in cards:
-		cards_list.append(card.to_dict())
-	var archiv_list: Array = []
-	for card in card_archive:
-		archiv_list.append(card.to_dict())
+	var echo_dict := {}
+	for nummer in echo:
+		echo_dict[str(nummer)] = int(echo[nummer])
 
 	var orders_list: Array = []
 	for order in merchant_orders:
@@ -1841,10 +2033,10 @@ func to_save_dict() -> Dictionary:
 		"funde": gefundenes().keys(),
 		"consumables": consumables_dict,
 		"materials": materials_dict,
-		"cards": cards_list,
-		"card_capacity": card_capacity,
-		"card_archive": archiv_list,
-		"storage_expansions": storage_expansions,
+		"tiefste_ebene": tiefste_ebene,
+		"echo": echo_dict,
+		"karten_alt": karten_alt,
+		"karten_alt_archiv": karten_alt_archiv,
 		"merchant_orders": orders_list,
 		"language": language,
 		"bestiary": bestiary_dict,
@@ -1875,18 +2067,34 @@ func to_save_dict() -> Dictionary:
 
 
 ## Hebt einen Stand aus einer älteren Speicherversion auf die aktuelle Form
-## (SaveManager.VERSION), bevor apply_save_dict ihn übernimmt. Ändert sich das
-## Dateiformat, kommt hier je Version ein Schritt dazu, in aufsteigender
-## Folge. Version 1 » 2 (Helden-Inventare, Feld "items" je Held): nichts
-## umzuformen — die Tränke bleiben im Vorrat, die Inventare beginnen leer.
-## Was Ständen aus früheren Fassungen sonst fehlt, füllt apply_save_dict an Ort
-## und Stelle (Medaillen-Summe, Chronik, Ebenen-Zählung des Laufs, Standardwerte).
-static func stand_migrieren(data: Dictionary) -> Dictionary:
-	return data
+## (SaveManager.VERSION), bevor apply_save_dict ihn übernimmt. Version 1 » 2
+## (Helden-Inventare, Feld "items" je Held): nichts umzuformen — die Tränke
+## bleiben im Vorrat, die Inventare beginnen leer. Version 2 » 3 (ein
+## Haupt-Dungeon statt Karten): StandMigration, der Bericht geht nach
+## lade_hinweis["umbau"]. Die Datei ändert sich erst beim nächsten Speichern
+## (SaveManager.save hebt sie vorher auf). Was Ständen aus früheren Fassungen
+## sonst fehlt, füllt apply_save_dict (Medaillen-Summe, Standardwerte).
+func stand_migrieren(data: Dictionary) -> Dictionary:
+	if not StandMigration.braucht_migration(data):
+		return data
+	var neu := StandMigration.migrieren(data)
+	var bericht: Variant = neu.get("_migration")
+	neu.erase("_migration")
+	if bericht is Dictionary:
+		_lade_vermerk("umbau", bericht)
+	return neu
 
 
+## Läuft beim Spielstart in _ready, vor Sfx, Net und Blende: hier keine anderen
+## Autoloads aufrufen (auch nicht start_run und clear_run).
 func apply_save_dict(data: Dictionary) -> void:
+	for vermerk in ["umbau", "lauf_verworfen", "portal_verworfen"]:
+		lade_hinweis.erase(vermerk)
 	data = stand_migrieren(data)
+	# Brach die Migration ab, fehlt ihr die neue Version. Nichts übernehmen:
+	# load_game sperrt dann den Slot, statt einen leeren Stand zu speichern.
+	if _zahl_lesen(data.get("version")) < SaveManager.VERSION:
+		return
 	gold = int(data.get("gold", 150))
 	spielzeit_s = float(data.get("playtime_s", 0.0))
 
@@ -1938,19 +2146,21 @@ func apply_save_dict(data: Dictionary) -> void:
 	for id_str in data.get("materials", {}).keys():
 		materials[StringName(id_str)] = int(data["materials"][id_str])
 
-	cards.clear()
-	for card_data in data.get("cards", []):
-		cards.append(DungeonCard.from_dict(card_data))
-	card_archive.clear()
-	for card_data in data.get("card_archive", []):
-		card_archive.append(DungeonCard.from_dict(card_data))
-
-	card_capacity = int(data.get("card_capacity", 25))
-	storage_expansions = int(data.get("storage_expansions", 0))
+	tiefste_ebene = maxi(0, _zahl_lesen(data.get("tiefste_ebene")))
+	tiefste_ebene -= tiefste_ebene % DungeonGenerator.BOSS_ALLE
+	echo.clear()
+	var echo_daten: Variant = data.get("echo")
+	if echo_daten is Dictionary:
+		for schluessel in echo_daten:
+			var siege := _zahl_lesen(echo_daten[schluessel])
+			if str(schluessel).is_valid_int() and int(str(schluessel)) > 0 and siege > 0:
+				echo[int(str(schluessel))] = siege
+	karten_alt = _liste_lesen(data.get("karten_alt")).duplicate(true)
+	karten_alt_archiv = _liste_lesen(data.get("karten_alt_archiv")).duplicate(true)
 
 	merchant_orders.clear()
 	for order_data in data.get("merchant_orders", []):
-		merchant_orders.append(MerchantOrders.from_dict(order_data))
+		merchant_orders.append(MerchantOrders.from_dict(order_data, average_party_level()))
 
 	# Die Sprache gehört zu den Optionen (settings.json): ist sie dort gesetzt,
 	# gilt sie für jeden Slot; alte Stände ohne Wahl nehmen den Slot-Wert. Die
@@ -1990,10 +2200,19 @@ func apply_save_dict(data: Dictionary) -> void:
 	current_run = {}
 	eigener_run = {}
 	coop_guest_run = false
-	# Läufe aus der Zeit vor den endlosen Ebenen werden einmal beendet (die
-	# Ebenen-Zählung hat sich geändert); Karten und Helden bleiben.
-	if data.has("current_run") and int(data["current_run"].get("ebenen_version", 1)) >= EBENEN_VERSION:
-		current_run = _run_from_dict(data["current_run"])
+	var lauf_daten: Variant = data.get("current_run")
+	if lauf_daten is Dictionary and not (lauf_daten as Dictionary).is_empty():
+		if _zahl_lesen(lauf_daten.get("ebenen_version")) >= EBENEN_VERSION:
+			current_run = _run_from_dict(lauf_daten)
+		if current_run.is_empty():
+			_lade_vermerk("lauf_verworfen", true)
+			heal_party()  # wie bei jedem Ende eines Laufs
+		elif lauf_daten.has("portal") and not im_portal():
+			_lade_vermerk("portal_verworfen", true)
+	# Die Migration hat einen Lauf aus der Zeit der Karten beendet.
+	var umbau: Variant = lade_hinweis.get("umbau")
+	if umbau is Dictionary and (_wahr(umbau.get("heilen")) or _wahr(umbau.get("lauf_beendet"))):
+		heal_party()
 	letzter_lauf = _letzter_lauf_from_dict(data.get("letzter_lauf"))
 	pending_battle = {}
 	_stand_uebernommen = true
@@ -2013,23 +2232,51 @@ func _held_laden(member_data: Dictionary) -> Combatant:
 	return Combatant.from_dict(member_data)
 
 
-## Letzter Lauf aus dem Spielstand; Stände ohne den Schlüssel: keiner.
+## Letzter Lauf aus dem Spielstand; Stände ohne den Schlüssel: keiner. Läufe
+## aus der Zeit der Karten ("karte", "stufe") behalten Ebene, Ausgang, Serie
+## und Bilanz, "einstieg" ist dann 0.
 func _letzter_lauf_from_dict(data: Variant) -> Dictionary:
 	if not data is Dictionary or (data as Dictionary).is_empty():
 		return {}
-	var namen: Variant = data.get("karte")
 	var bilanz: Variant = data.get("bilanz")
+	var ende: Variant = data.get("ende_s")
 	return {
-		"karte": (namen as Dictionary).duplicate(true) if namen is Dictionary else {},
-		"stufe": int(data.get("stufe", 1)),
-		"ebene": int(data.get("ebene", 1)),
-		"ausgang": String(data.get("ausgang", "")),
+		"einstieg": maxi(0, _zahl_lesen(data.get("einstieg"))),
+		"ebene": maxi(1, _zahl_lesen(data.get("ebene"), 1)),
+		"ausgang": str(data.get("ausgang", "")),
 		"serie": _serie_lesen(data.get("serie", 0)),
 		"bilanz": _bilanz_from_dict(bilanz, true) if bilanz is Dictionary and not (bilanz as Dictionary).is_empty() else {},
-		"ende_s": float(data.get("ende_s", 0.0)),
+		"ende_s": float(ende) if ende is int or ende is float else 0.0,
+		"portale": maxi(0, _zahl_lesen(data.get("portale"))),
 	}
 
 
+# Werte aus der Datei: Ein falscher Typ wird zum Ersatzwert, nie zum Fehler.
+
+static func _zahl_lesen(wert: Variant, ersatz := 0) -> int:
+	return int(wert) if wert is int or wert is float else ersatz
+
+
+static func _wahr(wert: Variant) -> bool:
+	return wert is bool and wert
+
+
+static func _liste_lesen(wert: Variant) -> Array:
+	return wert if wert is Array else []
+
+
+## Liste ganzer Zahlen (IDs, Ebenen); anderes darin fällt weg.
+static func _ids_lesen(wert: Variant) -> Array:
+	var ids: Array = []
+	for eintrag in _liste_lesen(wert):
+		if eintrag is int or eintrag is float:
+			ids.append(int(eintrag))
+	return ids
+
+
+## Lauf fürs Speichern (JSON-tauglich: Vektoren als Zahlenpaare, Schlüssel als
+## Text). Die Karte einer Haupt-Ebene folgt aus "floor" und steht nicht drin;
+## im Portal kommen die Portal-Karte und der Stapel dazu.
 func _run_to_dict(run: Dictionary) -> Dictionary:
 	var explored_out := {}
 	var explored_by_floor: Dictionary = run.get("explored_by_floor", {})
@@ -2041,7 +2288,7 @@ func _run_to_dict(run: Dictionary) -> Dictionary:
 	var pos: Vector2 = run.get("player_pos", Vector2.ZERO)
 	var out := {
 		"ebenen_version": EBENEN_VERSION,
-		"card": run["card"].to_dict(),
+		"run_seed": int(run.get("run_seed", 0)),
 		"floor": run.get("floor", 0),
 		"defeated": run.get("defeated", []),
 		"opened": run.get("opened", []),
@@ -2051,17 +2298,16 @@ func _run_to_dict(run: Dictionary) -> Dictionary:
 		"serie": _serie_lesen(run.get("serie", 0)),
 		"explored_by_floor": explored_out,
 	}
-	# Rastlager: ob der besiegte Boss für die Serie zählt.
-	if run.has("boss_zaehlt"):
-		out["boss_zaehlt"] = bool(run["boss_zaehlt"])
+	if run.has("einstieg"):
+		out["einstieg"] = int(run["einstieg"])
+	# Rastlager: ob der besiegte Boss für die Serie zählt und ein Rekord war.
+	for merkfeld in ["boss_zaehlt", "neuer_rekord"]:
+		if run.has(merkfeld):
+			out[merkfeld] = bool(run[merkfeld])
 	if run.has("gegner_by_floor"):
 		out["gegner_by_floor"] = run["gegner_by_floor"]
 	if run.has("blessing"):
 		out["blessing"] = String(run["blessing"])
-	# Rastlager: Belohnungskarte und ob sie ins Lager passte.
-	if run.get("reward") is DungeonCard:
-		out["reward"] = (run["reward"] as DungeonCard).to_dict()
-		out["reward_added"] = bool(run.get("reward_added", false))
 	# Geöffnete Tresore und schon gezeigte Ebenen-Hinweise (je Ebene).
 	for liste in ["tresore", "hinweise", "schluessel"]:
 		if run.has(liste):
@@ -2071,6 +2317,17 @@ func _run_to_dict(run: Dictionary) -> Dictionary:
 		out["haendler_genutzt"] = (run["haendler_genutzt"] as Dictionary).duplicate(true)
 	if run.has("bilanz"):
 		out["bilanz"] = _bilanz_to_dict(run["bilanz"])
+	if _ist_portal_lauf(run):
+		var portal: Dictionary = run["portal"]
+		var karte: Variant = run.get("card")
+		out["portal"] = {
+			"ebene": int(portal.get("ebene", 0)),
+			"event_id": int(portal.get("event_id", -1)),
+			"ort_id": int(portal.get("ort_id", 0)),
+			"bilanz_start": _bilanz_to_dict(portal.get("bilanz_start", {})),
+			"karte": (karte as DungeonCard).to_dict() if karte is DungeonCard else {},
+		}
+		out["stapel"] = [_run_to_dict(run["stapel"][0])]
 	return out
 
 
@@ -2091,62 +2348,141 @@ static func _bilanz_to_dict(bilanz: Dictionary) -> Dictionary:
 ## älteren Stand ohne Bilanz und bekommt eine Teil-Bilanz ab jetzt.
 func _bilanz_from_dict(gespeichert: Dictionary, vorhanden: bool) -> Dictionary:
 	var bilanz := neue_bilanz(not vorhanden)
-	for schluessel in ["gold", "xp", "medaillen", "materialien", "kaempfe", "level_auf"]:
-		bilanz[schluessel] = int(gespeichert.get(schluessel, 0))
-	bilanz["start_s"] = float(gespeichert.get("start_s", spielzeit_s))
-	bilanz["teilweise"] = bool(gespeichert.get("teilweise", bilanz["teilweise"]))
-	var items_in: Dictionary = gespeichert.get("items", {})
-	for rarity_str in items_in:
-		bilanz["items"][int(rarity_str)] = int(items_in[rarity_str])
+	for schluessel in ["gold", "xp", "medaillen", "materialien", "kaempfe", "level_auf", "portale"]:
+		bilanz[schluessel] = _zahl_lesen(gespeichert.get(schluessel))
+	var start: Variant = gespeichert.get("start_s")
+	if start is int or start is float:
+		bilanz["start_s"] = float(start)
+	if gespeichert.get("teilweise") is bool:
+		bilanz["teilweise"] = gespeichert["teilweise"]
+	var items_in: Variant = gespeichert.get("items")
+	if items_in is Dictionary:
+		for rarity_str in items_in:
+			if str(rarity_str).is_valid_int():
+				bilanz["items"][int(str(rarity_str))] = _zahl_lesen(items_in[rarity_str])
 	return bilanz
 
 
+## Lauf aus dem Spielstand. Leer, wenn er sich nicht herstellen lässt (keine
+## brauchbare Ebene, Stapel ohne Portal oder umgekehrt). Ist nur das Portal
+## unbrauchbar, geht der Haupt-Lauf vom Stapel weiter.
 func _run_from_dict(data: Dictionary) -> Dictionary:
+	if data.has("portal") or data.has("stapel"):
+		return _portal_lauf_from_dict(data)
+	var ebene := _zahl_lesen(data.get("floor"), -1)
+	if ebene < 0:
+		return {}
+	var run := _lauf_daten_from_dict(data)
+	run["card"] = ebenen_karte_bauen(ebene)
+	run["floor"] = ebene
+	run["einstieg"] = clampi(_zahl_lesen(data.get("einstieg"), ebene), 0, ebene)
+	return run
+
+
+func _portal_lauf_from_dict(data: Dictionary) -> Dictionary:
+	var portal: Variant = data.get("portal")
+	var stapel := _liste_lesen(data.get("stapel"))
+	if not portal is Dictionary or stapel.size() != STAPEL_TIEFE_MAX or not stapel[0] is Dictionary:
+		return {}
+	var haupt_daten: Dictionary = stapel[0]
+	if haupt_daten.has("portal") or haupt_daten.has("stapel"):
+		return {}
+	var haupt := _run_from_dict(haupt_daten)
+	if haupt.is_empty():
+		return {}
+	var run := _lauf_daten_from_dict(data)
+	# Portal und Haupt-Lauf teilen sich EINE Bilanz (portal_betreten).
+	if data.get("bilanz") is Dictionary:
+		haupt["bilanz"] = run["bilanz"]
+	else:
+		run["bilanz"] = haupt["bilanz"]
+	run["run_seed"] = haupt["run_seed"]
+	var karte := _portal_karte_from_dict(portal.get("karte"))
+	var ebene := _zahl_lesen(data.get("floor"), -1)
+	if karte == null or ebene < 0 or ebene > karte.portal_ebenen:
+		return haupt
+	run["card"] = karte
+	run["floor"] = ebene
+	var bilanz_start: Variant = portal.get("bilanz_start")
+	run["portal"] = {
+		"ebene": int(haupt["floor"]),
+		"event_id": _zahl_lesen(portal.get("event_id"), -1),
+		"ort_id": _zahl_lesen(portal.get("ort_id")),
+		"bilanz_start": _bilanz_from_dict(bilanz_start if bilanz_start is Dictionary else {}, true),
+	}
+	run["stapel"] = [haupt]
+	return run
+
+
+## Portal-Karte aus dem Spielstand, null bei unbrauchbaren Daten.
+func _portal_karte_from_dict(daten: Variant) -> DungeonCard:
+	if not daten is Dictionary:
+		return null
+	for feld in ["seed", "tier", "biome", "portal_ebenen"]:
+		if not (daten.get(feld) is int or daten.get(feld) is float):
+			return null
+	if int(daten["tier"]) < 1 or int(daten["portal_ebenen"]) < 1 \
+			or int(daten["biome"]) not in Enums.Biome.values():
+		return null
+	return DungeonCard.from_dict(daten)
+
+
+## Die Felder, die Haupt- und Portal-Läufe gemeinsam haben (ohne Karte und Ebene).
+func _lauf_daten_from_dict(data: Dictionary) -> Dictionary:
 	var explored_by_floor := {}
-	var explored_in: Dictionary = data.get("explored_by_floor", {})
-	for floor_str in explored_in.keys():
-		var cells := {}
-		for pair in explored_in[floor_str]:
-			cells[Vector2i(int(pair[0]), int(pair[1]))] = true
-		explored_by_floor[int(floor_str)] = cells
-	var pos: Array = data.get("player_pos", [0, 0])
-	var defeated: Array = []
-	for id in data.get("defeated", []):
-		defeated.append(int(id))
-	var opened: Array = []
-	for id in data.get("opened", []):
-		opened.append(int(id))
-	var events_used: Array = []
-	for id in data.get("events_used", []):
-		events_used.append(int(id))
+	var explored_in: Variant = data.get("explored_by_floor")
+	if explored_in is Dictionary:
+		for floor_str in explored_in:
+			if not str(floor_str).is_valid_int():
+				continue
+			var cells := {}
+			for paar in _liste_lesen(explored_in[floor_str]):
+				var zelle := _ids_lesen(paar)
+				if zelle.size() == 2:
+					cells[Vector2i(zelle[0], zelle[1])] = true
+			explored_by_floor[int(str(floor_str))] = cells
+	var pos := Vector2.ZERO
+	var pos_in := _liste_lesen(data.get("player_pos"))
+	if pos_in.size() == 2 and _ids_lesen(pos_in).size() == 2:
+		pos = Vector2(float(pos_in[0]), float(pos_in[1]))
 	var run := {
-		"card": DungeonCard.from_dict(data.get("card", {})),
-		"floor": int(data.get("floor", 0)),
-		"defeated": defeated,
-		"opened": opened,
-		"events_used": events_used,
-		"player_pos": Vector2(float(pos[0]), float(pos[1])),
-		"boss_defeated": bool(data.get("boss_defeated", false)),
+		"run_seed": _run_seed_gueltig(_zahl_lesen(data.get("run_seed"))),
+		"defeated": _ids_lesen(data.get("defeated")),
+		"opened": _ids_lesen(data.get("opened")),
+		"events_used": _ids_lesen(data.get("events_used")),
+		"player_pos": pos,
+		"boss_defeated": _wahr(data.get("boss_defeated")),
 		"serie": _serie_lesen(data.get("serie", 0)),
 		"explored_by_floor": explored_by_floor,
 	}
-	if data.has("boss_zaehlt"):
-		run["boss_zaehlt"] = bool(data["boss_zaehlt"])
-	if data.has("gegner_by_floor"):
-		run["gegner_by_floor"] = (data["gegner_by_floor"] as Dictionary).duplicate(true)
-	if data.has("blessing"):
+	for merkfeld in ["boss_zaehlt", "neuer_rekord"]:
+		if data.get(merkfeld) is bool:
+			run[merkfeld] = data[merkfeld]
+	# Bestand je Ebene: [[id, x, y], …] (GegnerNachschub).
+	var gegner_in: Variant = data.get("gegner_by_floor")
+	if gegner_in is Dictionary:
+		var gegner := {}
+		for schluessel in gegner_in:
+			if not gegner_in[schluessel] is Array:
+				continue
+			var liste: Array = []
+			for eintrag in gegner_in[schluessel]:
+				var werte := _ids_lesen(eintrag)
+				if werte.size() == 3:
+					liste.append(werte)
+			gegner[str(schluessel)] = liste
+		run["gegner_by_floor"] = gegner
+	if data.get("blessing") is String or data.get("blessing") is StringName:
 		run["blessing"] = StringName(data["blessing"])
-	if data.get("reward") is Dictionary:
-		run["reward"] = DungeonCard.from_dict(data["reward"])
-		run["reward_added"] = bool(data.get("reward_added", false))
 	for liste in ["tresore", "hinweise", "schluessel"]:
-		if data.has(liste):
-			run[liste] = (data[liste] as Array).map(func(e: Variant) -> int: return int(e))
-	if data.has("haendler_genutzt"):
+		if data.get(liste) is Array:
+			run[liste] = _ids_lesen(data[liste])
+	var genutzt_in: Variant = data.get("haendler_genutzt")
+	if genutzt_in is Dictionary:
 		var genutzt := {}
-		for schluessel in (data["haendler_genutzt"] as Dictionary):
-			genutzt[str(schluessel)] = (data["haendler_genutzt"][schluessel] as Array).map(
-				func(e: Variant) -> int: return int(e))
+		for schluessel in genutzt_in:
+			genutzt[str(schluessel)] = _ids_lesen(genutzt_in[schluessel])
 		run["haendler_genutzt"] = genutzt
-	run["bilanz"] = _bilanz_from_dict(data.get("bilanz", {}), data.has("bilanz"))
+	var bilanz: Variant = data.get("bilanz")
+	run["bilanz"] = _bilanz_from_dict(bilanz if bilanz is Dictionary else {}, bilanz is Dictionary)
 	return run

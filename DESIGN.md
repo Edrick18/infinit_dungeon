@@ -1,6 +1,6 @@
-# Mapbound Depths — Design-Dokument (Stand: 2026-12-19)
+# Mapbound Depths — Design-Dokument (Stand: 2026-12-21)
 
-Klassenloses, rundenbasiertes JRPG mit prozedural erzeugten Dungeons, einer Party aus bis zu
+Klassenloses, rundenbasiertes JRPG mit einem endlosen, prozedural erzeugten Dungeon, einer Party aus bis zu
 vier Helden und freiem Skill-Bau aus Klötzen. Ausrüstung, Waffen-Training und selbst gebaute
 Skills bestimmen die Rolle eines Helden. Solo-Hobbyprojekt, Godot 4.7, GDScript.
 
@@ -20,10 +20,10 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
    Lernen gehören dazu. Ausnahme: besonders starke Boss-Angriffe werden angekündigt.
 3. **Bosse sind gefährlich.** Auf gleichem Level kann jeder fallen, auch Magier und Heiler mit
    einem Schlag. Der Tank beschützt, Wiederbeleben gehört dazu.
-4. **Unendlicher, ehrlicher Fortschritt.** Kein Level-Cap, keine Karten-Obergrenze. Früh schnell,
+4. **Unendlicher, ehrlicher Fortschritt.** Kein Level-Cap, der Dungeon hat kein Ende. Früh schnell,
    ab Stufe 50 Grind; Wiedergeburt statt Deckel.
-5. **Respektiere die Zeit des Spielers.** Weniger, dafür lohnendere Kämpfe; kein Kartenverlust bei
-   Niederlage; Umbauen überall außer im Kampf.
+5. **Respektiere die Zeit des Spielers.** Weniger, dafür lohnendere Kämpfe; eine Niederlage
+   nimmt keinen Fortschritt (Einstieg nach dem tiefsten besiegten Boss); Umbauen überall außer im Kampf.
 
 ### Feste Entscheidungen (nicht wieder vorschlagen)
 - Keine Abklingzeiten (DQ-Prinzip: jeder Skill jeden Zug, solange das Mana reicht).
@@ -36,10 +36,11 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   zur Wiederbelebung; Brand/Gift/Blutung bleiben und ticken beim Laufen im Dungeon (alle 2 s,
   nie tödlich). Voll geheilt wird nur beim Start und beim Ende eines Laufs (`start_run`/`clear_run`:
   Rückkehr aus dem Rastlager, Niederlage, Dungeon verlassen) und beim Level-Up. Schreine 40 %; das
-  Rastlager heilt nicht.
+  Rastlager heilt nicht, ebenso wenig Betreten und Verlassen einer Portal-Karte.
 - Verlassen ist verlassen (Lutz 2026-11-12): Esc im Dungeon fragt nach und beendet dann den Lauf
-  (`clear_run`, Ausgang „beendet“). Es gibt kein „Dungeon fortsetzen“ aus der Stadt; die Karte beginnt
-  im Kartenlager neu, auf Wunsch ab dem gesicherten Fortschritt (letzter besiegter Boss). Inventar
+  (`clear_run`, Ausgang „beendet“). Es gibt kein „Dungeon fortsetzen“ aus der Stadt; der nächste Lauf
+  beginnt am Dungeon-Tor auf einer erreichten Einstiegsebene. In einer Portal-Karte verlässt Esc nur
+  diese, der Lauf geht auf der Haupt-Ebene weiter (Lutz 2026-12-21). Inventar
   und Werkstatt aus dem Dungeon führen dorthin zurück. Wird das Spiel im Dungeon beendet, bleibt der
   Lauf gespeichert, und der nächste Start führt über die Weiche (`main_menu.gd`) wieder in den
   Dungeon — auch bei alten Ständen mit pausiertem Lauf.
@@ -59,7 +60,7 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     eins (ein Überschuss geht zuerst). Zusammen höchstens 10; wird mehr gepackt, weichen fehlende
     Stücke anderer Sorten. Stände ohne das Feld übernehmen beim Laden das getragene Inventar, die
     Startausstattung gilt als gepackt. Aufgefüllt wird nur auf Knopfdruck, entfernt wird nichts.
-  - **Feldfenster** (Taste Q, `feld_fenster.gd`): im Dungeon über der Karte HP/MP/Leiden aller
+  - **Feldfenster** (Taste Q, `feld_fenster.gd`): im Dungeon über dem Spielbild HP/MP/Leiden aller
     eigenen Helden, Tränke und Feldzauber auf das gewählte Ziel, ohne Szenenwechsel. WASD + E,
     Esc oder Q schließt; solange es offen ist, steht der Held (allein auch die Welt). Nicht für
     Co-op-Gäste. Eine alte Belegung, die Q schon nutzt, behält ihre Taste (das Feldfenster nimmt
@@ -136,9 +137,11 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   nennen ihren Grund sichtbar in der Zeile (Inventar » Tränke & Feldzauber). Regel für neue
   Bildschirme: `tooltip_text` genügt; eigene Tastatur-Anzeigen (Item-Karte) setzen keinen
   `tooltip_text`. Wunschplatz der Tafel je Bereich: `UiTheme.fokus_tafel_platz`.
-- **Spielstände:** 5 Slots, Autosave an vielen Punkten (Menü, Ebenenwechsel, Hub-Aktionen).
-- **Co-op:** LAN/IP über ENet (`autoload/net.gd`), Karten-Beitritt, Welt- und Kampf-Sync.
-- **Tests:** 43 Headless-Selbsttests (`scripts/dev/*_selftest.gd`, Stand 2026-11-13) + Skript-Check
+- **Spielstände:** 5 Slots, Autosave an vielen Punkten (Menü, Ebenenwechsel, Hub-Aktionen),
+  Dateiversion 3 (Abschnitt 6, „Spielstand und Migration“).
+- **Co-op:** LAN/IP über ENet (`autoload/net.gd`), Beitritt zum Lauf des Hosts, Welt- und Kampf-Sync
+  (Abschnitt 6, „Koop“).
+- **Tests:** rund 50 Headless-Selbsttests (`scripts/dev/*_selftest.gd`) + Skript-Check
   (`scripts/dev/skript_check.tscn`, lädt alle Skripte mit Autoloads) + Balance-Simulation
   (`scripts/dev/balance_sim.gd`, Modi per Umgebungsvariable).
   - **Testlauf:** `tests-laufen.bat` (Doppelklick) ruft `tests-laufen.ps1`. Das Skript findet die
@@ -151,7 +154,7 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     Funktion ab; die Selbsttests melden deshalb den `FehlerWaechter` an
     (`scripts/dev/fehler_waechter.gd`), der solche Fehler als Fehlschlag zählt.
   - **Durchlauftest (`durchlauf_selftest`):** spielt einen Lauf durch die echten Szenen und ihre
-    Übergaben: Stadt » Portal » Kartenlager » Dungeon » Gegnerkontakt » Kampfszene » Ergebnisfenster »
+    Übergaben: Stadt » Dungeon-Tor » Einstieg » Dungeon » Gegnerkontakt » Kampfszene » Ergebnisfenster »
     Dungeon, dazu Speichern und Laden mitten im Lauf, Treppe, Ticks beim Laufen, Boss » Rastlager
     (weiter hinab bzw. zurück in die Stadt), Esc » Verlassen, Niederlage und Flucht. Die Kämpfe sind
     vorab entschieden (übermächtige bzw. chancenlose Party), gespeichert wird in Slot 97. Bekannte
@@ -159,10 +162,10 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
     den Lauf nicht rot; Stand 2026-11-13 eine: Speichern und Laden kuriert Brand, Gift und Blutung.
   - **Verschleiß-Messung (`balance_sim.gd` mit `VERSCHLEISS=1`):** Seit „keine Heilung nach dem
     Kampf“ entscheidet, was beim Boss noch da ist. Die Messung spielt deshalb ganze Abschnitte (zwei
-    Ebenen, dann der Boss) ohne Auffrischen: Gruppen, Wege und Schreine aus der echten Karte, XP,
+    Ebenen, dann der Boss) ohne Auffrischen: Gruppen, Wege und Schreine aus den echten Ebenen, XP,
     Aufstieg, Ticks beim Laufen, Feldzauber und Tränke aus dem Spielcode, Tränke nur aus den
     Helden-Inventaren (Ausstattungen „leer“, „standard“, „voll“), dazu „Weiter hinab“ ohne Stadt.
-    Je Kartenstufe und Ausstattung: Anteil der Läufe bis zum Boss, HP und MP beim Boss-Start,
+    Je Gegnerstufe und Ausstattung: Anteil der Läufe bis zum Boss, HP und MP beim Boss-Start,
     Boss-Sieg, verbrauchte Tränke, Level-Ups, Gefallene, geschaffte Bosse in Folge. Das Modell und
     seine Lücken (keine Flucht, keine Sonderregeln, keine Mimics, kein Händler, Materialien nur aus
     Kämpfen) stehen im Kopf des
@@ -243,7 +246,7 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
 - **Taverne-Training nach Wiedergeburt (Lutz 2026-11-12):** bleibt möglich, ist aber eine Goldsenke.
   Level unter 100 kosten × 10^Wiedergeburten (Deckel ×10^9, `GameState.training_aufpreis`), Level ab
   100 den Grundpreis; Helden ohne Wiedergeburt zahlen unverändert. Kein neues Speicherfeld: Es zählt
-  der Zähler im Moment des Kaufs. Zielgröße auf Karte 105: 1→100 kostet das Gold von ~145 normalen
+  der Zähler im Moment des Kaufs. Zielgröße auf Stufe 105: 1→100 kostet das Gold von ~145 normalen
   Kämpfen nach der ersten, ~1.450 nach der zweiten Wiedergeburt (ohne Aufpreis ~15; ohne
   Itemverkauf gerechnet, Modellrechnung mit 16 Gruppen je Ebene). Die Taverne zeigt den Aufpreis als
   Zeile am Helden, Preise mit Tausendertrennung, und kauft bei einem Preis mit Aufpreis erst beim zweiten Druck. Das
@@ -263,10 +266,10 @@ Jede neue Idee muss mindestens eine Säule stärken und darf keine verletzen.
   Party bis Stufe 20 rund 2,5 bis 3,7 Level je Abschnitt, jetzt rund 1,5 (Stufe 10 1,4 · 30 1,4 mit
   jeder 2. Gruppe). Die Zahlen für Stufe 10 und 30 im nächsten Punkt sind der Stand davor. Offen:
   Skill-Plätze und Sockel früher freischalten, damit der langsamere Anfang nicht zäh wird.
-- **Ziel-Tempo:** bis ~Stufe 45 hält man mit den Belohnungskarten mit, ab Stufe 50 beginnt der Grind.
+- **Ziel-Tempo:** bis ~Stufe 45 hält man mit der Tiefe mit, ab Stufe 50 beginnt der Grind.
   Level pro Lauf auf eigener Stufe (4er-Party, jede 2. Gruppe): Stufe 10 ~3,7 · 30 ~3,2 · 50 ~2,0 ·
   100 ~0,7 (Wächter `balance_selftest`). Diese Ziele gelten für das Modell vor den endlosen Ebenen
-  (ein Lauf = 1 bis 5 Ebenen je Kartenstufe, ohne Boss, XP von Hand nachgerechnet). Im Endlosmodell
+  (ein Lauf = 1 bis 5 Ebenen je Stufe, ohne Boss, XP von Hand nachgerechnet). Im Endlosmodell
   bringt ein Abschnitt (jede 2. Gruppe zweier Ebenen und der Boss, mit den XP-Funktionen des Spiels
   gerechnet): Stufe 10 3,1 · 30 1,6 · 50 0,9 · 100 0,3 Level (Ist 2026-11-13, als Wächter
   festgeschrieben, kein Ziel). Ziele für das Endlosmodell stehen aus. Die Spielzeit in Stunden muss nach der Umstellung auf
@@ -378,11 +381,12 @@ Element-Signaturen +50 % · Heiligstab Heilung +50 % · Schild 25 % Block. Dolch
   bestätigt nichts.
 - **Erstschlag/Hinterhalt:** Kontakt mit dem Rücken eines Gegners → in Runde 1 handelt nur die
   Party; wird man von hinten erwischt, nur die Gegner. Mimics immer Hinterhalt.
-- **Überlegenheit:** Party ≥ 8 Level über Karte → normale Gegner fliehen; Berühren = Sofortsieg mit
-  halber XP und halbem Gold, ohne Items.
-- **Niederlage:** zurück in die Stadt; XP, Beute und die Karte bleiben, nur der Besuch endet. Der
-  Bildschirm sagt das in sachlichen Zeilen (was bleibt, „Wiedereinstieg ab Ebene N“ bei gesichertem
-  Fortschritt, dass die Party geheilt wird) und zeigt erreichte Ebene und Lauf-Bilanz; Knopf „Zurück in die
+- **Überlegenheit:** Party ≥ 8 Level über der Gegnerstufe der Ebene → normale Gegner fliehen; Berühren = Sofortsieg mit
+  halber XP und halbem Gold, ohne Items. Gemessen am stärksten Helden zählt ein Boss dann auch weder
+  für Serie noch Echo, und es gibt keine Mini-Medaillen (`GameState.partei_ueberlegen`).
+- **Niederlage:** zurück in die Stadt; XP, Beute und Einstiegsebenen bleiben, nur der Lauf endet
+  (auch aus einer Portal-Karte). Der Bildschirm sagt das in sachlichen Zeilen (was bleibt,
+  „Wiedereinstieg bis Ebene N“ ab dem ersten besiegten Boss, dass die Party geheilt wird) und zeigt erreichte Ebene und Lauf-Bilanz; Knopf „Zurück in die
   Stadt“. Der Gast im Co-op liest, dass der Besuch mit der Rückkehr des Hosts endet.
 
 ### Schaden & Verteidigung
@@ -534,8 +538,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
     Schadenszuschlag von 40 % auf den Jäger (nur zur Probe, nicht eingebaut) hob die Spreizung
     zwischen Ignorieren und Behandeln nur leicht und machte das feste Muster auf Stufe 50 deutlich
     gefährlicher (32,8 statt 19,6 % der Kämpfe mit Gefallenen).
-- **Sondergegner:** Güldener 3 % (Gold ×6, XP ×1,5), Strahlender 3 % (XP ×8), Kartenhüter 1 % ab
-  Stufe 4 (Schatzkarte episch/legendär).
+- **Sondergegner:** Güldener 3 % (Gold ×6, XP ×1,5), Strahlender 3 % (XP ×8).
 - **Untot-Tag** (Skelett, Kultist, Geist, Nekromant) → Heilig-Bonus.
 - 50 Grund-Skills + 56 Kombo-Skills, alle aus dem Klotz-System der Spieler gebaut.
 - **KI:** gemeinsame Routine (heilen unter 50 %, sonst Buff/Beschwörung, sonst Angriff) mit
@@ -583,8 +586,8 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Phase 3 zwei Begleiter), Haltung (Schattenbestie), Verschlingen (Schleimgott).
 - **Boss-Ruf (2026-11-02):** Begleiter passend zum Boss aus dem Biom (`EnemyFactory.BOSS_RUF`),
   höchstens 8 Gegner, eine Logzeile je Begleiter.
-- **Boss-Aufstieg (2026-11-02):** ab Kartenstufe 50 je Schwelle (50/100/150/200, dann alle 50)
-  eine Stärke aus dem Baukasten, je Karte fest: vierte Phase (15 %), Kombo aus dem Biom, zweite
+- **Boss-Aufstieg (2026-11-02):** ab Gegnerstufe 50 je Schwelle (50/100/150/200, dann alle 50)
+  eine Stärke aus dem Baukasten, fest aus Seed und Boss-Art: vierte Phase (15 %), Kombo aus dem Biom, zweite
   Signatur-Stufe oder Aufladung alle 3 Züge. Sim (N=200, gleiches Level): 50 » 87→86 %,
   100 » 73→67 %, 150 » 64→58 %, 200 » 80→74 %; unter 50 unverändert.
 - **Brechen und entladen (Lutz 2026-12-20):** Ein Bosskampf soll Entscheidungen verlangen, nicht nur
@@ -610,106 +613,127 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 
 ---
 
-## 6. Dungeons & Karten
-- **Weniger Gruppen (Lutz 2026-12-11, erneut 2026-12-19):** je Ebene 4 + 2 je Größenstufe, also
-  4–12 (`DungeonGenerator.GRUPPEN_BASIS`; bis 2026-12-19 6 + 2, bis 2026-12-11 8 + 2). XP, Gold und
-  Beute je Ebene bleiben (`DungeonGenerator.beute_faktor`); die normalen Kämpfe sind dafür zäher
-  (Abschnitt 5).
-- **Auftakt:** Auf der Startkarte stehen auf Ebene 1 und 2 nur 3 Gruppen mit entsprechend mehr Ertrag.
-- **Wiedereinstieg:** Wer eine Boss-Ebene erreicht hat, steigt nach einer Niederlage auf ihr wieder
-  ein (nur Karten im eigenen Lager).
+## 6. Haupt-Dungeon & Portale
+
+### Entscheidungen (Lutz 2026-12-21)
+1. **Ein endloser Haupt-Dungeon, für alle Spieler gleich.** Jede Ebene ergibt sich aus Welt-Seed und
+   Ebenen-Nummer. Es gibt keine Karten zum Sammeln und kein Lager.
+2. **Einstieg in der Stadt:** Das Gebäude „Dungeon-Tor“ fragt nach der Einstiegsebene („Einstiegsebene“,
+   nie „Einstiegstiefe“: „Tiefe“ meint die 10-Ebenen-Schritte). Möglich ist Ebene 1 und jede Ebene
+   direkt nach einem Boss, bis hinter den tiefsten besiegten.
+3. **Portal-Karten sind kurz:** 0 bis 3 Stufen über der Ebene des Portals, ohne Serie; das Item-Level
+   bleibt die Gegnerstufe.
+4. **Portale sind selten:** rund 10 % je normaler Ebene ab Ebene 4, je Lauf neu verteilt, ein
+   [E]-Ereignis. Tod in der Portal-Karte beendet den Lauf, Esc verlässt nur die Portal-Karte.
+5. **Alte Spielstände** werden umgerechnet, vorher entsteht eine Sicherungskopie.
+6. **Portale auch im Koop,** mit Abstimmung; der Host bestimmt den Einstieg.
+
+Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwert, den Lutz noch
+ändern kann.
+
+### Welt (`scripts/dungeon/haupt_dungeon.gd`)
+- **Reine Funktion:** `HauptDungeon.karte_fuer(ebene)` hängt nur an `WELT_SEED` und Ebenen-Index — kein
+  Spielerwert, kein globaler Zufall. Sie liefert eine flüchtige `DungeonCard` als Parametersatz der
+  Ebene; gespeichert wird nur der Index. Einzige Quelle im Spiel ist `GameState.ebenen_karte_bauen`
+  (setzt zusätzlich das Echo). Der Welt-Seed ist eine Konstante im Code *(Annahme)*.
+- **Gegnerstufe** *(Stützstellen von `KURVE`, nachgemessen am 2026-12-21)*: Zwei normale
+  Ebenen und ihre Boss-Ebene bilden einen Abschnitt mit einer Stufe. Ebene 1: 1 · 16: 8 · 31: 16 ·
+  61: 30 · 91: 43 · 121: 54 · 151: 64 · 226: 82 · 301: 95 · 346: 103 · 451: 119 · 601: 137 · 901: 164, dazwischen
+  linear, danach +1 Stufe je 5 Bosse. An ihr hängen Gegner, Größe, Gruppen, Truhen, Ereignisse, Item-Level
+  und Werkstoffe. `DungeonCard.stufe_fest` verhindert, dass Tiefe oder Rarität noch einmal dazukommen;
+  nur die dunkle Ebene legt eine Stufe drauf. **Messstand 2026-12-21** (`balance_sim.gd` mit `PFAD=1`,
+  ab Ebene 1 gespielt, vor jedem Abschnitt in die Stadt): Wer alle Gruppen bekämpft, liegt bis
+  Ebene 30 rund 2, danach meist 4 bis 7 Level über der Stufe und bleibt damit im Schnitt unter der
+  Überlegenheit (8); mit jeder zweiten Gruppe sind es 1 bis 5. Bosse fallen im ersten Versuch
+  meist zu 70 bis 100 %. Ab Ebene 301 steigt die Kurve seit dieser Messung steiler, vorher lag der
+  Vorsprung dort bei 7 bis 8.
+- **Blöcke zu 10 Ebenen** teilen sich Seed, Biom, Name und Elite-Merkmale (gewürfelt nach der
+  Anfangsstufe des Blocks, ab Gegnerstufe 3). **Biome** *(Annahme)*: 1–10 Wald, 11–20 Höhle, 21–30
+  Ruinen, 31–40 Krypta, 41–50 Höllenschlund, danach ein Wurf unter den auf der Anfangsstufe freigeschalteten Biomen (Wald 1,
+  Höhle 3, Ruinen 5, Krypta 7, Höllenschlund 20), nie zweimal dasselbe hintereinander.
+- **Name und Optik:** Präfix, Suffix und Seed wandeln die Optik je Block bzw. Portal-Karte ab
+  (STIL-3D.md 5b), der Ort im Namen neigt den Grundriss.
+- **Gleiche Welt überall:** Seeds im Weltinhalt gehen über `WeltHash` (nie Godots `hash()`), die
+  Zufallsströme bleiben `RandomNumberGenerator`. `HauptDungeon.pruefsumme()` fasst Kurve und
+  13 Beispiel-Ebenen zusammen. **Regel:** Wer `WELT_SEED`, `KURVE`, `WeltHash` oder eine Konstante des
+  Generators ändert, verändert die Welt aller Spieler — neue Prüfsumme im Test und
+  `Net.PROTOCOL_VERSION` + 1.
+
+### Lauf und Einstieg
+- **Einstieg:** `GameState.tiefste_ebene` (Index, immer ein Vielfaches von 3) ist der tiefste Einstieg;
+  erlaubt sind die Ebenen 1, 4, 7 … bis dorthin *(Annahme: bloßes Erreichen einer Boss-Ebene zählt
+  nicht)*. Vorgabe ist der tiefste Einstieg, dessen Stufe den Party-Schnitt nicht übersteigt
+  (`einstieg_vorgabe`). `start_run(ab_ebene)` heilt und würfelt den `run_seed`, an dem nur die Portale hängen.
+- **Auftakt:** Auf den Ebenen 1 und 2 stehen nur 3 Gruppen mit entsprechend mehr Ertrag.
+- **Rastlager** nach jedem Boss: „Weiter hinab“ ohne Heilung oder „Zurück in die Stadt“ (Lauf endet, Party
+  geheilt). Es zeigt die Bilanz des Laufs (`current_run["bilanz"]`): Kämpfe, XP, Gold, Items nach
+  Seltenheit, Mini-Medaillen, Materialien, Levelaufstiege, Dauer. Eine Belohnungskarte gibt es nicht.
 - **Nächstes Ziel sichtbar:** Die Dungeon-Kopfzeile nennt die nächste Boss-Ebene, der Level-Aufstieg
   die Klötze der nächsten Freischaltung.
-- **Karten** sind gespeicherte, wiederholbare Dungeons: Stufe = Gegnerlevel, Biom, Rarität
-  (5 Stufen), 0–2 Karten-Affixe (Reich, Bevölkert, Schatz, Elitär, Uralt, Gefährlich), fester
-  Seed. Legendäre Karten mit mitwachsendem Boss, Schatzkarten.
-- **Legacy-Boss (`DungeonCard.LEGACY_*`, Deckel 2026-12-21):** Jeder besiegte Boss der legendären
-  Karte (`times_completed`) macht ihre Bosse +2 Stufen stärker (`LEGACY_STUFEN_PRO_ABSCHLUSS`, Deckel
-  +40) und gibt ihm +15 % Beute (`loot_mult`: Gold, Fund- und Materialchance) und +10 % XP
-  (`LEGACY_BEUTE_PRO_ABSCHLUSS`, `LEGACY_XP_PRO_ABSCHLUSS`). Alles wächst nur bis
-  `LEGACY_BELOHNUNG_DECKEL` = 20 besiegten Bossen, dem Stand, an dem auch der Stufenbonus +40
-  erreicht (Beute ×4, XP ×3); danach bleibt der Boss, wie er ist. `legacy_beute_faktor()` und
-  `legacy_xp_faktor()` rechnen das, `EnemyFactory.make_encounter` setzt sie. Vorher (0,20 / 0,15 ohne
-  Deckel) stieg die Belohnung bei gleich starkem Boss unbegrenzt (100 Bosse: ×21 Beute, ×16 XP) und
-  ließ sich auf derselben Karte farmen. Der Beute-Deckel je Kampf (`FUND_DECKEL`) fängt das nicht ab:
-  Gold und Material wachsen mit `loot_mult` linear, und Teile mit Boss-, Regelbruch- oder
-  Wandel-Affix (`BeuteFilter.ist_besonders`) wandelt er nie in Gold um. Messung `balance_sim.gd`
-  mit `LEGACY=1` (Mittel über 24 Karten, Boss auf Ebene 3, Helden auf der Gegnerstufe): besondere
-  Teile je Boss bei 0 / 10 / 20 / 100 Bossen vorher 0,85 / 1,5 / 2,3 / 8,2, jetzt 0,85 / 1,35 / 1,9 /
-  1,9; Gold des Bosses auf Stufe 30 bei 100 Bossen vorher 80 000 (3,7 normale Kämpfe), jetzt
-  17 000 (0,8); XP-Anteil des Bosses am Abschnitt (Stufe 10) 74 % auf 47 %. Die Beute-Schritte sind
-  auf höchstens rund 2 besondere Teile je Boss am Deckel gewählt. Dass der Boss auf einer
-  niedrigen Karte schon bei 20 Bossen fast die Hälfte der Abschnitts-XP trägt, liegt am Stufenbonus
-  (+40 Stufen, XP wächst mit dem Gegnerlevel) und den Begleitern, nicht am XP-Faktor: ohne
-  ihn (gerechnet) bliebe der Anteil bei 37 %. Je Held bringt ein Boss auf dem eigenen Level am Deckel 3 bis 9 %
-  einer Stufe (Stufe 60 bis 10).
-- Nach einem Abschluss gibt es eine neue Karte (Stufe ±, steigt ~2,5 Stufen pro Lauf).
-- **Kartenlager:** 25 Plätze, gegen Gold erweiterbar (+5), Favoriten, Notizen, Archiv (15).
-- **Biome:** Wald ab 1, Höhle ab 3, Ruinen ab 5, Krypta ab 7, Höllenschlund ab 20 — alle bleiben im Pool.
-- **Höllenschlund** (2026-11-02, `Enums.Biome.INFERNAL` = 4, hinten angehängt): Endspiel-Biom der
-  Dämonen (Region +8 % HP, +8 % INT). Grundtypen: Klein-Dämon (auch weiter in der Krypta),
-  Dämonenjäger, Dämonenbeschwörer, neu Peiniger (Nachtjäger, ab Stufe 1, damit Wunsch-Karten
-  Gegner haben) und Aschekoloss (Stachelpanzer, ab Stufe 8, auch Boss mit Gefolge); Bosse
-  Dämonen-König und Aschekoloss (Boss-Beute aus dem Pool des Dämonen-Königs). Orte Schlund/
-  Krater/Kessel, eigene Musik (`hoelle`, `kampf_hoelle`), Werkstoffe Erz/Kristall beim Händler.
-  Eigener Biom-Wurf aus dem Karten-Seed (`CardFactory.SPAETE_BIOME`): die Würfelfolge der vier
-  Grund-Biome bleibt je Seed gleich, ab Stufe 20 wird etwa jede 5. Karte zum Höllenschlund.
-- **Karten-Varianten** (2026-11-02): Präfix, Suffix und Seed wandeln die Optik ab (STIL-3D.md 5b),
-  der Ort neigt den Grundriss — nur Anzeige bzw. nur neue Karten (`grundriss_version` 1).
-- **Ebenen:** Stufe 1–4 eine, je 4 Stufen eine mehr (max. 5) normale Ebenen. Dahinter liegt eine eigene
-  **Boss-Ebene** (seit 2026-10-24): ein 3 Felder breiter Gang (28 nach rechts, 10 nach oben, in Stufen) mündet in einen 9×9-Raum, in dem der Boss
-  steht. Sonst nichts darauf: keine Gegner, Truhen, Events, Tresor, Deko, kein Nachschub. 3 Ebenen = 3 normale + Boss-Ebene.
-  Optik (reine Darstellung, Grundriss unverändert): Arena mit Bodensiegel, Feuerschalen und Boss-Aura,
-  Fackeln und Banner im Gang (STIL-3D.md 5b).
-  Der Boss behält das Level der tiefsten normalen Ebene (`EnemyFactory.make_encounter` kappt den Ebenen-Bonus).
-  Die Figur im Raum ist immer der Boss des Kampfs (`EnemyFactory.boss_figur_id`, gleiche Stufe und Fallback).
-  Phasenwechsel (66 %/33 %): Beben, Aufglühen, Banner „Phase 2/3“ und eigener Klang, auch bei Co-op-Gästen.
-  Bosskampf-Optik (STIL-3D.md 7c): Boss-Banner als Letterbox (oben Name, unten Eigenheiten), die
-  Kampfhalle dunkelt ab, roter Spot auf dem Boss; jede Phase schlägt kurz hell auf und färbt die
-  Halle röter — reine Stimmung, nie eine Absichtsanzeige.
 - **Serie (Lutz 2026-11-12, `DungeonGenerator.SERIE_*`, `GameState.serie`):** Zahl der Bosse dieses
-  Laufs, nach denen die Party im Rastlager „Weiter hinab“ gewählt hat (`current_run["serie"]`,
-  gespeichert, alte Stände 0). Je Stufe +10 % XP und Beute (Gold, Item- und Material-Chance besiegter
-  Gegner, Gold aus Truhen, Tresor, Risiko-Truhe, Opferstein), Deckel +50 % ab Serie 5; gezählt wird
-  weiter. Unberührt: Medaillen, Runen, Boss-Affix-Chance, garantierte Boss-Items, Legacy.
-  Belohnungskarte: je Stufe fällt die schlechteste Kartenstufe weg, gerechnet ab der Gegnerstufe der
-  besiegten Boss-Ebene (ohne Serie wie bisher −2 bis +5 um die Kartenstufe); die Höchststufe bleibt
-  +5, die Seltenheit würfelt wie bisher. Ein Boss zählt nicht, wenn der stärkste Held im Kampf den
-  Gegnern der Ebene 8 oder mehr Level voraus war (`UEBERLEGEN_AB`; beim Bosssieg entschieden und als
-  `boss_zaehlt` im Lauf gemerkt) — die Serie bleibt dann stehen. Sie endet mit dem Lauf (Stadt,
-  Niederlage, Verlassen) und ruht im Co-op (kein Bonus, kein Chip, kein Zählen). Anzeige: HUD-Chip,
-  Zeile im Rastlager, im Sieg-Fenster und bei der Belohnungskarte; Niederlage und Verlassen nennen
-  das Ende. Bekannte Grenzen: Fenster-X im laufenden Bosskampf und eine Slot-Kopie sichern die
-  Serie; mit hoher Serie lässt sich auf einer Ebene beliebig lange weiterkämpfen (Nachschub).
-- **„Dungeon abgeschlossen!“** zeigt die Bilanz des Laufs (`current_run["bilanz"]`): Kämpfe, XP, Gold,
-  Items nach Seltenheit, Mini-Medaillen, Materialien, Level-Aufstiege, Dauer. Läufe aus älteren
-  Ständen: Teil-Bilanz ab dem Laden.
-  Erste Karten (Stufe 1–2) haben weder Eliten noch Boss-Merkmale noch Mimics.
-  3 Layouts (Höhlen, Räume, Tunnel), Größe 48×36 wachsend bis 88×76.
-- **Gegnerdichte:** Gruppen je Ebene siehe „Weniger Gruppen“, dazu Bevölkert +2 bzw. Weitläufig +2.
-  Ausgleich `DungeonGenerator.beute_faktor`: XP, Gold und Drop-Chancen normaler Gegner steigen so,
-  dass eine Ebene so viel abwirft wie früher mit 6 + Stufe + 2 je Größenstufe Gruppen, mindestens
-  wie mit 8 + 2 je Größenstufe (Faktor ×2 auf Stufe 1, ×2,5 auf 10, ×5,7 ab 54). Drop-Chancen über
-  100 % geben mehrere Drops. Bosse unverändert.
-- **Besondere Ebenen (`scripts/dungeon/ebenen_arten.gd`):** ab Ebene 4 etwa jede 6. normale Ebene
-  (fest je Karte, nie die Boss-Ebene): Schatzebene (dreifache Truhen, ein Drittel der Gruppen,
-  mindestens 2), Arena (drei Wellen mit 1 / 2 / 3 Gruppen; Treppe und Beute-Truhe erst nach der
+  Laufs, nach denen die Party im Rastlager „Weiter hinab“ gewählt hat (`current_run["serie"]`). Je Stufe
+  +10 % XP und Beute (Gold, Item- und Material-Chance besiegter Gegner, Gold aus Truhen, Tresor,
+  Risiko-Truhe, Opferstein), Deckel +50 % ab Serie 5; gezählt wird weiter. Unberührt: Medaillen,
+  Runen, Boss-Affix-Chance, garantierte Boss-Items, Echo. Ein Boss zählt nicht, wenn der stärkste Held
+  im Kampf den Gegnern der Ebene 8 oder mehr Level voraus war (`UEBERLEGEN_AB`; beim Bosssieg
+  entschieden und als `boss_zaehlt` im Lauf gemerkt) — die Serie bleibt dann stehen. Sie endet mit dem
+  Lauf (Stadt, Niederlage, Verlassen), wirkt nicht in Portal-Karten und ruht im Co-op (kein Bonus, kein
+  Chip, kein Zählen). Anzeige: HUD-Chip, Zeile im Rastlager und im Sieg-Fenster; Niederlage und
+  Verlassen nennen das Ende. Bekannte Grenzen: Fenster-X im laufenden Bosskampf und eine Slot-Kopie
+  sichern die Serie; mit hoher Serie lässt sich auf einer Ebene beliebig lange weiterkämpfen (Nachschub).
+
+### Ebenen
+- **Aufbau:** Jede dritte Ebene ist eine **Boss-Ebene**, jeder fünfte Boss (Ebene 15, 30 …) ein **großer
+  Boss** mit zwei weiteren Merkmalen und doppelter Beute. Normale Ebenen haben 3 Layouts (Höhlen,
+  Räume, Tunnel), Größe 48×36, alle 5 Stufen +10 in beide Richtungen bis 88×76.
+- **Boss-Ebene:** ein 3 Felder breiter Gang (28 nach rechts, 10 nach oben, in Stufen) mündet in einen
+  9×9-Raum, in dem der Boss steht. Sonst nichts darauf: keine Gegner, Truhen, Events, Tresor, Deko, kein
+  Nachschub. Optik (reine Darstellung): Arena mit Bodensiegel, Feuerschalen und Boss-Aura, Fackeln und
+  Banner im Gang (STIL-3D.md 5b). Die Figur im Raum ist immer der Boss des Kampfs
+  (`EnemyFactory.boss_figur_id`). Phasenwechsel (66 %/33 %): Beben, Aufglühen, Banner „Phase 2/3“ und
+  eigener Klang, auch bei Co-op-Gästen. Bosskampf-Optik (STIL-3D.md 7c): Boss-Banner als Letterbox
+  (oben Name, unten Eigenheiten), die Kampfhalle dunkelt ab, roter Spot auf dem Boss; jede Phase
+  schlägt kurz hell auf und färbt die Halle röter — reine Stimmung, nie eine Absichtsanzeige.
+- **Weniger Gruppen (Lutz 2026-12-11, erneut 2026-12-19):** je Ebene 4 bis 9, nach Größenstufe
+  (`GRUPPEN_BASIS` 4 + 4/3 je Stufe, gerundet), auf Portal-Karten mit Bevölkert oder Weitläufig +2. XP,
+  Gold und Drop-Chancen normaler Gegner steigen dafür so (`DungeonGenerator.beute_faktor`), dass eine
+  Ebene so viel abwirft wie früher mit 6 + Stufe + 2 je Größenstufe Gruppen, mindestens wie mit 8 + 2
+  je Größenstufe (Faktor ×2 auf Stufe 1, ×2,9 auf 10, ×7,6 ab 54). Drop-Chancen über 100 % geben
+  mehrere Drops. Bosse unverändert. Die normalen Kämpfe sind dafür zäher (Abschnitt 5).
+- **Erste Stufen:** Auf Stufe 1–2 gibt es weder Eliten noch Boss-Merkmale noch Mimics.
+- **Tiefe:** Alle 10 Ebenen beginnt eine neue Tiefe: dunkleres Licht und ab Tiefe 1 eine Kampfregel aus
+  Seed und Tiefe (`Sonderregeln.tiefen_regel_fuer`), nur Regeln mit erreichter Mindeststufe — im
+  Haupt-Dungeon also ab Stufe 15 (etwa ab Ebene 31). Der Pool hängt an der Stufe zu
+  Beginn der Tiefe, die Regel bleibt daher in der ganzen Tiefe dieselbe.
+- **Besondere Ebenen (`scripts/dungeon/ebenen_arten.gd`):** ab Ebene 4 etwa jede 6. normale Ebene (fest
+  je Ebene, nie die Boss-Ebene, nicht in Portal-Karten): Schatzebene (nie auf Einstiegsebenen, sonst
+  ließe sie sich beliebig oft leeren; dreifache Truhen, ein Drittel der
+  Gruppen, mindestens 2), Arena (drei Wellen mit 1 / 2 / 3 Gruppen; Treppe und Beute-Truhe erst nach der
   letzten), Labyrinth (halb so viele Gruppen, mindestens 3, große Truhe abseits), Dunkle Ebene
   (Gegner eine Stufe höher, Truhen eine Seltenheit besser).
+- **Höllenschlund** (2026-11-02, `Enums.Biome.INFERNAL` = 4, hinten angehängt): Endspiel-Biom der
+  Dämonen (Region +8 % HP, +8 % INT). Grundtypen: Klein-Dämon (auch weiter in der Krypta),
+  Dämonenjäger, Dämonenbeschwörer, Peiniger (Nachtjäger, ab Stufe 1) und Aschekoloss (Stachelpanzer, ab
+  Stufe 8, auch Boss mit Gefolge); Bosse Dämonen-König und Aschekoloss. Orte Schlund/Krater/Kessel,
+  eigene Musik (`hoelle`, `kampf_hoelle`), Werkstoffe Erz/Kristall beim Händler.
+- Anschleichen: ruhende Gegner sehen nur nach vorn (±110°) plus Hörradius.
+
+### Ereignisse
 - **Ereignisse:** 4 Schreine (Heilung, Mana, Kraft, Schutz), Opferstein (15 % HP je Held für Beute) — alle per [E];
-  Heil-/Manaschrein wirken nur, wenn jemandem HP/MP fehlen, sonst bleiben sie stehen (seit 2026-10-22),
+  Heil-/Manaschrein wirken nur, wenn jemandem HP/MP fehlen, sonst bleiben sie stehen,
   Risiko-Truhe (50 % Beute + Medaille, 50 % Mimic).
 - **Seltene Ereignisse (2026-11-02, `scripts/dungeon/dungeon_ereignisse.gd`):** eigener Würfel je Ebene.
-  Fahrender Händler (ab Stufe 3, 18 % je Ebene): 3–4 Tauschangebote nach Biom und Kartenstufe
+  Fahrender Händler (ab Gegnerstufe 3, 18 % je Ebene): 3–4 Tauschangebote nach Biom und Gegnerstufe
   (Werkstoff 3:2, Veredeln 4:1, Kräuter gegen Tränke, ab 10 manchmal Belebungselixier), je eines
-  einmal; Tränke gehen in freie Plätze der Helden-Inventare, sonst ist das Angebot gesperrt. Gefangener Held (ab Stufe 5, 6 % je Ebene): Wächter-Kampf (Gruppe der Ebene), danach
-  prozeduraler Held (Name, Werte nach Loadout, Ausrüstung Magisch–Episch) auf der Bank, Level =
-  Kartenstufe ≤ höchstes Party-Level; nicht bei 10 Helden. Beides nur im eigenen Spielstand.
+  einmal; Tränke gehen in freie Plätze der Helden-Inventare, sonst ist das Angebot gesperrt. Gefangener
+  Held (ab Stufe 5, 6 % je Ebene): Wächter-Kampf (Gruppe der Ebene), danach prozeduraler Held (Name,
+  Werte nach Loadout, Ausrüstung Magisch–Episch) auf der Bank, Level = Gegnerstufe ≤ höchstes
+  Party-Level; nicht bei 10 Helden. Dazu bewachte Truhe und Wunschbrunnen. Alle nur im eigenen Spielstand.
 - **Raststätte (Lutz 2026-11-13, `scripts/dungeon/raststaette.gd`, Fenster
   `scripts/ui/raststaette_fenster.gd`):** auf jeder normalen Ebene genau eine (nicht auf der
   Boss-Ebene), 3 bis 8 Wegfelder vor der Treppe, per [E]. Eigener Würfel je Ebene und hinten
-  angehängt (`EventType.RASTSTAETTE`): Layout, Gegner, Truhen und alte Ereignisse bestehender Karten
-  bleiben gleich (Prüfsumme im `dungeon_selftest`). Ein Ort mit mehreren Funktionen, je eine als
+  angehängt (`EventType.RASTSTAETTE`): Layout, Gegner, Truhen und die übrigen Ereignisse
+  hängen nicht an ihr. Ein Ort mit mehreren Funktionen, je eine als
   Reiter (`RaststaetteFenster.funktionen()`; eine weitere Funktion ist ein weiterer Eintrag). Heute:
   **Brauen** (alle Rezepte des Alchemisten aus `GameState.materials`; der Trank geht in das Inventar
   eines Helden nach Wahl, ein voller Held ist kein Ziel; Zutaten-Tränke des Allheilmittels kommen aus
@@ -718,21 +742,83 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   verbraucht und hat keinen eigenen Zustand im Spielstand. Kein echtes Licht (Licht-Pool), nur
   Lichtsäule und Bodenglühen wie jedes Ziel. Nur im eigenen Spielstand, nicht im Koop. Nicht zu
   verwechseln mit dem Rastlager (Bildschirm nach dem Boss).
-- **Besondere Dungeons (2026-10-17, `scripts/dungeon/sonderregeln.gd`):** ab Stufe 3 trägt eine Karte mit
-  8–25 % (nach Rarität) eine Sonderregel: Elementarsturm (alle Gegner ein Element, +25 % Beute),
+- **Tresor (Ebenen-Ziel):** ab Gegnerstufe 2 auf ~25 % der Ebenen (Portal-Karten mit Sonderregel 50 %,
+  mit Affix „Verschlossen“ immer), eigener Würfel. Ein Gegner der Ebene trägt den Schlüssel (schwebt über
+  ihm, zieht nicht weiter); Sieg über ihn = Schlüssel. Inhalt: episch (20 % legendär), 5× Truhen-Gold,
+  1 Mini-Medaille.
+
+### Portale und Portal-Karten (`dungeon_portale.gd`, `portal_karte.gd`)
+- **Portal:** 10 % je normaler Ebene ab Ebene 4, höchstens eins, mindestens 8 Wegfelder vom Start; nie
+  auf Boss-Ebenen, in Arenen oder in Portal-Karten. Ob und wo eins steht, hängt nur an (`run_seed`,
+  Ebene) und ist der letzte Schritt des Generators: Die Ebene selbst bleibt bei jedem gleich.
+- **Karte dahinter:** ebenfalls rein aus (`run_seed`, Ebene), daher zeigt die Rückfrage vor dem Betreten
+  dieselbe Karte. *(Annahmen:)* +0/+1/+2/+3 Stufen mit 40/30/20/10 %, ein anderes freigeschaltetes Biom
+  als die Haupt-Ebene (auf Stufe 2 die Höhle), 1 oder 2 normale Ebenen und eine Boss-Ebene, kein Echo.
+- **Rarität** (5 Stufen, legendär ab Stufe 4, rund 4 %): Magisch bis Legendär +1/+1/+2/+2 Gegnerstufen,
+  Beute ×1,15/1,3/1,6/2, XP ×1/1,15/1,3/1,5, bessere Truhen. **0–2 Karten-Affixe:** Reich, Bevölkert,
+  Schatzkammer, Elitär, Uralt, Gefährlich, Weitläufig, Verwinkelt, Verschlossen.
+- **Sonderregeln (2026-10-17, `scripts/dungeon/sonderregeln.gd`):** ab Stufe 3 trägt eine Portal-Karte mit
+  8–25 % (nach Rarität) eine Regel: Elementarsturm (alle Gegner ein Element, +25 % Beute),
   Totenreich (alle untot, +15 % HP, +30 % XP), Jagdgebiet (Elite-Anführer, Champions ×2, +40 % Beute),
   Riesenwuchs (≤ 2 pro Gruppe, +80 % HP/XP/Beute, +25 % Schaden), Manaflut (MP-Kosten ×0,5 für alle),
-  Schatzfieber (Truhen ×2, jede 4. ein Mimic).
+  Schatzfieber (Truhen ×2, jede 4. ein Mimic). Ab Stufe 50 +15 % Regel-Chance (+0,2 %/Stufe, höchstens
+  +30 %) und mit 25–45 % eine zweite Kampfregel (`sonderregel_2`).
 - **Kampfregeln (2026-11-02):** Ausweglos (kein Fliehen, +20 % Beute, ab 15), Wachsamkeit (Rundumsicht,
   kein Erstschlag, +15 % XP, ab 20), Polarität (Schwäche ×2, Resistenz ×0,25, +15 % Beute, +10 % XP,
   ab 25), Kampfrausch (kein Verteidigen, Konzentrieren +100 %/Zug bis +300 %, +20 % XP, ab 30),
   Versiegelte Taschen (keine Items im Kampf, +25 % XP, +15 % Beute, ab 35), Nachschub (Gefallene mit
-  40 % ersetzt, höchstens 2, nicht im Bosskampf, +15 % XP, ab 40). Ab Stufe 50 +15 % Regel-Chance
-  (+0,2 %/Stufe, höchstens +30 %) und mit 25–45 % eine zweite Kampfregel (`sonderregel_2`).
-- **Tresor (Ebenen-Ziel):** ab Stufe 2 auf ~25 % der Ebenen (Sonder-Dungeons 50 %), eigener Würfel. Ein
-  Gegner der Ebene trägt den Schlüssel (schwebt über ihm, zieht nicht weiter); Sieg über ihn = Schlüssel.
-  Inhalt: episch (20 % legendär), 5× Truhen-Gold, 1 Mini-Medaille.
-- Anschleichen: ruhende Gegner sehen nur nach vorn (±110°) plus Hörradius.
+  40 % ersetzt, höchstens 2, nicht im Bosskampf, +15 % XP, ab 40).
+  Sie kommen als Sonderregel einer Portal-Karte und als Regel der Tiefe im Haupt-Dungeon vor.
+- **Lauf-Stapel:** `portal_betreten` legt den Haupt-Lauf unverändert auf `current_run["stapel"]`
+  (höchstens einer), `portal_verlassen(abgeschlossen)` holt ihn zurück; beide heilen nicht. Danach ist das
+  Portal verbraucht, auch nach Esc. Ein Segen für den nächsten Kampf geht mit, hin wie zurück. `clear_run` im Portal beendet beide.
+- **Zugabe beim Abschluss** *(Annahme)*: Gold `Scaling.gold_preis(20, Stufe)` × Beute-Faktor der Rarität
+  und 2 Werkstoffe der Art, die Gegner des Bioms am häufigsten tragen (`GameState.portal_praemie`),
+  zusätzlich zur Boss-Beute. Esc gibt sie nicht.
+
+### Echo der Bosse (`GameState.echo`, `DungeonCard.LEGACY_*`) *(Annahme)*
+- Jeder gezählte Sieg über den Boss einer Haupt-Ebene macht ihn beim nächsten Mal stärker: +2 Stufen
+  (Deckel +40), +15 % Beute (`loot_mult`: Gold, Fund- und Materialchance), +10 % XP. Alles wächst nur bis
+  `LEGACY_BELOHNUNG_DECKEL` = 20 Siegen (Beute ×4, XP ×3); danach bleibt der Boss, wie er ist. Seine Items
+  tragen mit 20 statt 12 % einen Boss-Affix.
+- Ein Sieg zählt nur, wenn die Party der Stufe ohne Echo nicht 8 Level voraus ist. Das Echo ändert Stufe,
+  Beute und XP, nie Grundtyp, Element oder Merkmale des Bosses: Die Welt bleibt für alle gleich.
+  Portal-Bosse haben keins; im Koop gilt nur das des Hosts.
+- **Warum ein Deckel:** Ohne ihn stiege die Belohnung bei gleich starkem Boss unbegrenzt und ließe sich am
+  selben Boss farmen; der Beute-Deckel je Kampf (`FUND_DECKEL`) fängt das nicht ab, weil Gold und
+  Material linear mitwachsen und besondere Teile nie zu Gold werden. Messung mit
+  `balance_sim.gd` (dieselben Konstanten an 24 Einzelkarten statt am Haupt-Dungeon, Boss auf Ebene 3,
+  Helden auf der Gegnerstufe; am Haupt-Dungeon noch nicht nachgemessen): besondere Teile je
+  Boss bei 0 / 10 / 20 Siegen 0,85 / 1,35 / 1,9; Gold des Bosses auf Stufe 30 am Deckel 17 000 (0,8 normale
+  Kämpfe); XP-Anteil des Bosses am Abschnitt (Stufe 10) 47 %, davon 37 % allein durch die +40 Stufen.
+  Je Held bringt ein Boss auf dem eigenen Level am Deckel 3 bis 9 % einer Stufe (Stufe 60 bis 10).
+
+### Koop
+- **Protokoll 5:** Beim Verbinden vergleichen Host und Gast Protokoll und Welt-Prüfsumme; passt eine nicht,
+  wird der Beitritt abgelehnt. Der Haupt-Dungeon geht nie als Karte über die Leitung: Gäste bauen Ebenen
+  und Portal-Orte aus Ebene und `run_seed` selbst. Orte tragen eine **Ort-ID** (Haupt-Ebene = Index,
+  Portal = 1 000 000 + Nummer).
+- **Einstieg und Treppe:** Der Host wählt die Einstiegsebene, Gäste steigen dort ein, wo er steht. Die
+  Treppe nimmt ein Gast nur, wenn der Host auf derselben Ebene ist *(Annahme)*. Im Rastlager gibt es nur
+  „Zurück in die Stadt“.
+- **Portal:** Alle Spieler der Ebene stimmen ab, der Host muss dabei sein und würfelt die Karte. Solange er in
+  einer Portal-Karte ist, kann niemand neu beitreten. Vorzeitig zurück geht es nur gemeinsam: Der Host
+  fragt mit Esc, alle stimmen ab; Esc eines Gasts verlässt wie sonst den Dungeon des Hosts.
+- **Fortschritt der Gäste** *(Annahme)*: Wer den Boss einer Haupt-Ebene mitbesiegt, bekommt ihn für den eigenen
+  Einstieg gutgeschrieben, höchstens einen Abschnitt über dem eigenen Stand (`tiefste_ebene_gutschreiben`).
+
+### Spielstand und Migration (`stand_migration.gd`)
+- **Dateiversion 3:** neu `tiefste_ebene`, `echo`, `karten_alt`. Ein Haupt-Lauf speichert `run_seed` und
+  Ebene statt einer Karte, ein Portal seine Karte und den Stapel.
+- **Sicherung:** Bevor ein Slot mit älterer Version zum ersten Mal überschrieben wird, kopiert
+  `SaveManager.save` ihn nach `<Datei>.v<alt>.sicherung`; ohne Kopie wird nicht gespeichert.
+- **Umrechnung:** Jede Karte aus Lager und Archiv wird zu Gold nach Stufe und Rarität, seltene, epische und
+  legendäre geben Mini-Medaillen; Lager-Erweiterungen werden erstattet. `tiefste_ebene` folgt der höchsten
+  bewiesenen Stufe oder dem Party-Schnitt; der bloße Besitz einer hohen Karte zählt bis 5 Stufen über der
+  Party. Ein laufender Dungeon endet als „beendet“, die Party wird geheilt. Aufträge mit Wunsch-Karte geben
+  Gold. Die Rohdaten bleiben in `karten_alt` und `karten_alt_archiv` liegen, das Spiel liest sie nicht.
+- **Chronik:** `bosse` zählt Haupt- und Portal-Bosse, `hoechste_stufe` ist die höchste Stufe eines
+  besiegten Bosses, dazu `hoechste_ebene` und `portale`; `dungeons` ist ein eingefrorener Altwert ohne Anzeige.
 
 ---
 
@@ -746,13 +832,13 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   16 Verbrauchsgüter. Start und Ende eines Laufs heilen voll.
 - **Vorrat und Helden-Inventare (2026-11-12):** Kauf und Brauen füllen den Vorrat; mit in den Dungeon
   kommt nur, was die Helden tragen (10 Plätze je Held, siehe Feste Entscheidungen). Startausstattung
-  (3 Heiltränke, 1 Manatrank) beim ersten Helden. Spielstand: Felder `items` und `gepackt` je Held,
-  Dateiversion 2;
+  (3 Heiltränke, 1 Manatrank) beim ersten Helden. Spielstand: Felder `items` und `gepackt` je Held
+  (seit Dateiversion 2);
   ältere Stände behalten ihre Tränke im Vorrat, Überschuss und unbekannte IDs gehen in den Vorrat.
-  Co-op: Der Gast-Held bringt sein Inventar mit (Protokoll 3); der Host zieht Kampf-Items an der Kopie
+  Co-op: Der Gast-Held bringt sein Inventar mit; der Host zieht Kampf-Items an der Kopie
   ab und meldet es (`item_used`), der Gast zieht beim Original ab.
 - **Werkstoffe:** Erz/Leder/Kristall in 5 Stufen (Eisen, Stahl, Mithril, Adamant, Sternen), Drop-
-  Stufe nach Kartenstufe (ab 1/8/18/32/50); Kräuter; Runen (Boss, 25 %) garantieren beim Schmieden
+  Stufe nach Gegnerstufe (ab 1/8/18/32/50); Kräuter; Runen (Boss, 25 %) garantieren beim Schmieden
   Selten/Episch/Legendär.
 - **Schmiede:** Werkstoff + Item-Level + optionale Rune; Basis, Rarität, Affixe sind Zufall.
   Affixe neu würfeln (der gezielt gesetzte Affix bleibt, Boss-Affixe auch). Neun Reiter (Arten, Neu würfeln,
@@ -777,9 +863,10 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   Affix stehen (`Smith.reroll_wuerfelt`); gibt es nichts zu würfeln, ist der Knopf gesperrt.
   Spielstand: kein Versionssprung; ältere Spiele verlören nur die beiden Markierungen. Co-op: lokal je Spieler.
 - **Händler & Alchemist:** Tränke, Kräuter, Eisen-Werkstoffe, Ausrüstung gegen Gold (Art wählbar),
-  Brauen, 3 wechselnde Aufträge (Liefern, Jagen, Biom säubern; seit 2026-11-02 auch Grundtyp jagen,
+  Brauen, 3 wechselnde Aufträge (Liefern, Jagen, Boss eines Bioms ab Stufe N; seit 2026-11-02 auch Grundtyp jagen,
   Elite mit Merkmal, Eigenheit auslösen, bestimmter Boss eines Bioms ab Stufe N — Ziele aus den Biomen
-  um den Party-Schnitt).
+  um den Party-Schnitt). Bosse zählen im Haupt-Dungeon und in Portal-Karten. Belohnung: 60 % Gold,
+  40 % Materialien.
 - **Funde je Kampf (2026-12-20, `LootGenerator.funde_deckeln`):** in der Regel bleiben höchstens
   2 Teile Gegenstände, 3 bei Champion, güldenem Gegner oder Boss (die seltensten). Alle übrigen werden
   zum vollen Verkaufspreis Gold; Gewöhnliches ab Itemstufe 10 direkt. Nie umgewandelt werden
@@ -796,15 +883,17 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   (`BeuteZeile`); Truhen: Marken auf dem Namensschild, Karte 6 s am linken Rand.
 - **Boss-Mindestbeute:** alle Teile mindestens Magisch, eines mindestens Selten, beim großen Boss
   eines mindestens Episch (`LootGenerator.boss_mindestens`).
-- **Boss-Beute (2026-11-02, `BossBeute`):** statt Unikaten trägt jedes Boss-Item mit 12 % (Legacy 20 %)
+- **Boss-Beute (2026-11-02, `BossBeute`):** statt Unikaten trägt jedes Boss-Item mit 12 % (mit Echo 20 %)
   einen Boss-Affix aus dem Pool seines Bosses (je zwei: eigener Effekt wie Wut, Jäger, Steinhaut,
   Verschlingen, Opfergabe, Lebensraub, Regeneration, Rache — oder Rider/Rüstung/Attribut/MP),
   zusätzlich, auf beliebiger Basis, Name „… des Schleimgotts“, Deckel über die ganze Ausrüstung.
-- **Mini-Medaillen** (Truhen, Risiko-Truhen, Tresore, Bosse): Schmiede-Paket (3), Wunschkarte (5),
-  garantiert episches Item (8).
+- **Mini-Medaillen** (Truhen, Risiko-Truhen, Tresore, Bosse; nicht, wenn die Party 8 Level voraus ist):
+  Schmiede-Paket (3), garantiert episches Item (8).
 - **Medaillen-Stufen (2026-10-17, `MedaillenStufen`):** feste Belohnung je Stufe für insgesamt GESAMMELTE
-  Medaillen (`GameState.medaillen_gesamt`, Ausgeben zählt nicht): 5 Lager +5 · 10 Rune der Pracht ·
-  20 Schatzkarte · 30 Regelrune · 50 Rune der Legenden · 75 Lager +5 · 100 Regelrune, danach alle 50.
+  Medaillen (`GameState.medaillen_gesamt`, Ausgeben zählt nicht): 5 Goldbeutel · 10 Rune der Pracht ·
+  20 Materialbündel · 30 Regelrune · 50 Rune der Legenden · 75 Goldbeutel · 100 Regelrune, danach alle 50.
+  *(Annahme:)* Goldbeutel = `Scaling.gold_preis(60, Party-Schnitt)`, Materialbündel = 5 Stück der höchsten
+  Werkstoff-Stufe des Party-Schnitts.
 - **Bestiarium-Stufen (2026-11, `BestiariumStufen`):** je 5 entdeckte Grundtypen (die letzte bei allen
   33) eine feste Belohnung beim Händler: abwechselnd Mini-Medaillen (1/2/2/3) oder Gold (Wert von
   10 Kämpfen auf Party-Level, ×1/×2/×3) UND eine neue Rüstungsfarbe (7 Sonderfarben, kosmetisch,
@@ -830,7 +919,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   des Streifschusses (zweiter Gegner mit 30–48 % des Schadens; Preis: +15 % MP). Skill-Affixe mit
   Wandel-ID als `klotz_wirkung` (`Affix.ist_wandel`, Preis in `preis_art`/`preis_wert`), Bezüge
   `wandel:alle|einzel|heilung|bedacht` (`Skill.wandel_bezug`). Würfeln: ab Selten, 6 % je Platz
-  (`LootGenerator.WANDEL_ANTEIL`, eigener Wurf vor dem Skill-Wurf), ab Kartenstufe 10, Verlangsamen
+  (`LootGenerator.WANDEL_ANTEIL`, eigener Wurf vor dem Skill-Wurf), ab Gegnerstufe 10, Verlangsamen
   ab 20, Beschwörung ab 32; höchstens ein Wandel je Item (`Affix.konflikt`), höchstens zwei Arten
   wirken je Held (`Wandel.wirksame`; bei mehr: die ersten nach der Reihenfolge der Ausrüstungsplätze,
   gleiche Art einmal mit dem besten Wurf; die Item-Karte zeigt keine Zusatzmarke). Nur Helden: Gegner, Bosse und Beschwörungen erben nichts.
@@ -843,23 +932,24 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
 ---
 
 ## 8. Hub
-Hauptmenü mit Kartenlager, Stadt, Skill-Werkstatt, Ausrüstung, Lexikon; in der
-Ecke Co-op, Spielstände, Speichern, Optionen.
+Die Stadt ist ein begehbarer Platz: Dungeon-Tor, Taverne, Händler & Alchemist, Schmiede und Lagerfeuer
+(Skill-Werkstatt, Ausrüstung). Esc öffnet das Stadt-Menü mit Lexikon, Speichern und Hauptmenü.
 - **UI-Layout-Pass abgeschlossen (2026-11-01):** Hub-Bildschirme nutzen `Bildschirm.bauen`; das
   Hauptmenü dieselben Ränder (`Bildschirm.RAND`) mit dem Spiel-Loop als Holztafel-Spalte links
   (ohne Kopfzeile, es hat kein Zurück), rechts das Lagerfeuer-Diorama der eigenen Party
-  (Grafik-Paket 5, Look: STIL-3D.md 7e); Kampf-Ergebnisseiten (Host + Gast) und „Dungeon abgeschlossen“
+  (Grafik-Paket 5, Look: STIL-3D.md 7e); Kampf-Ergebnisseiten (Host + Gast) und das Rastlager
   sind `Bildschirm.fenster` mit `fenster_titel`. Fokus startet im Fenster und bleibt darin.
-- **Stadt** (ein Ort, drei Tabs): Taverne (Helden anlegen, Bank, Training gegen Gold), Händler &
-  Alchemist, Schmiede.
-- **Portal-Fenster:** zeigt den letzten Lauf (`GameState.letzter_lauf`, gespeichert: Karte, Stufe,
-  erreichte Ebene, Ausgang Boss besiegt/Niederlage/beendet, Serie, Bilanz) und den Knopf
-  Kartenlager; gab es noch keinen Lauf, geht es direkt ins Kartenlager. Einen laufenden Dungeon gibt
+- **Taverne:** Helden anlegen, Bank, Training gegen Gold.
+- **Einstiegsfenster am Dungeon-Tor:** zeigt den tiefsten besiegten Boss, den letzten Lauf
+  (`GameState.letzter_lauf`, gespeichert: Einstieg, erreichte Ebene, Ausgang Boss
+  besiegt/Niederlage/beendet, Serie, Portale, Bilanz) und zur gewählten Einstiegsebene Gegnerstufe,
+  Party-Schnitt und nächste Boss-Ebene. A/D auf dem Start-Knopf ändert die Ebene, dazu die Knöpfe „Ebene 1“ und
+  „Tiefster Einstieg (N)“; ohne besiegten Boss gibt es nur Ebene 1. Einen laufenden Dungeon gibt
   es in der Stadt nicht (verlassen ist verlassen, siehe Feste Entscheidungen). Die Kopftafel der
   Stadt zeigt keinen Party-Zustand.
 - **Werkstatt** (Skill-Bau) und **Training** (Waffen-Bäume, Meisterschaft, Wiedergeburt).
-- **Lexikon** (45 Einträge) mit Bestiarium (Fortschritt X/33, Element-Wissen) und Chronik (nur Zahlen,
-  keine Belohnung: Dungeons, Bosse, höchste Kartenstufe, Kämpfe, Gegner, gefallene Helden,
+- **Lexikon** (47 Einträge) mit Bestiarium (Fortschritt X/33, Element-Wissen) und Chronik (nur Zahlen,
+  keine Belohnung: Bosse, höchste Bossstufe, tiefste Ebene, Portal-Karten, Kämpfe, Gegner, gefallene Helden,
   Wiedergeburten, höchstes Level, Gold, Medaillen, Spielzeit; `GameState.chronik`).
 - Der Stadt-Knopf im Hub zählt Abholbares beim Händler: „Händler (2 abgebbar)“ = erfüllte Aufträge
   + erreichte Medaillen- und Bestiarium-Stufen (`GameState.abholbar_anzahl`).
@@ -878,7 +968,7 @@ Klassisches High Fantasy, Story bewusst minimal — der Fokus liegt auf Bauen, B
 - **Co-op: Gäste gleichgestellt (Lutz 2026-10-18, „sonst fühlen sie sich als Sklaven des Hosts“):**
   Truhen, Schreine, Opfersteine, Risiko-Truhen und Tresore pro Spieler (DQ9-Grotten, eigene Beute);
   Gäste nehmen Tränke aus dem Inventar ihres Helden; Flucht nur, wenn ALLE Spieler im selben Zug Fliehen
-  wählen; eigene Schatz-/Belohnungskarten und Boss-Medaillen; Bereit-Abstimmung für Treppe, Boss
+  wählen; eigene Boss-Medaillen; Bereit-Abstimmung für Treppe, Boss, Portal
   (Spieler der Ebene) und Verlassen durch den Host (alle im Dungeon). Mehrere Helden pro Gast: nicht gebaut.
 - **Musik bleibt prozedural (Lutz 2026-11):** keine CC0-Tracks. Statt dessen wird das Partitur-System
   ausgebaut (Kampf-Varianten je Biom, eigene Boss-Ebene, Sieg-Track nach dem Boss).
@@ -889,7 +979,7 @@ Klassisches High Fantasy, Story bewusst minimal — der Fokus liegt auf Bauen, B
 1. Dieses Dokument auf den Ist-Stand bringen, Säulen festlegen. ✔
 2. Eigene Verhaltensregeln je Gegnertyp (ohne Absichtsanzeige). ✔ (Eigenheiten)
 3. Weniger Gegner pro Ebene, dafür mehr XP und Beute je Gegner. ✔
-4. Besondere Dungeons: Karten mit Spielregel-Affixen und Nebenzielen pro Ebene. ✔ (Sonderregeln, Tresor)
+4. Besondere Dungeons: Spielregeln und Nebenziele pro Ebene. ✔ (Sonderregeln, Tresor)
 5. Medaillen-Stufen und Regelbrecher-Affixe (gezielt über die Schmiede erreichbar). ✔
 6. Spielrunde ab Neustart (2–3 h) mit Notizen — erst danach wieder Balance.
 7. Musik: prozedural ausgebaut statt CC0-Tracks (Biom-Kampftracks, Boss-Ebene, Sieg nach dem Boss). ✔

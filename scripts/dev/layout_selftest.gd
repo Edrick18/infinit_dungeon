@@ -17,8 +17,11 @@ extends SceneTree
 ##  • Dungeon-HUD: 4 Party-Karten (lange Namen, Koop-Gast) mit MP, Level,
 ##    allen Leiden und Punkte-Zeichen, dazu alle Chips samt Segen — nichts
 ##    überdeckt Tastenhinweise oder Minimap (DE + EN).
-##  • Rastlager: Party-Zeilen (lange Namen, alle Leiden) und die
-##    beschrifteten Knöpfe im Bild (DE + EN).
+##    Auch bei 130 % Oberfläche, in der Portal-Karte mit ihrem langen Chip.
+##  • Rastlager, Rückfragen (Dungeon verlassen, Portal-Karte verlassen, Portal
+##    betreten), Ergebnis der Portal-Karte und Einstiegsfenster der Stadt mit
+##    ihren längsten Texten: im Bild, Fokus im Fenster eingesperrt (DE + EN,
+##    100 % und 130 % Oberfläche).
 ##  • Scroll-Listen aller Hub-Bildschirme folgen dem Tastatur-Fokus.
 ##  • Item-Icons (Icon-Pass 2): Beute-Zeilen im Sieg-Fenster, wartende Teile
 ##    bei „Taschen voll“, Händler-Ausrüstung, Schmiede „Kann werden“ und die
@@ -48,7 +51,7 @@ func _initialize() -> void:
 	gs.slot_gesperrt = true
 	SaveManager.active_slot = 98
 	_rng.seed = 4711
-	for hinweis in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne"]:
+	for hinweis in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne", "portal"]:
 		gs.first_time(hinweis)
 	var waechter := FehlerWaechter.anmelden()
 	# Gemessen wird die ruhende Bühne (ohne Auftritt und Hüpfen).
@@ -65,6 +68,8 @@ func _initialize() -> void:
 	await _test_dungeon_hud(gs)
 	await _test_rastlager(gs)
 	await _test_verlassen_fenster(gs)
+	await _test_portal_fenster(gs)
+	await _test_einstiegsfenster(gs)
 	await _test_taverne_training(gs)
 	await _test_kampf_figuren(gs)
 	await _test_follow_focus()
@@ -220,6 +225,87 @@ func _stress(gs: Node) -> void:
 			held.item_einstecken(sorten[(h * 3 + i) % sorten.size()].id)
 
 
+## Größen der Oberfläche, bei denen die Fenster des Dungeons und des
+## Dungeon-Tors passen müssen (Optionen: bis 130 %).
+const GROESSEN: Array[float] = [1.0, 1.3]
+
+
+## Ein Fenster, das alles dahinter sperrt: seine Tafel liegt ganz im Bild, kein
+## Text und kein Knopf ragt hinaus oder über einen anderen Knopf, der Fokus
+## liegt auf einem Knopf darin und nichts dahinter ist mit der Tastatur
+## erreichbar. Rückgabe: die Verstöße (leer = in Ordnung).
+func _fenster_fehler(fenster: Control) -> Array[String]:
+	var fehler := _ausserhalb(fenster)
+	var bild := root.get_visible_rect().grow(1.0)
+	var tafel: Control = null
+	for kind in fenster.get_children():
+		if kind is PanelContainer:
+			tafel = kind
+	if tafel == null:
+		return ["keine Tafel"] as Array[String]
+	if not bild.encloses(tafel.get_global_rect()):
+		fehler.append("Tafel ragt hinaus %s aus %s" % [tafel.get_global_rect(), bild])
+	var knoepfe: Array[Button] = []
+	for knoten in fenster.find_children("*", "Button", true, false):
+		var knopf := knoten as Button
+		if not knopf.is_visible_in_tree():
+			continue
+		if not tafel.get_global_rect().grow(1.0).encloses(knopf.get_global_rect()):
+			fehler.append("Knopf „%s“ ragt aus der Tafel" % knopf.text)
+		for anderer in knoepfe:
+			if anderer.get_global_rect().grow(-1.0).intersects(knopf.get_global_rect()):
+				fehler.append("„%s“ liegt auf „%s“" % [knopf.text, anderer.text])
+		knoepfe.append(knopf)
+	var fokus := root.gui_get_focus_owner()
+	if not (fokus is Button and fenster.is_ancestor_of(fokus) and not (fokus as Button).disabled):
+		fehler.append("kein Fokus im Fenster (%s)" % fokus)
+	for knoten in root.find_children("*", "Control", true, false):
+		var c := knoten as Control
+		if c != fenster and not fenster.is_ancestor_of(c) and c.is_visible_in_tree() \
+				and c.focus_mode != Control.FOCUS_NONE:
+			fehler.append("dahinter erreichbar: %s" % c.get_path())
+	return fehler
+
+
+## Texte aller Labels bzw. Knöpfe eines Fensters.
+func _texte(fenster: Node, klasse := "Label") -> Array[String]:
+	var texte: Array[String] = []
+	for knoten in fenster.find_children("*", klasse, true, false):
+		if (knoten as Control).is_visible_in_tree():
+			texte.append(String(knoten.get("text")))
+	return texte
+
+
+## Zeilen aus `erwartet`, die im Fenster fehlen.
+func _fehlende(erwartet: Array[String], texte: Array[String]) -> Array[String]:
+	return erwartet.filter(func(zeile: String) -> bool: return zeile not in texte)
+
+
+## Enthält eine der Zeilen beide Teile?
+func _zeile_mit(texte: Array[String], teil_1: String, teil_2: String) -> bool:
+	return texte.any(func(t: String) -> bool: return t.contains(teil_1) and t.contains(teil_2))
+
+
+## Bilanz eines sehr langen Laufs: jede Zahl groß, jede Seltenheit dabei.
+## teilweise: mit dem Vermerk eines Laufs aus einem alten Spielstand.
+func _grosse_bilanz(teilweise := false) -> Dictionary:
+	var items := {}
+	for rarity: int in Enums.Rarity.values():
+		items[rarity] = 1234
+	return {"gold": 98765432, "xp": 87654321, "items": items, "medaillen": 345, "materialien": 6789,
+		"kaempfe": 1234, "level_auf": 456, "portale": 12, "start_s": -360000.0, "teilweise": teilweise}
+
+
+## Dungeon-Szene auf der angegebenen Haupt-Ebene, ohne Gegner und Nachschub.
+func _dungeon_laden() -> Node:
+	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(szene)
+	szene._enemies.clear()
+	szene._gegner_max = 0
+	await _bilder(4)
+	return szene
+
+
 func _test_fenster_rechteck() -> void:
 	print("Fenstermodus: Auflösung passt samt Rahmen in den nutzbaren Bereich:")
 	var settings = load("res://autoload/settings.gd")
@@ -275,9 +361,8 @@ func _test_haendler_fenster(gs: Node) -> void:
 	print("Fahrender Händler: Fenster passt ins Bild, Tastatur-Fokus:")
 	var angebote: Array = []
 	for s in 200:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = s
-		var karte := CardFactory.make_card(60, rng)
+		var karte := TestContent.karte(s, 60)
+		karte.biome = (s % Enums.Biome.size()) as Enums.Biome
 		var liste := DungeonEreignisse.angebote(karte, 0, 3)
 		if liste.size() > angebote.size():
 			angebote = liste
@@ -320,13 +405,12 @@ func _test_haendler_fenster(gs: Node) -> void:
 ## Der Händler zieht weiter, wenn alle Angebote getauscht sind.
 func _test_gefangener_szene(gs: Node) -> void:
 	print("Dungeon-Szene: Gefangener befreien, Händler zieht weiter:")
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 77
-	var karte := CardFactory.make_card(20, rng)
+	var karte := TestContent.karte(77, 20)
 	var run_vorher: Dictionary = gs.current_run
 	var party_vorher: Array = gs.party.duplicate()
 	var bank_vorher: Array = gs.reserve.duplicate()
-	gs.start_run(karte)
+	gs.start_run()
+	gs.current_run["card"] = karte
 	var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
 	root.add_child(szene)
 	szene._enemies.clear()
@@ -347,7 +431,7 @@ func _test_gefangener_szene(gs: Node) -> void:
 		and szene._floor_id(991) in gs.current_run["events_used"], "befreit: wartet auf der Bank, Ereignis verbraucht")
 	var neu: Combatant = gs.reserve.back()
 	_check(neu.level == clampi(karte.tier, 1, gs.highest_party_level()) and gs.party.size() <= HeroLibrary.MAX_PARTY_SIZE,
-		"Level nach Kartenstufe (%s Lv %d), Party bleibt höchstens 4" % [neu.display_name, neu.level])
+		"Level nach Gegnerstufe (%s Lv %d), Party bleibt höchstens 4" % [neu.display_name, neu.level])
 	# Händler: alle Angebote getauscht » Ereignis verbraucht.
 	var haendler := {"id": 992, "type": DungeonGenerator.EventType.HAENDLER, "pos": szene.player_pos}
 	szene._events.append(haendler)
@@ -395,7 +479,7 @@ func _test_raststaette(gs: Node) -> void:
 	var inventare: Array = []
 	for held: Combatant in gs.party:
 		inventare.append(held.items.duplicate())
-	gs.start_run(CardFactory.make_starter_card())
+	gs.start_run()
 	gs.materials.clear()
 	for id in MaterialLibrary.ids_der_art(&"kraut"):
 		gs.add_material(id, 999)
@@ -613,7 +697,8 @@ func _test_kampf_figuren(gs: Node) -> void:
 				f.is_boss = bool(teil[3])
 				feinde.append(f)
 		var mit_boss := bool(fall[1][0][3])
-		gs.start_run(load("res://scripts/dungeon/card_factory.gd").make_card(20, _rng))
+		gs.start_run()
+		gs.current_run["card"] = TestContent.karte(4711, 20)
 		gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": feinde, "ueberraschung": 0}
 		var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
 		root.add_child(szene)
@@ -773,8 +858,8 @@ func _kopfreihen_frei(szene: Node, feinde: Array[Combatant]) -> Array[String]:
 
 func _test_kampf_und_sieg(gs: Node) -> void:
 	print("Kampf mit 8 Gegnern, allen Tränken und allen Skill-Slots:")
-	var card: DungeonCard = load("res://scripts/dungeon/card_factory.gd").make_card(60, _rng)
-	gs.start_run(card)
+	gs.start_run()
+	gs.current_run["card"] = TestContent.karte(4711, 60)
 	for held: Combatant in gs.party:
 		held.xp = held.xp_to_next() - 1  # Aufstieg nach dem Sieg
 		var vorlage: Skill = held.skills[0]
@@ -788,7 +873,7 @@ func _test_kampf_und_sieg(gs: Node) -> void:
 	var feinde: Array[Combatant] = []
 	for id in [&"wolf", &"baer", &"troll", &"skelett", &"golem", &"mimic", &"spinne", &"golem"]:
 		var f: Combatant = EnemyFactory.build(EnemyLibrary.get_archetype(id), 3, _rng)
-		f.display_name = "Kartenhüter: " + f.display_name
+		f.display_name = "Strahlender " + f.display_name
 		f.loot_mult *= 8.0
 		feinde.append(f)
 	gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": feinde, "ueberraschung": 0}
@@ -1045,9 +1130,10 @@ func _test_dungeon_hud(gs: Node) -> void:
 		hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		root.add_child(hud)
 		var werte := {
-			"stufe": Loc.pick("Stufe %d", "Tier %d") % 100,
+			"stufe": Loc.pick("Gegnerstufe %d", "Enemy tier %d") % 100,
 			"ebene": DungeonGenerator.ebenen_text(299, true),
 			"ziel": DungeonGenerator.boss_ziel_text(298, false),
+			"portal": Loc.pick("Portal-Karte · zurück zu Ebene %d", "Portal map · back to floor %d") % 300,
 			"serie": DungeonGenerator.serien_chip(112),
 			"gegner": Loc.pick("Gegner %d", "Enemies %d") % 99,
 			"gold": "Gold %d" % 9999999,
@@ -1086,6 +1172,7 @@ func _test_dungeon_hud(gs: Node) -> void:
 		kurz["regel"] = ""
 		kurz["tresor"] = ""
 		kurz["segen"] = ""
+		kurz["portal"] = ""
 		hud.aktualisieren("Legendäre Kristallhöhle der Stürme", kurz, party)
 		await _bilder(2)
 		var zeilen := {}
@@ -1102,6 +1189,10 @@ func _test_dungeon_hud(gs: Node) -> void:
 		_check(serien_chip.is_visible_in_tree() and kopf.encloses(serien_chip.get_global_rect())
 			and serien_chip.text == DungeonGenerator.serien_chip(112),
 			"%s: Serien-Chip im Kopf („%s“)" % [sprache, serien_chip.text])
+		var portal_chip: Label = hud._chips["portal"]
+		_check(portal_chip.is_visible_in_tree() and kopf.encloses(portal_chip.get_global_rect())
+			and portal_chip.text == String(werte["portal"]) and portal_chip.size.x >= portal_chip.get_combined_minimum_size().x,
+			"%s: Portal-Chip im Kopf, nicht abgeschnitten („%s“)" % [sprache, portal_chip.text])
 		var innen := true
 		var marken_da := true
 		var namen_breite := INF
@@ -1118,6 +1209,7 @@ func _test_dungeon_hud(gs: Node) -> void:
 		_check(namen_breite >= 60.0, "%s: neben Level und Zeichen bleibt Platz für den Namen (%d px)" % [sprache, namen_breite])
 		hud.queue_free()
 		await _bilder(1)
+	await _test_hud_gross(party, regeln)
 	Loc.set_language(sprache_vorher)
 	party[3].remove_meta(&"guest_peer")
 	for i in party.size():
@@ -1127,141 +1219,346 @@ func _test_dungeon_hud(gs: Node) -> void:
 		party[i].statuses.clear()
 
 
-## Rastlager nach einem tiefen Boss: vier Party-Zeilen mit langen Namen,
-## dreistelligen Werten und allen Leiden, darunter beide Knöpfe mit ihrem
-## Zusatz zur Heilung — das Fenster wird breit, bleibt aber im Bild.
+## Dasselbe HUD bei 130 % Oberfläche, so voll, wie es im Spiel werden kann:
+## einmal die Portal-Karte (Portal-Chip, zwei Sonderregeln, Esc-Text mit der
+## Haupt-Ebene, keine Serie), einmal der Haupt-Dungeon (Serie, Tiefenregel,
+## „Portal entdeckt“).
+func _test_hud_gross(party: Array[Combatant], regeln: Array) -> void:
+	var minimap = load("res://scripts/ui/minimap.gd")
+	root.content_scale_factor = 1.3
+	await _bilder(2)
+	var bild := root.get_visible_rect()
+	var minimap_rect := Rect2(bild.size.x - minimap.MAX_GROESSE - 12.0, 12.0, minimap.MAX_GROESSE, minimap.MAX_GROESSE)
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		for im_portal in [true, false]:
+			var wer := "%s, 130 %%, %s" % [sprache, "Portal-Karte" if im_portal else "Haupt-Ebene"]
+			var hud = load("res://scripts/ui/dungeon_hud.gd").new()
+			hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			root.add_child(hud)
+			if im_portal:
+				hud.set_esc_text(Loc.pick("Zurück zu Ebene %d", "Back to floor %d") % 299)
+			var werte := {
+				"stufe": Loc.pick("Gegnerstufe %d", "Enemy tier %d") % 100,
+				"ebene": Loc.pick("Boss-Ebene %d/%d", "Boss floor %d/%d") % [3, 3] if im_portal else DungeonGenerator.ebenen_text(298, false),
+				"ziel": "" if im_portal else DungeonGenerator.boss_ziel_text(298, false),
+				"portal": Loc.pick("Portal-Karte · zurück zu Ebene %d", "Portal map · back to floor %d") % 299 if im_portal
+					else Loc.pick("Portal entdeckt", "Portal discovered"),
+				"serie": "" if im_portal else DungeonGenerator.serien_chip(112),
+				"gegner": Loc.pick("Gegner %d", "Enemies %d") % 99,
+				"gold": "Gold %d" % 9999999,
+				"regel": " · ".join(regeln.slice(0, 2 if im_portal else 1)),
+				"tresor": Loc.pick("Tresor: Schlüssel fehlt", "Vault: key missing"),
+				"segen": Loc.pick("Segen: %s", "Blessing: %s") % DungeonGenerator.segen_wirkung(&"segen_schutz"),
+			}
+			for i in 5:
+				hud.aktualisieren("Legendäre Kristallhöhle der Stürme", werte, party)
+				await _bilder(1)
+			var raus := _ausserhalb(hud)
+			var leiste := _hud_rect(hud._party_leiste)
+			var tasten := _hud_rect(hud._tasten)
+			var kopf := _hud_rect(hud._kopf)
+			_check(raus.is_empty() and bild.grow(1.0).encloses(leiste) and bild.grow(1.0).encloses(kopf),
+				"%s: alles im Bild %s" % [wer, raus.slice(0, 4)])
+			_check(not leiste.grow(2.0).intersects(tasten), "%s: Party-Karten vor den Tastenhinweisen (%s | %s)" % [wer, leiste, tasten])
+			_check(not leiste.intersects(kopf) and not leiste.intersects(minimap_rect) and not kopf.grow(2.0).intersects(minimap_rect),
+				"%s: Kopf, Minimap und Party-Karten getrennt (%s | %s)" % [wer, kopf, leiste])
+			var portal_chip: Label = hud._chips["portal"]
+			_check(portal_chip.is_visible_in_tree() and kopf.encloses(_hud_rect(portal_chip)) and portal_chip.text == String(werte["portal"]),
+				"%s: Portal-Chip im Kopf („%s“)" % [wer, portal_chip.text])
+			hud.queue_free()
+			await _bilder(1)
+	root.content_scale_factor = 1.0
+	await _bilder(2)
+
+
+## Rechteck samt eigener Skalierung des Knotens.
+func _hud_rect(c: Control) -> Rect2:
+	return Rect2(c.global_position, c.size * c.scale)
+
+
+## Lauf auf dieser Haupt-Ebene (Index); alle Einstiege bis dorthin sind frei.
+func _lauf_auf(gs: Node, ebene: int, run_seed := 0) -> void:
+	gs.tiefste_ebene = maxi(gs.tiefste_ebene, ebene - ebene % DungeonGenerator.BOSS_ALLE)
+	gs.start_run(ebene - ebene % DungeonGenerator.BOSS_ALLE, run_seed)
+	if int(gs.current_run["floor"]) != ebene:
+		gs.ebene_wechseln(ebene)
+
+
+## Party auf Level 100 mit allen Leiden (längste Party-Zeilen).
+func _party_leidend(party: Array[Combatant]) -> void:
+	for held in party:
+		held.level = 100
+		for status in Combatant.BLEIBENDE_DOTS:
+			held.add_status(status, -1, 12)
+
+
+## Rastlager nach einem tiefen Boss: neuer Rekord, Einstieg, Bilanz, vier
+## Party-Zeilen mit langen Namen und allen Leiden, zwei Zeilen zur Serie,
+## darunter beide Knöpfe mit ihrem Zusatz zur Heilung.
 func _test_rastlager(gs: Node) -> void:
 	print("Rastlager: Party-Zeilen mit langen Namen und allen Leiden, beschriftete Knöpfe:")
-	var karte := CardFactory.make_starter_card()  # Lagerkarte: der Knopf nennt den Einstieg
-	var karten_vorher: Array[DungeonCard] = gs.cards
 	var run_vorher: Dictionary = gs.current_run
-	var karten: Array[DungeonCard] = [karte]
-	gs.cards = karten
+	var tiefste_vorher: int = gs.tiefste_ebene
 	var party: Array[Combatant] = gs.party
 	var stufen: Array[int] = []
 	for held in party:
 		stufen.append(held.level)
 	var sprache_vorher := Loc.language
-	for sprache in ["de", "en"]:
-		Loc.set_language(sprache)
-		gs.start_run(karte, 299)  # Ebene 300: Boss-Ebene, dreistellig im Knopf
-		gs.current_run["boss_defeated"] = true
-		gs.boss_besiegt(karte, 299)  # wie der Kampf: Fortschritt gesichert, der Knopf nennt ihn
-		# Das höchste Fenster: Belohnungskarte mit Affixen, Kartenlager voll.
-		var belohnung := CardFactory.make_starter_card()
-		var affixe: Array[StringName] = [&"schatz", &"gefaehrlich"]
-		belohnung.card_affix_ids = affixe
-		gs.current_run["reward"] = belohnung
-		gs.current_run["reward_added"] = false
-		# Dazu die längsten Zeilen zur Serie: Der Boss zählt nicht, und die
-		# Rückkehr nennt das Ende einer dreistelligen Serie.
-		gs.current_run["serie"] = 112
-		gs.current_run["boss_zaehlt"] = false
-		for held in party:
-			held.level = 100
-			for status in Combatant.BLEIBENDE_DOTS:
-				held.add_status(status, -1, 12)
-		var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
-		root.add_child(szene)
-		await _bilder(4)
-		_check(szene._abschluss != null, "%s: Rastlager offen" % sprache)
-		if szene._abschluss != null:
-			var raus := _ausserhalb(szene._abschluss)
-			var zeilen := 0
-			var knoepfe := 0
-			var belohnung_zeilen := 0
-			var nennt_einstieg := false
-			for knoten in szene._abschluss.find_children("*", "Control", true, false):
-				if knoten is Label and (knoten as Label).text.begins_with(party[0].display_name.left(10)):
-					zeilen += 1
-				elif knoten is Label and ((knoten as Label).text.contains(belohnung.display_name)
-						or (knoten as Label).text.begins_with("★")
-						or (knoten as Label).text.begins_with(Loc.pick("Kartenlager voll", "Map storage full"))):
-					belohnung_zeilen += 1
-				elif knoten is Button:
-					knoepfe += 1
-					nennt_einstieg = nennt_einstieg or (knoten as Button).text.contains("301")
-			_check(zeilen == party.size() and knoepfe == 2 and raus.is_empty(),
-				"%s: %d Party-Zeilen und %d Knöpfe im Bild %s" % [sprache, zeilen, knoepfe, raus.slice(0, 4)])
-			_check(belohnung_zeilen == 3 and nennt_einstieg,
-				"%s: mit Belohnung, Affixen und „Kartenlager voll“ (%d Zeilen), Knopf nennt Ebene 301" % [sprache, belohnung_zeilen])
-			var serien_zeilen: Array[String] = szene.rastlager_serie_zeilen()
-			var knopf_oben := INF
-			for knoten in szene._abschluss.find_children("*", "Button", true, false):
-				knopf_oben = minf(knopf_oben, (knoten as Button).get_global_rect().position.y)
-			var serie_da := 0
-			for knoten in szene._abschluss.find_children("*", "Label", true, false):
-				var label := knoten as Label
-				if label.text in serien_zeilen and label.get_global_rect().end.y <= knopf_oben \
-						and root.get_visible_rect().encloses(label.get_global_rect()):
-					serie_da += 1
-			_check(serien_zeilen.size() == 2 and serie_da == 2 and serien_zeilen[0].contains("112") and serien_zeilen[1].contains("112"),
-				"%s: zwei Zeilen zur Serie über den Knöpfen und im Bild („%s“)" % [sprache, serien_zeilen[0]])
-		szene.queue_free()
-		await _bilder(2)
+	for groesse in GROESSEN:
+		root.content_scale_factor = groesse
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			var wer := "%s, %d %%" % [sprache, roundi(groesse * 100.0)]
+			gs.tiefste_ebene = 297
+			_lauf_auf(gs, 299)  # Ebene 300: Boss-Ebene, dreistellig im Knopf
+			gs.current_run["bilanz"] = _grosse_bilanz()
+			gs.current_run["boss_defeated"] = true
+			gs.boss_besiegt(299)  # wie der Kampf: der Einstieg ist gesichert
+			# Die längsten Zeilen zur Serie: Der Boss zählt nicht, und die
+			# Rückkehr nennt das Ende einer dreistelligen Serie.
+			gs.current_run["serie"] = 112
+			gs.current_run["boss_zaehlt"] = false
+			_party_leidend(party)
+			var szene := await _dungeon_laden()
+			_check(szene._abschluss != null, "%s: Rastlager offen" % wer)
+			if szene._abschluss != null:
+				var fehler := _fenster_fehler(szene._abschluss)
+				_check(fehler.is_empty(), "%s: Fenster im Bild, Fokus eingesperrt %s" % [wer, fehler.slice(0, 5)])
+				var texte := _texte(szene._abschluss)
+				var knoepfe := _texte(szene._abschluss, "Button")
+				var zeilen := 0
+				for held in party:
+					for text in texte:
+						if text.begins_with(held.display_name):
+							zeilen += 1
+							break
+				_check(zeilen == party.size() and knoepfe == ([
+					Loc.pick("Weiter hinab (Ebene 301) — ohne Heilung", "Descend further (floor 301) — no healing"),
+					Loc.pick("Zurück in die Stadt — Party wird geheilt", "Back to town — party is healed")] as Array[String]),
+					"%s: %d Party-Zeilen, beide Knöpfe %s" % [wer, zeilen, knoepfe])
+				var erwartet: Array[String] = [Loc.pick("Boss der Ebene 300 besiegt.", "Boss of floor 300 defeated."),
+					Loc.pick("Neuer tiefster Boss.", "New deepest boss."),
+					Loc.pick("Einstieg bis Ebene 301 möglich.", "Entry up to floor 301 available.")]
+				erwartet.append_array(szene.rastlager_serie_zeilen())
+				var fehlend := _fehlende(erwartet, texte)
+				_check(erwartet.size() == 5 and erwartet[3].contains("112") and erwartet[4].contains("112") and fehlend.is_empty(),
+					"%s: Boss, Rekord, Einstieg und zwei Zeilen zur Serie — fehlend: %s" % [wer, fehlend])
+			szene.queue_free()
+			await _bilder(2)
+	root.content_scale_factor = 1.0
 	Loc.set_language(sprache_vorher)
 	for i in party.size():
 		party[i].level = stufen[i]
 		party[i].statuses.clear()
 	gs.current_run = run_vorher
-	gs.cards = karten_vorher
+	gs.tiefste_ebene = tiefste_vorher
+	await _bilder(2)
 
 
-## Rückfrage „Dungeon verlassen?“ (Esc) mit allen Zeilen: Karte bleibt,
-## Wiedereinstieg, Ende einer dreistelligen Serie, Heilung — beide Knöpfe im
-## Bild, der Vorfokus auf „Zurück“.
+## Rückfrage nach Esc. Im Haupt-Dungeon mit allen Zeilen: was bleibt,
+## Wiedereinstieg, Ende einer dreistelligen Serie, Heilung. In der Portal-Karte
+## endet nur sie. Vorfokus auf „Zurück“.
 func _test_verlassen_fenster(gs: Node) -> void:
-	print("Dungeon verlassen: Rückfrage mit Serie und Wiedereinstieg:")
-	var karte := CardFactory.make_starter_card()
-	karte.fortschritt_ebene = 299
-	var karten_vorher: Array[DungeonCard] = gs.cards
+	print("Dungeon verlassen: Rückfrage im Haupt-Dungeon und in der Portal-Karte:")
 	var run_vorher: Dictionary = gs.current_run
-	var karten: Array[DungeonCard] = [karte]
-	gs.cards = karten
+	var tiefste_vorher: int = gs.tiefste_ebene
 	var esc := InputEventKey.new()
 	esc.keycode = KEY_ESCAPE
 	esc.pressed = true
 	var sprache_vorher := Loc.language
-	for sprache in ["de", "en"]:
-		Loc.set_language(sprache)
-		gs.start_run(karte, 300)
-		gs.current_run["serie"] = 112
-		var szene: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
-		root.add_child(szene)
-		await _bilder(4)
-		szene._unhandled_input(esc)
-		await _bilder(3)
-		_check(szene.verlassen_offen(), "%s: Esc öffnet die Rückfrage" % sprache)
-		if szene.verlassen_offen():
-			var fenster: Control = szene._verlassen_fenster
-			var raus := _ausserhalb(fenster)
-			var texte: Array[String] = []
-			for label in fenster.find_children("*", "Label", true, false):
-				texte.append((label as Label).text)
-			var knoepfe: Array = fenster.find_children("*", "Button", true, false)
-			var fehlend: Array[String] = []
-			for zeile: String in gs.lauf_ende_zeilen():
-				if zeile not in texte:
-					fehlend.append(zeile)
-			_check(gs.lauf_ende_zeilen().size() == 4 and fehlend.is_empty() and raus.is_empty(),
-				"%s: vier Zeilen (Karte bleibt, Wiedereinstieg, Serie endet, Heilung) im Bild %s %s" % [sprache, fehlend, raus.slice(0, 3)])
-			_check(knoepfe.size() == 2 and root.gui_get_focus_owner() == knoepfe[0]
-				and (knoepfe[0] as Button).text == Loc.pick("Zurück (Esc)", "Back (Esc)")
-				and (knoepfe[1] as Button).text == Loc.pick("Dungeon verlassen", "Leave the dungeon"),
-				"%s: zwei Knöpfe, der Vorfokus liegt auf „Zurück“" % sprache)
-			# Der Fokus bleibt im Fenster: Dahinter ist nichts mit der Tastatur erreichbar.
-			var dahinter := 0
-			for knoten in szene.find_children("*", "BaseButton", true, false):
-				var c := knoten as Control
-				if not fenster.is_ancestor_of(c) and c.is_visible_in_tree() and c.focus_mode != Control.FOCUS_NONE:
-					dahinter += 1
-			_check(dahinter == 0 and (knoepfe[1] as Control).focus_mode != Control.FOCUS_NONE,
-				"%s: beide Knöpfe mit der Tastatur erreichbar, nichts dahinter (%d)" % [sprache, dahinter])
-		szene.queue_free()
-		await _bilder(2)
+	for groesse in GROESSEN:
+		root.content_scale_factor = groesse
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			for im_portal in [false, true]:
+				var wer := "%s, %d %%, %s" % [sprache, roundi(groesse * 100.0), "Portal-Karte" if im_portal else "Haupt-Dungeon"]
+				gs.tiefste_ebene = 300
+				_lauf_auf(gs, 300)
+				gs.current_run["serie"] = 112
+				var erwartet: Array[String] = gs.lauf_ende_zeilen()
+				var titel := Loc.pick("Dungeon verlassen?", "Leave the dungeon?")
+				var gehen := Loc.pick("Dungeon verlassen", "Leave the dungeon")
+				if im_portal:
+					gs.portal_betreten(TestContent.portal_karte(95, 3), 1, 300)
+					erwartet = [Loc.pick("Die Portal-Karte endet. XP und Beute bleiben.", "The portal map ends. XP and loot are kept."),
+						Loc.pick("Rückkehr zu Ebene 301, ohne Heilung.", "Return to floor 301, no healing.")]
+					titel = Loc.pick("Portal-Karte verlassen?", "Leave the portal map?")
+					gehen = Loc.pick("Portal-Karte verlassen", "Leave the portal map")
+				var szene := await _dungeon_laden()
+				szene._unhandled_input(esc)
+				await _bilder(3)
+				_check(szene.verlassen_offen(), "%s: Esc öffnet die Rückfrage" % wer)
+				if szene.verlassen_offen():
+					var fenster: Control = szene._verlassen_fenster
+					var texte := _texte(fenster)
+					var fehlend := _fehlende(erwartet, texte)
+					_check(erwartet.size() == (2 if im_portal else 4) and fehlend.is_empty() and titel in texte
+						and texte.size() == erwartet.size() + 1, "%s: Titel und genau diese Zeilen — fehlend: %s" % [wer, fehlend])
+					var fehler := _fenster_fehler(fenster)
+					_check(fehler.is_empty(), "%s: Fenster im Bild, Fokus eingesperrt %s" % [wer, fehler.slice(0, 5)])
+					var knoepfe := _texte(fenster, "Button")
+					var fokus := root.gui_get_focus_owner() as Button
+					_check(knoepfe == ([Loc.pick("Zurück (Esc)", "Back (Esc)"), gehen] as Array[String])
+						and fokus != null and fokus.text == knoepfe[0], "%s: Vorfokus auf „Zurück“ %s" % [wer, knoepfe])
+				szene.queue_free()
+				await _bilder(2)
+	root.content_scale_factor = 1.0
 	Loc.set_language(sprache_vorher)
 	gs.current_run = run_vorher
-	gs.cards = karten_vorher
+	gs.tiefste_ebene = tiefste_vorher
+	await _bilder(2)
+
+
+## Rückfrage vor dem Portal und Ergebnis der Portal-Karte: die Portal-Karte mit
+## den längsten Affix- und Regeltexten aus vielen Läufen, große Bilanz, Party
+## mit langen Namen und allen Leiden.
+func _test_portal_fenster(gs: Node) -> void:
+	print("Portal: Rückfrage und Ergebnisfenster mit langen Texten:")
+	const EBENE := 298  # Ebene 299: normale Ebene, Rückweg dreistellig
+	var run_vorher: Dictionary = gs.current_run
+	var tiefste_vorher: int = gs.tiefste_ebene
+	var party: Array[Combatant] = gs.party
+	var stufen: Array[int] = []
+	for held in party:
+		stufen.append(held.level)
+	# Der Lauf, dessen Portal-Karte am meisten zu sagen hat.
+	var bester := 0
+	var laenge := -1
+	for run_seed in range(1, 3000):
+		if not DungeonPortale.hat_portal(EBENE, run_seed):
+			continue
+		var karte := PortalKarte.fuer_portal(run_seed, EBENE)
+		var text := "".join(CardFactory.affix_texte(karte)) + Sonderregeln.zeile(karte)
+		if text.length() > laenge:
+			laenge = text.length()
+			bester = run_seed
+	_check(laenge > 100, "Portal-Karte mit langen Affixen und Regeln gefunden (Lauf %d, %d Zeichen)" % [bester, laenge])
+	var sprache_vorher := Loc.language
+	for groesse in GROESSEN:
+		root.content_scale_factor = groesse
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			var wer := "%s, %d %%" % [sprache, roundi(groesse * 100.0)]
+			_lauf_auf(gs, EBENE, bester)
+			_party_leidend(party)
+			var ziel := PortalKarte.fuer_portal(bester, EBENE)
+			var szene := await _dungeon_laden()
+			var portale: Array = szene._events.filter(func(e: Dictionary) -> bool:
+				return e["type"] == DungeonGenerator.EventType.PORTAL)
+			_check(portale.size() == 1, "%s: ein Portal auf der Ebene" % wer)
+			if portale.size() == 1:
+				szene._portal_fragen(portale[0])
+				await _bilder(3)
+				_check(szene.portal_offen(), "%s: Rückfrage offen" % wer)
+				if szene.portal_offen():
+					var fenster: Control = szene._portal_fenster
+					var fehler := _fenster_fehler(fenster)
+					_check(fehler.is_empty(), "%s: Rückfrage im Bild, Fokus eingesperrt %s" % [wer, fehler.slice(0, 5)])
+					var erwartet: Array[String] = [Loc.pick("Portal betreten?", "Enter the portal?"),
+						CardFactory.karten_kopf(ziel), "  ·  ".join(CardFactory.affix_texte(ziel)), Sonderregeln.zeile(ziel),
+						Loc.pick("Die Party wird nicht geheilt.", "The party is not healed."),
+						Loc.pick("Rückkehr zu Ebene 299. Eine Niederlage beendet den ganzen Lauf.",
+							"Return to floor 299. A defeat ends the whole run.")]
+					var texte := _texte(fenster)
+					var fehlend := _fehlende(erwartet, texte)
+					var stufe_text := Loc.pick("Gegnerstufe %d", "Enemy tier %d") % DungeonGenerator.gegner_stufe(ziel, ziel.portal_ebenen)
+					_check(fehlend.is_empty() and _zeile_mit(texte, stufe_text, CardFactory.biome_name(ziel.biome)),
+						"%s: Karte, Stufe, Biom, Affixe, Regel, Heilung und Rückweg — fehlend: %s" % [wer, fehlend])
+					var knoepfe := _texte(fenster, "Button")
+					var fokus := root.gui_get_focus_owner() as Button
+					_check(knoepfe == ([Loc.pick("Zurück (Esc)", "Back (Esc)"), Loc.pick("Portal betreten", "Enter the portal")] as Array[String])
+						and fokus != null and fokus.text == knoepfe[0], "%s: Vorfokus auf „Zurück“ %s" % [wer, knoepfe])
+			szene.queue_free()
+			await _bilder(2)
+			# Der Portal-Boss ist besiegt: das Ergebnisfenster.
+			_check(gs.portal_betreten(ziel, 1, EBENE), "%s: Portal betreten" % wer)
+			gs.ebene_wechseln(ziel.portal_ebenen)
+			gs.current_run["boss_defeated"] = true
+			gs.current_run["bilanz"] = _grosse_bilanz()
+			szene = await _dungeon_laden()
+			_check(szene._abschluss != null, "%s: Ergebnisfenster offen" % wer)
+			if szene._abschluss != null:
+				var fehler := _fenster_fehler(szene._abschluss)
+				_check(fehler.is_empty(), "%s: Ergebnis im Bild, Fokus eingesperrt %s" % [wer, fehler.slice(0, 5)])
+				var texte := _texte(szene._abschluss)
+				var praemie: Dictionary = gs.portal_praemie(ziel)
+				var fehlend := _fehlende([Loc.pick("Portal-Karte abgeschlossen", "Portal map completed"),
+					CardFactory.karten_kopf(ziel), Loc.pick("Die Party wird nicht geheilt.", "The party is not healed.")] as Array[String], texte)
+				_check(fehlend.is_empty() and _zeile_mit(texte, "+%d" % int(praemie["gold"]), MaterialLibrary.display_name(praemie["material_id"])),
+					"%s: Titel, Karte und Abschlussprämie — fehlend: %s" % [wer, fehlend])
+				var knoepfe := _texte(szene._abschluss, "Button")
+				_check(knoepfe == ([Loc.pick("Zurück zu Ebene 299", "Back to floor 299")] as Array[String]),
+					"%s: ein Knopf zurück %s" % [wer, knoepfe])
+			szene.queue_free()
+			await _bilder(2)
+	root.content_scale_factor = 1.0
+	Loc.set_language(sprache_vorher)
+	for i in party.size():
+		party[i].level = stufen[i]
+		party[i].statuses.clear()
+	gs.current_run = run_vorher
+	gs.tiefste_ebene = tiefste_vorher
+	await _bilder(2)
+
+
+## Einstiegsfenster am Dungeon-Tor: dreistellige Ebenen, Auswahl und ein
+## langer letzter Lauf. Der Lauf steckt in der Scroll-Liste, Start, Vorschau,
+## Sprünge und Zurück bleiben im Bild.
+func _test_einstiegsfenster(gs: Node) -> void:
+	print("Einstiegsfenster der Stadt mit langem letzten Lauf:")
+	var run_vorher: Dictionary = gs.current_run
+	var tiefste_vorher: int = gs.tiefste_ebene
+	var letzter_vorher: Dictionary = gs.letzter_lauf
+	gs.current_run = {}
+	gs.tiefste_ebene = 300
+	gs.letzter_lauf = {"einstieg": 298, "ebene": 300, "ausgang": gs.AUSGANG_NIEDERLAGE, "serie": 112,
+		"bilanz": _grosse_bilanz(true), "ende_s": 0.0, "portale": 12}
+	var sprache_vorher := Loc.language
+	for groesse in GROESSEN:
+		root.content_scale_factor = groesse
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			var wer := "%s, %d %%" % [sprache, roundi(groesse * 100.0)]
+			var stadt: Node = load("res://scenes/hub/stadt.tscn").instantiate()
+			root.add_child(stadt)
+			await _bilder(4)
+			stadt._betreten(&"portal")
+			await _bilder(4)
+			_check(stadt.eigenes_fenster_offen(), "%s: Fenster offen" % wer)
+			if stadt.eigenes_fenster_offen():
+				stadt._einstieg_setzen(300)
+				await _bilder(3)
+				var fenster: Control = stadt._fenster
+				var fehler := _fenster_fehler(fenster)
+				_check(fehler.is_empty(), "%s: Fenster im Bild, Fokus eingesperrt %s" % [wer, fehler.slice(0, 5)])
+				var texte := _texte(fenster)
+				var erwartet: Array[String] = [Loc.pick("Dungeon-Tor", "Dungeon Gate"),
+					Loc.pick("Tiefster besiegter Boss: Ebene 300", "Deepest boss defeated: floor 300"), stadt.einstieg_vorschau_text(300)]
+				erwartet.append_array(stadt.portal_zeilen())
+				var fehlend := _fehlende(erwartet, texte)
+				_check(fehlend.is_empty() and erwartet.size() >= 9, "%s: tiefster Boss, letzter Lauf und Vorschau — fehlend: %s" % [wer, fehlend])
+				var knoepfe := _texte(fenster, "Button")
+				_check(knoepfe == (["‹", Loc.pick("Betreten ab Ebene 301", "Enter from floor 301"), "›", Loc.pick("Ebene 1", "Floor 1"),
+					Loc.pick("Tiefster Einstieg (301)", "Deepest entry (301)"), Loc.pick("Zurück (Esc)", "Back (Esc)")] as Array[String]),
+					"%s: alle Knöpfe da %s" % [wer, knoepfe])
+				# Nur der letzte Lauf darf scrollen; Vorschau und Knöpfe stehen frei.
+				var in_liste := 0
+				for knoten in fenster.find_children("*", "Button", true, false):
+					in_liste += 1 if _scroll_vorfahr(knoten) != null else 0
+				var listen := fenster.find_children("*", "ScrollContainer", true, false)
+				_check(in_liste == 0 and _scroll_vorfahr(stadt._einstieg_vorschau) == null and listen.size() == 1
+					and (listen[0] as ScrollContainer).follow_focus and (listen[0] as Control).size.y >= 40.0,
+					"%s: nur die Zeilen des Laufs liegen in der Scroll-Liste (%d px hoch)" % [wer,
+					int((listen[0] as Control).size.y) if not listen.is_empty() else 0])
+			stadt.queue_free()
+			await _bilder(2)
+	root.content_scale_factor = 1.0
+	Loc.set_language(sprache_vorher)
+	gs.current_run = run_vorher
+	gs.tiefste_ebene = tiefste_vorher
+	gs.letzter_lauf = letzter_vorher
+	await _bilder(2)
 
 
 ## Taverne: Trainingspreis nach Wiedergeburten. Der Aufpreis steht als Zeile
@@ -1375,8 +1672,7 @@ func _training_knopf(zeile: Node) -> Button:
 
 func _test_follow_focus() -> void:
 	print("Scroll-Listen folgen dem Tastatur-Fokus (WASD erreicht alles):")
-	for pfad in ["res://scenes/hub/shop_scene.tscn", "res://scenes/hub/card_storage.tscn",
-			"res://scenes/hub/tavern.tscn", "res://scenes/hub/lexicon.tscn",
+	for pfad in ["res://scenes/hub/shop_scene.tscn", "res://scenes/hub/tavern.tscn", "res://scenes/hub/lexicon.tscn",
 			"res://scenes/workshop/training.tscn", "res://scenes/workshop/skill_workshop.tscn",
 			"res://scenes/inventory/inventory_scene.tscn"]:
 		var szene: Node = load(pfad).instantiate()
@@ -1396,7 +1692,7 @@ func _test_follow_focus() -> void:
 
 
 func _test_haendler_schmiede_icons() -> void:
-	print("Icons bei Händler (Ausrüstung, gekaufte Karte) und Schmiede („Kann werden“, Ergebnis):")
+	print("Icons bei Händler (Ausrüstung) und Schmiede („Kann werden“, Ergebnis):")
 	var shop: Node = load("res://scenes/hub/shop_scene.tscn").instantiate()
 	root.add_child(shop)
 	await _bilder(3)

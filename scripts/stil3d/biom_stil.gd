@@ -223,8 +223,8 @@ static func fuer(biome: int) -> Dictionary:
 
 
 ## Stil einer Karte: Biom-Stil plus Varianten-Abwandlung aus Präfix, Suffix
-## und Seed (siehe PRAEFIX_STIMMUNG). Karten ohne Namensteile (Startkarte,
-## feste Namen) bekommen nur den Seed-Farbversatz.
+## und Seed (siehe PRAEFIX_STIMMUNG). Karten ohne Namensteile (feste Namen)
+## bekommen nur den Seed-Farbversatz.
 static func fuer_karte(card: DungeonCard) -> Dictionary:
 	if card == null:
 		return fuer(Enums.Biome.FOREST)
@@ -241,7 +241,7 @@ static func variante(biome: int, name_teile: Array, karten_seed: int) -> Diction
 			_anwenden(stil, PRAEFIX_STIMMUNG[p])
 		if s >= 0 and s < SUFFIX_STIMMUNG.size():
 			_anwenden(stil, SUFFIX_STIMMUNG[s])
-	var h := absi(hash([karten_seed, "farbton"]))
+	var h := WeltHash.mische([karten_seed, "farbton"])
 	var ton: String = SEED_TOENE[h % SEED_TOENE.size()]
 	var anteil := lerpf(SEED_ANTEIL.x, SEED_ANTEIL.y, float((h / 7) % 11) / 10.0)
 	for schluessel in ["boden", "wand", "deckel"]:

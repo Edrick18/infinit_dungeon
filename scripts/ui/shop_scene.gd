@@ -177,21 +177,6 @@ func _refresh() -> void:
 				GameState.add_material(material, 3)
 				teile.append("3× %s" % MaterialLibrary.display_name(material))
 			return ", ".join(teile)))
-	# Wunsch-Karte nur mit Platz im Kartenlager (sonst wären die Medaillen
-	# weg und die Karte verfallen — Prüfung 2026-11-09).
-	var wunsch := _medal_offer(
-		Loc.pick("5 Medaillen » Wunsch-Karte (Stufe = Party-Schnitt)",
-			"5 medals » wish map (tier = party average)"), 5,
-		func() -> String:
-			var rng := RandomNumberGenerator.new()
-			rng.randomize()
-			var karte := CardFactory.make_card(GameState.average_party_level(), rng)
-			GameState.add_card(karte)
-			return Loc.pick("%s (Stufe %d)", "%s (tier %d)") % [karte.display_name, karte.tier],
-		func() -> bool: return GameState.cards.size() < GameState.card_capacity)
-	if GameState.cards.size() >= GameState.card_capacity:
-		wunsch.text += Loc.pick("  — Kartenlager voll", "  — map storage full")
-	_medal_list.add_child(wunsch)
 	_medal_list.add_child(_medal_offer(
 		Loc.pick("8 Medaillen » garantiert EPISCHES Item (Party-Schnitt)",
 			"8 medals » guaranteed EPIC item (party average)"), 8,
@@ -314,24 +299,21 @@ func _baue_medaillen_stufen() -> void:
 		% GameState.medaillen_gesamt
 	titel.add_theme_color_override("font_color", UiTheme.GOLD)
 	_medal_list.add_child(titel)
+	var schnitt := GameState.average_party_level()
 	for versatz in 3:
 		var index := GameState.medaillen_stufen + versatz
 		var zeile := HBoxContainer.new()
 		zeile.add_theme_constant_override("separation", 10)
 		_medal_list.add_child(zeile)
 		var text := Label.new()
-		text.text = "%d » %s" % [MedaillenStufen.schwelle(index), MedaillenStufen.text(MedaillenStufen.belohnung(index))]
+		text.text = "%d » %s" % [MedaillenStufen.schwelle(index),
+			MedaillenStufen.text(MedaillenStufen.belohnung(index), schnitt)]
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		zeile.add_child(text)
 		if versatz == 0:
 			var knopf := Button.new()
 			knopf.text = Loc.pick("Abholen", "Claim")
-			# Schatzkarte bei vollem Kartenlager: die Stufe wartet, bis Platz ist
-			# (wie die Wunsch-Karte — sonst verfiele die Karte).
-			var wartet := MedaillenStufen.wartet_auf_platz(GameState)
-			knopf.disabled = wartet or not MedaillenStufen.abholbar(GameState.medaillen_gesamt, index)
-			if wartet:
-				knopf.text += Loc.pick("  — Kartenlager voll", "  — map storage full")
+			knopf.disabled = not MedaillenStufen.abholbar(GameState.medaillen_gesamt, index)
 			knopf.pressed.connect(func() -> void:
 				var erhalten := MedaillenStufen.abholen(GameState)
 				if erhalten.is_empty():
@@ -394,14 +376,13 @@ func _baue_bestiarium_stufen() -> void:
 
 
 ## Tausch-Button: Medaillen gegen Belohnung (gesperrt, wenn zu wenige).
-## `moeglich` (optional): weitere Bedingung, ohne die nichts abgezogen wird.
-func _medal_offer(label: String, cost: int, grant: Callable, moeglich := Callable()) -> Button:
+func _medal_offer(label: String, cost: int, grant: Callable) -> Button:
 	var button := Button.new()
 	button.text = label
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	button.disabled = GameState.medals < cost or (moeglich.is_valid() and not moeglich.call())
+	button.disabled = GameState.medals < cost
 	button.pressed.connect(func() -> void:
-		if GameState.medals < cost or (moeglich.is_valid() and not moeglich.call()):
+		if GameState.medals < cost:
 			Sfx.play(&"fehler")
 			return
 		GameState.medals -= cost

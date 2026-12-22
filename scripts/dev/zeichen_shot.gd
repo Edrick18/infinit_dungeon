@@ -35,7 +35,7 @@ func _ready() -> void:
 	SaveManager.active_slot = TEST_SLOT
 	if "--englisch" in _args:
 		GameState.language = "en"
-	for h in ["dungeon", "kampf", "menu"]:
+	for h in ["dungeon", "kampf", "menu", "portal"]:
 		GameState.first_time(h)
 	if "--muster" in _args:
 		await _musterbogen()
@@ -71,7 +71,8 @@ func _kampf() -> void:
 		held.recompute_derived()
 		held.hp = held.max_hp
 		held.mp = held.max_mp
-	GameState.start_run(CardFactory.make_card(int(_wert("stufe", "20")), rng))
+	GameState.start_run()
+	GameState.current_run["card"] = CardFactory.make_card(int(_wert("stufe", "20")), rng)
 	var boss := "--boss" in _args
 	var feinde := EnemyFactory.make_encounter(GameState.current_run["card"], rng, boss)
 	if _wert("feinde") != "":

@@ -5,7 +5,7 @@ extends RefCounted
 ## Skills (Bausteine). Alles deterministisch aus dem übergebenen RNG.
 
 const ELITE_CHANCE := 0.25
-## Erste Karten ohne Eliten (Lutz 2026-10-24: der Startheld starb sonst
+## Erste Stufen ohne Eliten (Lutz 2026-10-24: der Startheld starb sonst
 ## schon im ersten Kampf an einem gepanzerten Wolf).
 const ELITE_AB_STUFE := 3
 ## Boss-HP (Lutz: Bosskämpfe sollen ~10 Runden dauern, damit Buffs, Debuffs
@@ -199,7 +199,7 @@ static func boss_aufstiege(card_seed: int, archetype_id: StringName, tier: int) 
 	if anzahl <= 0:
 		return result
 	var w := RandomNumberGenerator.new()
-	w.seed = hash([card_seed, archetype_id, &"aufstieg"])
+	w.seed = WeltHash.mische([card_seed, archetype_id, &"aufstieg"])
 	var reihe: Array[StringName] = AUFSTIEGE.duplicate()
 	for i in range(reihe.size() - 1, 0, -1):  # Fisher-Yates
 		var j := w.randi_range(0, i)
@@ -250,7 +250,7 @@ static func aufstieg_kombos(card_seed: int, boss: Combatant, biome: int, tier: i
 			kandidaten.append(kombo)
 	var result: Array[Skill] = []
 	var w := RandomNumberGenerator.new()
-	w.seed = hash([card_seed, boss.archetype_id, &"aufstieg_kombo"])
+	w.seed = WeltHash.mische([card_seed, boss.archetype_id, &"aufstieg_kombo"])
 	for i in anzahl:
 		if kandidaten.is_empty():
 			break
@@ -269,7 +269,7 @@ static func boss_ruf_id(archetype_id: StringName, escort_pool: Array[EnemyArchet
 	if passend.is_empty():
 		return &""
 	var w := RandomNumberGenerator.new()
-	w.seed = hash([card_seed, archetype_id, &"ruf"])
+	w.seed = WeltHash.mische([card_seed, archetype_id, &"ruf"])
 	return passend[w.randi_range(0, passend.size() - 1)]
 const STONE_ARMOR_BONUS := 8  ## Golem-Steinpanzer, bis Stumpf ihn bricht
 ## Ab dieser Kartenstufe haben Bosse ihre Mechaniken (Stufe 1-2: sanfter Einstieg).
@@ -515,7 +515,7 @@ static func build(archetype: EnemyArchetype, tier: int, rng: RandomNumberGenerat
 	var kombos := EnemyLibrary.kombos_fuer(archetype.id, tier)
 	if not kombos.is_empty():
 		var kombo_rng := RandomNumberGenerator.new()
-		kombo_rng.seed = hash([rng.state, archetype.id])
+		kombo_rng.seed = WeltHash.mische([rng.state, archetype.id])
 		if kombo_rng.randf() < KOMBO_CHANCE:
 			enemy.skills.append(kombos[kombo_rng.randi_range(0, kombos.size() - 1)])
 	for modifier in modifiers:
@@ -586,10 +586,12 @@ static func _roll_element_layer(tier: int, rng: RandomNumberGenerator) -> Enums.
 
 
 ## Stufe des Bosses auf dieser Ebene: Gegnerstufe seines Abschnitts
-## (DungeonGenerator.gegner_stufe) + Legacy-Bonus (legendäre Karten).
-## Gleiche Rechnung wie make_encounter.
-static func boss_stufe(card: DungeonCard, ebene: int) -> int:
-	return DungeonGenerator.gegner_stufe(card, ebene) + card.legacy_boss_bonus()
+## (DungeonGenerator.gegner_stufe) + Echo-Bonus (frühere Siege über ihn).
+## Gleiche Rechnung wie make_encounter. ohne_legacy: ohne Echo-Bonus, für alles,
+## was die Auswahl des Bosses betrifft.
+static func boss_stufe(card: DungeonCard, ebene: int, ohne_legacy := false) -> int:
+	var stufe := DungeonGenerator.gegner_stufe(card, ebene)
+	return stufe if ohne_legacy else stufe + card.legacy_boss_bonus()
 
 
 ## Boss-Pool eines Bioms auf einer Stufe. Fallback: auf sehr niedrigen
@@ -608,12 +610,14 @@ static func boss_pool(biome: Enums.Biome, tier: int) -> Array[EnemyArchetype]:
 	return pool
 
 
-## Welcher Boss-Grundtyp auf dieser Karte wartet. Gemeinsam für den Kampf
+## Welcher Boss-Grundtyp auf dieser Ebene wartet. Gemeinsam für den Kampf
 ## (make_encounter) und die Figur auf der Boss-Ebene, damit beide gleich
-## sind. Nutzt genau einen rng-Griff; null, wenn das Biom keinen Boss hat.
+## sind. Pool nach der Stufe ohne Echo: Der Boss einer Ebene bleibt derselbe,
+## egal wie oft er schon besiegt wurde. Nutzt genau einen rng-Griff; null,
+## wenn das Biom keinen Boss hat.
 static func boss_archetyp(card: DungeonCard, ebene: int,
 		rng: RandomNumberGenerator) -> EnemyArchetype:
-	var pool := boss_pool(card.biome, boss_stufe(card, ebene))
+	var pool := boss_pool(card.biome, boss_stufe(card, ebene, true))
 	if pool.is_empty():
 		return null
 	return pool[rng.randi_range(0, pool.size() - 1)]
@@ -635,7 +639,7 @@ static func grosser_boss_merkmale(card: DungeonCard, ebene: int, tier: int,
 				and modifier.min_tier <= tier and modifier not in vorhanden:
 			pool.append(modifier)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([card.seed, ebene, "grosser_boss"])
+	rng.seed = WeltHash.mische([card.seed, ebene, "grosser_boss"])
 	var result: Array[EnemyModifier] = []
 	for i in GROSSER_BOSS_MERKMALE:
 		if pool.is_empty():
@@ -662,27 +666,28 @@ static func boss_figur_id(card: DungeonCard, ebene: int) -> StringName:
 ## Erzeugt eine komplette Gegnergruppe für einen Dungeon-Encounter.
 ## Elite-Gegner (25% Chance) tragen einen der fix auf der Karte
 ## festgelegten Modifikatoren; der Boss trägt alle.
-## ebene: Ebenen-Index — tiefere Ebenen sind stärker (+1 Stufe alle drei
-## Ebenen, DungeonGenerator.gegner_stufe); auf Ebene 15, 30 … großer Boss.
+## ebene: Ebenen-Index — tiefere Ebenen sind stärker
+## (DungeonGenerator.gegner_stufe); auf Ebene 15, 30 … großer Boss.
 static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		is_boss := false, ebene := 0) -> Array[Combatant]:
 	var card_modifiers := _resolve_modifiers(card.modifier_ids)
-	# Erste Karten ohne Eliten — auch der Boss trägt dort keine Merkmale
-	# (Spieltest 2026-10-24: „Wald-Bär [Brennend]“ auf Stufe 1), und das gilt
-	# auch für alte Karten mit Merkmalen.
+	# Erste Stufen ohne Eliten — auch der Boss trägt dort keine Merkmale
+	# (Spieltest 2026-10-24: „Wald-Bär [Brennend]“ auf Stufe 1).
 	if card.tier < ELITE_AB_STUFE:
 		card_modifiers = []
-	# Kartenstufe + Tiefen-Bonus + Karten-Rarität (Bonus-Stufen für ALLE
-	# Gegner dieser Karte). Der Boss hat die Stufe seines Abschnitts.
+	# Stufe der Ebene, für ALLE Gegner. Der Boss hat die Stufe seines Abschnitts.
 	var tier := DungeonGenerator.gegner_stufe(card, ebene)
 
 	if is_boss:
-		# Legendäre Karte: der Legacy-Boss levelt mit jedem Abschluss (+2).
-		tier += card.legacy_boss_bonus()
-		# Erster rng-Griff = Pool-Griff (bestehende Boss-Würfe bleiben gleich).
+		# Echo: je früherem Sieg +2 Stufen. Das macht den Boss stärker, ändert aber
+		# weder Grundtyp noch Element, Merkmale oder Begleiter-Pool: die folgen
+		# der Stufe ohne Echo.
+		var grundstufe := tier
+		tier = boss_stufe(card, ebene)
+		# Erster rng-Griff = Pool-Griff (wie boss_figur_id).
 		var archetype := boss_archetyp(card, ebene, rng)
 		assert(archetype != null, "Kein Boss-Archetyp für Biom %d" % card.biome)
-		var boss_element := _roll_element_layer(tier, rng)
+		var boss_element := _roll_element_layer(grundstufe, rng)
 		if card.sonderregel == Sonderregeln.ELEMENTARSTURM:
 			boss_element = card.sonder_element
 		# Anführer-Auren nur für Elite-Gegner: ein Boss mit Aura stärkte sich jeden
@@ -694,7 +699,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 				boss_modifiers.append(modifier)
 		var gross := DungeonGenerator.ist_grosser_boss(ebene)
 		if gross:
-			boss_modifiers.append_array(grosser_boss_merkmale(card, ebene, tier, boss_modifiers))
+			boss_modifiers.append_array(grosser_boss_merkmale(card, ebene, grundstufe, boss_modifiers))
 		var boss := build(archetype, tier, rng, boss_modifiers, card.biome, boss_element)
 		boss.display_name = "Boss: " + boss.display_name
 		boss.ist_bossgegner = true
@@ -704,7 +709,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		boss.loot_mult *= 1.5
 		if gross:
 			boss.loot_mult *= GROSSER_BOSS_BEUTE
-		# Legacy-Boss: je besiegtem Boss mehr Beute und XP, bis zum Deckel
+		# Echo: je früherem Sieg mehr Beute und XP, bis zum Deckel
 		# (DungeonCard.LEGACY_BELOHNUNG_DECKEL, wie der Stufenbonus).
 		if card.legendary:
 			boss.loot_mult *= card.legacy_beute_faktor()
@@ -712,7 +717,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		var schlag := boss_schaden_faktor(tier) * boss_typ_schaden(archetype.id, tier)
 		boss.stats.strength = roundi(boss.stats.strength * schlag)
 		boss.stats.intelligence = roundi(boss.stats.intelligence * schlag)
-		var escort_pool := EnemyLibrary.archetypes_for_biome(card.biome, false, tier)
+		var escort_pool := EnemyLibrary.archetypes_for_biome(card.biome, false, grundstufe)
 		# Boss-Mechaniken (ab Stufe 3): Phasen + Aufladung + Signature + Adds.
 		if tier >= BOSS_MECHANICS_MIN_TIER:
 			boss.is_boss = true
@@ -818,8 +823,6 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 			_gild(enemy)
 		elif wurf < GOLDEN_CHANCE + STRAHLEND_CHANCE:
 			_strahlen(enemy)
-		elif wurf < GOLDEN_CHANCE + STRAHLEND_CHANCE + KARTENHUETER_CHANCE and tier >= KARTENHUETER_AB_STUFE:
-			_kartenhueter(enemy)
 	_normale_gruppe_daempfen(group, tier)
 	gruppen_deckel(group, gewichte)
 	var rollen := GruppenRollen.ALLE.duplicate()
@@ -843,12 +846,9 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 
 ## Sondergegner (Lutz 2026-10-16), EIN Wurf pro Gegner (gleiche Zufallsfolge
 ## wie früher — Karten bleiben bei jedem Besuch identisch), nicht bei Bossen:
-## Güldene = Gold-Jackpot, Strahlende = XP-Jackpot, Kartenhüter tragen eine
-## seltene Schatzkarte (episch/legendär, 1-5 Stufen über der Karte).
+## Güldene = Gold-Jackpot, Strahlende = XP-Jackpot.
 const GOLDEN_CHANCE := 0.03
 const STRAHLEND_CHANCE := 0.03
-const KARTENHUETER_CHANCE := 0.015  ## weniger Gegner je Ebene, gleich viele Karten
-const KARTENHUETER_AB_STUFE := 4
 
 
 ## Vergoldet einen Gegner — der GOLD-Jackpot: ×6 Beute (Gold und Item-
@@ -871,17 +871,6 @@ static func _strahlen(enemy: Combatant) -> void:
 	enemy.armor = roundi(enemy.armor * 1.5) + 5
 	enemy.magic_resist = roundi(enemy.magic_resist * 1.5) + 5
 	enemy.flee_chance = maxf(enemy.flee_chance, 0.3)
-
-
-## Kartenhüter: trägt eine seltene Schatzkarte, flieht NICHT, ist zäher.
-static func _kartenhueter(enemy: Combatant) -> void:
-	enemy.set_meta(&"sonder", "karte")
-	enemy.set_meta(&"schatzkarte", true)
-	enemy.display_name = Loc.pick("Kartenhüter: ", "Map keeper: ") + enemy.display_name
-	enemy.max_hp = roundi(enemy.max_hp * 1.5)
-	enemy.hp = enemy.max_hp
-	enemy.loot_mult *= 1.5
-	enemy.flee_chance = 0.0
 
 
 ## DQ9-Prinzip (Lutz 2026-10-15): normale Gegner sind Alltag, der Boss ist
@@ -1055,7 +1044,7 @@ static func _compose_name(archetype: EnemyArchetype, modifiers: Array[EnemyModif
 	return "%s [%s]" % [name, ", ".join(names)]
 
 
-## Auftakt der Startkarte (DungeonGenerator.ist_auftakt): weniger Gruppen,
+## Auftakt auf Ebene 1 und 2 (DungeonGenerator.ist_auftakt): weniger Gruppen,
 ## jeder normale Gegner dafür mit mehr XP und Beute.
 static func _apply_auftakt(foes: Array[Combatant], card: DungeonCard, ebene: int) -> void:
 	var faktor := DungeonGenerator.auftakt_faktor(card, ebene)

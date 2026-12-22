@@ -1,0 +1,546 @@
+{
+  "bestiarium_stufen": 1,
+  "bestiary": {
+    "baer": 4,
+    "fledermaus": 6,
+    "schleim": 2,
+    "wolf": 7
+  },
+  "beute_warteliste": [],
+  "card_archive": [],
+  "card_capacity": 25,
+  "cards": [
+    {
+      "biome": 0,
+      "card_affix_ids": [],
+      "card_rarity": 0,
+      "display_name": "Karte 1",
+      "favorit": false,
+      "fortschritt_ebene": 0,
+      "grundriss_version": 1,
+      "legendary": false,
+      "modifier_ids": [],
+      "name_key": "",
+      "name_teile": [
+        1,
+        1,
+        1
+      ],
+      "notiz": "",
+      "seed": 100001,
+      "sonder_element": -1,
+      "sonderregel": "",
+      "sonderregel_2": "",
+      "tier": 1,
+      "times_completed": 1
+    },
+    {
+      "biome": 0,
+      "card_affix_ids": [],
+      "card_rarity": 1,
+      "display_name": "Karte 2",
+      "favorit": false,
+      "fortschritt_ebene": 0,
+      "grundriss_version": 1,
+      "legendary": false,
+      "modifier_ids": [],
+      "name_key": "",
+      "name_teile": [
+        2,
+        2,
+        2
+      ],
+      "notiz": "",
+      "seed": 100002,
+      "sonder_element": -1,
+      "sonderregel": "",
+      "sonderregel_2": "",
+      "tier": 1,
+      "times_completed": 0
+    },
+    {
+      "biome": 0,
+      "card_affix_ids": [
+        "gefaehrlich"
+      ],
+      "card_rarity": 1,
+      "display_name": "Karte 3",
+      "favorit": false,
+      "fortschritt_ebene": 0,
+      "grundriss_version": 1,
+      "legendary": false,
+      "modifier_ids": [],
+      "name_key": "",
+      "name_teile": [
+        3,
+        0,
+        3
+      ],
+      "notiz": "",
+      "seed": 100003,
+      "sonder_element": -1,
+      "sonderregel": "",
+      "sonderregel_2": "",
+      "tier": 1,
+      "times_completed": 2
+    },
+    {
+      "biome": 1,
+      "card_affix_ids": [
+        "schatz"
+      ],
+      "card_rarity": 1,
+      "display_name": "Karte 4",
+      "favorit": false,
+      "fortschritt_ebene": 0,
+      "grundriss_version": 1,
+      "legendary": false,
+      "modifier_ids": [
+        "gepanzert"
+      ],
+      "name_key": "",
+      "name_teile": [
+        4,
+        1,
+        4
+      ],
+      "notiz": "",
+      "seed": 100004,
+      "sonder_element": -1,
+      "sonderregel": "",
+      "sonderregel_2": "",
+      "tier": 6,
+      "times_completed": 0
+    }
+  ],
+  "chronik": {
+    "bosse": 3,
+    "dungeons": 3,
+    "gold": 999,
+    "hoechste_stufe": 1,
+    "kaempfe": 17
+  },
+  "consumables": {
+    "heiltrank": 3,
+    "manatrank": 1
+  },
+  "eigenheit_wissen": [
+    "wolf",
+    "baer"
+  ],
+  "element_wissen": {
+    "baer": [
+      1
+    ],
+    "wolf": [
+      1
+    ]
+  },
+  "farben_frei": [
+    "obsidian"
+  ],
+  "gold": 337,
+  "hints_seen": [
+    "menu",
+    "dungeon",
+    "kampf",
+    "werkstatt"
+  ],
+  "inventory": [
+    {
+      "affix_ids": [],
+      "affix_rolls": [],
+      "base_id": "helm_leicht",
+      "item_level": 1,
+      "rarity": 0
+    },
+    {
+      "affix_ids": [
+        "flammend"
+      ],
+      "affix_rolls": [
+        1.4
+      ],
+      "base_id": "ring",
+      "item_level": 1,
+      "rarity": 1
+    }
+  ],
+  "language": "en",
+  "materials": {
+    "eisenerz": 2,
+    "heilkraut": 9
+  },
+  "medaillen_gesamt": 5,
+  "medaillen_stufen": 0,
+  "medals": 5,
+  "merchant_orders": [
+    {
+      "biome": -1,
+      "count": 4,
+      "material": "reinigungssalz",
+      "min_tier": 0,
+      "progress": 0,
+      "reward": {
+        "gold": 96,
+        "kind": "gold"
+      },
+      "type": "deliver"
+    },
+    {
+      "biome": -1,
+      "count": 6,
+      "material": "eisenerz",
+      "min_tier": 0,
+      "progress": 0,
+      "reward": {
+        "gold": 79,
+        "kind": "gold"
+      },
+      "type": "deliver"
+    },
+    {
+      "biome": -1,
+      "count": 5,
+      "material": "eisenerz",
+      "min_tier": 0,
+      "progress": 0,
+      "reward": {
+        "gold": 92,
+        "kind": "gold"
+      },
+      "type": "deliver"
+    }
+  ],
+  "party": [
+    {
+      "active_weapon_set": 0,
+      "armor": 0,
+      "equipment": [
+        {
+          "item": {
+            "affix_ids": [
+              "robust"
+            ],
+            "affix_rolls": [
+              1.1
+            ],
+            "base_id": "schwert",
+            "item_level": 5,
+            "rarity": 1
+          },
+          "slot": 0
+        },
+        {
+          "item": {
+            "affix_ids": [],
+            "affix_rolls": [],
+            "base_id": "schild",
+            "item_level": 5,
+            "rarity": 0
+          },
+          "slot": 1
+        }
+      ],
+      "hp": 40,
+      "items": [
+        "heiltrank",
+        "manatrank"
+      ],
+      "leiden": [],
+      "level": 5,
+      "magic_resist": 0,
+      "meisterschaft": "",
+      "mp": 20,
+      "name": "Held 1",
+      "peak_level": 5,
+      "portrait_tile": 96,
+      "rebirths": 0,
+      "rezeptbuch": [],
+      "skill_points": 2,
+      "skills": [
+        {
+          "block_ids": [
+            "src_koerper",
+            "form_self",
+            "eff_protect"
+          ],
+          "name": "Skill 1",
+          "name_key": ""
+        },
+        {
+          "block_ids": [],
+          "name": "Skill 2",
+          "name_key": ""
+        }
+      ],
+      "stat_points": 0,
+      "stats": {
+        "agility": 5,
+        "intelligence": 5,
+        "luck": 5,
+        "spirit": 5,
+        "strength": 10,
+        "vitality": 40
+      },
+      "weapon_invest": {
+        "schild": 5
+      },
+      "weapon_set_b": [],
+      "xp": 100
+    },
+    {
+      "active_weapon_set": 0,
+      "armor": 0,
+      "equipment": [
+        {
+          "item": {
+            "affix_ids": [
+              "glueck",
+              "staerke"
+            ],
+            "affix_rolls": [
+              1.2,
+              1.3
+            ],
+            "base_id": "dolch",
+            "item_level": 5,
+            "rarity": 2
+          },
+          "slot": 0
+        }
+      ],
+      "hp": 40,
+      "items": [],
+      "leiden": [],
+      "level": 5,
+      "magic_resist": 0,
+      "meisterschaft": "",
+      "mp": 20,
+      "name": "Held 2",
+      "peak_level": 5,
+      "portrait_tile": 84,
+      "rebirths": 0,
+      "rezeptbuch": [],
+      "skill_points": 2,
+      "skills": [
+        {
+          "block_ids": [
+            "src_weapon",
+            "mod_treffer"
+          ],
+          "name": "Skill 1",
+          "name_key": ""
+        },
+        {
+          "block_ids": [],
+          "name": "Skill 2",
+          "name_key": ""
+        }
+      ],
+      "stat_points": 0,
+      "stats": {
+        "agility": 15,
+        "intelligence": 5,
+        "luck": 5,
+        "spirit": 5,
+        "strength": 30,
+        "vitality": 15
+      },
+      "weapon_invest": {
+        "dolch": 5
+      },
+      "weapon_set_b": [],
+      "xp": 100
+    },
+    {
+      "active_weapon_set": 0,
+      "armor": 0,
+      "equipment": [
+        {
+          "item": {
+            "affix_ids": [],
+            "affix_rolls": [],
+            "base_id": "heiligstab",
+            "item_level": 5,
+            "rarity": 0
+          },
+          "slot": 0
+        },
+        {
+          "item": {
+            "affix_ids": [
+              "flink"
+            ],
+            "affix_rolls": [
+              1.4
+            ],
+            "base_id": "amulett",
+            "item_level": 5,
+            "rarity": 1
+          },
+          "slot": 8
+        }
+      ],
+      "hp": 40,
+      "items": [],
+      "leiden": [],
+      "level": 5,
+      "magic_resist": 0,
+      "meisterschaft": "",
+      "mp": 60,
+      "name": "Held 3",
+      "peak_level": 5,
+      "portrait_tile": 85,
+      "rebirths": 0,
+      "rezeptbuch": [],
+      "skill_points": 2,
+      "skills": [
+        {
+          "block_ids": [
+            "src_spell",
+            "elem_holy",
+            "form_ally"
+          ],
+          "name": "Skill 1",
+          "name_key": ""
+        }
+      ],
+      "stat_points": 0,
+      "stats": {
+        "agility": 5,
+        "intelligence": 5,
+        "luck": 5,
+        "spirit": 40,
+        "strength": 5,
+        "vitality": 10
+      },
+      "weapon_invest": {
+        "heiligstab": 5
+      },
+      "weapon_set_b": [],
+      "xp": 100
+    },
+    {
+      "active_weapon_set": 0,
+      "armor": 0,
+      "equipment": [
+        {
+          "item": {
+            "affix_ids": [],
+            "affix_rolls": [],
+            "base_id": "offensivstab",
+            "item_level": 5,
+            "rarity": 0
+          },
+          "slot": 0
+        },
+        {
+          "item": {
+            "affix_ids": [],
+            "affix_rolls": [],
+            "base_id": "ruestung_leicht",
+            "item_level": 5,
+            "rarity": 0
+          },
+          "slot": 3
+        }
+      ],
+      "hp": 40,
+      "items": [],
+      "leiden": [],
+      "level": 5,
+      "magic_resist": 0,
+      "meisterschaft": "",
+      "mp": 60,
+      "name": "Held 4",
+      "peak_level": 5,
+      "portrait_tile": 97,
+      "rebirths": 0,
+      "rezeptbuch": [],
+      "skill_points": 2,
+      "skills": [
+        {
+          "block_ids": [
+            "src_spell",
+            "elem_fire"
+          ],
+          "name": "Skill 1",
+          "name_key": ""
+        }
+      ],
+      "stat_points": 0,
+      "stats": {
+        "agility": 5,
+        "intelligence": 40,
+        "luck": 5,
+        "spirit": 5,
+        "strength": 5,
+        "vitality": 10
+      },
+      "weapon_invest": {
+        "offensivstab": 5
+      },
+      "weapon_set_b": [],
+      "xp": 100
+    }
+  ],
+  "playtime_s": 3106.5,
+  "researched": [],
+  "reserve": [
+    {
+      "active_weapon_set": 0,
+      "armor": 0,
+      "equipment": [
+        {
+          "item": {
+            "affix_ids": [],
+            "affix_rolls": [],
+            "base_id": "bogen",
+            "item_level": 1,
+            "rarity": 0
+          },
+          "slot": 0
+        }
+      ],
+      "hp": 30,
+      "items": [],
+      "leiden": [],
+      "level": 1,
+      "magic_resist": 0,
+      "meisterschaft": "",
+      "mp": 10,
+      "name": "Held 5",
+      "peak_level": 1,
+      "portrait_tile": 98,
+      "rebirths": 0,
+      "rezeptbuch": [],
+      "skill_points": 2,
+      "skills": [
+        {
+          "block_ids": [
+            "src_weapon",
+            "mod_treffer"
+          ],
+          "name": "Skill 1",
+          "name_key": ""
+        }
+      ],
+      "stat_points": 0,
+      "stats": {
+        "agility": 15,
+        "intelligence": 5,
+        "luck": 5,
+        "spirit": 5,
+        "strength": 5,
+        "vitality": 10
+      },
+      "weapon_invest": {},
+      "weapon_set_b": [],
+      "xp": 0
+    }
+  ],
+  "saved_at": "2026-01-01 12:00:00",
+  "storage_expansions": 0,
+  "version": 2
+}

@@ -12,7 +12,7 @@ func _init() -> void:
 	_test_stat_block_roundtrip()
 	_test_skill_roundtrip()
 	_test_item_instance_roundtrip()
-	_test_dungeon_card_roundtrip()
+	_test_portal_karte_roundtrip()
 	_test_combatant_roundtrip()
 	_test_gamestate_roundtrip()
 	_test_file_io()
@@ -30,7 +30,9 @@ func _init() -> void:
 	_test_autosave_nur_bei_aenderung()
 	_test_beenden_modus()
 	_test_fenster_x_nach_kampf()
-	_test_rastlager_belohnung()
+	_test_fortschritt_rundweg()
+	_test_rastlager_im_spielstand()
+	_test_unbrauchbarer_lauf()
 	_test_serie_im_spielstand()
 	_test_lauf_laedt_in_den_dungeon()
 	if failures == 0:
@@ -122,22 +124,33 @@ func _test_item_instance_roundtrip() -> void:
 	_check(broken == null, "unbekannte Basis-ID liefert null statt Absturz")
 
 
-func _test_dungeon_card_roundtrip() -> void:
-	print("DungeonCard-Rundweg:")
-	var rng := _rng(7)
-	var card := CardFactory.make_card(6, rng)
-	card.fortschritt_ebene = 6
-	var restored := DungeonCard.from_dict(card.to_dict())
-	_check(restored.seed == card.seed and restored.tier == card.tier
-		and restored.biome == card.biome and restored.fortschritt_ebene == 6,
-		"Kern-Felder (mit Fortschritt) überstehen den Rundweg")
-	_check(restored.modifier_ids.size() == card.modifier_ids.size(),
-		"Modifikatoren überstehen den Rundweg")
-	# Determinismus bleibt erhalten: gleicher Seed -> gleiches Layout.
-	var original_map := DungeonGenerator.generate(card)
-	var restored_map := DungeonGenerator.generate(restored)
-	_check(original_map.cells == restored_map.cells,
-		"wiederhergestellte Karte generiert dasselbe Layout")
+## Nur Portal-Karten stehen im Spielstand; die Karte einer Haupt-Ebene folgt
+## aus der Ebene. Geprüft über JSON, also mit den Typen der echten Datei.
+func _test_portal_karte_roundtrip() -> void:
+	print("Portal-Karte-Rundweg:")
+	var alle_gleich := true
+	var layout_gleich := true
+	for i in 30:
+		var karte := TestContent.portal_karte(6 + i, 7 + i, 1 + i % 2)
+		var kopie := DungeonCard.from_dict(JSON.parse_string(JSON.stringify(karte.to_dict())))
+		alle_gleich = alle_gleich and kopie.seed == karte.seed and kopie.tier == karte.tier \
+			and kopie.biome == karte.biome and kopie.portal_ebenen == karte.portal_ebenen \
+			and kopie.modifier_ids == karte.modifier_ids and kopie.card_affix_ids == karte.card_affix_ids \
+			and kopie.card_rarity == karte.card_rarity and kopie.sonderregel == karte.sonderregel \
+			and kopie.sonderregel_2 == karte.sonderregel_2 and kopie.sonder_element == karte.sonder_element \
+			and kopie.display_name == karte.display_name and kopie.grundriss_version == karte.grundriss_version
+		# Determinismus bleibt erhalten: gleicher Seed -> gleiches Layout.
+		if i < 6:
+			layout_gleich = layout_gleich and DungeonGenerator.generate(karte).cells == DungeonGenerator.generate(kopie).cells
+	_check(alle_gleich, "30 Karten: alle Felder überstehen den Rundweg")
+	_check(layout_gleich, "wiederhergestellte Karte generiert dasselbe Layout")
+	var haupt := HauptDungeon.karte_fuer(20).to_dict()
+	_check(not haupt.has("haupt_ebene") and not haupt.has("stufe_fest"),
+		"die Bindung an eine Haupt-Ebene steht nie in den Daten einer Karte")
+	var alt := DungeonCard.from_dict({"display_name": "Alter Wald", "tier": 4, "favorit": true, "notiz": "x",
+		"fortschritt_ebene": 6, "name_key": "start", "biome": 99})
+	_check(alt.tier == 4 and alt.display_name == "Alter Wald" and alt.biome == Enums.Biome.FOREST and alt.portal_ebenen == 0,
+		"alte und fremde Felder werden übergangen")
 
 
 func _test_combatant_roundtrip() -> void:
@@ -188,27 +201,32 @@ func _test_gamestate_roundtrip() -> void:
 	original.party[1].item_einstecken(&"belebungselixier")
 	bench_hero.item_einstecken(&"gegengift")
 	original.materials = {&"heilkraut": 2}
-	var cards_list: Array[DungeonCard] = [CardFactory.make_starter_card()]
-	original.cards = cards_list
-	original.card_capacity = 30
-	original.storage_expansions = 1
+	original.tiefste_ebene = 9
+	original.echo = {2: 3, 3: 1}
+	original.karten_alt = [{"display_name": "Alter Wald", "tier": 4}]
+	original.karten_alt_archiv = [{"display_name": "Alte Höhle", "tier": 7}]
 	var hunt_order := {"type": "hunt", "count": 10, "progress": 4,
 		"reward": {"kind": "gold", "gold": 90}}
 	original.merchant_orders = [hunt_order] as Array[Dictionary]
 	original.language = "en"
 	original.spielzeit_s = 3725.5
-	var card := CardFactory.make_card(4, _rng(9))
-	original.start_run(card)
-	original.current_run["explored_by_floor"] = {0: {Vector2i(3, 3): true, Vector2i(3, 4): true}}
+	original.start_run(6, 4711)
+	original.ebene_wechseln(7)
+	original.current_run["explored_by_floor"] = {7: {Vector2i(3, 3): true, Vector2i(3, 4): true}}
 	original.current_run["defeated"] = [1001, 1002]
 	original.current_run["events_used"] = [2, 1001]
 	original.current_run["blessing"] = &"segen_kraft"
 	original.current_run["player_pos"] = Vector2(123.0, 456.0)
 	original.current_run["tresore"] = [0]
 	original.current_run["hinweise"] = [0, 1]
+	original.current_run["schluessel"] = [7]
+	original.current_run["gegner_by_floor"] = {"7": [[2, 5, 6]]}
+	original.current_run["haendler_genutzt"] = {"7003": [0, 2]}
 
+	# Über JSON, wie aus der Datei (Zahlen kommen als float an).
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(original.to_save_dict()))
 	var restored: Node = load("res://autoload/game_state.gd").new()
-	restored.apply_save_dict(original.to_save_dict())
+	restored.apply_save_dict(daten)
 
 	_check(restored.gold == 777, "Gold übersteht den Rundweg")
 	_check(restored.researched.size() == 2 and &"eff_stun" in restored.researched,
@@ -225,18 +243,26 @@ func _test_gamestate_roundtrip() -> void:
 		and restored.reserve[0].items == [&"gegengift"],
 		"Inventare der Helden überstehen den Rundweg (Party und Bank), getrennt vom Vorrat")
 	_check(restored.material_count(&"heilkraut") == 2, "Materialien überstehen den Rundweg")
-	_check(restored.cards.size() == 1, "Kartenlager übersteht den Rundweg")
-	_check(restored.card_capacity == 30 and restored.storage_expansions == 1,
-		"Lager-Kapazität übersteht den Rundweg")
+	_check(restored.tiefste_ebene == 9 and restored.echo == {2: 3, 3: 1},
+		"tiefste Ebene und Echo überstehen den Rundweg")
+	_check(JSON.stringify(restored.to_save_dict()["karten_alt"]) == JSON.stringify(daten["karten_alt"])
+		and JSON.stringify(restored.to_save_dict()["karten_alt_archiv"]) == JSON.stringify(daten["karten_alt_archiv"])
+		and restored.karten_alt[0]["display_name"] == "Alter Wald", "Rohdaten alter Karten bleiben unverändert im Stand")
+	for feld in ["cards", "card_archive", "card_capacity", "storage_expansions"]:
+		_check(not daten.has(feld), "das alte Feld „%s“ wird nicht mehr geschrieben" % feld)
 
 	_check(not restored.current_run.is_empty(), "laufender Dungeon-Run übersteht den Rundweg")
 	var restored_card: DungeonCard = restored.current_run["card"]
-	_check(restored_card.seed == card.seed, "Run-Karte übersteht den Rundweg")
+	_check(not (daten["current_run"] as Dictionary).has("card") and restored_card.haupt_ebene == 7
+		and int(restored.current_run["floor"]) == 7 and restored_card.seed == HauptDungeon.karte_fuer(7).seed,
+		"gespeichert ist nur die Ebene, die Karte wird daraus neu gebaut")
+	_check(int(restored.current_run["run_seed"]) == 4711 and int(restored.current_run["einstieg"]) == 6,
+		"Lauf-Seed und Einstieg überstehen den Rundweg")
 	var pos: Vector2 = restored.current_run["player_pos"]
 	_check(pos.is_equal_approx(Vector2(123.0, 456.0)), "Spielerposition übersteht den Rundweg")
 	_check(restored.current_run["defeated"] == [1001, 1002],
 		"besiegte Gegner überstehen den Rundweg")
-	var explored: Dictionary = restored.current_run["explored_by_floor"][0]
+	var explored: Dictionary = restored.current_run["explored_by_floor"][7]
 	_check(explored.size() == 2 and explored.has(Vector2i(3, 3)),
 		"Fog of War übersteht den Rundweg (der ursprüngliche Bugfix)")
 	_check(restored.current_run["events_used"] == [2, 1001],
@@ -247,6 +273,9 @@ func _test_gamestate_roundtrip() -> void:
 		"geöffnete Tresore überstehen den Rundweg (sonst erneut öffenbar)")
 	_check(restored.current_run.get("hinweise", []) == [0, 1],
 		"gezeigte Ebenen-Hinweise überstehen den Rundweg")
+	_check(restored.current_run["schluessel"] == [7] and restored.current_run["gegner_by_floor"] == {"7": [[2, 5, 6]]}
+		and restored.current_run["haendler_genutzt"] == {"7003": [0, 2]},
+		"Schlüssel, Gegner-Bestand und Händler-Tausch überstehen den Rundweg")
 	# start_run füllt die freien Auftrags-Slots auf; der begonnene bleibt vorn.
 	var auftraege_gleich: bool = restored.merchant_orders.size() == MerchantOrders.ORDER_SLOTS
 	for i in mini(restored.merchant_orders.size(), original.merchant_orders.size()):
@@ -463,9 +492,9 @@ func _voller_stand() -> Dictionary:
 		inventory_list[0] = LootGenerator.roll_item(3, _rng(randi()))
 	gs.inventory = inventory_list
 	gs.gold = 4321
-	gs.start_run(CardFactory.make_starter_card())
+	gs.start_run()
 	gs.clear_run(gs.AUSGANG_NIEDERLAGE)
-	gs.start_run(CardFactory.make_starter_card())
+	gs.start_run()
 	var daten: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
 	gs.free()
 	return daten
@@ -568,6 +597,9 @@ func _test_formpruefung() -> void:
 		["Wert in element_wissen keine Liste", "element_wissen", {"wolf": 3}],
 		["current_run kein Dictionary", "current_run", 3],
 		["version keine Zahl", "version", "eins"],
+		["tiefste_ebene keine Zahl", "tiefste_ebene", "neun"],
+		["echo kein Dictionary", "echo", [1, 2]],
+		["Eintrag in karten_alt kein Dictionary", "karten_alt", [3]],
 	]
 	for fall in faelle:
 		var kaputt := voll.duplicate(true)
@@ -614,26 +646,49 @@ func _test_formpruefung() -> void:
 	_check(waechter.fehler_melden() == 0, "kein Skriptfehler bei falsch geformten Ständen")
 
 
-## Stände aus der Zeit vor Versionsprüfung und neueren Feldern laden weiter.
+## Inhalt des Spielstands ohne Zeiten, mit sortierten Schlüsseln (inhalt_hash
+## hängt an ihrer Reihenfolge, und die ändert sich über die Datei).
+func _inhalt_text(gs: Node) -> String:
+	var daten: Dictionary = gs.to_save_dict()
+	daten.erase("saved_at")
+	daten.erase("playtime_s")
+	return JSON.stringify(JSON.parse_string(JSON.stringify(daten)), "", true)
+
+
+## Stände aus der Zeit vor Versionsprüfung und neueren Feldern laden weiter;
+## ihre Karten werden einmal umgewandelt (Einzelheiten: migration_selftest).
 func _test_alter_stand() -> void:
-	print("Alter Stand ohne Versionsfeld und ohne neuere Felder:")
+	print("Alter Stand ohne Versionsfeld, mit Karten:")
 	var waechter := FehlerWaechter.anmelden()
 	var pfad := TEST_SAVE_PATH
 	SaveManager.delete_save(pfad)
+	var karte := {"display_name": "Alter Wald", "seed": 5, "tier": 4, "biome": 0, "card_rarity": 2,
+		"times_completed": 2, "fortschritt_ebene": 3}
 	var alt := {"gold": 300, "party": [{"name": "Alt", "level": 3}],
-		"inventory": [_test_weapon().to_dict()], "consumables": {"heiltrank": 2},
-		"cards": [CardFactory.make_starter_card().to_dict()]}
+		"inventory": [_test_weapon().to_dict()], "consumables": {"heiltrank": 2}, "cards": [karte]}
 	_schreibe_roh(pfad, JSON.stringify(alt))
 	var gs: Node = load("res://autoload/game_state.gd").new()
 	_check(gs.load_game(pfad) and not gs.slot_gesperrt, "lädt und bleibt speicherbar")
-	_check(gs.lade_hinweis_text().is_empty(), "kein Hinweis nötig")
-	_check(gs.gold == 300 and gs.party.size() == 1 and gs.party[0].display_name == "Alt"
-		and gs.party[0].level == 3 and gs.inventory.size() == 1 and gs.cards.size() == 1
-		and gs.consumable_count(&"heiltrank") == 2, "Inhalt übernommen, Fehlendes mit Standardwerten")
+	_check(gs.party.size() == 1 and gs.party[0].display_name == "Alt" and gs.party[0].level == 3
+		and gs.inventory.size() == 1 and gs.consumable_count(&"heiltrank") == 2, "Inhalt übernommen, Fehlendes mit Standardwerten")
 	_check(gs.party[0].items.is_empty() and gs.consumables.size() == 1,
 		"Stand ohne Helden-Inventar: Tränke bleiben im Vorrat, das Inventar ist leer")
+	# Seltene Karte Stufe 4 (+1), Ebene 3 gesichert (+1): Stufe 6.
+	var gold := 300 + StandMigration.karte_in_gold(karte)
+	_check(gs.gold == gold and gold > 300 and gs.medals == 1 and gs.tiefste_ebene == HauptDungeon.ebene_fuer_stufe(6)
+		and gs.karten_alt.size() == 1, "die Karte ist umgewandelt: Gold %d, 1 Medaille, Einstieg bis Ebene %d"
+		% [gs.gold, gs.tiefste_ebene + 1])
+	_check(gs.lade_hinweis_text().contains("Haupt-Dungeon") and gs.lade_hinweis_text().contains("1 Karte"),
+		"der Lade-Hinweis nennt die Umwandlung („%s“)" % gs.lade_hinweis_text())
 	_check(gs.save_game(pfad) and int(SaveManager.load_data(pfad).get("version", 0)) == SaveManager.VERSION,
 		"beim nächsten Speichern trägt der Stand die aktuelle Version")
+	# Ein Stand der Version 3 wandelt sich nicht noch einmal.
+	var stand := _inhalt_text(gs)
+	for runde in 2:
+		gs.free()
+		gs = load("res://autoload/game_state.gd").new()
+		_check(gs.load_game(pfad) and gs.gold == gold and gs.medals == 1 and _inhalt_text(gs) == stand
+			and gs.lade_hinweis_text().is_empty() and gs.save_game(pfad), "Laden %d danach: derselbe Stand, keine Meldung" % (runde + 1))
 	gs.language = "de"
 	gs.free()
 	SaveManager.delete_save(pfad)
@@ -839,21 +894,105 @@ func _test_autosave_nur_bei_aenderung() -> void:
 	SaveManager.active_slot = vorher
 
 
-## Fenster-X auf dem Ergebnisbildschirm: Abschluss läuft, kein Rücksprung.
-## Rastlager: Belohnungskarte und „Lager voll“ überstehen Speichern/Laden.
-func _test_rastlager_belohnung() -> void:
-	print("Rastlager-Belohnung im Spielstand:")
+## Fortschritt im Haupt-Dungeon: Rundweg und unsinnige Werte. Die Formprüfung
+## sieht nur die Typen der Hauptfelder, nicht den Inhalt von "echo".
+func _test_fortschritt_rundweg() -> void:
+	print("Tiefste Ebene und Echo im Spielstand:")
+	var waechter := FehlerWaechter.anmelden()
 	var gs = load("res://autoload/game_state.gd").new()
-	gs.start_run(CardFactory.make_starter_card())
-	var belohnung := CardFactory.make_starter_card()
-	belohnung.display_name = "Belohnungs-Test"
-	gs.current_run["boss_defeated"] = true
-	gs.current_run["reward"] = belohnung
-	gs.current_run["reward_added"] = false
-	var zurueck: Dictionary = gs._run_from_dict(gs._run_to_dict(gs.current_run))
-	_check(zurueck.get("reward") is DungeonCard and (zurueck["reward"] as DungeonCard).display_name == "Belohnungs-Test"
-		and zurueck.get("reward_added") == false, "Belohnung und „Lager voll“ bleiben erhalten")
+	gs.tiefste_ebene = 300
+	gs.echo = {1: 4, 100: 20}
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
+	var neu = load("res://autoload/game_state.gd").new()
+	neu.apply_save_dict(daten)
+	_check(typeof(neu.tiefste_ebene) == TYPE_INT and neu.tiefste_ebene == 300 and neu.echo == {1: 4, 100: 20}
+		and neu.echo_siege(100) == 20 and neu.echo_siege(2) == 0 and neu.einstiegs_ebenen().size() == 101,
+		"Werte und Typen überstehen den JSON-Rundweg")
+	var stand: int = gs.inhalt_hash(neu.to_save_dict())
+	neu.apply_save_dict(JSON.parse_string(JSON.stringify(neu.to_save_dict())))
+	_check(gs.inhalt_hash(neu.to_save_dict()) == stand, "ein zweiter Rundweg ändert nichts")
+	for fall in [[7.0, 6], [-9.0, 0], [2.0, 0], [null, 0]]:
+		daten["tiefste_ebene"] = fall[0]
+		neu.apply_save_dict(daten)
+		_check(neu.tiefste_ebene == fall[1], "tiefste Ebene %s im Stand liest %d (Abschnittsanfang)" % [str(fall[0]), fall[1]])
+	daten["echo"] = {"2": 3.0, "x": 1.0, "0": 5.0, "3": -1.0, "4": "viel", "5": [1], "-6": 2.0}
+	neu.apply_save_dict(daten)
+	_check(neu.echo == {2: 3}, "Echo: nur Einträge mit Boss-Nummer und Siegen zählen %s" % [neu.echo])
+	for feld in ["tiefste_ebene", "echo", "karten_alt", "karten_alt_archiv"]:
+		daten.erase(feld)
+	neu.apply_save_dict(daten)
+	_check(neu.tiefste_ebene == 0 and neu.echo.is_empty() and neu.karten_alt.is_empty() and neu.karten_alt_archiv.is_empty(),
+		"ohne die Felder: Startwerte")
+	neu.tiefste_ebene = 9
+	neu.echo = {1: 1}
+	neu.karten_alt = [{}]
+	neu.reset_to_new_game()
+	_check(neu.tiefste_ebene == 0 and neu.echo.is_empty() and neu.karten_alt.is_empty(), "ein neues Spiel beginnt ohne")
 	gs.free()
+	neu.free()
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
+
+
+## Am Rastlager gespeichert: Der Boss ist gebucht und zählt beim Laden und beim
+## Abstieg nicht noch einmal.
+func _test_rastlager_im_spielstand() -> void:
+	print("Rastlager im Spielstand:")
+	var gs = load("res://autoload/game_state.gd").new()
+	gs.party = TestContent.make_party()
+	gs.tiefste_ebene = 3
+	gs.start_run(3, 5)
+	gs.ebene_wechseln(4)
+	gs.ebene_wechseln(5)
+	gs.serien_boss_merken(gs.party)
+	gs.current_run["boss_defeated"] = true
+	gs.boss_besiegt(5)
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
+	# Felder aus der Zeit der Karten dürfen im Lauf nichts mehr bewirken.
+	daten["current_run"]["reward"] = {"tier": 9}
+	daten["current_run"]["reward_added"] = false
+	daten["current_run"]["card"] = {"tier": 99, "biome": 3}
+	var neu = load("res://autoload/game_state.gd").new()
+	neu.apply_save_dict(daten)
+	_check(neu.current_run["boss_defeated"] == true and neu.current_run["boss_zaehlt"] == true
+		and neu.current_run["neuer_rekord"] == true, "Boss besiegt, zählt für die Serie, neuer Rekord: alles gemerkt")
+	_check(neu.tiefste_ebene == 6 and neu.echo == {2: 1} and neu.chronik_wert("bosse") == 1, "der Boss ist genau einmal gebucht")
+	_check(not neu.current_run.has("reward") and (neu.current_run["card"] as DungeonCard).tier == HauptDungeon.stufe(5),
+		"alte Karten-Felder im Lauf werden übergangen")
+	neu.ebene_wechseln(6)
+	_check(neu.tiefste_ebene == 6 and neu.echo == {2: 1} and neu.serie() == 1 and not neu.current_run["boss_defeated"]
+		and not neu.current_run.has("neuer_rekord") and int(neu.current_run["floor"]) == 6,
+		"„Weiter hinab“ nach dem Laden: Serie 1, sonst nichts doppelt")
+	gs.free()
+	neu.free()
+
+
+## Ein Haupt-Lauf, der sich nicht herstellen lässt: verworfen mit Vermerk, der
+## Rest des Stands lädt. (Portal und Stapel: portal_selftest.)
+func _test_unbrauchbarer_lauf() -> void:
+	print("Unbrauchbarer Lauf im Spielstand:")
+	var waechter := FehlerWaechter.anmelden()
+	var voll := _voller_stand()
+	voll["party"][0]["hp"] = 1
+	for fall in [["alte Ebenen-Version", "ebenen_version", 2.0], ["ohne Ebenen-Version", "ebenen_version", null],
+			["Ebene negativ", "floor", -3.0], ["Ebene kein Zahlwert", "floor", "zwei"], ["Ebene fehlt", "floor", null]]:
+		var daten := voll.duplicate(true)
+		daten["current_run"][fall[1]] = fall[2]
+		if fall[2] == null:
+			daten["current_run"].erase(fall[1])
+		var gs = load("res://autoload/game_state.gd").new()
+		gs.apply_save_dict(daten)
+		_check(gs.current_run.is_empty() and gs.lade_hinweis.has("lauf_verworfen") and gs.gold == 4321
+			and gs.party[0].hp == gs.party[0].max_hp and not gs.letzter_lauf.is_empty(),
+			"%s: Lauf beendet, Party geheilt, der Rest geladen" % fall[0])
+		gs.free()
+	var ohne := voll.duplicate(true)
+	ohne["current_run"] = {}
+	var gs_ohne = load("res://autoload/game_state.gd").new()
+	gs_ohne.apply_save_dict(ohne)
+	_check(gs_ohne.current_run.is_empty() and gs_ohne.lade_hinweis_text().is_empty() and gs_ohne.party[0].hp == 1,
+		"leerer Lauf: kein Lauf, keine Meldung, keine Heilung")
+	gs_ohne.free()
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
 
 
 ## Serie des Laufs und das Merkfeld „Boss zählt“ überstehen Speichern/Laden;
@@ -861,7 +1000,7 @@ func _test_rastlager_belohnung() -> void:
 func _test_serie_im_spielstand() -> void:
 	print("Serie im Spielstand:")
 	var gs = load("res://autoload/game_state.gd").new()
-	gs.start_run(CardFactory.make_starter_card())
+	gs.start_run()
 	_check(gs._run_to_dict(gs.current_run).get("serie") == 0, "neuer Lauf speichert Serie 0")
 	gs.current_run["serie"] = 3
 	gs.current_run["boss_defeated"] = true
@@ -905,7 +1044,9 @@ func _test_lauf_laedt_in_den_dungeon() -> void:
 	gs.reset_to_new_game()
 	gs.recruit("Probe", HeroLibrary.STARTER_LOADOUTS.keys()[0])
 	_check(not gs.eigener_lauf_aktiv(), "ohne Lauf: kein eigener Lauf aktiv")
-	gs.start_run(CardFactory.make_starter_card(), 4)
+	gs.tiefste_ebene = 3
+	gs.start_run(3)
+	gs.ebene_wechseln(4)
 	gs.current_run["player_pos"] = Vector2(321, 123)
 	var held: Combatant = gs.party[0]
 	held.hp = 1
@@ -919,7 +1060,7 @@ func _test_lauf_laedt_in_den_dungeon() -> void:
 		"Fenster-X im Dungeon speichert den aktuellen Stand samt Lauf")
 	# Als Co-op-Gast in der Welt des Hosts: Gespeichert wird der eigene,
 	# beiseitegelegte Lauf.
-	gs.koop_lauf_beginnen({"card": CardFactory.make_starter_card(), "floor": 9})
+	gs.koop_lauf_beginnen(gs.lauf_dict_neu(9, 5))
 	_check(not gs.eigener_lauf_aktiv(), "Co-op-Gast: der Lauf des Hosts ist kein eigener")
 	neu.apply_save_dict(JSON.parse_string(JSON.stringify(gs.to_save_dict())))
 	_check(neu.eigener_lauf_aktiv() and int(neu.current_run["floor"]) == 4, "gespeichert wird der eigene Lauf des Gasts")
@@ -935,6 +1076,7 @@ func _test_lauf_laedt_in_den_dungeon() -> void:
 	neu.free()
 
 
+## Fenster-X auf dem Ergebnisbildschirm: Abschluss läuft, kein Rücksprung.
 func _test_fenster_x_nach_kampf() -> void:
 	print("Fenster-X nach entschiedenem Kampf:")
 	var gs = load("res://autoload/game_state.gd").new()
@@ -948,8 +1090,8 @@ func _test_fenster_x_nach_kampf() -> void:
 	gs.vor_kampf_beenden()
 	_check(aufgerufen[0] == 1, "danach gilt wieder der normale Weg (kein zweiter Abschluss)")
 	# Niederlage steht, Fenster zu: der Lauf endet als Niederlage und bleibt als letzter Lauf stehen.
-	gs.start_run(CardFactory.make_starter_card())
-	gs.current_run["floor"] = 2
+	gs.start_run()
+	gs.ebene_wechseln(2)
 	gs.kampf_abschluss = gs.clear_run.bind(gs.AUSGANG_NIEDERLAGE)
 	gs.vor_kampf_beenden()
 	_check(gs.current_run.is_empty() and String(gs.letzter_lauf.get("ausgang", "")) == "niederlage"
@@ -975,7 +1117,7 @@ func _test_beenden_modus() -> void:
 
 	# Stand vor dem Kampf ist eine tiefe Kopie (Run-Listen werden geteilt).
 	var gs: Node = load("res://autoload/game_state.gd").new()
-	gs.start_run(CardFactory.make_starter_card())
+	gs.start_run()
 	gs.stand_vor_kampf_merken()
 	gs.current_run["defeated"].append(4711)
 	_check(not gs.stand_vor_kampf["current_run"]["defeated"].has(4711),

@@ -89,7 +89,7 @@ func _test_gepackt() -> void:
 	a.item_nehmen(&"heiltrank")
 	_check(_zahl(a.gepackt) == "3h 1m" and a.gepackt_fehlt() == ([&"heiltrank", &"heiltrank"] as Array[StringName]),
 		"Verbrauch ändert ihn nicht, zwei Heiltränke fehlen")
-	state.start_run(CardFactory.make_starter_card())
+	state.start_run()
 	var beim_start := _zahl(a.gepackt)
 	a.item_nehmen(&"manatrank")
 	a.item_einstecken(&"gegengift")
@@ -165,7 +165,7 @@ func _test_auffuellen() -> void:
 	_check(plan[0]["nehmen"].size() == 1 and plan[0]["platz_fehlt"] == {&"heiltrank": 2, &"manatrank": 1},
 		"ohne freien Platz wird das genannt %s" % [plan[0]["platz_fehlt"]])
 	a.items.clear()
-	state.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	state.current_run = TestContent.lauf_dict()
 	_check(state.auffuellen() == 0 and a.items.is_empty(), "im Dungeon füllt nichts auf")
 	state.free()
 
@@ -284,7 +284,7 @@ func _test_inventar(gs: Node) -> void:
 	_check([party[0].items.size(), party[0].gepackt.size(), gs.consumable_count(&"heiltrank")] == stand,
 		"ein weiterer E-Druck packt nichts ein und ändert den gepackten Stand nicht")
 	# Im Dungeon: weder Knopf noch blasse Plätze.
-	gs.current_run = {"card": CardFactory.make_starter_card(), "floor": 0}
+	gs.current_run = TestContent.lauf_dict()
 	szene._refresh()
 	await _bilder(2)
 	_check(not szene._vorrat_tafel.visible and _geister(szene._inventory_list) == 0,
@@ -344,7 +344,7 @@ func _test_feldfenster(gs: Node) -> void:
 	party[0].items.assign([&"heiltrank", &"heiltrank", &"heiltrank"])
 	party[1].items.assign([&"manatrank"])
 	party[0].gepackt.assign(party[0].items)
-	gs.start_run(CardFactory.make_starter_card())
+	gs.start_run()
 	party[0].hp = party[0].max_hp - 5
 	party[1].hp = 1
 	party[1].mp = 0

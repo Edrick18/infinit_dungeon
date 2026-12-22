@@ -30,5 +30,5 @@ static func waehlen(karten_seed: int, ebene: int, archetype_id: StringName, tier
 	if tier < AB_STUFE or archetype_id in OHNE:
 		return &""
 	var w := RandomNumberGenerator.new()
-	w.seed = hash([karten_seed, ebene, archetype_id, "boss_besonderheit"])
+	w.seed = WeltHash.mische([karten_seed, ebene, archetype_id, "boss_besonderheit"])
 	return ALLE[w.randi_range(0, ALLE.size() - 1)]

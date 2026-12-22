@@ -56,6 +56,11 @@ var _autopilot_ergebnis := ""
 var _details := false
 const TEXT_MAX_DETAILS := 40000
 
+## Ziele von {"art": "gehe"}: im Dungeon läuft der Autopilot hin, in der Stadt
+## öffnet StadtSzene.ki_gehe_zu den Ort (portal = Dungeon-Tor).
+const DUNGEON_ZIELE := ["gegner", "truhe", "ereignis", "portal", "treppe", "boss", "tresor", "erkunden"]
+const STADT_ZIELE := ["portal", "taverne", "haendler", "schmiede", "lagerfeuer"]
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS  # auch hinter pausierenden Hinweisen
@@ -291,6 +296,12 @@ func zustand(seit_log := 0) -> Dictionary:
 		var abschluss_texte: Array[String] = []
 		_texte_sammeln(szene.get("_abschluss"), abschluss_texte)
 		daten["texte"] = _gekuerzt("\n".join(abschluss_texte), TEXT_MAX)
+	elif art == "dungeon" and szene.has_method("portal_offen") and szene.portal_offen() \
+			and szene.get("_portal_fenster") is Node:
+		# Rückfrage „Portal betreten?“: Stufe, Biom, Affixe und Regeln der Portal-Karte.
+		var portal_texte: Array[String] = []
+		_texte_sammeln(szene.get("_portal_fenster"), portal_texte)
+		daten["texte"] = _gekuerzt("\n".join(portal_texte), TEXT_MAX)
 	return daten
 
 
@@ -368,6 +379,11 @@ func _kampf_daten(kampf: Variant) -> Dictionary:
 	return daten
 
 
+## Zustand im Dungeon. `ort` ist "haupt" oder "portal", `ebene` zählt am
+## jeweiligen Ort ab 1 („Boss“ auf Boss-Ebenen), `karte` ist der Name des
+## Abschnitts bzw. der Portal-Karte. `ruecksprung_ebene` (nur im Portal) ist die
+## Haupt-Ebene, auf die Boss-Sieg und Esc zurückführen. `portal_weg` ist die
+## Weglänge zum erkundeten Portal, sonst -1.
 func _dungeon_daten(dungeon: Variant) -> Dictionary:
 	var map: DungeonMap = dungeon.map
 	var card: DungeonCard = dungeon.card
@@ -375,12 +391,19 @@ func _dungeon_daten(dungeon: Variant) -> Dictionary:
 	var weg := map.distances_from(spieler)
 	var erkundet: Dictionary = dungeon._explored_cells
 	var sichtbar: Dictionary = dungeon._visible_cells
+	var im_portal := card != null and card.portal_ebenen > 0
 	var daten := {
-		"karte": card.display_name, "stufe": card.tier,
-		"ebene": "Boss" if dungeon.map.has_boss else str(dungeon.floor_index + 1),
+		"karte": card.display_name if card != null else "",
+		"stufe": DungeonGenerator.gegner_stufe(card, int(dungeon.floor_index)) if card != null else 0,
+		"ort": "portal" if im_portal else "haupt",
+		"ebene": "Boss" if map.has_boss else str(dungeon.floor_index + 1),
 		"sonderregel": Sonderregeln.name_von(card),
 		"spieler_zelle": [spieler.x, spieler.y],
+		"portal_weg": -1,
 	}
+	var gs: Variant = _gs()
+	if im_portal and gs != null:
+		daten["ruecksprung_ebene"] = gs.haupt_ebene() + 1
 	var gegner: Array = []
 	for feind: Dictionary in dungeon._enemies:
 		var zelle: Vector2i = dungeon._pos_to_cell(feind["pos"])
@@ -408,6 +431,9 @@ func _dungeon_daten(dungeon: Variant) -> Dictionary:
 				"typ": DungeonGenerator.EventType.keys()[int(ereignis["type"])],
 				"weg": int(weg.get(zelle, -1))})
 	daten["ereignisse"] = ereignisse
+	var portal := _portal_zelle(dungeon)
+	if portal.x >= 0:
+		daten["portal_weg"] = int(weg.get(portal, -1))
 	if map.stairs_cell.x >= 0 and erkundet.has(map.stairs_cell):
 		daten["treppe_weg"] = int(weg.get(map.stairs_cell, -1))
 	if dungeon._boss_alive and erkundet.has(map.boss_cell):
@@ -421,7 +447,7 @@ func _dungeon_daten(dungeon: Variant) -> Dictionary:
 		if not erkundet.has(zelle):
 			offen += 1
 	daten["unerkundete_erreichbare_felder"] = offen
-	# Opferstein/Schrein direkt vor dem Helden: taste "interagieren" benutzt ihn.
+	# Opferstein/Schrein/Portal direkt vor dem Helden: taste "interagieren" benutzt ihn.
 	var nah: Dictionary = dungeon._ereignis_nah
 	if not nah.is_empty():
 		daten["ereignis_nah"] = {"id": int(nah["id"]),
@@ -575,7 +601,7 @@ func _texte(szene: Node) -> String:
 
 
 ## Text auf höchstens `max_zeichen` kürzen; gekürzt endet er mit einem Hinweis
-## (Spieltest 11: das Kartenlager brach mitten im Satz ab).
+## (Spieltest 11: ein langer Bildschirmtext brach mitten im Satz ab).
 static func _gekuerzt(text: String, max_zeichen: int) -> String:
 	if text.length() <= max_zeichen:
 		return text
@@ -609,7 +635,7 @@ func _texte_sammeln(knoten: Node, teile: Array[String]) -> void:
 		text = (knoten as RichTextLabel).get_parsed_text()
 	text = text.strip_edges()
 	# Nur direkt aufeinanderfolgende Doppel weglassen — gleiche Texte an
-	# verschiedenen Stellen (z. B. zwei Karten mit gleicher Vorschau) bleiben.
+	# verschiedenen Stellen (z. B. zwei Gegenstände mit gleicher Vorschau) bleiben.
 	if not text.is_empty() and (teile.is_empty() or teile.back() != text):
 		teile.append(text)
 	for kind in knoten.get_children():
@@ -630,9 +656,11 @@ func _aktion(befehl: Dictionary) -> String:
 				return Loc.pick("Fehler: kein Kampf.", "Error: not in a battle.")
 			return _kampf_befehl(szene, befehl)
 		"gehe":
-			if _szenen_art(szene) != "dungeon":
-				return Loc.pick("Fehler: nicht im Dungeon.", "Error: not in a dungeon.")
-			return _ziel_setzen(szene, befehl)
+			if _szenen_art(szene) == "dungeon":
+				return _ziel_setzen(szene, befehl)
+			if szene != null and szene.has_method("ki_gehe_zu"):
+				return _stadt_ziel(szene, String(befehl.get("ziel", "")))
+			return Loc.pick("Fehler: weder im Dungeon noch in der Stadt.", "Error: neither in the dungeon nor in town.")
 		"stopp":
 			_ziel_ende(Loc.pick("Angehalten.", "Stopped."))
 			return "ok"
@@ -741,6 +769,18 @@ func _punkte_verteilen(befehl: Dictionary) -> String:
 	return Loc.pick("Fehler: Held %s nicht in der Party.", "Error: hero %s is not in the party.") % name
 
 
+## Stadt: Held an die Tür stellen und den Ort öffnen. Der Einstieg in den
+## Dungeon läuft danach über die Knöpfe des Einstiegsfensters.
+func _stadt_ziel(stadt: Variant, ziel: String) -> String:
+	if ziel not in STADT_ZIELE:
+		return Loc.pick("Fehler: ziel muss in der Stadt %s sein.", "Error: in town, ziel must be one of %s.") % ", ".join(STADT_ZIELE)
+	if not stadt.ki_gehe_zu(StringName(ziel)):
+		return Loc.pick("Fehler: %s lässt sich gerade nicht öffnen (offenes Fenster zuerst schließen).",
+			"Error: %s cannot be opened right now (close the open window first).") % ziel
+	melden(Loc.pick("KI geht zu: %s", "AI goes to: %s") % ziel)
+	return "ok: %s" % ziel
+
+
 ## Tasten wie ein Spieler sie drückt (Dungeon: Esc verlassen, E Opferstein, …).
 func _taste(name: String) -> String:
 	var ereignis: InputEvent
@@ -784,9 +824,8 @@ func _taste(name: String) -> String:
 func _ziel_setzen(dungeon: Variant, befehl: Dictionary) -> String:
 	var art := String(befehl.get("ziel", ""))
 	var id := int(befehl.get("id", -1))
-	if art not in ["gegner", "truhe", "ereignis", "treppe", "boss", "tresor", "erkunden"]:
-		return Loc.pick("Fehler: ziel muss gegner, truhe, ereignis, treppe, boss, tresor oder erkunden sein.",
-			"Error: ziel must be gegner, truhe, ereignis, treppe, boss, tresor or erkunden.")
+	if art not in DUNGEON_ZIELE:
+		return Loc.pick("Fehler: ziel muss im Dungeon %s sein.", "Error: in the dungeon, ziel must be one of %s.") % ", ".join(DUNGEON_ZIELE)
 	var jaeger: Array = []
 	for feind: Dictionary in dungeon._enemies:
 		if feind.get("jagd", false):
@@ -960,6 +999,9 @@ func _ziel_zelle(dungeon: Variant) -> Vector2i:
 					# Schreine verschwinden beim Benutzen; der Opferstein bleibt
 					# stehen, bis man [E] drückt — dort genügt Ankommen.
 					return dungeon._pos_to_cell(ereignis["pos"])
+		"portal":
+			# Ein [E]-Ereignis: ankommen, dann taste "interagieren".
+			return _portal_zelle(dungeon)
 		"treppe":
 			if map.stairs_cell.x >= 0 and dungeon._explored_cells.has(map.stairs_cell):
 				return map.stairs_cell
@@ -972,6 +1014,16 @@ func _ziel_zelle(dungeon: Variant) -> Vector2i:
 		"erkunden":
 			return _naechstes_unerkundetes(dungeon)
 	return weg
+
+
+## Zelle des schon erkundeten Portals dieser Ebene, sonst (-1, -1).
+func _portal_zelle(dungeon: Variant) -> Vector2i:
+	for ereignis: Dictionary in dungeon._events:
+		if int(ereignis["type"]) == DungeonGenerator.EventType.PORTAL:
+			var zelle: Vector2i = dungeon._pos_to_cell(ereignis["pos"])
+			if dungeon._explored_cells.has(zelle):
+				return zelle
+	return Vector2i(-1, -1)
 
 
 ## Nächstes erreichbares, noch nie gesehenes Feld (Breitensuche vom Helden).

@@ -2,11 +2,13 @@ extends SceneTree
 ## Headless-Selbsttest „Durchlauf“: spielt einen Lauf durch die ECHTEN Szenen
 ## und ihre Übergaben. Die Einzelteile haben eigene Tests (Kampfszene,
 ## Rastlager, Speichern); hier geht es um das Zusammenspiel:
-##   Stadt » Portal » Kartenlager » Dungeon » Gegnerkontakt » Kampfszene »
-##   Ergebnisfenster » zurück in den Dungeon,
+##   Stadt » Dungeon-Tor » Einstiegsfenster » Dungeon » Gegnerkontakt »
+##   Kampfszene » Ergebnisfenster » zurück in den Dungeon,
 ## dazu Speichern und Laden mitten im Lauf, Treppe, Laufen mit Brand/Gift/
 ## Blutung, Boss » Rastlager » „Weiter hinab“ bzw. „Zurück in die Stadt“,
-## Esc » Verlassen, Niederlage und Flucht, Raststätte (brauen, speichern,
+## Portal » Rückfrage » Portal-Karte » Portal-Boss » Ergebnis » zurück ans
+## Portal, neuer Einstieg am tiefsten Stand; Esc » Verlassen und Niederlage im
+## Haupt-Dungeon und in der Portal-Karte, Flucht, Raststätte (brauen, speichern,
 ## laden). Geprüft wird vor allem die Regel
 ## „keine Heilung nach dem Kampf“: HP, MP, Zustände und Tränke kommen so im
 ## Dungeon an, wie der Kampf sie hinterlassen hat.
@@ -14,8 +16,10 @@ extends SceneTree
 ##
 ## Die Kämpfe sind entschieden, bevor sie beginnen: eine übermächtige Party
 ## (Stärke und Geschick weit über den Gegnern) siegt, eine chancenlose (1 HP)
-## verliert. Feste Karte, kein Blick auf die Uhr; Lesepausen der Kampfszene
-## laufen mit TEMPO und werden weggedrückt.
+## verliert. Der Haupt-Dungeon ist bei jedem gleich, der Lauf-Seed (Portale)
+## fest gewählt, kein Blick auf die Uhr; Lesepausen der Kampfszene laufen mit
+## TEMPO und werden weggedrückt. Tor, Fenster und Portal bedient der Test mit
+## echten Tasten (E, A, D, Esc).
 ## Szenen greifen auf Autoloads zu: erst nach dem ersten Bild laden. Der Test
 ## speichert wirklich (Wegwerf-Slot 97) und löscht den Slot am Ende.
 ## Am Ende vergleicht er die Nachbauten der Verschleiß-Messung
@@ -28,21 +32,20 @@ extends SceneTree
 
 const STADT := "res://scenes/hub/stadt.tscn"
 const HUB := "res://scenes/main.tscn"
-const KARTENLAGER := "res://scenes/hub/card_storage.tscn"
 const DUNGEON := "res://scenes/dungeon/dungeon_scene.tscn"
 const KAMPF := "res://scenes/battle/battle_scene.tscn"
 const TEST_SLOT := 97
 const TEMPO := 20.0
-## Level der Test-Party auf einer Karte der Stufe 2: hoch genug, dass kein
-## Sieg einen Aufstieg bringt (der heilte voll), und unter der Grenze, ab der
-## Gegner kampflos aufgeben (DungeonGenerator.UEBERLEGEN_AB).
-const PARTY_LEVEL := 9
-const KARTEN_STUFE := 2
+## Level der Test-Party auf den ersten Ebenen (Gegnerstufe 1): hoch genug, dass
+## kein Sieg einen Aufstieg bringt (der heilte voll), und unter der Grenze, ab
+## der Gegner kampflos aufgeben (DungeonGenerator.UEBERLEGEN_AB).
+const PARTY_LEVEL := 8
 
 var failures := 0
 var bekannte := 0
 var _treppe_gefragt := false  ## die Treppe hat nachgefragt und wurde mit „Hinabsteigen“ genommen
-var _karte: DungeonCard
+var _portal_ebene := -1       ## Ebenen-Index mit einem Portal im Lauf _portal_seed
+var _portal_seed := 0
 
 
 func _initialize() -> void:
@@ -54,7 +57,9 @@ func _initialize() -> void:
 		_vorbereiten(gs)
 		await _test_lauf(gs)
 		await _test_verlassen(gs)
+		await _test_portal_verlassen(gs)
 		await _test_niederlage(gs)
+		await _test_portal_niederlage(gs)
 		await _test_flucht(gs)
 		await _test_raststaette(gs)
 		await _test_bewachte_truhe(gs)
@@ -96,29 +101,39 @@ func _bilder(anzahl: int) -> void:
 
 # --- Fahrhilfen -------------------------------------------------------------------
 
-## Frischer Stand im Wegwerf-Slot: Hinweisfenster gesehen, eine feste Karte
-## ohne Besonderheiten im Lager.
+## Frischer Stand im Wegwerf-Slot: Hinweisfenster gesehen, der Lauf mit dem
+## Portal ausgesucht.
 func _vorbereiten(gs: Node) -> void:
 	gs.slot_gesperrt = true
 	SaveManager.active_slot = TEST_SLOT
 	SaveManager.delete_save(SaveManager.path_for_slot(TEST_SLOT))
 	gs.reset_to_new_game()
 	for hinweis in ["menu", "schmiede", "haendler", "taverne", "inventar", "werkstatt", "lexikon",
-			"kartenlager", "dungeon", "kampf"]:
+			"dungeon", "portal", "kampf"]:
 		gs.first_time(hinweis)
 	gs.lade_hinweis = {}
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261113
-	_karte = CardFactory.make_card(KARTEN_STUFE, rng)
-	_karte.card_rarity = Enums.Rarity.COMMON
-	_karte.legendary = false
-	_karte.card_affix_ids.clear()
-	_karte.sonderregel = &""
-	_karte.sonderregel_2 = &""
-	var karten: Array[DungeonCard] = [_karte]
-	gs.cards = karten
+	_portal_lauf_suchen()
 	gs.party = _party(true)
 	gs.slot_gesperrt = false
+
+
+## Der erste Lauf-Seed mit einem Portal auf Ebene 4 (oder 5), dessen Portal-Karte
+## zwei normale Ebenen hat, aber weder Affixe noch eine Sonderregel: Hier geht
+## es um den Weg, nicht um die Regeln der Karte.
+func _portal_lauf_suchen() -> void:
+	for ebene in [DungeonPortale.AB_EBENE, DungeonPortale.AB_EBENE + 1]:
+		var karte := HauptDungeon.karte_fuer(ebene)
+		for run_seed in range(1, 4000):
+			if not DungeonPortale.hat_portal(ebene, run_seed):
+				continue
+			var ziel := PortalKarte.fuer_portal(run_seed, ebene)
+			if ziel.portal_ebenen != 2 or not ziel.card_affix_ids.is_empty() or ziel.sonderregel != &"":
+				continue
+			var map := DungeonGenerator.generate(karte, ebene, -1, -1, run_seed)
+			if map.events.any(func(e: Dictionary) -> bool: return e["type"] == DungeonGenerator.EventType.PORTAL):
+				_portal_ebene = ebene
+				_portal_seed = run_seed
+				return
 
 
 func _aufraeumen(gs: Node) -> void:
@@ -146,12 +161,13 @@ func _party(stark: bool) -> Array[Combatant]:
 
 
 ## Wartet auf die Szene `pfad` (nicht `alte`, eine frühere Instanz derselben
-## Szene). null, wenn sie nicht kommt.
-func _szene(pfad: String, alte: Node = null) -> Node:
+## Szene; ohne Typ, denn nach einem Tastendruck kann sie schon frei sein).
+## null, wenn sie nicht kommt.
+func _szene(pfad: String, alte: Variant = null) -> Node:
 	for i in 240:
 		await process_frame
 		var szene := current_scene
-		if szene != null and szene != alte and szene.scene_file_path == pfad and szene.is_node_ready():
+		if szene != null and not (is_instance_valid(alte) and szene == alte) and szene.scene_file_path == pfad and szene.is_node_ready():
 			await process_frame
 			return current_scene
 	return null
@@ -203,12 +219,45 @@ func _esc() -> InputEventKey:
 	return esc
 
 
-## Den Lauf auf der Testkarte beginnen wie das Kartenlager und in die
-## Dungeon-Szene wechseln.
-func _lauf_starten(gs: Node, karte: DungeonCard) -> Node:
-	gs.start_run(karte)
+## Taste drücken und loslassen, zugestellt wie von der Tastatur.
+func _taste(code: Key) -> void:
+	for gedrueckt in [true, false]:
+		var ereignis := InputEventKey.new()
+		ereignis.keycode = code
+		ereignis.physical_keycode = code
+		ereignis.pressed = gedrueckt
+		Input.parse_input_event(ereignis)
+		Input.flush_buffered_events()
+		await process_frame
+	await process_frame
+
+
+## Text des Knopfs mit dem Tastatur-Fokus (leer: keiner).
+func _fokus_text() -> String:
+	var fokus := root.gui_get_focus_owner() as Button
+	return fokus.text if fokus != null else ""
+
+
+## Sichtbare Zeilen (Labels) unter `wurzel`.
+func _zeilen(wurzel: Node) -> Array[String]:
+	var texte: Array[String] = []
+	for knoten in wurzel.find_children("*", "Label", true, false):
+		if (knoten as Label).is_visible_in_tree():
+			texte.append((knoten as Label).text)
+	return texte
+
+
+## Den Lauf auf dieser Haupt-Ebene (Index) beginnen und in die Dungeon-Szene
+## wechseln. Alle Einstiege bis dorthin sind frei, die Party ist geheilt.
+func _lauf_starten(gs: Node, ebene := 0, run_seed := 1) -> Node:
+	var einstieg := ebene - ebene % DungeonGenerator.BOSS_ALLE
+	gs.tiefste_ebene = maxi(gs.tiefste_ebene, einstieg)
+	gs.start_run(einstieg, run_seed)
+	if ebene != einstieg:
+		gs.ebene_wechseln(ebene)
+	var alte := current_scene
 	change_scene_to_file(DUNGEON)
-	return await _szene(DUNGEON)
+	return await _szene(DUNGEON, alte)
 
 
 ## Held auf einen Gegner stellen: Die Dungeon-Szene meldet den Kontakt und
@@ -375,8 +424,12 @@ func _test_treppe_frage(dungeon: Node) -> void:
 	await _bilder(3)
 
 
-## Bosskampf der Ebene bis ins Rastlager. null, wenn die Kette reißt.
+## Bosskampf der Ebene bis zur Dungeon-Szene mit dem Abschlussfenster (Rastlager
+## oder Ergebnis der Portal-Karte). null, wenn die Kette reißt.
 func _boss_bis_rastlager(dungeon: Node) -> Node:
+	# Kein Aufstieg im Bosskampf: Der heilte voll und verdeckte, ob das Lager heilt.
+	for held: Combatant in dungeon.get_tree().root.get_node(^"GameState").party:
+		held.xp = 0
 	var kampf: Node = await _kontakt(dungeon, DungeonMap.cell_center_px(dungeon.map.boss_cell))
 	_check(kampf != null and kampf.battle.has_boss(), "Boss-Raum: die Kampfszene beginnt mit dem Boss")
 	if kampf == null:
@@ -393,7 +446,10 @@ func _boss_bis_rastlager(dungeon: Node) -> Node:
 # --- Der Lauf ----------------------------------------------------------------------
 
 func _test_lauf(gs: Node) -> void:
-	print("Stadt » Portal » Kartenlager » Dungeon:")
+	print("Stadt » Dungeon-Tor » Einstiegsfenster » Dungeon:")
+	_check(_portal_ebene >= 0, "ein Lauf mit Portal auf Ebene %d ist gefunden (Seed %d)" % [_portal_ebene + 1, _portal_seed])
+	if _portal_ebene < 0:
+		return
 	change_scene_to_file(STADT)
 	var stadt: Node = await _szene(STADT)
 	_check(stadt != null, "die Stadt lädt")
@@ -403,29 +459,20 @@ func _test_lauf(gs: Node) -> void:
 	gs.party[0].hp = 1
 	stadt.held_pos = stadt._kulisse.tuer(&"portal")
 	stadt.laufen(Vector2.ZERO, 0.016)
-	var taste := InputEventAction.new()
-	taste.action = &"interact"
-	taste.pressed = true
-	stadt._unhandled_input(taste)
-	var lager: Node = await _szene(KARTENLAGER)
-	_check(lager != null, "E am Portal öffnet das Kartenlager")
-	if lager == null:
+	await _taste(KEY_E)
+	_check(stadt.eigenes_fenster_offen() and gs.current_run.is_empty(), "E am Dungeon-Tor öffnet das Einstiegsfenster")
+	if not stadt.eigenes_fenster_offen():
 		return
-	# „Betreten“ heißt auch der Knopf des Streifzugs: den der Testkarte nehmen.
-	var betreten: Button = null
-	for knoten in lager.find_children("*", "Button", true, false):
-		for verbindung: Dictionary in (knoten as Button).pressed.get_connections():
-			if _karte in (verbindung["callable"] as Callable).get_bound_arguments():
-				betreten = knoten
-	_check(betreten != null and betreten.text == Loc.pick("Betreten", "Enter"), "die Testkarte hat einen Knopf „Betreten“")
-	if betreten == null:
-		return
-	betreten.pressed.emit()
+	_check(_fokus_text() == Loc.pick("Betreten ab Ebene 1", "Enter from floor 1"), "der Fokus liegt auf „Betreten ab Ebene 1“")
+	await _taste(KEY_E)
 	var dungeon: Node = await _szene(DUNGEON)
-	_check(dungeon != null and gs.eigener_lauf_aktiv() and gs.current_run.get("card") == _karte
-		and int(dungeon.floor_index) == 0, "„Betreten“ startet den Lauf auf Ebene 1 der Karte")
+	_check(dungeon != null and gs.eigener_lauf_aktiv() and int(gs.current_run["floor"]) == 0
+		and int(dungeon.floor_index) == 0 and int(gs.current_run["card"].haupt_ebene) == 0, "E startet den Lauf auf Ebene 1")
 	if dungeon == null:
 		return
+	# Der Lauf-Seed entscheidet über die Portale; vor Ebene 4 gibt es keine.
+	gs.current_run["run_seed"] = _portal_seed
+	var karte: DungeonCard = gs.current_run["card"]
 	_check(gs.party.all(func(h: Combatant) -> bool: return h.hp == h.max_hp and h.mp == h.max_mp),
 		"der Start des Laufs heilt die Party")
 	# Ein erbeuteter Tresor-Schlüssel bleibt, auch ohne besiegten Träger.
@@ -456,8 +503,8 @@ func _test_lauf(gs: Node) -> void:
 	var gegner: Dictionary = dungeon._enemies[0]
 	var gegner_id: int = dungeon._floor_id(gegner["id"])
 	var erwartet_rng := RandomNumberGenerator.new()
-	erwartet_rng.seed = EnemyFactory.encounter_seed(_karte, 0, int(gegner["id"]))
-	var erwartet := EnemyFactory.make_encounter(_karte, erwartet_rng, false, 0)
+	erwartet_rng.seed = EnemyFactory.encounter_seed(karte, 0, int(gegner["id"]))
+	var erwartet := EnemyFactory.make_encounter(karte, erwartet_rng, false, 0)
 	var kampf: Node = await _kontakt(dungeon, gegner["pos"])
 	_check(kampf != null, "Berührung wechselt in die Kampfszene")
 	if kampf == null:
@@ -548,8 +595,8 @@ func _test_lauf(gs: Node) -> void:
 	if dungeon == null:
 		return
 	party = gs.party
-	_check(int(dungeon.floor_index) == int(gespeichert["ebene"]) and gs.current_run["card"].seed == _karte.seed,
-		"dieselbe Karte, dieselbe Ebene")
+	_check(int(dungeon.floor_index) == int(gespeichert["ebene"]) and gs.current_run["card"].seed == karte.seed
+		and int(gs.current_run["run_seed"]) == _portal_seed, "dieselbe Welt, dieselbe Ebene, derselbe Lauf-Seed")
 	_check(_stand(party, false) == gespeichert["stand"], "HP, MP, XP und Inventare der Helden wie gespeichert")
 	_check(party.map(_leiden) == leiden_gespeichert, "Brand, Gift und Blutung wie gespeichert (%s)" % [party.map(_leiden)])
 	# Für den Rest des Laufs die Leiden wie vor dem Speichern.
@@ -566,7 +613,6 @@ func _test_lauf(gs: Node) -> void:
 	_check(gs.serie() == 2 and gs.gold == int(gespeichert["gold"]), "Serie und Gold wie gespeichert")
 	_check((dungeon.player_pos as Vector2).distance_to(gespeichert["ort"]) < 1.0, "der Held steht an derselben Stelle")
 	gs.current_run["serie"] = 0
-	_karte = gs.current_run["card"]
 
 	print("Treppe » nächste Ebene » Boss-Ebene:")
 	var vor_treppe := _stand(party)
@@ -608,8 +654,13 @@ func _test_lauf(gs: Node) -> void:
 		"nach dem Bosssieg öffnet im Dungeon das Rastlager")
 	if dungeon == null or dungeon._abschluss == null:
 		return
-	_check(_karte.fortschritt_ebene == 3 and gs.current_run.get("reward") != null,
-		"Fortschritt der Karte gesichert, Belohnungskarte gewählt")
+	_check(gs.tiefste_ebene == 3 and gs.echo_siege(1) == 1 and gs.einstiegs_ebenen() == ([0, 3] as Array[int]),
+		"der Einstieg ab Ebene 4 ist gesichert, das Echo des ersten Bosses steigt")
+	var lager_zeilen := _zeilen(dungeon._abschluss)
+	_check(lager_zeilen.has(Loc.pick("Boss der Ebene 3 besiegt.", "Boss of floor 3 defeated."))
+		and lager_zeilen.has(Loc.pick("Neuer tiefster Boss.", "New deepest boss."))
+		and lager_zeilen.has(Loc.pick("Einstieg bis Ebene 4 möglich.", "Entry up to floor 4 available.")),
+		"das Rastlager nennt Boss, Rekord und neuen Einstieg")
 	var im_lager := _stand(party)
 	_check(vergifteter.hp < vergifteter.max_hp and vergifteter.has_status(Enums.Status.POISON_DOT)
 		and party[0].hp < party[0].max_hp, "das Rastlager heilt nicht")
@@ -626,9 +677,19 @@ func _test_lauf(gs: Node) -> void:
 	_check(gs.serie() == 1 and not bool(gs.current_run["boss_defeated"]), "Serie +1")
 	_check(_stand(party) == im_lager, "„Weiter hinab“ heilt nicht")
 
+	# Bis zur Ebene mit dem Portal (Ebene 4 oder 5).
+	while int(dungeon.floor_index) < _portal_ebene:
+		dungeon = await _treppe(dungeon)
+		if dungeon == null:
+			_check(false, "die Treppe führt zur Ebene mit dem Portal")
+			return
+	dungeon = await _test_portal_weg(gs, dungeon)
+	if dungeon == null:
+		return
+	party = gs.party
+
 	print("Zweiter Boss » Rastlager » „Zurück in die Stadt“:")
-	dungeon = await _treppe(dungeon)
-	if dungeon != null:
+	while dungeon != null and int(dungeon.floor_index) < 5:
 		dungeon = await _treppe(dungeon)
 	_check(dungeon != null and int(dungeon.floor_index) == 5 and dungeon.map.has_boss, "Ebene 6 ist die nächste Boss-Ebene")
 	if dungeon == null:
@@ -637,18 +698,324 @@ func _test_lauf(gs: Node) -> void:
 	_check(dungeon != null and dungeon._abschluss != null, "Rastlager nach dem zweiten Boss")
 	if dungeon == null or dungeon._abschluss == null:
 		return
-	var heim := _knopf(dungeon._abschluss, Loc.pick("Zurück in die Stadt", "Back to town"))
-	_check(heim != null, "das Rastlager bietet „Zurück in die Stadt“")
-	if heim == null:
+	_check(gs.tiefste_ebene == 6, "der Einstieg ab Ebene 7 ist gesichert")
+	# Mit der Tastatur auf „Zurück in die Stadt“ und bestätigen.
+	var heim := Loc.pick("Zurück in die Stadt", "Back to town")
+	_check(_fokus_text().begins_with(Loc.pick("Weiter hinab", "Descend further")), "der Fokus liegt auf „Weiter hinab“")
+	await _taste(KEY_D)
+	_check(_fokus_text().begins_with(heim), "D führt zu „Zurück in die Stadt“")
+	if not _fokus_text().begins_with(heim):
 		return
-	heim.pressed.emit()
+	await _taste(KEY_E)
 	stadt = await _szene(STADT)
 	_check(stadt != null and gs.current_run.is_empty() and not gs.eigener_lauf_aktiv(), "der Lauf endet in der Stadt")
 	_check(party.all(func(h: Combatant) -> bool: return h.hp == h.max_hp and h.mp == h.max_mp and h.statuses.is_empty()),
 		"die Party ist geheilt (HP, MP, keine Leiden)")
 	_check(gs.letzter_lauf.get("ausgang") == gs.AUSGANG_SIEG and int(gs.letzter_lauf.get("ebene", 0)) == 6
-		and int(gs.letzter_lauf.get("serie", 0)) == 1,
-		"letzter Lauf: Boss besiegt, Ebene 6, Serie 1 (%s)" % [gs.lauf_zeilen(gs.letzter_lauf)])
+		and int(gs.letzter_lauf.get("serie", 0)) == 1 and int(gs.letzter_lauf.get("einstieg", 0)) == 1
+		and int(gs.letzter_lauf.get("portale", 0)) == 1,
+		"letzter Lauf: Einstieg Ebene 1, Boss auf Ebene 6 besiegt, Serie 1, eine Portal-Karte (%s)" % [gs.lauf_zeilen(gs.letzter_lauf)])
+	if stadt == null:
+		return
+
+	print("Neuer Einstieg am tiefsten Stand:")
+	stadt.held_pos = stadt._kulisse.tuer(&"portal")
+	stadt.laufen(Vector2.ZERO, 0.016)
+	await _taste(KEY_E)
+	_check(stadt.eigenes_fenster_offen(), "das Einstiegsfenster öffnet sich")
+	if not stadt.eigenes_fenster_offen():
+		return
+	_check(_zeilen(stadt._fenster).has(Loc.pick("Portal-Karten: 1", "Portal maps: 1")), "der letzte Lauf steht darin, samt Portal-Karte")
+	for i in 3:
+		await _taste(KEY_A)
+	_check(_fokus_text() == Loc.pick("Betreten ab Ebene 1", "Enter from floor 1"), "A geht zurück bis Ebene 1")
+	for i in 3:
+		await _taste(KEY_D)
+	_check(_fokus_text() == Loc.pick("Betreten ab Ebene 7", "Enter from floor 7"), "D geht vor bis zum tiefsten Einstieg (Ebene 7)")
+	await _taste(KEY_E)
+	dungeon = await _szene(DUNGEON)
+	_check(dungeon != null and int(dungeon.floor_index) == 6 and not dungeon.map.has_boss and gs.serie() == 0
+		and int(gs.current_run["bilanz"]["kaempfe"]) == 0, "der neue Lauf beginnt auf Ebene 7, Serie und Bilanz von vorn")
+	gs.clear_run()
+
+
+# --- Portal ------------------------------------------------------------------------
+
+func _portal_event(dungeon: Node) -> Dictionary:
+	return _ereignis_der_art(dungeon, DungeonGenerator.EventType.PORTAL)
+
+
+## Ans Portal treten und warten, bis sein Hinweis in der Meldungszeile steht:
+## Steht dort noch „Portal entdeckt.“, zeigt das erste [E] nur den Hinweis.
+func _ans_portal(dungeon: Node, event: Dictionary) -> void:
+	dungeon._enemies.clear()
+	dungeon._gegner_max = 0
+	dungeon.player_pos = event["pos"] + Vector2(0, 24)
+	Engine.time_scale = TEMPO
+	for i in 600:
+		await process_frame
+		if dungeon._hud.meldung() == dungeon.ereignis_text(event):
+			break
+	Engine.time_scale = 1.0
+	await process_frame
+
+
+## Mit [E] und der Rückfrage in die Portal-Karte. null, wenn es nicht klappt.
+func _portal_hinein(dungeon: Node) -> Node:
+	var event := _portal_event(dungeon)
+	if event.is_empty():
+		return null
+	await _ans_portal(dungeon, event)
+	await _taste(KEY_E)
+	if not dungeon.portal_offen():
+		return null
+	await _taste(KEY_D)
+	if _fokus_text() != Loc.pick("Portal betreten", "Enter the portal"):
+		return null
+	await _taste(KEY_E)
+	return await _szene(DUNGEON, dungeon)
+
+
+## Der ganze Weg durch ein Portal, mitten im Lauf der Party samt Wunden, Leiden
+## und Serie. Gibt die Dungeon-Szene der Haupt-Ebene danach zurück (oder null).
+func _test_portal_weg(gs: Node, dungeon: Node) -> Node:
+	print("Portal auf Ebene %d: Rückfrage:" % (_portal_ebene + 1))
+	var event := _portal_event(dungeon)
+	_check(not event.is_empty(), "das Portal steht auf der Ebene")
+	if event.is_empty():
+		return null
+	var portal_id: int = dungeon._floor_id(event["id"])
+	gs.party[0].hp = gs.party[0].max_hp / 2
+	gs.party[1].add_status(Enums.Status.POISON_DOT, -1, 5)
+	await _ans_portal(dungeon, event)
+	_check(dungeon._hud.meldung() == dungeon.ereignis_text(event) and dungeon._portal_chip() == Loc.pick("Portal entdeckt", "Portal discovered"),
+		"am Portal steht der Hinweis, der Chip meldet es („%s“)" % dungeon._hud.meldung().replace("\n", " | "))
+	var stelle: Vector2 = dungeon.player_pos
+	var vorher := _stand(gs.party)
+	await _taste(KEY_E)
+	_check(dungeon.portal_offen() and _fokus_text() == Loc.pick("Zurück (Esc)", "Back (Esc)"),
+		"[E] öffnet die Rückfrage, der Fokus liegt auf „Zurück“")
+	if not dungeon.portal_offen():
+		return null
+	var ziel := PortalKarte.fuer_portal(_portal_seed, _portal_ebene)
+	var zeilen := _zeilen(dungeon._portal_fenster)
+	_check(zeilen.has(CardFactory.karten_kopf(ziel)) and zeilen.has(Loc.pick("Die Party wird nicht geheilt.", "The party is not healed."))
+		and zeilen.has(Loc.pick("Rückkehr zu Ebene %d. Eine Niederlage beendet den ganzen Lauf.",
+			"Return to floor %d. A defeat ends the whole run.") % (_portal_ebene + 1)),
+		"sie nennt die Portal-Karte, dass sie nicht heilt, den Rückweg und was eine Niederlage kostet %s" % [zeilen])
+	# Solange sie offen ist, stehen Held und Welt.
+	Input.action_press(&"move_right")
+	await _bilder(5)
+	Input.action_release(&"move_right")
+	_check(dungeon.player_pos == stelle, "offene Rückfrage: der Held steht")
+	await _taste(KEY_E)
+	_check(not dungeon.portal_offen() and current_scene == dungeon and not gs.im_portal(),
+		"ein zweites [E] trifft „Zurück“: nichts betreten, das Fenster bleibt zu")
+	await _bilder(3)
+	await _taste(KEY_E)
+	_check(dungeon.portal_offen(), "[E] öffnet sie wieder")
+	await _taste(KEY_ESCAPE)
+	_check(not dungeon.portal_offen() and not dungeon.verlassen_offen() and current_scene == dungeon,
+		"Esc schließt die Rückfrage, ohne nach dem Verlassen zu fragen")
+
+	print("Portal-Karte: betreten, speichern, laden:")
+	var haupt_serie: int = gs.serie_gespeichert()
+	_check(haupt_serie == 1, "der Haupt-Lauf hat eine Serie (1)")
+	var portal: Node = await _portal_hinein(dungeon)
+	_check(portal != null and gs.im_portal() and portal.ist_portal_karte() and int(portal.floor_index) == 0,
+		"D und [E] betreten die Portal-Karte")
+	if portal == null:
+		return null
+	_check(portal.card.seed == ziel.seed and portal.card.tier == ziel.tier and portal.card.biome == ziel.biome
+		and int(portal.card.biome) != HauptDungeon.biom_fuer(_portal_ebene), "es ist die Karte aus der Rückfrage, in fremdem Biom")
+	_check(gs.haupt_ebene() == _portal_ebene and gs.serie() == 0 and gs.serie_gespeichert() == haupt_serie,
+		"der Haupt-Lauf wartet auf Ebene %d, seine Serie ruht" % (_portal_ebene + 1))
+	_check(_stand(gs.party) == vorher, "das Portal heilt nicht")
+	_check(portal._ebenen_chip().contains("1/3") and portal._portal_chip().contains(str(_portal_ebene + 1)),
+		"die Chips nennen Ebene 1/3 und den Rückweg (%s · %s)" % [portal._ebenen_chip(), portal._portal_chip()])
+	_check(not portal._enemies.is_empty(), "die Portal-Karte hat eigene Gegner")
+	_check(gs.save_game(), "der Stand wird in der Portal-Karte gespeichert")
+	var leiden: Array = gs.party.map(_leiden)
+	gs.reset_to_new_game()
+	_check(gs.load_game() and gs.im_portal(), "der Stand lädt, die Party ist in der Portal-Karte")
+	change_scene_to_file(HUB)
+	portal = await _szene(DUNGEON, portal)
+	_check(portal != null and portal.ist_portal_karte() and portal.card.seed == ziel.seed and gs.haupt_ebene() == _portal_ebene
+		and gs.serie_gespeichert() == haupt_serie and gs.party.map(_leiden) == leiden,
+		"nach dem Laden: dieselbe Portal-Karte, der Haupt-Lauf wartet noch")
+	if portal == null:
+		return null
+
+	print("Portal-Karte: Treppen » Portal-Boss » Ergebnisfenster:")
+	for ebene in [1, 2]:
+		portal = await _treppe(portal)
+		_check(portal != null and int(portal.floor_index) == ebene and gs.im_portal() and portal.ist_portal_karte(),
+			"die Treppe führt auf Ebene %d/3 der Portal-Karte" % (ebene + 1))
+		if portal == null:
+			return null
+	_check(portal.map.has_boss and portal._ebenen_chip().contains("3/3"), "die letzte Ebene ist die Boss-Ebene (%s)" % portal._ebenen_chip())
+	var bosse_vorher: int = gs.chronik_wert("bosse")
+	var echo_vorher: Dictionary = gs.echo.duplicate()
+	portal = await _boss_bis_rastlager(portal)
+	_check(portal != null and portal._abschluss != null and gs.im_portal(), "nach dem Portal-Boss steht das Ergebnisfenster, noch in der Portal-Karte")
+	if portal == null or portal._abschluss == null:
+		return null
+	_check(gs.tiefste_ebene == 3 and gs.echo == echo_vorher and gs.chronik_wert("bosse") == bosse_vorher + 1,
+		"der Portal-Boss zählt in der Chronik, aber nicht für Einstieg und Echo")
+	var praemie: Dictionary = gs.portal_praemie(portal.card)
+	var gold_vorher: int = gs.gold
+	var material_vorher: int = gs.material_count(praemie["material_id"])
+	var portale_vorher: int = gs.chronik_wert("portale")
+	# Neustart, solange das Ergebnis steht: Es steht wieder da, nichts ist gebucht.
+	portal = await _neu_laden(portal)
+	_check(portal != null and portal._abschluss != null and gs.gold == gold_vorher and gs.chronik_wert("portale") == portale_vorher,
+		"neu geladen: das Ergebnisfenster steht wieder da, die Prämie ist noch nicht gebucht")
+	if portal == null or portal._abschluss == null:
+		return null
+	await _bilder(2)
+	zeilen = _zeilen(portal._abschluss)
+	_check(zeilen.has(Loc.pick("Portal-Karte abgeschlossen", "Portal map completed"))
+		and zeilen.any(func(z: String) -> bool: return z.contains("+%d Gold" % int(praemie["gold"])) or z.contains("+%d gold" % int(praemie["gold"]))),
+		"es nennt die Abschlussprämie (+%d Gold)" % int(praemie["gold"]))
+	_check(_fokus_text() == Loc.pick("Zurück zu Ebene %d", "Back to floor %d") % (_portal_ebene + 1), "der Fokus liegt auf „Zurück zu Ebene %d“" % (_portal_ebene + 1))
+	vorher = _stand(gs.party)
+	_check(gs.party[0].hp < gs.party[0].max_hp and gs.party[1].has_status(Enums.Status.POISON_DOT), "der Portal-Boss heilt die Party nicht")
+
+	print("Zurück am Portal-Platz:")
+	await _taste(KEY_E)
+	dungeon = await _szene(DUNGEON, portal)
+	_check(dungeon != null and not gs.im_portal() and not dungeon.ist_portal_karte() and int(dungeon.floor_index) == _portal_ebene,
+		"„Zurück“ führt auf Ebene %d des Haupt-Dungeons" % (_portal_ebene + 1))
+	if dungeon == null:
+		return null
+	_check((dungeon.player_pos as Vector2).distance_to(stelle) < 1.0, "der Held steht an der Stelle, von der er das Portal betrat")
+	# Ein Gegner steht direkt neben dem Helden: Er greift nicht sofort an.
+	_check(not dungeon._enemies.is_empty(), "auf der Haupt-Ebene stehen wieder Gegner")
+	if dungeon._enemies.is_empty():
+		return null
+	var gegner: Dictionary = dungeon._enemies[0]
+	var gegner_id: int = dungeon._floor_id(gegner["id"])
+	gegner["pos"] = dungeon.player_pos + Vector2(6, 0)
+	await _bilder(20)
+	_check(current_scene == dungeon and not dungeon._entering_battle, "kein Kampf im Augenblick der Rückkehr, obwohl ein Gegner am Helden steht")
+	_check(_stand(gs.party) == vorher, "die Rückkehr heilt nicht")
+	_check(gs.gold == gold_vorher + int(praemie["gold"]) and gs.material_count(praemie["material_id"]) == material_vorher + int(praemie["material_menge"])
+		and gs.chronik_wert("portale") == portale_vorher + 1 and int(gs.current_run["bilanz"].get("portale", 0)) == 1,
+		"die Prämie ist genau einmal gebucht: +%d Gold, +%d %s" % [int(praemie["gold"]), int(praemie["material_menge"]), praemie["material_id"]])
+	_check(portal_id in gs.current_run["events_used"] and _portal_event(dungeon).is_empty() and dungeon._portal_chip() == "",
+		"das Portal ist verbraucht")
+	_check(gs.serie() == haupt_serie, "die Serie des Haupt-Laufs gilt wieder (%d)" % gs.serie())
+	# Nach der Ruhe gelten Gegner wieder: Bleibt der Held stehen, beginnt der Kampf.
+	Engine.time_scale = TEMPO
+	var kampf: Node = null
+	for i in 1200:
+		if current_scene != dungeon:
+			break
+		if not dungeon._entering_battle:
+			gegner["pos"] = dungeon.player_pos + Vector2(6, 0)
+		await process_frame
+	Engine.time_scale = 1.0
+	kampf = await _szene(KAMPF)
+	_check(kampf != null, "nach %.0f Sekunden Ruhe greift derselbe Gegner an" % float(dungeon.PORTAL_RUHE if is_instance_valid(dungeon) else 4.0))
+	if kampf == null:
+		return null
+	await _kampf_spielen(kampf, _angriff)
+	await _ergebnis_abwarten(kampf)
+	if not await _ergebnis_schliessen(kampf, Loc.pick("Weiter", "Continue")):
+		_check(false, "das Ergebnisfenster schließt mit „Weiter“")
+		return null
+	dungeon = await _szene(DUNGEON)
+	_check(dungeon != null and gegner_id in gs.current_run["defeated"] and int(dungeon.floor_index) == _portal_ebene,
+		"danach geht der Lauf auf der Haupt-Ebene weiter")
+	return dungeon
+
+
+## Esc in der Portal-Karte: Nur sie endet. Keine Prämie, das Portal ist
+## verbraucht, der Lauf geht auf der Haupt-Ebene ohne Heilung weiter.
+func _test_portal_verlassen(gs: Node) -> void:
+	print("Esc in der Portal-Karte » zurück auf die Haupt-Ebene:")
+	gs.party = _party(true)
+	var dungeon: Node = await _lauf_starten(gs, _portal_ebene, _portal_seed)
+	_check(dungeon != null, "ein neuer Lauf beginnt auf Ebene %d" % (_portal_ebene + 1))
+	if dungeon == null:
+		return
+	gs.party[0].hp = 3
+	gs.current_run["serie"] = 2
+	var event := _portal_event(dungeon)
+	var portal_id: int = dungeon._floor_id(event["id"]) if not event.is_empty() else -1
+	var portal: Node = await _portal_hinein(dungeon)
+	_check(portal != null and gs.im_portal(), "die Party ist in der Portal-Karte")
+	if portal == null:
+		gs.clear_run()
+		return
+	portal._enemies.clear()
+	portal._gegner_max = 0
+	var gold: int = gs.gold
+	var portale: int = gs.chronik_wert("portale")
+	await _taste(KEY_ESCAPE)
+	_check(portal.verlassen_offen() and _fokus_text() == Loc.pick("Zurück (Esc)", "Back (Esc)"), "Esc fragt nach, Fokus auf „Zurück“")
+	if not portal.verlassen_offen():
+		gs.clear_run()
+		return
+	var zeilen := _zeilen(portal._verlassen_fenster)
+	_check(zeilen.has(Loc.pick("Portal-Karte verlassen?", "Leave the portal map?"))
+		and not "\n".join(zeilen).contains(Loc.pick("Der Lauf endet", "The run ends")), "die Frage gilt nur der Portal-Karte %s" % [zeilen])
+	await _taste(KEY_ESCAPE)
+	_check(not portal.verlassen_offen() and gs.im_portal() and current_scene == portal, "Esc nimmt sie zurück, die Party bleibt")
+	await _taste(KEY_ESCAPE)
+	await _taste(KEY_D)
+	_check(_fokus_text() == Loc.pick("Portal-Karte verlassen", "Leave the portal map"), "D führt zu „Portal-Karte verlassen“")
+	await _taste(KEY_E)
+	dungeon = await _szene(DUNGEON, portal)
+	_check(dungeon != null and not gs.im_portal() and gs.eigener_lauf_aktiv() and int(dungeon.floor_index) == _portal_ebene,
+		"der Lauf geht auf Ebene %d weiter" % (_portal_ebene + 1))
+	if dungeon == null:
+		return
+	_check(gs.gold == gold and gs.chronik_wert("portale") == portale and int(gs.current_run["bilanz"].get("portale", 0)) == 0,
+		"keine Prämie, keine abgeschlossene Portal-Karte")
+	_check(portal_id in gs.current_run["events_used"] and _portal_event(dungeon).is_empty(), "das Portal ist trotzdem verbraucht")
+	_check(gs.party[0].hp == 3 and gs.serie_gespeichert() == 2, "ohne Heilung, die Serie des Haupt-Laufs bleibt")
+	await _bilder(3)
+	_check(dungeon._hud.meldung() == Loc.pick("Portal-Karte verlassen.", "Portal map left."), "eine Meldung bestätigt es („%s“)" % dungeon._hud.meldung())
+	gs.clear_run()
+
+
+## Tod in der Portal-Karte: Der ganze Lauf endet, nicht nur die Karte.
+func _test_portal_niederlage(gs: Node) -> void:
+	print("Niederlage in der Portal-Karte » Stadt:")
+	gs.party = _party(false)
+	var dungeon: Node = await _lauf_starten(gs, _portal_ebene, _portal_seed)
+	_check(dungeon != null, "ein neuer Lauf beginnt auf Ebene %d" % (_portal_ebene + 1))
+	if dungeon == null:
+		return
+	var tiefste: int = gs.tiefste_ebene
+	var portal: Node = await _portal_hinein(dungeon)
+	_check(portal != null and gs.im_portal() and not portal._enemies.is_empty(), "die Party ist in der Portal-Karte")
+	if portal == null or portal._enemies.is_empty():
+		gs.clear_run()
+		return
+	var party: Array[Combatant] = gs.party
+	for held in party:
+		held.stats.agility = 0
+		held.hp = 1
+	var kampf: Node = await _kontakt(portal, portal._enemies[0]["pos"])
+	_check(kampf != null, "Berührung wechselt in die Kampfszene")
+	if kampf == null:
+		return
+	await _kampf_spielen(kampf, func(_held: Combatant, _battle: Battle) -> Dictionary: return {"kind": "focus"})
+	await _ergebnis_abwarten(kampf)
+	var zeilen := _zeilen(kampf)
+	_check(zeilen.has(Loc.pick("Niederlage …", "Defeat …"))
+		and zeilen.has(Loc.pick("Die Portal-Karte endet mit dem Lauf.", "The portal map ends with the run."))
+		and zeilen.has(Loc.pick("Wiedereinstieg bis Ebene %d.", "Re-entry up to floor %d.") % (tiefste + 1)),
+		"das Niederlage-Fenster sagt, dass Lauf und Portal-Karte enden")
+	_check(await _ergebnis_schliessen(kampf, Loc.pick("Zurück in die Stadt", "Back to town")), "es schließt mit „Zurück in die Stadt“")
+	var stadt: Node = await _szene(STADT)
+	_check(stadt != null and gs.current_run.is_empty() and not gs.im_portal(), "der ganze Lauf ist beendet")
+	_check(gs.letzter_lauf.get("ausgang") == gs.AUSGANG_NIEDERLAGE and int(gs.letzter_lauf.get("ebene", 0)) == _portal_ebene + 1,
+		"letzter Lauf: Niederlage, gemerkt mit der Haupt-Ebene %d" % int(gs.letzter_lauf.get("ebene", 0)))
+	_check(gs.tiefste_ebene == tiefste and party.all(func(h: Combatant) -> bool: return h.hp == h.max_hp),
+		"die Einstiege bleiben, die Party ist geheilt")
 
 
 # --- Esc » Verlassen --------------------------------------------------------------
@@ -656,7 +1023,7 @@ func _test_lauf(gs: Node) -> void:
 func _test_verlassen(gs: Node) -> void:
 	print("Esc » Rückfrage » Dungeon verlassen:")
 	gs.party = _party(true)
-	var dungeon: Node = await _lauf_starten(gs, _karte)
+	var dungeon: Node = await _lauf_starten(gs)
 	_check(dungeon != null, "ein neuer Lauf beginnt")
 	if dungeon == null:
 		return
@@ -680,8 +1047,8 @@ func _test_verlassen(gs: Node) -> void:
 		return
 	_check(gs.letzter_lauf.get("ausgang") == gs.AUSGANG_ABBRUCH, "letzter Lauf: Ausgang „beendet“ (abbruch)")
 	_check(party[0].hp == party[0].max_hp and party[1].statuses.is_empty(), "die Party ist geheilt")
-	# Kein „Dungeon fortsetzen“: kein Lauf, kein solcher Knopf, das Portal
-	# führt nicht in den Dungeon.
+	# Kein „Dungeon fortsetzen“: kein Lauf, kein solcher Knopf, das Dungeon-Tor
+	# führt nicht zurück, sondern zum Einstiegsfenster.
 	var fortsetzen := false
 	for knoten in stadt.find_children("*", "Button", true, false):
 		var text := (knoten as Button).text.to_lower()
@@ -689,12 +1056,10 @@ func _test_verlassen(gs: Node) -> void:
 	_check(not gs.eigener_lauf_aktiv() and not fortsetzen, "kein „Dungeon fortsetzen“ in der Stadt")
 	stadt.held_pos = stadt._kulisse.tuer(&"portal")
 	stadt.laufen(Vector2.ZERO, 0.016)
-	var taste := InputEventAction.new()
-	taste.action = &"interact"
-	taste.pressed = true
-	stadt._unhandled_input(taste)
+	await _taste(KEY_E)
 	await _bilder(6)
-	_check(current_scene != null and current_scene.scene_file_path != DUNGEON, "das Portal führt nicht zurück in den Dungeon")
+	_check(current_scene == stadt and stadt.eigenes_fenster_offen() and gs.current_run.is_empty(),
+		"das Dungeon-Tor zeigt das Einstiegsfenster statt des alten Laufs")
 
 
 # --- Niederlage -------------------------------------------------------------------
@@ -702,7 +1067,7 @@ func _test_verlassen(gs: Node) -> void:
 func _test_niederlage(gs: Node) -> void:
 	print("Niederlage » Niederlage-Fenster » Stadt:")
 	gs.party = _party(false)
-	var dungeon: Node = await _lauf_starten(gs, _karte)
+	var dungeon: Node = await _lauf_starten(gs)
 	_check(dungeon != null and not dungeon._enemies.is_empty(), "ein neuer Lauf beginnt")
 	if dungeon == null or dungeon._enemies.is_empty():
 		return
@@ -735,7 +1100,7 @@ func _test_niederlage(gs: Node) -> void:
 func _test_flucht(gs: Node) -> void:
 	print("Flucht » zurück im Dungeon:")
 	gs.party = _party(true)
-	var dungeon: Node = await _lauf_starten(gs, _karte)
+	var dungeon: Node = await _lauf_starten(gs)
 	_check(dungeon != null and not dungeon._enemies.is_empty(), "ein neuer Lauf beginnt")
 	if dungeon == null or dungeon._enemies.is_empty():
 		return
@@ -777,22 +1142,17 @@ func _raststaette(dungeon: Node) -> Dictionary:
 	return {}
 
 
-## Karte der Stufe 3 (ab da gibt es die neuen Ereignisse), auf deren erster
-## Ebene `art` natürlich steht: fester Suchlauf über Seeds, kein Zufall.
-func _karte_mit_ereignis(art: int) -> DungeonCard:
-	for seed_value in 4000:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 31000 + seed_value
-		var karte := CardFactory.make_card(3, rng)
-		karte.card_rarity = Enums.Rarity.COMMON
-		karte.legendary = false
-		karte.card_affix_ids.clear()
-		karte.sonderregel = &""
-		karte.sonderregel_2 = &""
-		for event in DungeonGenerator.generate(karte, 0).events:
+## Erste normale Ebene des Haupt-Dungeons (Index), auf der `art` steht. Die Welt
+## ist fest, also immer dieselbe; -1 ohne Fund.
+func _ebene_mit_ereignis(art: int) -> int:
+	for ebene in 400:
+		var karte := HauptDungeon.karte_fuer(ebene)
+		if DungeonGenerator.ist_boss_ebene(karte, ebene) or DungeonGenerator.ebenen_art(karte, ebene) != DungeonGenerator.EbenenArt.NORMAL:
+			continue
+		for event in DungeonGenerator.generate(karte, ebene).events:
 			if int(event["type"]) == art:
-				return karte
-	return null
+				return ebene
+	return -1
 
 
 func _ereignis_der_art(dungeon: Node, art: int) -> Dictionary:
@@ -812,29 +1172,12 @@ func _brunnen_seed(ausgang: StringName) -> int:
 	return -1
 
 
-## Karte der Stufe 3, deren Ebene 4, 5, 7 oder 8 eine besondere Ebene dieser Art
-## ist: [Karte, Ebenen-Index]. Fester Suchlauf über Seeds.
-func _karte_mit_art(art: int) -> Array:
-	for seed_value in 4000:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 52000 + seed_value
-		var karte := CardFactory.make_card(3, rng)
-		karte.card_rarity = Enums.Rarity.COMMON
-		karte.legendary = false
-		karte.card_affix_ids.clear()
-		karte.sonderregel = &""
-		karte.sonderregel_2 = &""
-		for ebene in [3, 4, 6, 7]:
-			if DungeonGenerator.ebenen_art(karte, ebene) == art:
-				return [karte, ebene]
-	return []
-
-
-## Lauf direkt auf einer Ebene beginnen (Szene laden).
-func _lauf_ab_ebene(gs: Node, karte: DungeonCard, ebene: int) -> Node:
-	gs.start_run(karte, ebene)
-	change_scene_to_file(DUNGEON)
-	return await _szene(DUNGEON)
+## Erste Ebene des Haupt-Dungeons (Index) dieser Art; -1 ohne Fund.
+func _ebene_mit_art(art: int) -> int:
+	for ebene in 1000:
+		if DungeonGenerator.ebenen_art(HauptDungeon.karte_fuer(ebene), ebene) == art:
+			return ebene
+	return -1
 
 
 ## Szene neu laden, wie nach jedem Kampf.
@@ -851,20 +1194,16 @@ func _wellen_besiegen(gs: Node, dungeon: Node, welle: int) -> void:
 
 ## Besondere Ebenen in der echten Szene: Arena (drei Wellen, Treppe und
 ## Beute-Truhe erst nach dem Sieg), Labyrinth (große Truhe), Schatzebene,
-## Dunkle Ebene (Stufe +1).
+## Dunkle Ebene (Stufe +1), jede dort, wo sie im Haupt-Dungeon zuerst vorkommt.
 func _test_besondere_ebenen(gs: Node) -> void:
 	print("Besondere Ebenen: Arena mit drei Wellen, Labyrinth, Schatzebene, Dunkle Ebene:")
 	var Art := DungeonGenerator.EbenenArt
-	var fund := _karte_mit_art(Art.ARENA)
-	_check(not fund.is_empty(), "es gibt eine Stufe-3-Karte mit Arena")
-	if fund.is_empty():
+	var ebene := _ebene_mit_art(Art.ARENA)
+	_check(ebene >= 0, "im Haupt-Dungeon gibt es eine Arena")
+	if ebene < 0:
 		return
-	var karte: DungeonCard = fund[0]
-	var ebene: int = fund[1]
-	var karten: Array[DungeonCard] = [karte]
-	gs.cards = karten
 	gs.party = _party(true)
-	var dungeon: Node = await _lauf_ab_ebene(gs, karte, ebene)
+	var dungeon: Node = await _lauf_starten(gs, ebene)
 	_check(dungeon != null, "der Lauf beginnt auf der Arena-Ebene (Ebene %d)" % (ebene + 1))
 	if dungeon == null:
 		return
@@ -933,10 +1272,10 @@ func _test_besondere_ebenen(gs: Node) -> void:
 	gs.clear_run()
 
 	# Labyrinth: die große Truhe steht auf der Ebene.
-	fund = _karte_mit_art(Art.LABYRINTH)
-	_check(not fund.is_empty(), "es gibt eine Karte mit Labyrinth")
-	if not fund.is_empty():
-		dungeon = await _lauf_ab_ebene(gs, fund[0], fund[1])
+	ebene = _ebene_mit_art(Art.LABYRINTH)
+	_check(ebene >= 0, "im Haupt-Dungeon gibt es eine Ebene mit Labyrinth")
+	if ebene >= 0:
+		dungeon = await _lauf_starten(gs, ebene)
 		_check(dungeon != null and dungeon.map.ebenen_art == Art.LABYRINTH and dungeon._ebenen_chip().contains("Labyrinth"),
 			"Labyrinth lädt, der Chip nennt es")
 		if dungeon != null:
@@ -948,22 +1287,22 @@ func _test_besondere_ebenen(gs: Node) -> void:
 		gs.clear_run()
 
 	# Schatzebene: viele Truhen.
-	fund = _karte_mit_art(Art.SCHATZ)
-	_check(not fund.is_empty(), "es gibt eine Karte mit Schatzebene")
-	if not fund.is_empty():
-		dungeon = await _lauf_ab_ebene(gs, fund[0], fund[1])
+	ebene = _ebene_mit_art(Art.SCHATZ)
+	_check(ebene >= 0, "im Haupt-Dungeon gibt es eine Ebene voller Schätze")
+	if ebene >= 0:
+		dungeon = await _lauf_starten(gs, ebene)
 		_check(dungeon != null and dungeon.map.ebenen_art == Art.SCHATZ and dungeon._chests.size() >= 6
 			and dungeon._ebenen_chip().contains(Loc.pick("Schatzebene", "Treasure floor")),
 			"Schatzebene lädt: viele Truhen (%d), der Chip nennt sie" % (dungeon._chests.size() if dungeon != null else 0))
 		gs.clear_run()
 
 	# Dunkle Ebene: Gegner eine Stufe höher als die Ebene davor.
-	fund = _karte_mit_art(Art.DUNKEL)
-	_check(not fund.is_empty(), "es gibt eine Karte mit Dunkler Ebene")
-	if not fund.is_empty():
-		dungeon = await _lauf_ab_ebene(gs, fund[0], fund[1])
+	ebene = _ebene_mit_art(Art.DUNKEL)
+	_check(ebene >= 0, "im Haupt-Dungeon gibt es eine Ebene ohne Licht")
+	if ebene >= 0:
+		dungeon = await _lauf_starten(gs, ebene)
 		_check(dungeon != null and dungeon.map.ebenen_art == Art.DUNKEL
-			and dungeon._stufe() == fund[0].tier + DungeonGenerator.tiefen_bonus(fund[1]) + 1,
+			and dungeon._stufe() == HauptDungeon.stufe(ebene) + 1,
 			"Dunkle Ebene lädt, Gegnerstufe %d (+1)" % (dungeon._stufe() if dungeon != null else 0))
 		gs.clear_run()
 
@@ -973,14 +1312,12 @@ func _test_besondere_ebenen(gs: Node) -> void:
 ## das Ereignis ist verbraucht und bleibt es nach Speichern und Laden.
 func _test_bewachte_truhe(gs: Node) -> void:
 	print("Bewachte Truhe: Wächterkampf, Öffnen, Speichern und Laden:")
-	var karte := _karte_mit_ereignis(DungeonGenerator.EventType.WAECHTER_TRUHE)
-	_check(karte != null, "es gibt eine Stufe-3-Karte mit bewachter Truhe auf der ersten Ebene")
-	if karte == null:
+	var ebene := _ebene_mit_ereignis(DungeonGenerator.EventType.WAECHTER_TRUHE)
+	_check(ebene >= 0, "im Haupt-Dungeon gibt es eine Ebene mit bewachter Truhe (Ebene %d)" % (ebene + 1))
+	if ebene < 0:
 		return
-	var karten: Array[DungeonCard] = [karte]
-	gs.cards = karten
 	gs.party = _party(true)
-	var dungeon: Node = await _lauf_starten(gs, karte)
+	var dungeon: Node = await _lauf_starten(gs, ebene)
 	_check(dungeon != null, "ein neuer Lauf beginnt")
 	if dungeon == null:
 		return
@@ -993,6 +1330,7 @@ func _test_bewachte_truhe(gs: Node) -> void:
 	dungeon._gegner_max = 0
 	var id: int = dungeon._floor_id(event["id"])
 	var wachen_id: int = dungeon._waechter_id(event)
+	var stufe := int(dungeon._stufe())
 	dungeon._zufall_seed = 4242
 	dungeon.player_pos = event["pos"] + Vector2(0, 24)
 	await _bilder(3)
@@ -1028,7 +1366,7 @@ func _test_bewachte_truhe(gs: Node) -> void:
 	_check(id in gs.current_run["events_used"] and _ereignis_der_art(dungeon, DungeonGenerator.EventType.WAECHTER_TRUHE).is_empty(),
 		"die Truhe hat sich geöffnet: Ereignis verbraucht, Figur weg")
 	var truhe_gold: int = gs.gold - gold_vorher - kampf_gold
-	_check(truhe_gold >= DungeonEreignisse.truhe_gold(3, _rng_mit(0)) / 2 and truhe_gold > 0,
+	_check(truhe_gold >= DungeonEreignisse.truhe_gold(stufe, _rng_mit(0)) / 2 and truhe_gold > 0,
 		"die Truhe hat Gold gegeben (+%d)" % truhe_gold)
 	_check(_seltene_in_bilanz(gs) - selten_vorher >= 1,
 		"die Truhe hat einen Gegenstand ab Selten gegeben (%s)" % [gs.current_run["bilanz"]["items"]])
@@ -1070,14 +1408,12 @@ func _rng_mit(seed_value: int) -> RandomNumberGenerator:
 ## Ausgänge (nichts, Segen, Tränke, Fund) wirkt wie beschrieben.
 func _test_wunschbrunnen(gs: Node) -> void:
 	print("Wunschbrunnen: Rückfrage, Münzwurf und alle vier Ausgänge:")
-	var karte := _karte_mit_ereignis(DungeonGenerator.EventType.BRUNNEN)
-	_check(karte != null, "es gibt eine Stufe-3-Karte mit Wunschbrunnen auf der ersten Ebene")
-	if karte == null:
+	var ebene := _ebene_mit_ereignis(DungeonGenerator.EventType.BRUNNEN)
+	_check(ebene >= 0, "im Haupt-Dungeon gibt es eine Ebene mit Wunschbrunnen (Ebene %d)" % (ebene + 1))
+	if ebene < 0:
 		return
-	var karten: Array[DungeonCard] = [karte]
-	gs.cards = karten
 	gs.party = _party(true)
-	var dungeon: Node = await _lauf_starten(gs, karte)
+	var dungeon: Node = await _lauf_starten(gs, ebene)
 	_check(dungeon != null, "ein neuer Lauf beginnt")
 	if dungeon == null:
 		return
@@ -1176,14 +1512,17 @@ func _test_wunschbrunnen(gs: Node) -> void:
 func _test_raststaette(gs: Node) -> void:
 	print("Raststätte: brauen im Lauf, Speichern und Laden:")
 	gs.party = _party(true)
-	var dungeon: Node = await _lauf_starten(gs, _karte)
+	var ebene := _ebene_mit_ereignis(DungeonGenerator.EventType.RASTSTAETTE)
+	_check(ebene >= 0, "im Haupt-Dungeon gibt es eine Raststätte (Ebene %d)" % (ebene + 1))
+	if ebene < 0:
+		return
+	var dungeon: Node = await _lauf_starten(gs, ebene)
 	_check(dungeon != null, "ein neuer Lauf beginnt")
 	if dungeon == null:
 		return
 	var party: Array[Combatant] = gs.party
 	var rast := _raststaette(dungeon)
-	_check(not rast.is_empty() and not DungeonGenerator.ist_boss_ebene(_karte, int(dungeon.floor_index)),
-		"die erste Ebene hat eine Raststätte")
+	_check(not rast.is_empty(), "die Raststätte steht auf der Ebene")
 	if rast.is_empty():
 		gs.clear_run()
 		return
@@ -1326,7 +1665,7 @@ func _test_sim_nachbauten(gs: Node) -> void:
 	print("Verschleiß-Messung: Nachbauten wie im Spiel:")
 	var sim: GDScript = load("res://scripts/dev/balance_sim.gd")
 	gs.party = _party(false)
-	var dungeon: Node = await _lauf_starten(gs, _karte)
+	var dungeon: Node = await _lauf_starten(gs)
 	_check(dungeon != null, "ein neuer Lauf beginnt")
 	if dungeon == null:
 		return

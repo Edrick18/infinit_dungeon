@@ -3,6 +3,9 @@ extends Node2D
 ## Gegner sind sichtbar — Berührung startet den Rundenkampf, danach geht es
 ## an derselben Stelle weiter (das Layout kommt deterministisch aus dem
 ## Karten-Seed, der Fortschritt liegt im GameState.current_run).
+## Dieselbe Szene zeigt den Haupt-Dungeon und die Portal-Karten: Dort ist
+## floor_index die Ebene der Portal-Karte, und der Haupt-Lauf wartet auf dem
+## Stapel des Laufs (GameState.portal_betreten / portal_verlassen).
 
 const BATTLE_SCENE := "res://scenes/battle/battle_scene.tscn"
 const COOP_BATTLE_SCENE := "res://scenes/battle/coop_battle_scene.tscn"
@@ -113,6 +116,16 @@ var _treppe_freigeben: Callable
 var _brunnen_fenster: Control = null
 var _brunnen_freigeben: Callable
 var _brunnen_event: Dictionary = {}
+## Rückfrage „Portal betreten?“ oder null; hält Held und Welt an.
+var _portal_fenster: Control = null
+var _portal_freigeben: Callable
+var _portal_event: Dictionary = {}
+var _portal_gemeldet := false  ## „Portal entdeckt“ ist auf dieser Ebene erledigt
+var _kehrt_zurueck := false  ## Rückkehr aus dem Portal läuft (gegen Doppeldruck)
+## Ruhe nach der Rückkehr aus einem Portal: so lange löst kein Gegner einen
+## Kampf aus, solange der Held bei _ruhe_ort steht (_portal_ruhe_beginnen).
+var _ruhe_zeit := 0.0
+var _ruhe_ort := Vector2.ZERO
 ## Nur Tests: fester Zufall für bewachte Truhe und Wunschbrunnen (-1 = echter Zufall).
 var _zufall_seed := -1
 var _held_steht := true  ## dieser Frame ohne Bewegung (KI-Denkpause)
@@ -149,12 +162,18 @@ var _remote_display: Dictionary = {}  ## Co-op: Helden-Name » angezeigte Positi
 
 func _ready() -> void:
 	if GameState.current_run.is_empty():
-		# Szene direkt gestartet (F6): Testkarte anlegen.
-		GameState.start_run(CardFactory.make_starter_card())
+		# Szene direkt gestartet (F6): Lauf ab Ebene 1.
+		GameState.start_run(0)
+	if not GameState.current_run.get("card") is DungeonCard:
+		# Beschädigter Lauf: aus dem Portal heraus, die Karte der Haupt-Ebene neu.
+		GameState.portal_verlassen(false)
+		if not GameState.current_run.get("card") is DungeonCard:
+			GameState.current_run["card"] = GameState.ebenen_karte_bauen(GameState.haupt_ebene())
 	card = GameState.current_run["card"]
 	floor_index = GameState.current_run.get("floor", 0)
-	map = DungeonGenerator.generate(card, floor_index)
-	# Kampfregel der aktuellen Tiefe (ab Ebene 11), fest aus Seed und Tiefe.
+	map = DungeonGenerator.generate(card, floor_index, -1, -1, int(GameState.current_run.get("run_seed", 0)))
+	# Kampfregel der aktuellen Tiefe (ab Ebene 11), fest aus Seed und Tiefe;
+	# in Portal-Karten keine (ihre Ebenen zählen ab 1).
 	card.tiefen_regel = Sonderregeln.tiefen_regel_fuer(card, floor_index)
 	# Boss-Ebene: eigene Stimmung; nach dem Bosssieg läuft der Sieg-Track
 	# aus dem Kampf einfach weiter (gleicher Track = keine neue Fanfare).
@@ -211,6 +230,12 @@ func _ready() -> void:
 		_events.append({"id": event["id"], "type": event["type"],
 			"pos": DungeonMap.cell_center_px(event["cell"])})
 	_boss_alive = map.has_boss and not GameState.current_run["boss_defeated"]
+	_portal_ruhe_beginnen()
+	if GameState.im_portal() and floor_index == 0 and not GameState.current_run.has("hinweise"):
+		# Eben betreten: Das Ergebnisfenster misst die Dauer ab hier.
+		var start: Variant = GameState.current_run["portal"].get("bilanz_start")
+		if start is Dictionary:
+			start["start_s"] = GameState.spielzeit_s
 
 	# Fog-of-War-Fortschritt kommt aus dem GameState (dieselbe Dictionary-
 	# Referenz!) — so bleibt er nach einem Kampf erhalten. Neu ist er nur
@@ -234,16 +259,20 @@ func _ready() -> void:
 		# Treppe): direkt hinein — der Host wartet auf meine Wahl.
 		if not Net.laufender_kampf.is_empty():
 			_on_coop_battle_started.call_deferred(Net.laufender_kampf)
+		# Gemeinsam ins Portal: Net hat den Lauf schon gewechselt.
+		Net.portal_gestartet.connect(_auf_portal_gestartet)
+		Net.portal_beendet.connect(_benutzte_portale_entfernen)
 	elif Net.role == Net.Role.HOST:
 		Net.notify_run_update()
 		# Gäste dürfen Kämpfe anfordern (Gegner-Berührung in ihrer Ansicht).
 		Net.message_received.connect(_on_net_message)
+		Net.portal_gestartet.connect(_auf_portal_gestartet)
 
 	# Onboarding: Steuerung + Ziel beim allerersten Dungeon-Besuch.
 	if not GameState.coop_guest_run and GameState.first_time("dungeon"):
 		UiTheme.show_hint(self, Loc.pick("Dein erster Dungeon", "Your first dungeon"),
-			Loc.pick("Laufen mit WASD oder den Pfeiltasten, Mausrad zoomt. Gegner berühren startet den Kampf, Truhen sammelst du im Vorbeigehen ein.\n\nGegner sehen nur nach vorn: Erwischst du einen von HINTEN, bekommt deine Party eine freie Runde (Erstschlag). Erwischt dich ein Verfolger von hinten, schlägt er zuerst zu (Hinterhalt).\n\nDie Treppe führt eine Ebene tiefer — jede dritte Ebene ist eine Boss-Ebene, danach geht es endlos weiter. Fallen gibt es nicht, und die Karte bleibt dir auch bei einer Niederlage erhalten.\n\n[%s] öffnet Tränke und Feldzauber." % Settings.key_name(&"open_feld"),
-			"Move with WASD or the arrow keys, mouse wheel zooms. Touching an enemy starts a battle; chests are collected as you walk by.\n\nEnemies only look ahead: catch one from BEHIND and your party gets a free round (preemptive strike). If a pursuer catches you from behind, it strikes first (ambush).\n\nThe stairs lead one floor down — every third floor is a boss floor, and after it the dungeon goes on endlessly. There are no traps, and you keep the map even if you're defeated.\n\n[%s] opens potions and field spells." % Settings.key_name(&"open_feld")))
+			Loc.pick("Laufen mit WASD oder den Pfeiltasten, Mausrad zoomt. Gegner berühren startet den Kampf, Truhen sammelst du im Vorbeigehen ein.\n\nGegner sehen nur nach vorn: Erwischst du einen von HINTEN, bekommt deine Party eine freie Runde (Erstschlag). Erwischt dich ein Verfolger von hinten, schlägt er zuerst zu (Hinterhalt).\n\nDie Treppe führt eine Ebene tiefer — jede dritte Ebene ist eine Boss-Ebene, danach geht es endlos weiter. Fallen gibt es nicht. Eine Niederlage beendet den Lauf; XP und Beute bleiben.\n\n[%s] öffnet Tränke und Feldzauber." % Settings.key_name(&"open_feld"),
+			"Move with WASD or the arrow keys, mouse wheel zooms. Touching an enemy starts a battle; chests are collected as you walk by.\n\nEnemies only look ahead: catch one from BEHIND and your party gets a free round (preemptive strike). If a pursuer catches you from behind, it strikes first (ambush).\n\nThe stairs lead one floor down — every third floor is a boss floor, and after it the dungeon goes on endlessly. There are no traps. A defeat ends the run; XP and loot are kept.\n\n[%s] opens potions and field spells." % Settings.key_name(&"open_feld")))
 
 	var style := DungeonWelt3D.karten_stil(card)
 	DungeonGenerator.tiefen_licht_anwenden(style, DungeonGenerator.tiefe(floor_index))
@@ -272,6 +301,9 @@ func _ready() -> void:
 	if not schluessel.is_empty():
 		Sfx.play(&"seltener_fund")
 		_show_message(schluessel)
+	if GameState.current_run.get("portal_abgebrochen", false):
+		GameState.current_run.erase("portal_abgebrochen")
+		_show_message(Loc.pick("Portal-Karte verlassen.", "Portal map left."))
 	if Net.is_online():
 		Net.abstimmung_geaendert.connect(_abstimmung_anzeigen)
 		Net.abstimmung_beendet.connect(_abstimmung_ende)
@@ -281,11 +313,11 @@ func _ready() -> void:
 	# Autosave: jedes Betreten/Fortsetzen des Dungeons sichert Fortschritt
 	# (Gold/Materialien aus Truhen, besiegte Gegner, Fog of War, Position).
 	GameState.current_run["player_pos"] = player_pos
-	GameState.save_game()
+	if not GameState.save_game():
+		_show_message(Loc.pick("Der Spielstand konnte nicht gespeichert werden.", "The game could not be saved."))
 
-	# Abgeschlossen ist der Dungeon erst, wenn der Boss der UNTERSTEN Ebene
-	# fiel — auf höheren Ebenen gibt es keinen Boss, dort ist _boss_alive
-	# immer false (Bug: Mehr-Ebenen-Karten meldeten sofort „abgeschlossen“).
+	# Rastlager bzw. Ende der Portal-Karte: nur auf Boss-Ebenen — auf den
+	# anderen gibt es keinen Boss, dort ist _boss_alive immer false.
 	if map.has_boss and not _boss_alive:
 		_show_completion()
 	# Nach dem Abschlussfenster und dessen Start-Fokus: sonst sperrte es die
@@ -303,8 +335,13 @@ func _process(delta: float) -> void:
 		Net.coop_run_closed = false
 		Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 		return
+	if GameState.im_portal() and not ist_portal_karte():
+		# Der Lauf ist schon im Portal, die Szene zeigt noch die Haupt-Ebene.
+		_entering_battle = true
+		Blende.neu_laden(Blende.Art.ORT)
+		return
 	if Net.is_online():
-		Net.update_presence(player_pos, floor_index)
+		Net.update_presence(player_pos, ort_id())
 		_smooth_remote_players(delta)
 	# Ruckler (Laden, Fenster ziehen): Schritte begrenzen, sonst läuft man bei
 	# großem delta durch 1 Feld dicke Wände (Prüfung 2026-11-09).
@@ -325,17 +362,31 @@ func _process(delta: float) -> void:
 	# hinter dem Taschen-Fenster, außer im Koop (die Welt gehört allen).
 	if not pausiert and not (_held_steht and _ki_denkpause()) and not (fenster_offen and not Net.is_online()):
 		_move_enemies(delta)
+		_portal_ruhe_ablaufen(delta)
 		if not GameState.coop_guest_run:
 			_gegner_nachschub(delta)
 	_update_visibility()
 	_check_contacts()
 	if _entering_battle:
 		return  # Szenenwechsel läuft — Welt nicht mehr anfassen
+	_portal_melden()
+	if ist_portal_karte() and map.has_boss and not _boss_alive and not _fenster_vor_der_welt():
+		# Co-op-Gast: Der Host hat den Portal-Boss besiegt, während dieser
+		# Spieler die Karte vor sich hatte. Sonst öffnet _ready das Fenster.
+		_show_completion()
+		return
 	_welt.aktualisieren(delta, self)
+	_hud_aktualisieren()
+
+
+## Kopfzeile, Party-Leiste und Minimap. Steht die Szene (Fenster nach dem
+## Boss), ruft _process das nicht mehr: _show_completion füllt sie einmal.
+func _hud_aktualisieren() -> void:
 	_hud.aktualisieren(card.display_name, {
-		"stufe": Loc.pick("Stufe %d", "Tier %d") % card.tier,
+		"stufe": Loc.pick("Gegnerstufe %d", "Enemy tier %d") % _stufe(),
 		"ebene": _ebenen_chip(),
-		"ziel": DungeonGenerator.boss_ziel_text(floor_index, map.has_boss),
+		"ziel": DungeonGenerator.boss_ziel_text(floor_index, map.has_boss, card),
+		"portal": _portal_chip(),
 		"serie": DungeonGenerator.serien_chip(GameState.serie()),
 		"gegner": Loc.pick("Gegner %d", "Enemies %d") % (_enemies.size() + (1 if _boss_alive else 0)),
 		"gold": "Gold %d" % GameState.gold,
@@ -348,9 +399,26 @@ func _process(delta: float) -> void:
 		_minimap.aktualisieren()
 
 
-## Ebenen-Chip: „Ebene 4 · Arena · Welle 2/3 (Gegner +1)“.
+## Wo die Party steht, eindeutig fürs Netz: Haupt-Ebene = ihr Index,
+## Portal-Karte = Net.PORTAL_ORT_BASIS + Nummer (GameState.ort_id_aktuell).
+func ort_id() -> int:
+	return GameState.ort_id_aktuell()
+
+
+## Zeigt die Szene gerade eine Portal-Karte (statt des Haupt-Dungeons)?
+func ist_portal_karte() -> bool:
+	return card != null and card.portal_ebenen > 0
+
+
+## Ebenen-Chip: „Ebene 4 · Arena · Welle 2/3“, in einer Portal-Karte
+## „Ebene 1/3“ und „Boss-Ebene 3/3“.
 func _ebenen_chip() -> String:
-	var text := DungeonGenerator.ebenen_text(floor_index, map.has_boss)
+	var text: String
+	if ist_portal_karte():
+		text = (Loc.pick("Boss-Ebene %d/%d", "Boss floor %d/%d") if map.has_boss
+			else Loc.pick("Ebene %d/%d", "Floor %d/%d")) % [floor_index + 1, PortalKarte.ebenen_gesamt(card)]
+	else:
+		text = DungeonGenerator.ebenen_text(floor_index, map.has_boss)
 	if map.ebenen_art != DungeonGenerator.EbenenArt.NORMAL:
 		text += " · " + EbenenArten.chip(map, GameState.current_run["defeated"], floor_index, FLOOR_ID_OFFSET)
 	return text
@@ -425,27 +493,39 @@ func _unhandled_input(event: InputEvent) -> void:
 			_brunnen_schliessen()
 			get_viewport().set_input_as_handled()
 		return
+	if portal_offen():
+		if event.keycode == KEY_ESCAPE:
+			_portal_schliessen()
+			get_viewport().set_input_as_handled()
+		return
 	if event.keycode == KEY_ESCAPE:
-		if GameState.coop_guest_run:
-			# Gast verlässt die Karte des Hosts — der Run wird verworfen.
+		if GameState.coop_guest_run and not (ist_portal_karte() and is_instance_valid(_abschluss)):
+			# Gast verlässt den Dungeon des Hosts — der Run wird verworfen. Nur im
+			# Ergebnisfenster einer Portal-Karte wählt Esc wie sonst den Knopf vor.
 			Net.leave_map()
 			Blende.zu(MAIN_SCENE, Blende.Art.ORT)
 		elif is_instance_valid(_abschluss):
 			# Im Rastlager steht die Rückkehr in die Stadt schon als Knopf da
-			# (der letzte): Esc wählt ihn vor, E bestätigt.
+			# (der letzte), nach einer Portal-Karte die auf die Haupt-Ebene: Esc
+			# wählt ihn vor, E bestätigt.
 			var knoepfe := _abschluss.find_children("*", "Button", true, false)
 			if not knoepfe.is_empty():
 				(knoepfe.back() as Button).grab_focus()
 		elif not _entering_battle and not is_instance_valid(_taschen_fenster) and Net.abstimmung.is_empty():
-			# Verlassen beendet den Lauf: erst nachfragen. Taschen-Fenster und
-			# eine laufende Abstimmung wollen zuerst ihre Antwort.
+			# Verlassen beendet den Lauf (in einer Portal-Karte nur diese): erst
+			# nachfragen. Taschen-Fenster und eine laufende Abstimmung wollen
+			# zuerst ihre Antwort.
 			_verlassen_fragen()
 	elif event.is_action_pressed(&"open_inventory"):
+		if _abstimmung_sperrt():
+			return
 		# Inventar mitten im Dungeon öffnen — zurück geht es an dieselbe Stelle.
 		GameState.current_run["player_pos"] = player_pos
 		GameState.ui_return_scene = DUNGEON_SCENE_PATH
 		Blende.zu(INVENTORY_SCENE, Blende.Art.MENUE)
 	elif event.is_action_pressed(&"open_workshop") and not GameState.coop_guest_run:
+		if _abstimmung_sperrt():
+			return
 		# Skills umbauen geht überall außer im Kampf — auch mitten im Dungeon.
 		GameState.current_run["player_pos"] = player_pos
 		GameState.ui_return_scene = DUNGEON_SCENE_PATH
@@ -466,7 +546,7 @@ func _fenster_vor_der_welt() -> bool:
 	return (is_instance_valid(_taschen_fenster) and not _taschen_fenster.is_queued_for_deletion()) \
 		or HaendlerFenster.ist_offen(_haendler_fenster) or RaststaetteFenster.ist_offen(_raststaette_fenster) \
 		or FeldFenster.ist_offen(_feld_fenster) \
-		or hinweis_offen() or verlassen_offen() or treppe_offen() or brunnen_offen()
+		or hinweis_offen() or verlassen_offen() or treppe_offen() or brunnen_offen() or portal_offen()
 
 
 # --- Bewegung -----------------------------------------------------------------
@@ -698,6 +778,8 @@ func _check_contacts() -> void:
 		_check_guest_contacts()
 		return
 	for enemy in _enemies:
+		if _ruhe_zeit > 0.0:
+			break  # eben aus einem Portal zurück
 		# Flucht-Schonfrist: der Gegner, vor dem wir gerade geflohen sind,
 		# schnappt erst wieder zu, wenn die Party auf Abstand war.
 		if _floor_id(enemy["id"]) == GameState.flee_grace_enemy:
@@ -716,7 +798,7 @@ func _check_contacts() -> void:
 		and player_pos.distance_to(DungeonMap.cell_center_px(map.boss_cell)) < CONTACT_DIST + 8
 	if am_boss and not _boss_nah:
 		_boss_nah = true
-		if Net.abstimmung_starten("boss", floor_index):
+		if Net.abstimmung_starten("boss", ort_id()):
 			_show_message(Loc.pick("Abstimmung: Boss angreifen …", "Vote: attack the boss …"))
 		else:
 			_start_battle(-1, true)
@@ -730,7 +812,7 @@ func _check_contacts() -> void:
 func _treppe_pruefen() -> void:
 	var an_treppe := map.stairs_cell.x >= 0 \
 		and player_pos.distance_to(DungeonMap.cell_center_px(map.stairs_cell)) < CONTACT_DIST
-	if an_treppe and not _treppe_nah:
+	if an_treppe and not _treppe_nah and not _treppe_ohne_host():
 		var offen := _treppe_offenes()
 		if offen.is_empty():
 			_treppe_nehmen()
@@ -739,9 +821,21 @@ func _treppe_pruefen() -> void:
 	_treppe_nah = an_treppe
 
 
+## Ein Co-op-Gast nimmt die Treppe nur mit dem Host zusammen: Der Lauf und
+## seine Ebene gehören dem Host. true (mit Meldung) = der Host ist nicht hier.
+func _treppe_ohne_host() -> bool:
+	if not GameState.coop_guest_run or Net.host_am_ort(ort_id()):
+		return false
+	Sfx.play(&"fehler")
+	_show_message(Loc.pick("Der Host ist nicht auf dieser Ebene.", "The host is not on this floor."))
+	return true
+
+
 ## Treppe nehmen: im Koop stimmen alle ab, sonst geht es sofort hinab.
 func _treppe_nehmen() -> void:
-	if Net.abstimmung_starten("treppe", floor_index):
+	if _treppe_ohne_host():
+		return
+	if Net.abstimmung_starten("treppe", ort_id()):
 		_show_message(Loc.pick("Abstimmung: Treppe nach unten …", "Vote: take the stairs down …"))
 	else:
 		_ebene_runter()
@@ -753,8 +847,8 @@ func treppe_offen() -> bool:
 
 ## Was der Held auf dieser Ebene schon kennt und noch nicht geholt hat: Truhen,
 ## die schon im Bild waren (es gibt keinen Nebel des Krieges, „gesehen“ heißt
-## „war im Bild“), und ein Tresor, dessen Schlüssel er trägt. Leer: Die Treppe
-## nimmt er ohne Rückfrage.
+## „war im Bild“), ein Tresor, dessen Schlüssel er trägt, und ein Portal. Leer:
+## Die Treppe nimmt er ohne Rückfrage.
 func _treppe_offenes() -> Array[String]:
 	var zeilen: Array[String] = []
 	var truhen := 0
@@ -767,6 +861,8 @@ func _treppe_offenes() -> Array[String]:
 		zeilen.append(Loc.pick("%d Truhen", "%d chests") % truhen)
 	if not _tresor.is_empty() and hat_schluessel():
 		zeilen.append(Loc.pick("Tresor (Schlüssel gefunden)", "Vault (key found)"))
+	if not _bekanntes_portal().is_empty():
+		zeilen.append(Loc.pick("1 Portal", "1 portal"))
 	return zeilen
 
 
@@ -869,6 +965,9 @@ func ereignis_benutzen() -> void:
 	if event["type"] == DungeonGenerator.EventType.BRUNNEN:
 		_brunnen_fragen(event)
 		return
+	if event["type"] == DungeonGenerator.EventType.PORTAL:
+		_portal_fragen(event)
+		return
 	var grund := _schrein_nutzlos(event)
 	if not grund.is_empty():
 		Sfx.play(&"fehler")
@@ -932,8 +1031,9 @@ func _open_chest(chest: Dictionary) -> void:
 			% LootGenerator.sell_price(item)
 	elif weg == GameState.BeuteWeg.WARTET:
 		message += Loc.pick("  (Taschen voll, wartet)", "  (bags full, waiting)")
-	# Selten liegt eine Mini-Medaille obendrauf (Händler-Tauschware).
-	if rng.randf() < 0.12:
+	# Selten liegt eine Mini-Medaille obendrauf (Händler-Tauschware). Der Wurf
+	# fällt immer, damit die folgenden gleich bleiben.
+	if rng.randf() < 0.12 and _medaille_moeglich():
 		GameState.medaille()
 		message += Loc.pick("  +1 Mini-Medaille!", "  +1 mini medal!")
 		icons.append({"symbol": &"medaille"})
@@ -980,28 +1080,24 @@ func _beute_zeigen(pos: Vector2, item: ItemInstance) -> void:
 
 
 ## Gast-Kontaktprüfung: Truhen öffnet der Gast selbst (eigene Beute),
-## Gegner-/Boss-Berührung FORDERT den Kampf beim Host an (der zieht alle
-## Mitspieler derselben Ebene hinein) — Spieltest: „Gäste sollen Kämpfe
-## auslösen und Truhen öffnen können“.
+## Gegner-Berührung FORDERT den Kampf beim Host an (der zieht alle Mitspieler
+## derselben Ebene hinein) — Spieltest: „Gäste sollen Kämpfe auslösen und
+## Truhen öffnen können“. Für Boss und Treppe stimmen alle ab.
 func _check_guest_contacts() -> void:
 	var now := Time.get_ticks_msec()
-	if now - _contact_sent_ms > 1500:
+	if now - _contact_sent_ms > 1500 and _ruhe_zeit <= 0.0:
 		for enemy in _enemies:
 			if player_pos.distance_to(enemy["pos"]) < CONTACT_DIST:
 				_contact_sent_ms = now
 				Net.send_to_host("guest_contact",
-					{"enemy": enemy["id"], "floor": floor_index})
+					{"enemy": enemy["id"], "floor": ort_id()})
 				_show_message(Loc.pick("Kampf angefordert — der Host zieht euch hinein …",
 					"Battle requested — the host pulls you in …"))
 				break
 	var am_boss := _boss_alive and player_pos.distance_to(
 		DungeonMap.cell_center_px(map.boss_cell)) < CONTACT_DIST + 8
-	if am_boss and not _boss_nah:
-		if Net.abstimmung_starten("boss", floor_index):
-			_show_message(Loc.pick("Abstimmung: Boss angreifen …", "Vote: attack the boss …"))
-		else:
-			_contact_sent_ms = now
-			Net.send_to_host("guest_contact", {"boss": true, "floor": floor_index})
+	if am_boss and not _boss_nah and Net.abstimmung_starten("boss", ort_id()):
+		_show_message(Loc.pick("Abstimmung: Boss angreifen …", "Vote: attack the boss …"))
 	_boss_nah = am_boss
 	_treppe_pruefen()
 
@@ -1009,7 +1105,7 @@ func _check_guest_contacts() -> void:
 ## Host: Ein Gast hat einen Gegner berührt — Kampf starten, wenn der Host
 ## auf DERSELBEN Ebene ist (Kämpfe ziehen nur Ebenen-Genossen hinein).
 func _on_net_message(_peer_id: int, type: String, data: Dictionary) -> void:
-	if _entering_battle or int(data.get("floor", -99)) != floor_index:
+	if _entering_battle or int(data.get("floor", -99)) != ort_id():
 		return
 	if type == "guest_mimic":
 		# Die Risiko-/Schatzfieber-Truhe des Gastes war ein Mimic — gekämpft
@@ -1017,11 +1113,7 @@ func _on_net_message(_peer_id: int, type: String, data: Dictionary) -> void:
 		_start_mimic_battle({"id": int(data.get("id", 0))})
 		return
 	if type != "guest_contact":
-		return
-	if bool(data.get("boss", false)):
-		if _boss_alive:
-			_start_battle(-1, true)
-		return
+		return  # einen Bosskampf beginnt nur die Abstimmung
 	var enemy_id := int(data.get("enemy", -1))
 	for enemy in _enemies:
 		if int(enemy["id"]) == enemy_id:
@@ -1051,6 +1143,16 @@ func _apply_remote_run_state() -> void:
 		if _floor_id(chest["id"]) in GameState.current_run["opened"]:
 			_chests.erase(chest)
 	_boss_alive = map.has_boss and not GameState.current_run["boss_defeated"]
+	_benutzte_portale_entfernen()
+
+
+## Portale gelten im Co-op für alle (anders als Schreine und Truhen): Hat der
+## Host eines benutzt, verschwindet es auch hier.
+func _benutzte_portale_entfernen(_ort := -1) -> void:
+	for event in _events.duplicate():
+		if event["type"] == DungeonGenerator.EventType.PORTAL \
+				and _floor_id(event["id"]) in GameState.current_run.get("events_used", []):
+			_events.erase(event)
 
 
 ## Host-Seite: nach jeder Welt-Änderung den Stand an alle Gäste schicken.
@@ -1149,14 +1251,17 @@ func _open_risk_chest(event: Dictionary) -> void:
 	_beute_zeigen(event["pos"], item)
 	var material := MaterialLibrary.roll(rng, stufe)
 	GameState.add_material(material, 2)
-	GameState.medaille()  # Risiko belohnt: garantierte Mini-Medaille
+	var icons: Array = [{"symbol": &"gold"}, {"base": item.base, "item": item}]
+	if _medaille_moeglich():
+		GameState.medaille()  # Risiko belohnt: garantierte Mini-Medaille
+		icons.append({"symbol": &"medaille"})
+	icons.append({"material": material})
 	GameState.bilanz_add("gold", gold)
 	GameState.bilanz_item(item.rarity)
 	GameState.bilanz_add("materialien", 2)
 	GameState.save_game()
 	Sfx.play(&"seltener_fund" if item.rarity >= Enums.Rarity.EPIC else &"truhe")
-	_show_message(DungeonGenerator.risiko_truhe_meldung(gold, item), [{"symbol": &"gold"},
-		{"base": item.base, "item": item}, {"symbol": &"medaille"}, {"material": material}])
+	_show_message(DungeonGenerator.risiko_truhe_meldung(gold, item), icons)
 	_taschen_pruefen()
 
 
@@ -1167,7 +1272,7 @@ func _start_mimic_battle(event: Dictionary) -> void:
 		Sfx.play(&"mimic")
 		_show_message(DungeonGenerator.mimic_meldung() + Loc.pick(" Der Host zieht euch hinein …",
 			" The host pulls you in …"))
-		Net.send_to_host("guest_mimic", {"id": event["id"], "floor": floor_index})
+		Net.send_to_host("guest_mimic", {"id": event["id"], "floor": ort_id()})
 		return
 	_entering_battle = true
 	FeldFenster.schliessen(_feld_fenster)  # Co-op: die Welt läuft weiter
@@ -1232,9 +1337,7 @@ func _feld_oeffnen() -> void:
 	if GameState.coop_guest_run or _entering_battle or GameState.eigene_helden().is_empty() \
 			or is_instance_valid(_abschluss) or is_instance_valid(_taschen_fenster):
 		return
-	if not Net.abstimmung.is_empty():
-		Sfx.play(&"fehler")
-		_show_message(Loc.pick("Eine Abstimmung läuft.", "A vote is in progress."))
+	if _abstimmung_sperrt():
 		return
 	_feld_fenster = FeldFenster.oeffnen(self, func() -> void: _feld_fenster = null)
 
@@ -1516,7 +1619,7 @@ func _sofortsieg(enemy: Dictionary) -> void:
 	for foe in foes:
 		GameState.record_kill(foe.archetype_id)
 	# XP wie nach einem Kampf: eigene Helden + Gäste auf dieser Ebene.
-	var gaeste: Array = Net.guests_on_floor(floor_index) if Net.role == Net.Role.HOST else []
+	var gaeste: Array = Net.guests_on_floor(ort_id()) if Net.role == Net.Role.HOST else []
 	var aufstiege: Array[String] = []
 	# Geteilt wie nach einem Kampf: auf alle Helden dieser Ebene.
 	var dabei: Array[Combatant] = []
@@ -1550,21 +1653,13 @@ func _sofortsieg(enemy: Dictionary) -> void:
 	for peer_id in gaeste:
 		Net.award_guest(peer_id, {"xp": int(gast_xp.get(peer_id, 1)), "gold": gold,
 			"materials": {}, "items": []})
-	# Kartenhüter geben ihre Schatzkarte auch kampflos her.
-	var schatz_text := ""
-	for foe in foes:
-		if foe.get_meta(&"schatzkarte", false):
-			var schatz := CardFactory.make_schatzkarte(card.tier)
-			schatz_text += Loc.pick("  Schatzkarte: %s (Stufe %d)%s", "  Treasure map: %s (tier %d)%s") % [
-				schatz.display_name, schatz.tier,
-				"" if GameState.add_card(schatz) else Loc.pick(" — Lager voll!", " — storage full!")]
 	GameState.current_run["defeated"].append(_floor_id(enemy["id"]))
 	_enemies.erase(enemy)
 	var schluessel := _schluessel_text()
 	GameState.save_game()
 	Sfx.play(&"level_up" if not aufstiege.is_empty() else &"bestaetigen")
 	var text := Loc.pick("Die Gegner geben auf: +%d XP, +%d Gold.", "The enemies give up: +%d XP, +%d gold.") \
-		% [xp_gesamt, gold] + schatz_text
+		% [xp_gesamt, gold]
 	if not schluessel.is_empty():
 		text += "  " + schluessel
 	if not aufstiege.is_empty():
@@ -1737,6 +1832,12 @@ func _stufe() -> int:
 	return DungeonGenerator.gegner_stufe(card, floor_index)
 
 
+## Mini-Medaillen aus Truhen und Tresor nur auf Ebenen, denen die Party nicht
+## weit überlegen ist (dieselbe Grenze wie Sofortsieg und Serie).
+func _medaille_moeglich() -> bool:
+	return not GameState.partei_ueberlegen(_stufe())
+
+
 ## Gold aus Truhen, Tresor, Risiko-Truhe und Opferstein mit dem Bonus der
 ## Serie (im Co-op ruht sie: Gäste bekommen dort ihr eigenes Gold ohne Bonus).
 func _serien_gold(gold: int) -> int:
@@ -1744,14 +1845,18 @@ func _serien_gold(gold: int) -> int:
 	return gold if serie <= 0 else roundi(gold * DungeonGenerator.serien_faktor(serie))
 
 
-# --- Rastlager (nach jedem Boss) -----------------------------------------------------
+# --- Nach dem Boss: Rastlager bzw. Ende der Portal-Karte ------------------------------
 
-## Nach dem Boss: Bilanz, Belohnungskarte, Zustand der Party und die Wahl
-## „Weiter hinab“ (ohne Heilung, nächste Ebene) oder „Zurück in die Stadt“
-## (heilt). Der Fortschritt der Karte ist schon beim Bosssieg gesichert
-## (GameState.boss_besiegt).
+## Fenster nach dem Boss. Im Haupt-Dungeon das Rastlager (Bilanz, Zustand der
+## Party und die Wahl „Weiter hinab“ ohne Heilung oder „Zurück in die Stadt“),
+## in einer Portal-Karte ihr Ergebnis mit dem Rückweg auf die Haupt-Ebene.
+## Gebucht wird hier nichts: Der Bosssieg steht schon im Lauf
+## (GameState.boss_besiegt), die Prämie des Portals bucht erst die Rückkehr
+## (portal_verlassen). Nach einem Neustart erscheint das Fenster darum
+## unverändert wieder.
 func _show_completion() -> void:
 	_entering_battle = true  # Steuerung einfrieren
+	_hud_aktualisieren()
 	Sfx.play(&"rastlager")
 	# Fenster der Bildschirm-Vorlage (wie die Kampf-Ergebnisse).
 	var fenster := Bildschirm.fenster(_hud_layer)
@@ -1760,63 +1865,20 @@ func _show_completion() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", UiTheme.FENSTER_ABSTAND)
 	fenster["tafel"].add_child(box)
+	if ist_portal_karte():
+		_portal_ergebnis(center, box)
+		return
 
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Rastlager", "Rest camp")))
-	var stand := Label.new()
-	stand.text = Loc.pick("Boss der Ebene %d besiegt.", "Boss of floor %d defeated.") % (floor_index + 1)
-	# Nur Lagerkarten merken sich den Fortschritt (der Streifzug nicht). Er
-	# sinkt nie: Wer eine Karte von oben neu spielt, steigt weiter an ihrer
-	# tiefsten gesicherten Stelle ein — die nennt auch das Kartenlager.
-	var im_lager := GameState.lager_karte(card)
-	var einstieg := im_lager.fortschritt_ebene if im_lager != null else 0
-	var merkt_fortschritt := einstieg > 0
-	if merkt_fortschritt:
-		stand.text += Loc.pick(" Fortschritt gesichert: Einstieg ab Ebene %d.",
-			" Progress saved: you can start from floor %d.") % (einstieg + 1)
-	stand.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(stand)
-
-	# Bilanz des Laufs (alte Stände ohne Bilanz: Teil-Bilanz bzw. nichts).
-	var bilanz: Dictionary = GameState.current_run.get("bilanz", {})
-	for zeile in GameState.bilanz_zeilen(bilanz, GameState.spielzeit_s):
-		var bilanz_label := Label.new()
-		bilanz_label.text = zeile
-		bilanz_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		bilanz_label.modulate = Color(1, 1, 1, 0.85)
-		box.add_child(bilanz_label)
-
-	var reward: DungeonCard = GameState.current_run.get("reward")
-	if reward != null:
-		var note := Label.new()
-		note.text = Loc.pick("Belohnung: %s (Stufe %d)", "Reward: %s (tier %d)") % [reward.display_name, reward.tier]
-		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		box.add_child(note)
-		if not reward.card_affix_ids.is_empty():
-			var affix_note := Label.new()
-			var affix_parts: Array[String] = []
-			for id in reward.card_affix_ids:
-				affix_parts.append(CardFactory.card_affix_name(id))
-			affix_note.text = "★ " + ", ".join(affix_parts)
-			affix_note.modulate = Color(1.0, 0.85, 0.4)
-			affix_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			box.add_child(affix_note)
-		if not GameState.current_run.get("reward_added", true):
-			var lost := Label.new()
-			lost.text = Loc.pick("Kartenlager voll — die Karte ist verloren!", "Map storage full — the map is lost!")
-			lost.modulate = Color(1.0, 0.5, 0.4)
-			lost.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			box.add_child(lost)
-
-	# Zustand der Party direkt über der Wahl: „Weiter hinab“ heilt nicht, die
-	# Party geht so in die nächste Ebene, wie sie hier steht.
-	var zustand := VBoxContainer.new()
-	zustand.add_theme_constant_override("separation", 4)
-	box.add_child(zustand)
-	for zeile in PartyZustand.zeilen(GameState.party):
-		var party_label := Label.new()
-		party_label.text = zeile
-		party_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		zustand.add_child(party_label)
+	_fenster_zeile(box, Loc.pick("Boss der Ebene %d besiegt.", "Boss of floor %d defeated.") % (floor_index + 1))
+	if GameState.current_run.get("neuer_rekord", false):
+		_fenster_zeile(box, Loc.pick("Neuer tiefster Boss.", "New deepest boss.")) \
+			.add_theme_color_override("font_color", UiTheme.GUT)
+	# Der Fortschritt eines Co-op-Gasts steht in seiner eigenen Welt.
+	if GameState.tiefste_ebene > 0 and not GameState.coop_guest_run:
+		_fenster_zeile(box, Loc.pick("Einstieg bis Ebene %d möglich.", "Entry up to floor %d available.")
+			% (GameState.tiefste_ebene + 1))
+	_bilanz_und_party(box, GameState.current_run.get("bilanz", {}))
 
 	# Koop bleibt außen vor (eigene Abstimmung fehlt): dort nur zurück, und
 	# die Serie ruht.
@@ -1843,8 +1905,6 @@ func _show_completion() -> void:
 		knoepfe.add_child(weiter)
 	var back := Button.new()
 	back.text = Loc.pick("Zurück in die Stadt — Party wird geheilt", "Back to town — party is healed")
-	if merkt_fortschritt:
-		back.text += Loc.pick(", Einstieg ab Ebene %d", ", entry from floor %d") % (einstieg + 1)
 	back.pressed.connect(func() -> void:
 		GameState.clear_run()
 		Blende.zu(MAIN_SCENE, Blende.Art.ORT))
@@ -1854,6 +1914,28 @@ func _show_completion() -> void:
 	(weiter if weiter != null else back).grab_focus.call_deferred()
 
 
+## Mittige Textzeile in einem Fenster.
+func _fenster_zeile(box: Control, text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(label)
+	return label
+
+
+## Bilanz (alte Stände ohne Bilanz: Teil-Bilanz bzw. nichts) und Zustand der
+## Party, direkt über den Knöpfen: Weder „Weiter hinab“ noch der Rückweg aus
+## einem Portal heilt, die Party geht so weiter, wie sie hier steht.
+func _bilanz_und_party(box: Control, bilanz: Dictionary) -> void:
+	for zeile in GameState.bilanz_zeilen(bilanz, GameState.spielzeit_s):
+		_fenster_zeile(box, zeile).modulate = UiTheme.HALB
+	var zustand := VBoxContainer.new()
+	zustand.add_theme_constant_override("separation", 4)
+	box.add_child(zustand)
+	for zeile in PartyZustand.zeilen(GameState.party):
+		_fenster_zeile(zustand, zeile)
+
+
 ## Zeilen des Rastlagers zur Serie, über den Knöpfen: was „Weiter hinab“
 ## bringt und — mit laufender Serie — was die Rückkehr in die Stadt kostet.
 func rastlager_serie_zeilen() -> Array[String]:
@@ -1861,12 +1943,9 @@ func rastlager_serie_zeilen() -> Array[String]:
 	var jetzt := GameState.serie_gespeichert()
 	var danach := GameState.serie_nach_abstieg()
 	if danach > jetzt:
-		# Der nächste Boss liegt einen Abschnitt tiefer: eine Gegnerstufe mehr.
-		var ab_stufe := CardFactory.belohnung_ab_stufe(card, danach,
-			DungeonGenerator.gegner_stufe(card, floor_index + DungeonGenerator.BOSS_ALLE))
-		zeilen.append(Loc.pick("Weiter hinab: Serie %d  ·  +%d %% XP und Beute  ·  Belohnungskarten ab Stufe %d",
-			"Descend further: streak %d  ·  +%d%% XP and loot  ·  reward maps from tier %d")
-			% [danach, DungeonGenerator.serien_prozent(danach), ab_stufe])
+		zeilen.append(Loc.pick("Weiter hinab: Serie %d  ·  +%d %% XP und Beute",
+			"Descend further: streak %d  ·  +%d%% XP and loot")
+			% [danach, DungeonGenerator.serien_prozent(danach)])
 	else:
 		zeilen.append(Loc.pick("Weiter hinab: Serie bleibt %d. Dieser Boss zählt nicht (Party %d oder mehr Level über den Gegnern).",
 			"Descend further: streak stays %d. This boss does not count (party %d or more levels above the enemies).")
@@ -1885,6 +1964,241 @@ func _weiter_hinab() -> void:
 	Blende.neu_laden(Blende.Art.ORT)
 
 
+# --- Portale --------------------------------------------------------------------------
+
+## Das Portal dieser Ebene, wenn der Held es schon gesehen und noch nicht
+## benutzt hat, sonst leer.
+func _bekanntes_portal() -> Dictionary:
+	for event in _events:
+		if event["type"] == DungeonGenerator.EventType.PORTAL and _explored_cells.has(_pos_to_cell(event["pos"])):
+			return event
+	return {}
+
+
+## HUD-Chip: auf der Haupt-Ebene ein gesehenes, unbenutztes Portal, in der
+## Portal-Karte die Ebene, auf die sie zurückführt.
+func _portal_chip() -> String:
+	if GameState.im_portal():
+		return Loc.pick("Portal-Karte · zurück zu Ebene %d", "Portal map · back to floor %d") \
+			% (GameState.haupt_ebene() + 1)
+	if ist_portal_karte():
+		return Loc.pick("Portal-Karte", "Portal map")
+	return "" if _bekanntes_portal().is_empty() else Loc.pick("Portal entdeckt", "Portal discovered")
+
+
+## Kommt das Portal zum ersten Mal ins Bild: beim allerersten Portal ein
+## Hinweis, danach eine Meldung. Sie wartet, bis die Meldungszeile frei ist.
+## Gemerkt je Ebene in "hinweise" (−1 − Ebene, neben den Ebenen selbst).
+func _portal_melden() -> void:
+	if _portal_gemeldet or ist_portal_karte() or _bekanntes_portal().is_empty() \
+			or _hud.meldung() != "" or _fenster_vor_der_welt():
+		return
+	_portal_gemeldet = true
+	if not GameState.current_run.has("hinweise"):
+		GameState.current_run["hinweise"] = []
+	var marke := -1 - floor_index
+	if marke in GameState.current_run["hinweise"]:
+		return
+	GameState.current_run["hinweise"].append(marke)
+	Sfx.play(&"seltener_fund")
+	if not GameState.coop_guest_run and GameState.first_time("portal"):
+		UiTheme.show_hint(self, "Portal",
+			Loc.pick("Ein Portal führt in eine eigene Portal-Karte mit eigenen Gegnern und eigener Beute. Nach dem Abschluss steht die Party wieder auf der Ebene, auf der das Portal liegt. Eine Niederlage beendet den ganzen Lauf.",
+			"A portal leads to a portal map of its own with its own enemies and loot. After completion the party stands on the floor where the portal lies. A defeat ends the whole run."))
+	else:
+		_show_message(Loc.pick("Portal entdeckt.", "Portal discovered."))
+
+
+func portal_offen() -> bool:
+	return is_instance_valid(_portal_fenster) and not _portal_fenster.is_queued_for_deletion()
+
+
+## Die Karte hinter dem Portal dieser Ebene (Vorschau und Betreten: dieselbe).
+func _portal_ziel() -> DungeonCard:
+	return PortalKarte.fuer_portal(int(GameState.current_run.get("run_seed", 0)), GameState.haupt_ebene())
+
+
+## [E] am Portal: Rückfrage mit den Daten der Portal-Karte. „Zurück“ hat den
+## Vorfokus; solange sie offen ist, stehen Held und (allein) die Welt.
+func _portal_fragen(event: Dictionary) -> void:
+	if portal_offen() or ist_portal_karte():
+		return
+	if _abstimmung_sperrt():
+		return
+	var ziel := _portal_ziel()
+	var zeilen: Array[String] = [CardFactory.karten_kopf(ziel),
+		Loc.pick("Gegnerstufe %d  ·  %s  ·  %d Ebenen", "Enemy tier %d  ·  %s  ·  %d floors") % [
+			DungeonGenerator.gegner_stufe(ziel, ziel.portal_ebenen), CardFactory.biome_name(ziel.biome),
+			PortalKarte.ebenen_gesamt(ziel)]]
+	var affixe := CardFactory.affix_texte(ziel)
+	if not affixe.is_empty():
+		zeilen.append("  ·  ".join(affixe))
+	var regeln := Sonderregeln.zeile(ziel)
+	if not regeln.is_empty():
+		zeilen.append(regeln)
+	zeilen.append(Loc.pick("Die Party wird nicht geheilt.", "The party is not healed."))
+	zeilen.append(Loc.pick("Rückkehr zu Ebene %d. Eine Niederlage beendet den ganzen Lauf.",
+		"Return to floor %d. A defeat ends the whole run.") % (GameState.haupt_ebene() + 1))
+	var frage := _rueckfrage_bauen(Loc.pick("Portal betreten?", "Enter the portal?"), zeilen,
+		Loc.pick("Portal betreten", "Enter the portal"), _portal_bestaetigt, _portal_schliessen)
+	_portal_event = event
+	_portal_fenster = frage[0]
+	_portal_freigeben = frage[1]
+
+
+func _portal_schliessen() -> void:
+	if portal_offen():
+		Bewegung.zu(_portal_fenster)
+		if _portal_freigeben.is_valid():
+			_portal_freigeben.call()
+	_portal_fenster = null
+	_portal_freigeben = Callable()
+	_portal_event = {}
+
+
+## Bestätigt: Mit Mitspielern am Ort stimmen erst alle ab (dann führt Net alle
+## zusammen hinein), sonst betritt die Party das Portal sofort.
+func _portal_bestaetigt() -> void:
+	var event := _portal_event
+	_portal_schliessen()
+	if _entering_battle or event.is_empty() or event not in _events:
+		return
+	if Net.is_online():
+		var antwort: int = Net.portal_anfragen(ort_id(), _floor_id(event["id"]))
+		if antwort == Net.PORTAL_ABSTIMMUNG:
+			_show_message(Loc.pick("Abstimmung: Portal betreten …", "Vote: enter the portal …"))
+			return
+		if antwort == Net.PORTAL_HOST_FEHLT:
+			Sfx.play(&"fehler")
+			_show_message(Loc.pick("Der Host ist nicht auf dieser Ebene.", "The host is not on this floor."))
+			return
+	_portal_betreten(event)
+
+
+## Die Stelle am Portal kommt vor dem Wechsel in den Haupt-Lauf: Dort steht
+## der Held nach der Rückkehr. Je Haupt-Ebene gibt es höchstens ein Portal,
+## ihr Index dient als seine Nummer.
+func _portal_betreten(event: Dictionary) -> void:
+	GameState.current_run["player_pos"] = player_pos
+	if not GameState.portal_betreten(_portal_ziel(), _floor_id(event["id"]), GameState.haupt_ebene()):
+		return
+	_entering_battle = true
+	Sfx.play(&"schatzkarte")
+	GameState.save_game()
+	Blende.neu_laden(Blende.Art.ORT)
+
+
+## Co-op nach der Abstimmung: Net hat den Lauf ins Portal gewechselt (Host und
+## Gäste), die Szene zeigt noch die Haupt-Ebene.
+func _auf_portal_gestartet(_ort: int) -> void:
+	if _entering_battle or ist_portal_karte():
+		return
+	_entering_battle = true
+	Sfx.play(&"schatzkarte")
+	Blende.neu_laden(Blende.Art.ORT)
+
+
+## Ergebnis der Portal-Karte (Inhalt des Fensters aus _show_completion): was
+## in ihr geschah, die Abschlussprämie und ein Knopf zurück auf die Haupt-Ebene.
+func _portal_ergebnis(fenster: Control, box: Control) -> void:
+	box.add_child(Bildschirm.fenster_titel(Loc.pick("Portal-Karte abgeschlossen", "Portal map completed")))
+	_fenster_zeile(box, CardFactory.karten_kopf(card))
+	var im_portal := GameState.im_portal()
+	if im_portal:
+		var praemie := GameState.portal_praemie(card)
+		_fenster_zeile(box, Loc.pick("Abschlussprämie: +%d Gold  ·  +%d %s",
+			"Completion reward: +%d gold  ·  +%d %s") % [int(praemie["gold"]), int(praemie["material_menge"]),
+			MaterialLibrary.display_name(praemie["material_id"])]) \
+			.add_theme_color_override("font_color", UiTheme.BELOHNUNG)
+	_bilanz_und_party(box, _portal_bilanz())
+	var zurueck := Button.new()
+	if im_portal:
+		_fenster_zeile(box, Loc.pick("Die Party wird nicht geheilt.", "The party is not healed."))
+		zurueck.text = Loc.pick("Zurück zu Ebene %d", "Back to floor %d") % (GameState.haupt_ebene() + 1)
+	else:
+		# Portal-Karte ohne Haupt-Lauf (nur direkt gestartet): kein Rückweg.
+		zurueck.text = Loc.pick("Zurück in die Stadt — Party wird geheilt", "Back to town — party is healed")
+	zurueck.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	zurueck.pressed.connect(_portal_rueckkehr.bind(true))
+	box.add_child(zurueck)
+	UiTheme.fokus_einsperren(fenster)
+	zurueck.grab_focus.call_deferred()
+
+
+## Bilanz nur dieser Portal-Karte: Stand des Laufs minus Stand beim Betreten.
+func _portal_bilanz() -> Dictionary:
+	var gesamt: Dictionary = GameState.current_run.get("bilanz", {})
+	var portal: Variant = GameState.current_run.get("portal")
+	var start: Variant = portal.get("bilanz_start") if portal is Dictionary else null
+	if gesamt.is_empty() or not start is Dictionary:
+		return gesamt
+	var teil := gesamt.duplicate(true)
+	for schluessel in ["gold", "xp", "medaillen", "materialien", "kaempfe", "level_auf", "portale"]:
+		teil[schluessel] = int(gesamt.get(schluessel, 0)) - int(start.get(schluessel, 0))
+	var items_start: Dictionary = start.get("items", {})
+	var items := {}
+	for rarity in gesamt.get("items", {}):
+		items[rarity] = int(gesamt["items"][rarity]) - int(items_start.get(rarity, 0))
+	teil["items"] = items
+	teil["start_s"] = start.get("start_s", GameState.spielzeit_s)
+	teil["teilweise"] = false
+	return teil
+
+
+## Zurück an das Portal der Haupt-Ebene. portal_verlassen bucht die Prämie
+## (erfolg) und verbraucht das Portal in einem Schritt, danach wird gespeichert:
+## Davor zeigt ein Neustart wieder das Ergebnisfenster, danach die Haupt-Ebene.
+## Im Co-op ruft das jeder Spieler für sich; der Host meldet es beim Neuladen.
+func _portal_rueckkehr(erfolg: bool) -> void:
+	if _kehrt_zurueck:
+		return
+	_kehrt_zurueck = true
+	_entering_battle = true
+	if GameState.im_portal():
+		GameState.portal_verlassen(erfolg)
+		if not erfolg:
+			GameState.current_run["portal_abgebrochen"] = true  # Meldung auf der Haupt-Ebene
+		GameState.save_game()
+	elif GameState.current_run.get("card") == card and not GameState.coop_guest_run:
+		_lauf_verlassen()  # Portal-Karte ohne Haupt-Lauf
+		return
+	Sfx.play(&"treppe")
+	Blende.neu_laden(Blende.Art.ORT)
+
+
+## So lange löst nach der Rückkehr kein Gegner einen Kampf aus, solange der
+## Held am Portal bleibt: Die Gegner der Ebene stehen beim Laden wieder an
+## ihren Plätzen, einer davon womöglich neben dem Portal.
+const PORTAL_RUHE := 4.0
+
+
+## Erkannt am benutzten Portal neben dem Helden, nicht an einem Merker: So gilt
+## die Ruhe auch, wenn das Spiel gleich nach der Rückkehr neu geladen wird.
+func _portal_ruhe_beginnen() -> void:
+	for event in map.events:
+		if event["type"] != DungeonGenerator.EventType.PORTAL \
+				or _floor_id(event["id"]) not in GameState.current_run["events_used"]:
+			continue
+		var ort := DungeonMap.cell_center_px(event["cell"])
+		if player_pos.distance_to(ort) < EREIGNIS_DIST:
+			_ruhe_zeit = PORTAL_RUHE
+			_ruhe_ort = ort
+			# Liegt die Treppe direkt daneben, steigt der Held nicht von selbst hinab.
+			if map.stairs_cell.x >= 0:
+				_treppe_nah = player_pos.distance_to(DungeonMap.cell_center_px(map.stairs_cell)) < CONTACT_DIST
+			return
+
+
+## Läuft nur, solange sich die Welt bewegt. Wer sich vom Portal entfernt,
+## beendet die Ruhe vorher.
+func _portal_ruhe_ablaufen(delta: float) -> void:
+	if _ruhe_zeit <= 0.0:
+		return
+	_ruhe_zeit -= delta
+	if player_pos.distance_to(_ruhe_ort) > EREIGNIS_DIST * 2.0:
+		_ruhe_zeit = 0.0
+
+
 # --- Dungeon verlassen (Esc) ---------------------------------------------------------
 
 func verlassen_offen() -> bool:
@@ -1894,16 +2208,27 @@ func verlassen_offen() -> bool:
 ## Verlassen ist verlassen (Lutz 2026-11-12): Esc beendet den Lauf, es gibt
 ## kein Fortsetzen aus der Stadt. Deshalb erst die Rückfrage mit dem, was das
 ## Ende bedeutet; der Vorfokus liegt auf „Zurück“. Solange sie offen ist,
-## stehen Held und (allein) die Welt.
+## stehen Held und (allein) die Welt. In einer Portal-Karte endet nur diese:
+## Der Lauf geht auf der Haupt-Ebene weiter.
 func _verlassen_fragen() -> void:
-	var frage := _rueckfrage_bauen(Loc.pick("Dungeon verlassen?", "Leave the dungeon?"),
-		GameState.lauf_ende_zeilen(), Loc.pick("Dungeon verlassen", "Leave the dungeon"),
-		_verlassen_bestaetigt, _verlassen_schliessen)
+	var titel := Loc.pick("Dungeon verlassen?", "Leave the dungeon?")
+	var zeilen: Array[String] = []
+	var weiter := Loc.pick("Dungeon verlassen", "Leave the dungeon")
+	if GameState.im_portal():
+		titel = Loc.pick("Portal-Karte verlassen?", "Leave the portal map?")
+		zeilen = [Loc.pick("Die Portal-Karte endet. XP und Beute bleiben.",
+				"The portal map ends. XP and loot are kept."),
+			Loc.pick("Rückkehr zu Ebene %d, ohne Heilung.", "Return to floor %d, no healing.")
+				% (GameState.haupt_ebene() + 1)]
+		weiter = Loc.pick("Portal-Karte verlassen", "Leave the portal map")
+	else:
+		zeilen = GameState.lauf_ende_zeilen()
+	var frage := _rueckfrage_bauen(titel, zeilen, weiter, _verlassen_bestaetigt, _verlassen_schliessen)
 	_verlassen_fenster = frage[0]
 	_verlassen_freigeben = frage[1]
 
 
-## Gemeinsamer Bau der Rückfragen (Verlassen, Treppe): Titel, Textzeilen und
+## Gemeinsamer Bau der Rückfragen (Verlassen, Treppe, Portal): Titel, Textzeilen und
 ## zwei Knöpfe, „Zurück“ mit dem Vorfokus. Gibt [Fenster, Fokus-Freigabe] zurück.
 func _rueckfrage_bauen(titel: String, zeilen: Array[String], weiter_text: String,
 		weiter: Callable, zurueck: Callable) -> Array:
@@ -1945,8 +2270,8 @@ func _rueckfrage_bauen(titel: String, zeilen: Array[String], weiter_text: String
 func _treppe_fragen(offen: Array[String]) -> void:
 	var zeilen: Array[String] = [Loc.pick("Auf dieser Ebene bleibt liegen:", "Left behind on this floor:")]
 	zeilen.append_array(offen)
-	zeilen.append(Loc.pick("Die Ebene lässt sich danach nicht mehr betreten.",
-		"The floor cannot be entered again afterwards."))
+	zeilen.append(Loc.pick("Die Ebene lässt sich in diesem Lauf nicht mehr betreten.",
+		"The floor cannot be entered again in this run."))
 	var frage := _rueckfrage_bauen(Loc.pick("Treppe hinab?", "Take the stairs down?"), zeilen,
 		Loc.pick("Hinabsteigen", "Go down"), _treppe_bestaetigt, _treppe_schliessen)
 	_treppe_fenster = frage[0]
@@ -1977,17 +2302,24 @@ func _verlassen_schliessen() -> void:
 
 
 ## Bestätigt: Mit Mitspielern im Dungeon stimmen erst alle ab (der Host
-## schließt die Karte für alle), sonst endet der Lauf sofort.
+## schließt den Dungeon für alle), sonst endet der Lauf sofort. In einer
+## Portal-Karte ebenso, aber zurück auf die Haupt-Ebene.
 func _verlassen_bestaetigt() -> void:
 	_verlassen_schliessen()
-	if Net.abstimmung_starten("verlassen", floor_index):
+	if GameState.im_portal():
+		if Net.abstimmung_starten("portal_zurueck", ort_id()):
+			_show_message(Loc.pick("Abstimmung: Portal verlassen …", "Vote: leave the portal …"))
+		else:
+			_portal_rueckkehr(false)
+		return
+	if Net.abstimmung_starten("verlassen", ort_id()):
 		_show_message(Loc.pick("Abstimmung: Dungeon verlassen …", "Vote: leave the dungeon …"))
 		return
 	_lauf_verlassen()
 
 
 ## Beendet den Lauf und führt in die Stadt: clear_run merkt ihn als letzten
-## Lauf (Ausgang „beendet“), heilt und schließt im Co-op die Karte für Gäste.
+## Lauf (Ausgang „beendet“), heilt und schließt im Co-op den Dungeon für Gäste.
 func _lauf_verlassen() -> void:
 	_entering_battle = true  # Szenenwechsel: Welt nicht mehr anfassen
 	GameState.clear_run(GameState.AUSGANG_ABBRUCH)
@@ -2015,6 +2347,8 @@ func _build_hud() -> void:
 	_hud = DungeonHud.new()
 	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud_root.add_child(_hud)
+	if GameState.im_portal() and not GameState.coop_guest_run:
+		_hud.set_esc_text(Loc.pick("Zurück zu Ebene %d", "Back to floor %d") % (GameState.haupt_ebene() + 1))
 
 	# Minimap oben rechts: erkundete Zellen, Spieler, Treppe/Boss, Truhen.
 	_minimap = Minimap.new()
@@ -2121,7 +2455,6 @@ func hat_schluessel() -> bool:
 		and _floor_id(map.schluessel_id) in GameState.current_run["defeated"]
 
 
-## Beim Betreten einer Ebene: Sonderregel (erste Ebene) und Tresor nennen.
 ## Schlüsselträger besiegt (Kampf oder Sofortsieg): einmal melden.
 ## Liefert den Text (leer = nichts Neues) und merkt sich die Ebene.
 func _schluessel_text() -> String:
@@ -2136,7 +2469,9 @@ func _schluessel_text() -> String:
 		"Vault key obtained! The vault on this floor can be opened now.")
 
 
-## Nur beim ersten Betreten einer Ebene, nicht nach jedem Kampf.
+## Beim Betreten einer Ebene: Sonderregel (erste Ebene einer Portal-Karte; die
+## Haupt-Ebenen haben keine), Kampfregel der Tiefe, Ebenen-Art und Tresor
+## nennen. Nur beim ersten Mal, nicht nach jedem Kampf.
 func _ebenen_hinweis() -> void:
 	if not GameState.current_run.has("hinweise"):
 		GameState.current_run["hinweise"] = []
@@ -2144,7 +2479,7 @@ func _ebenen_hinweis() -> void:
 		return
 	GameState.current_run["hinweise"].append(floor_index)
 	var zeilen: Array[String] = []
-	if card.sonderregel != &"" and floor_index == 0:
+	if ist_portal_karte() and floor_index == 0 and card.sonderregel != &"":
 		zeilen.append(Sonderregeln.zeile(card))
 	# Neue Tiefe (oder Einstieg mitten in einer): ihre Kampfregel nennen.
 	var tiefe := DungeonGenerator.tiefe(floor_index)
@@ -2161,7 +2496,8 @@ func _ebenen_hinweis() -> void:
 		_show_message("\n".join(zeilen))
 
 
-## Tresor: garantiert episch (20 % legendär), viel Gold, eine Mini-Medaille.
+## Tresor: garantiert episch (20 % legendär), viel Gold und eine Mini-Medaille
+## (_medaille_moeglich).
 const TRESOR_LEGENDAER := 0.2
 const TRESOR_GOLD := 5
 
@@ -2181,13 +2517,16 @@ func _tresor_oeffnen() -> void:
 	var gold := _serien_gold(roundi((20 + stufe * 10 + rng.randi_range(0, 15)) * TRESOR_GOLD * Scaling.factor(stufe)))
 	GameState.gold += gold
 	GameState.bilanz_add("gold", gold)
-	GameState.medaille()
+	var text := Loc.pick("Tresor geöffnet: %s (%s), +%d Gold", "Vault opened: %s (%s), +%d gold") \
+		% [item.get_display_name(), LootGenerator.rarity_name(item.rarity), gold]
+	var icons: Array = [{"base": item.base, "item": item}, {"symbol": &"gold"}]
+	if _medaille_moeglich():
+		GameState.medaille()
+		text += Loc.pick(", +1 Mini-Medaille", ", +1 mini medal")
+		icons.append({"symbol": &"medaille"})
 	GameState.save_game()
 	Sfx.play(&"seltener_fund")
-	_show_message(Loc.pick("Tresor geöffnet: %s (%s), +%d Gold, +1 Mini-Medaille!",
-		"Vault opened: %s (%s), +%d gold, +1 mini medal!")
-		% [item.get_display_name(), LootGenerator.rarity_name(item.rarity), gold],
-		[{"base": item.base, "item": item}, {"symbol": &"gold"}, {"symbol": &"medaille"}])
+	_show_message(text + "!", icons)
 	_notify_coop_state()
 	_taschen_pruefen()
 
@@ -2206,7 +2545,20 @@ const ABSTIMMUNGS_TITEL := {
 	"treppe": ["Treppe nach unten", "Take the stairs down"],
 	"boss": ["Boss angreifen", "Attack the boss"],
 	"verlassen": ["Dungeon verlassen", "Leave the dungeon"],
+	"portal": ["Portal betreten", "Enter the portal"],
+	"portal_zurueck": ["Portal verlassen", "Leave the portal"],
 }
+
+
+## Solange abgestimmt wird, öffnet sich kein anderes Menü (true = mit Meldung
+## abgelehnt): Nur diese Szene setzt das Ergebnis um. Im Inventar verpasste der
+## Host sonst „Dungeon verlassen“, und nur die Gäste gingen.
+func _abstimmung_sperrt() -> bool:
+	if Net.abstimmung.is_empty():
+		return false
+	Sfx.play(&"fehler")
+	_show_message(Loc.pick("Eine Abstimmung läuft.", "A vote is in progress."))
+	return true
 
 
 func _abstimmung_anzeigen(daten: Dictionary) -> void:
@@ -2220,6 +2572,7 @@ func _abstimmung_anzeigen(daten: Dictionary) -> void:
 	if daten.is_empty() or ich not in daten.get("teilnehmer", []):
 		return
 	FeldFenster.schliessen(_feld_fenster)  # die Abstimmung braucht die Tastatur
+	_portal_schliessen()
 	var titel: Array = ABSTIMMUNGS_TITEL.get(String(daten.get("art", "")), ["?", "?"])
 	var tafel := PanelContainer.new()
 	tafel.theme = UiTheme.get_theme()
@@ -2269,27 +2622,49 @@ func _abstimmung_anzeigen(daten: Dictionary) -> void:
 	ja.grab_focus.call_deferred()
 
 
+## Warum aus einer Abstimmung nichts wurde, obwohl niemand abgelehnt hat (die
+## Gründe setzt Net); leer = kein besonderer Grund.
+func _abstimmung_grund(grund: String) -> String:
+	match grund:
+		"host_fehlt":
+			return Loc.pick("Der Host ist nicht auf dieser Ebene.", "The host is not on this floor.")
+		"portal_weg":
+			return Loc.pick("Das Portal ist schon benutzt.", "The portal has already been used.")
+		"host_schweigt", "karte":
+			return Loc.pick("Das Portal wurde nicht betreten: keine Portal-Karte vom Host erhalten.",
+				"The portal was not entered: no portal map received from the host.")
+		"kampf":
+			return Loc.pick("Abstimmung beendet: Der Host kämpft.", "Vote ended: the host is in battle.")
+	return ""
+
+
 func _abstimmung_ende(daten: Dictionary) -> void:
 	_abstimmung_anzeigen({})
 	var ich := Net.my_hero_name()
 	if ich not in daten.get("teilnehmer", []):
 		return
 	if not bool(daten.get("ok", false)):
+		var grund := _abstimmung_grund(String(daten.get("grund", "")))
+		if not grund.is_empty():
+			Sfx.play(&"fehler")
+			_show_message(grund)
+			return
 		var nein := String(daten.get("nein", ""))
 		_show_message(Loc.pick("Abstimmung beendet: %s ist nicht bereit.", "Vote ended: %s is not ready.") % nein
 			if nein != "" else Loc.pick("Abstimmung beendet.", "Vote ended."))
 		return
 	match String(daten.get("art", "")):
 		"treppe":
-			if int(daten.get("floor", -1)) == floor_index:
+			if int(daten.get("floor", -1)) == ort_id():
 				_ebene_runter()
+		"portal":
+			pass  # Net führt alle hinein und meldet portal_gestartet
+		"portal_zurueck":
+			if int(daten.get("floor", -1)) == ort_id():
+				_portal_rueckkehr(map.has_boss and not _boss_alive)
 		"boss":
-			if not GameState.coop_guest_run and int(daten.get("floor", -1)) == floor_index:
+			if not GameState.coop_guest_run and int(daten.get("floor", -1)) == ort_id():
 				_start_battle(-1, true)
-			elif GameState.coop_guest_run and Net.abstimmung.is_empty():
-				# Allein auf der Ebene (Host nicht dabei): wie bisher anfragen.
-				if int(daten.get("floor", -1)) == floor_index and daten.get("teilnehmer", []).size() <= 1:
-					Net.send_to_host("guest_contact", {"boss": true, "floor": floor_index})
 		"verlassen":
 			if GameState.coop_guest_run:
 				Net.leave_map()

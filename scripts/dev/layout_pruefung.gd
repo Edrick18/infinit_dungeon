@@ -4,12 +4,15 @@ extends Node
 ## Texte, Kinder, die aus ihrem Container ragen, und den Tastatur-Fokus nach
 ## einer Tastenfolge.
 ##   godot --path . res://scripts/dev/layout_pruefung.tscn -- --szene=res://… [--shot=pfad.png]
-##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen] [--helligkeit=0..2] [--kartenaffixe=id1,id2]
-##     [--ebenenart=arena|labyrinth|schatz|dunkel [--arena-welle=N] (Dungeon: Ebene 4 der Karte ist so eine
-##       besondere Ebene — der Karten-Seed wird passend gesucht; --arena-welle=N: N Wellen schon besiegt)]
-##     [--ebene=N] [--serie=N] [--rastlager (Dungeon: Lauf auf Ebene N mit Serie; Rastlager nach dem Boss)]
+##     [--fenster=WxH] [--skala=1.15] [--filter=glatt|hart] [--englisch] [--stress] [--heldstufe=N] [--langnamen] [--helligkeit=0..2]
+##     [--ebene=N (Dungeon, Kampf: Ebene N des Haupt-Dungeons statt einer Testkarte der --stufe)]
+##     [--ebenenart=arena|labyrinth|schatz|dunkel [--arena-welle=N] (Dungeon: die erste solche Ebene des
+##       Haupt-Dungeons ab --ebene; --arena-welle=N: N Wellen schon besiegt)]
+##     [--serie=N] [--rastlager (Dungeon: mit --ebene=3, 6, 9 …: Rastlager nach dem Boss)]
+##     [--tiefste=N (tiefster Einstieg, Ebenen-Index 0, 3, 6 …; z. B. fürs Einstiegsfenster der Stadt:
+##       --szene=res://scenes/hub/stadt.tscn --tiefste=27 --tasten=E)]
 ##     [--wiedergeburten=9,1 (Taverne: die ersten Bank-Helden auf Level 1 mit so vielen Wiedergeburten)]
-##     [--stufe=S] [--boss] [--feinde=a,b,c] [--riesen (Riesenwuchs-Größe ×1.3)] [--beute=F] [--kartenhueter] [--sieg]
+##     [--stufe=S] [--boss] [--feinde=a,b,c] [--riesen (Riesenwuchs-Größe ×1.3)] [--beute=F] [--sieg]
 ##     [--taschen-voll] [--warteliste=N] [--aufstieg] [--punkte]
 ##     [--klicks=Text1|Text2] [--tasten=S*5,D,E] [--hinweise] [--warte=s]
 ##     [--aufloesung=WxH (Optionsmenü-Fenstermodus, misst das Fensterrechteck)]
@@ -18,9 +21,9 @@ extends Node
 ##     [--methoden=_a|_b] [--hover [--regelbruch] [--bossaffix=boss_id]] [--regel=id] [--vorlauf=s]
 ##     [--hover --hover-affixe=id,id [--hover-basis=id] [--hover-stufe=N] [--hover-wuerfe=1.3,1.0]
 ##       [--hover-raritaet=0..4] (genau dieses Item auf der Item-Karte)] [--werkstatt-boni]
-##     [--karten-regeln (Kartenlager: Kampfregeln auf den ersten Karten)]
 ##     [--auftraege-neu [--auftraege-neu-eigenheit=id] (Händler: Aufträge der neuen Arten)]
-##     [--ereignis=haendler|gefangener|raststaette|truhe|brunnen (Dungeon: Ereignis neben dem Helden, --nur-figur: Brunnen ohne Fenster; bei der
+##     [--ereignis=haendler|gefangener|raststaette|truhe|brunnen|portal (Dungeon: Ereignis neben dem Helden,
+##       --nur-figur: Brunnen und Portal ohne Rückfrage; bei der
 ##       Raststätte öffnet --rast=brauen|umpacken ihr Fenster auf diesem Reiter, Kräuter liegen bereit)]
 ##     [--im-lauf (Inventar wie aus dem Dungeon geöffnet: laufender Lauf, kein Vorrat)]
 ##     [--trank-wahl (Inventar: Reiter Tränke, zweiter Held verwundet und Ziel, erster Trank gewählt)]
@@ -92,7 +95,7 @@ func _ready() -> void:
 		print("AUFLOESUNG %s: Fenster %s  mit Rahmen %s  Bildschirm nutzbar %s  ganz sichtbar: %s" % [aufl,
 			fenster_rect, deko, nutzbar, Rect2(nutzbar).encloses(Rect2(deko))])
 	if not _hat("hinweise"):
-		for h in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne"]:
+		for h in ["dungeon", "kampf", "menu", "werkstatt", "inventar", "schmiede", "haendler", "taverne", "portal"]:
 			GameState.first_time(h)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4711
@@ -108,8 +111,8 @@ func _ready() -> void:
 		for n in int(wiedergeburten[i]):
 			GameState.reserve[i].level = Combatant.REBIRTH_LEVEL
 			GameState.reserve[i].rebirth()
-	if _hat("karten-regeln"):
-		_karten_regeln()
+	if _wert("tiefste") != "":
+		GameState.tiefste_ebene = maxi(0, int(_wert("tiefste")))
 	if _hat("werkstatt-boni"):
 		_werkstatt_boni(rng)
 	if _hat("auftraege-neu"):
@@ -117,21 +120,24 @@ func _ready() -> void:
 	var stufe := int(_wert("stufe", "20"))
 	var szenen_pfad := _wert("szene", "res://scenes/main.tscn")
 	if "battle" in szenen_pfad or "dungeon" in szenen_pfad:
-		GameState.start_run(CardFactory.make_card(stufe, rng))
 		# Lauf-Stand vor dem Bau der Szene: Ebene, Serie, Rastlager nach dem Boss.
-		if _wert("ebene") != "":
-			GameState.current_run["floor"] = maxi(0, int(_wert("ebene")) - 1)
 		if _wert("ebenenart") != "":
 			_ebenenart_einstellen()
+		elif _wert("ebene") != "":
+			haupt_lauf(maxi(0, int(_wert("ebene")) - 1))
+		else:
+			GameState.start_run()
+			GameState.current_run["card"] = CardFactory.make_card(stufe, rng)
 		GameState.current_run["serie"] = int(_wert("serie", "0"))
 		if _hat("rastlager"):
 			GameState.current_run["boss_defeated"] = true
+			GameState.boss_besiegt(int(GameState.current_run["floor"]))
 		if _wert("regel") != "":
 			GameState.current_run["card"].sonderregel = StringName(_wert("regel"))
 			GameState.current_run["card"].sonder_element = Enums.Element.FIRE
 	# Inventar wie aus dem Dungeon geöffnet (Taste I): laufender Lauf.
 	if _hat("im-lauf") and GameState.current_run.is_empty():
-		GameState.start_run(CardFactory.make_card(stufe, rng))
+		GameState.start_run()
 		GameState.ui_return_scene = "res://scenes/dungeon/dungeon_scene.tscn"
 	if _wert("inventare") == "voll":
 		for held in GameState.party:
@@ -313,20 +319,16 @@ func _stress(rng: RandomNumberGenerator) -> void:
 			held.item_einstecken(sorten[(h * 3 + i) % sorten.size()].id)
 	for id in MaterialLibrary.MATERIALS:
 		GameState.add_material(id, 9999)
-	GameState.cards.clear()
-	while GameState.cards.size() < GameState.card_capacity:
-		var karte := CardFactory.make_card(rng.randi_range(1, 99), rng)
-		karte.notiz = "Notiz mit recht langem Text zum Prüfen des Umbruchs in der Kartenzeile"
-		GameState.cards.append(karte)
-	# --kartenaffixe=id1,id2: die erste Karte im Lager trägt genau diese Karten-Affixe.
-	if _wert("kartenaffixe") != "" and not GameState.cards.is_empty():
-		var ids: Array[StringName] = []
-		for id in _wert("kartenaffixe").split(",", false):
-			ids.append(StringName(id))
-		GameState.cards[0].card_affix_ids = ids
-	GameState.card_archive.clear()
-	while GameState.card_archive.size() < GameState.ARCHIV_PLAETZE:
-		GameState.card_archive.append(CardFactory.make_card(rng.randi_range(1, 99), rng))
+
+
+## Lauf im Haupt-Dungeon, der auf dieser Ebene (Index) steht; alle Einstiege
+## bis dorthin gelten als frei.
+static func haupt_lauf(ebene: int, run_seed := 1) -> void:
+	var einstieg := ebene - ebene % DungeonGenerator.BOSS_ALLE
+	GameState.tiefste_ebene = maxi(GameState.tiefste_ebene, einstieg)
+	GameState.start_run(einstieg, run_seed)
+	if ebene != einstieg:
+		GameState.ebene_wechseln(ebene)
 
 
 ## --hover-affixe=id1,id2 [--hover-basis=id] [--hover-stufe=N] [--hover-wuerfe=1.3,1.0]
@@ -368,25 +370,14 @@ func _werkstatt_boni(rng: RandomNumberGenerator) -> void:
 	held.recompute_derived()
 
 
-## Kartenlager: die ersten Karten tragen die Kampfregeln (jede zweite mit
-## zweiter Regel), als Favoriten oben.
-func _karten_regeln() -> void:
-	var regeln := Sonderregeln.KAMPF_REGELN
-	for i in mini(GameState.cards.size(), regeln.size()):
-		var karte: DungeonCard = GameState.cards[i]
-		karte.tier = 55 + i * 7
-		karte.sonderregel = regeln[i]
-		karte.sonderregel_2 = regeln[(i + 1) % regeln.size()] if i % 2 == 0 else &""
-		karte.favorit = true
-
-
-## Dungeon: ein Ereignis (haendler|gefangener|raststaette) direkt neben den
-## Helden stellen; beim Händler das Fenster öffnen, bei der Raststätte mit
+## Dungeon: ein Ereignis (--ereignis) direkt neben den Helden stellen; beim
+## Händler, Brunnen und Portal das Fenster öffnen, bei der Raststätte mit
 ## --rast ebenso, sonst den Hinweis zeigen.
 func _ereignis_zeigen(szene: Node) -> void:
 	var typ: int = {"haendler": DungeonGenerator.EventType.HAENDLER,
 		"raststaette": DungeonGenerator.EventType.RASTSTAETTE,
 		"truhe": DungeonGenerator.EventType.WAECHTER_TRUHE,
+		"portal": DungeonGenerator.EventType.PORTAL,
 		"brunnen": DungeonGenerator.EventType.BRUNNEN}.get(_wert("ereignis"), DungeonGenerator.EventType.GEFANGENER)
 	var event := {"id": 990, "type": typ, "pos": szene.player_pos + Vector2(40, -8)}
 	szene._events.append(event)
@@ -397,6 +388,8 @@ func _ereignis_zeigen(szene: Node) -> void:
 	elif typ == DungeonGenerator.EventType.BRUNNEN and not _hat("nur-figur"):
 		GameState.gold = maxi(GameState.gold, 99999)
 		szene._brunnen_fragen(event)
+	elif typ == DungeonGenerator.EventType.PORTAL and not _hat("nur-figur"):
+		szene._portal_fragen(event)
 	elif typ == DungeonGenerator.EventType.RASTSTAETTE and _wert("rast") != "":
 		for id in MaterialLibrary.ids_der_art(&"kraut"):
 			GameState.add_material(id, 9)
@@ -411,21 +404,20 @@ func _ereignis_zeigen(szene: Node) -> void:
 		await get_tree().process_frame
 
 
-## --ebenenart: Seed der Karte so wählen, dass die Ebene (Standard: Ebene 4) die
-## gewünschte besondere Ebene ist; --arena-welle=N markiert N Wellen als besiegt.
+## --ebenenart: die erste Ebene des Haupt-Dungeons ab --ebene (Standard: Ebene 4),
+## die so eine besondere Ebene ist; --arena-welle=N markiert N Wellen als besiegt.
 func _ebenenart_einstellen() -> void:
 	var art: int = {"schatz": DungeonGenerator.EbenenArt.SCHATZ, "arena": DungeonGenerator.EbenenArt.ARENA,
 		"labyrinth": DungeonGenerator.EbenenArt.LABYRINTH, "dunkel": DungeonGenerator.EbenenArt.DUNKEL}.get(
 		_wert("ebenenart"), DungeonGenerator.EbenenArt.NORMAL)
-	var karte: DungeonCard = GameState.current_run["card"]
-	var ebene := maxi(DungeonGenerator.EBENEN_ART_AB, int(GameState.current_run["floor"]))
-	if DungeonGenerator.ist_boss_ebene(karte, ebene):
-		ebene += 1
-	for versuch in 20000:
-		karte.seed = 7000 + versuch
-		if DungeonGenerator.ebenen_art(karte, ebene) == art:
+	var ebene := maxi(DungeonGenerator.EBENEN_ART_AB, int(_wert("ebene", "1")) - 1)
+	for versuch in 5000:
+		if DungeonGenerator.ebenen_art(HauptDungeon.karte_fuer(ebene), ebene) == art:
 			break
-	GameState.current_run["floor"] = ebene
+		ebene += 1
+	print("EBENENART %s: Ebene %d" % [_wert("ebenenart"), ebene + 1])
+	haupt_lauf(ebene)
+	var karte: DungeonCard = GameState.current_run["card"]
 	var map := DungeonGenerator.generate(karte, ebene)
 	for welle in clampi(int(_wert("arena-welle", "0")), 0, map.arena_wellen.size()):
 		for gegner: Dictionary in map.arena_wellen[welle]:
@@ -441,7 +433,7 @@ func _auftraege_neu() -> void:
 		{"type": "elite", "modifier": &"bannertraeger", "count": 3, "progress": 1,
 			"reward": {"kind": "materials", "materials": {&"sternenmetall": 3, &"aetherkristall": 3}}},
 		{"type": "boss", "archetype": &"todesmeister", "biome": int(Enums.Biome.CRYPT), "min_tier": 58,
-			"count": 1, "progress": 0, "reward": {"kind": "card", "biome": int(Enums.Biome.RUINS)}},
+			"count": 1, "progress": 0, "reward": {"kind": "gold", "gold": 12345}},
 	] as Array[Dictionary]
 	if _wert("auftraege-neu-eigenheit") != "":
 		GameState.merchant_orders[1] = {"type": "eigenheit", "eigenheit": StringName(_wert("auftraege-neu-eigenheit")),
@@ -475,9 +467,6 @@ func _kampf_vorbereiten(rng: RandomNumberGenerator) -> void:
 	var beute := float(_wert("beute", "1"))
 	for f: Combatant in feinde:
 		f.loot_mult *= beute
-	if _hat("kartenhueter"):
-		for f: Combatant in feinde:
-			EnemyFactory._kartenhueter(f)
 	if _hat("aufstieg"):
 		for held: Combatant in GameState.party:
 			held.xp = held.xp_to_next() - 1

@@ -101,7 +101,7 @@ func _slot_row(slot: int) -> Control:
 	else:
 		var stand: Array[String] = []
 		stand.append("%d Gold" % int(data["gold"]))
-		stand.append(Loc.pick("%d Karten", "%d maps") % int(data["cards"]))
+		stand.append(StadtSzene.boss_text(int(data.get("tiefste_ebene", 0))))
 		if int(data["reserve_count"]) > 0:
 			stand.append(Loc.pick("+%d auf der Bank", "+%d on the bench") % int(data["reserve_count"]))
 		var zeilen: Array[String] = ["  ·  ".join(stand)]
@@ -167,7 +167,7 @@ func _slot_row(slot: int) -> Control:
 		var delete_key := "delete_%d" % slot
 		delete_button.text = Loc.pick("Wirklich löschen?", "Really delete?") \
 			if _pending_confirm == delete_key else Loc.pick("Löschen", "Delete")
-		UiTheme.gefahr(delete_button)  # Gefahr-Knopf wie im Kartenlager
+		UiTheme.gefahr(delete_button)
 		delete_button.pressed.connect(func() -> void:
 			if _pending_confirm != delete_key:
 				_pending_confirm = delete_key
