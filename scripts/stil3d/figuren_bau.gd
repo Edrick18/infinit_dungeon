@@ -85,15 +85,28 @@ static func fuer_archetyp(id: StringName, opt := {}) -> Node3D:
 	return figur
 
 
+## Figur eines Gegners: die Gestalt eines großen Bosses (BossBau.ARTEN;
+## Combatant.boss_figur, Netzfeld "bfig") oder sein Archetyp. Optionen wie
+## fuer_archetyp; Gestalten nehmen daraus nur den Maßstab.
+static func gegner_figur(arch: StringName, gestalt: StringName, opt := {}) -> Node3D:
+	if gestalt in BossBau.ARTEN:
+		return BossBau.gegner(gestalt, float(opt.get("massstab", 1.0)))
+	return fuer_archetyp(arch, opt)
+
+
 ## Figuren vorab backen (Mesh-Cache der Gliederpuppe, STIL-3D.md 7g): die
 ## Arten, der Boss (mit Maßstab) und ein Held — danach legt jede weitere
 ## Figur nur noch Nodes an. DungeonWelt3D.figuren_vorwaermen beim Aufbau.
-static func vorwaermen(arten: Array, boss_id: StringName, boss_massstab: float, held: Combatant) -> void:
+## gestalten: Körper eines großen Bosses (BossBau.ARTEN) im Boss-Maßstab.
+static func vorwaermen(arten: Array, boss_id: StringName, boss_massstab: float, held: Combatant,
+		gestalten: Array = []) -> void:
 	var proben: Array[Node3D] = []
 	for id in arten:
 		proben.append(fuer_archetyp(StringName(id)))
 	if boss_id != &"":
 		proben.append(fuer_archetyp(boss_id, {"boss": true, "massstab": boss_massstab}))
+	for gestalt in gestalten:
+		proben.append(BossBau.gegner(StringName(gestalt), boss_massstab))
 	if held != null:
 		proben.append(held_aus(held))
 	for probe in proben:
@@ -371,7 +384,8 @@ const KAMPF_BOSS_MASSSTAB := 1.1
 
 
 ## Die Figur zu einem Kämpfer: Beschwörungen nach Meta, Helden nach Farbe +
-## Ausrüstung, Gegner nach Archetyp — plus Rang-, Sonder- und Boss-Schmuck.
+## Ausrüstung, Gegner nach Gestalt (große Bosse) bzw. Archetyp — plus Rang-,
+## Sonder- und Boss-Schmuck.
 static func fuer_kaempfer(c: Combatant) -> Node3D:
 	var figur: Node3D
 	var rang := String(c.get_meta(&"rang", ""))
@@ -381,8 +395,8 @@ static func fuer_kaempfer(c: Combatant) -> Node3D:
 		figur = fuer_archetyp(c.get_meta(&"figur"))
 	elif c.is_player and c.archetype_id == &"":
 		return held_aus(c)
-	elif c.archetype_id != &"":
-		figur = fuer_archetyp(c.archetype_id, opt)
+	elif c.archetype_id != &"" or c.boss_figur != &"":
+		figur = gegner_figur(c.archetype_id, c.boss_figur, opt)
 	else:
 		figur = schleim({"farbe": Color.from_hsv(float(absi(hash(c.display_name)) % 360) / 360.0, 0.55, 0.85)})
 	return schmuecken(figur, rang, bool(c.get_meta(&"gulden", false)), String(c.get_meta(&"sonder", "")),
@@ -398,6 +412,8 @@ static func schluessel_fuer(c: Combatant) -> String:
 		return "figur:" + String(c.get_meta(&"figur")) + zusatz
 	if c.is_player and c.archetype_id == &"":
 		return "held:%s|%d|%s" % [c.display_name, c.portrait_tile, str(ausruestung_von(c))]
+	if c.boss_figur != &"":
+		return "gestalt:" + String(c.boss_figur) + zusatz
 	if c.archetype_id != &"":
 		return "arch:" + String(c.archetype_id) + zusatz
 	return "name:" + c.display_name + zusatz
@@ -429,6 +445,7 @@ static var _strahl_mat: ShaderMaterial
 ##   dem Kopf bleibt Platz für Status-Zeichen und Gegner-Marker.
 ## - Boss (Kampf): Boss-Krone, rotes Runen-Bodensiegel ohne Füllung und
 ##   aufsteigende Glutfunken. Im Dungeon trägt die Arena Siegel und Säule.
+##   Große Bosse (Meta "leit"): Siegel und Funken in der Leitfarbe.
 ## Ringe und Splitter sind je Art und Größe gebacken (ein Mesh, gecacht).
 static func schmuecken(figur: Node3D, rang: String, gulden: bool, sonder := "", boss := false) -> Node3D:
 	var boden := Vector3(0, -float(figur.get_meta("schwebt", 0.0)) + 0.015, 0)
@@ -442,8 +459,10 @@ static func schmuecken(figur: Node3D, rang: String, gulden: bool, sonder := "", 
 			_schmuck_an(figur, kopf[0], _schmuck_knoten("champion_hoerner", g), kopf[1])
 	if boss:
 		boss_krone(figur)
-		_boden_an(figur, _schmuck_knoten("boss_siegel", g), boden)
-		var funken := WeltMaterial.funken(_p("boss_siegel").lightened(0.2), 10, Vector3(0.36, 0.05, 0.36) * g,
+		figur.set_meta(&"boss_koerper", true)  # KampfBuehne3D: Licht und Boss-Tod
+		var siegel: Color = figur.get_meta(&"leit", _p("boss_siegel"))
+		_boden_an(figur, _schmuck_knoten("boss_siegel", g, siegel), boden)
+		var funken := WeltMaterial.funken(siegel.lightened(0.2), 10, Vector3(0.36, 0.05, 0.36) * g,
 			0.6, 1.6, 1.1)
 		funken.name = "BossFunken"
 		_boden_an(figur, funken, boden)
@@ -581,12 +600,15 @@ static var _schmuck_cache: Dictionary = {}
 ## Gebackener Schmuck je Art und Größe (Ring + Splitter = EIN Mesh, ohne
 ## Schattenwurf). Arten: elite, champion, champion_hoerner, strahlend,
 ## karte_rolle, karte_ring, boss_siegel, gott_ring, krone (g = Radius).
-static func _schmuck_knoten(art: String, g: float) -> Node3D:
+## farbe wirkt nur auf boss_siegel (Leitfarbe großer Bosse).
+static func _schmuck_knoten(art: String, g: float, farbe: Variant = null) -> Node3D:
 	var key := "%s|%.3f" % [art, g]
+	if farbe != null:
+		key += "|" + (farbe as Color).to_html(false)
 	if not _schmuck_cache.has(key):
 		var b := Bausatz.new()
 		b.sparsam = true
-		_schmuck_bauen(b, art, g)
+		_schmuck_bauen(b, art, g, farbe)
 		_schmuck_cache[key] = [b.mesh(), b.huelle()]
 	var daten: Array = _schmuck_cache[key]
 	return Bausatz.figur_knoten_aus("Schmuck_" + art, daten[0], daten[1], false)
@@ -601,7 +623,7 @@ static func _ring(b: Bausatz, r: float, rohr: float, farbe: Color, leuchten: flo
 	b.teil(t, farbe, Vector3(0, y, 0), Vector3.ZERO, false, leuchten)
 
 
-static func _schmuck_bauen(b: Bausatz, art: String, g: float) -> void:
+static func _schmuck_bauen(b: Bausatz, art: String, g: float, farbe: Variant = null) -> void:
 	match art:
 		"elite":
 			var lila := _p("lila")
@@ -641,7 +663,7 @@ static func _schmuck_bauen(b: Bausatz, art: String, g: float) -> void:
 				b.teil(Stil3D.box(0.12, 0.02, 0.03), _p("lila"), Vector3(sin(w) * 0.6 * g, 0, cos(w) * 0.6 * g),
 					Vector3(0, rad_to_deg(w) + 90.0, 0), false, 0.6)
 		"boss_siegel":
-			var rot := _p("boss_siegel")
+			var rot: Color = farbe if farbe != null else _p("boss_siegel")
 			_ring(b, 0.66 * g, 0.02, rot, 0.5)
 			_ring(b, 0.5 * g, 0.012, rot, 0.45)
 			for i in 6:

@@ -202,6 +202,10 @@ var _weitergabe := false
 ## keinen weiteren Wandel aus. Gleichzeitige andere Tode laufen ganz normal weiter.
 var _wandel_opfer: Dictionary = {}
 var _zug_serial := 0  ## zählt die Züge; damit gilt „je Aktion“ statt je Treffer
+## Kampfregel eines großen Bosses (GrosseBosse), sonst null.
+var regel: BossRegel = null
+var _zug_begonnen := {}         ## wer in dieser Runde schon einen Zugbeginn hatte
+var _rundenende_gemeldet := true
 
 
 func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
@@ -233,6 +237,83 @@ func start(p_players: Array[Combatant], p_enemies: Array[Combatant]) -> void:
 			gegner.stand_max = STAND_PUNKTE
 			gegner.stand = STAND_PUNKTE
 			gegner.taumel_bis = 0
+	_regel_verbinden()
+
+
+## Trägt ein Gegner die Kennung eines großen Bosses, gilt dessen Regel.
+func _regel_verbinden() -> void:
+	regel = null
+	_zug_begonnen.clear()
+	_rundenende_gemeldet = true
+	for gegner in enemies:
+		if gegner.grosser_boss == &"":
+			continue
+		regel = GrosseBosse.regel_fuer(gegner.grosser_boss)
+		if regel != null:
+			regel.verbinden(self, gegner)
+			regel.kampfstart()
+		return
+
+
+# --- Werkzeug für die Regeln der großen Bosse (BossRegel) -------------------------
+
+## Lebende Helden ohne Beschwörungen.
+func regel_helden() -> Array[Combatant]:
+	return _living_real(players)
+
+
+## Schaden aus einer Regel, ohne Abwehr und ohne Krit. mindestens_1: lässt dem
+## Ziel einen HP. Gibt den wirklichen Schaden zurück; das Log schreibt die Regel.
+func regel_schaden(ziel: Combatant, menge: int, element := -1, mindestens_1 := false) -> int:
+	if ziel == null or not ziel.is_alive() or menge <= 0:
+		return 0
+	if mindestens_1:
+		menge = mini(menge, ziel.hp - 1)
+		if menge <= 0:
+			return 0
+	_fx(&"dot", null, ziel, {"element": element})
+	var schaden := ziel.take_damage(menge)
+	_gnade_melden(ziel)
+	return schaden
+
+
+## Stellt einen fertigen Gegner in den Kampf (höchstens BOSS_RUF_MAX_GEGNER).
+## sofort: handelt noch in dieser Runde.
+func regel_gegner_dazu(neu: Combatant, sofort := false) -> bool:
+	if neu == null or _living(enemies).size() >= EnemyFactory.BOSS_RUF_MAX_GEGNER:
+		return false
+	enemies.append(neu)
+	if sofort:
+		_queue.append(neu)
+	combatant_added.emit(neu)
+	return true
+
+
+## Nimmt einen Gegner aus dem Kampf (kein Sieg über ihn, keine Beute).
+func regel_gegner_weg(wer: Combatant) -> void:
+	if not enemies.has(wer):
+		return
+	enemies.erase(wer)
+	_queue.erase(wer)
+	combatant_removed.emit(wer)
+
+
+## Zustand der Boss-Regel an diesem Kämpfer für die Anzeige, {} = keiner.
+func regel_anzeige(wer: Combatant) -> Dictionary:
+	return regel.anzeige(wer) if regel != null else {}
+
+
+## Gegner dieses Kämpfers, die er treffen kann: ohne Helden, die eine Boss-Regel
+## gerade außer Reichweite hält.
+func _treffbare(actor: Combatant) -> Array[Combatant]:
+	var alle := _living(opponents_of(actor))
+	if regel == null or actor.is_player:
+		return alle
+	var treffbar: Array[Combatant] = []
+	for foe in alle:
+		if regel.angreifbar(foe):
+			treffbar.append(foe)
+	return treffbar if not treffbar.is_empty() else alle
 
 
 ## Liefert den nächsten handlungsfähigen Kämpfer. Verarbeitet dabei
@@ -249,8 +330,20 @@ func next_turn(nur_laufende_runde := false) -> Combatant:
 		# Der vorige Zug ist vorbei (gespielt, ausgesetzt oder gefallen): vorab
 		# gestellter Schutz, den sein Wirker dabei nicht bezahlt hat, fällt weg.
 		_schutz_verfaellt(_am_zug)
+		var voriger := _am_zug
 		_am_zug = null
+		if regel != null and voriger != null:
+			regel.nach_aktion(voriger)
+			if _check_battle_end():
+				return null
 		if _queue.is_empty():
+			if regel != null and not _rundenende_gemeldet:
+				_rundenende_gemeldet = true
+				regel.rundenende()
+				if _check_battle_end():
+					return null
+				if not _queue.is_empty():
+					continue  # am Rundenende gerufen: handelt noch in dieser Runde
 			if nur_laufende_runde:
 				return null
 			_start_new_round()
@@ -271,7 +364,8 @@ func next_turn(nur_laufende_runde := false) -> Combatant:
 				if _check_battle_end():
 					return null
 				continue
-		var stunned := _process_turn_start(actor)
+		var stunned := _process_turn_start(actor) if not _zug_begonnen.has(actor) else _zusatzzug_faellt_aus(actor)
+		_zug_begonnen[actor] = true
 		if _check_battle_end():
 			return null
 		if not actor.is_alive():
@@ -280,6 +374,32 @@ func next_turn(nur_laufende_runde := false) -> Combatant:
 			continue
 		return actor
 	return null
+
+
+## Zweiter Zug in derselben Runde (BossRegel.zusatzzuege): Schadens-Zustände und
+## Dauern laufen nicht noch einmal, aussetzen muss er trotzdem. Eine Betäubung
+## seit dem ersten Zug ist damit abgegolten.
+func _zusatzzug_faellt_aus(actor: Combatant) -> bool:
+	var faellt_aus := taumelt(actor)
+	for status in [Enums.Status.STUN, Enums.Status.FROZEN]:
+		var eintrag := actor.get_status(status)
+		if eintrag.is_empty():
+			continue
+		faellt_aus = true
+		eintrag["turns"] = int(eintrag["turns"]) - 1
+		if int(eintrag["turns"]) <= 0:
+			actor.statuses.erase(eintrag)
+	if faellt_aus:
+		_aufladung_brechen(actor)
+	return faellt_aus
+
+
+## Betäubung/Einfrieren BRICHT die Boss-Aufladung — das Gegenspiel.
+func _aufladung_brechen(actor: Combatant) -> void:
+	if not actor.charge_active:
+		return
+	actor.charge_active = false
+	log_line.emit(Loc.pick("Die Aufladung von %s wird unterbrochen!", "%s's charge-up is interrupted!") % actor.display_name)
 
 
 func use_skill(actor: Combatant, skill: Skill, primary_target: Combatant) -> bool:
@@ -546,7 +666,7 @@ func _offensiv_treffer(actor: Combatant, skill: Skill, primary: Combatant, power
 		# folgen keine weiteren Treffer (Prüfung 2026-11-09).
 		if not actor.is_alive():
 			break
-		var pool := _living(opponents_of(actor))
+		var pool := _treffbare(actor)
 		if pool.is_empty():
 			break
 		var ziele: Array[Combatant] = []
@@ -617,7 +737,7 @@ static func _serien_schluessel(actor: Combatant, ziel: Combatant) -> String:
 
 ## Überschlag: was über die Rest-HP hinausging, trifft den nächsten Gegner.
 func _ueberschlag(actor: Combatant, von: Combatant, menge: int) -> void:
-	for anderer in _living(opponents_of(actor)):
+	for anderer in _treffbare(actor):
 		if anderer == von:
 			continue
 		var dealt := anderer.take_damage(_stand_schaden(anderer, menge))
@@ -642,7 +762,7 @@ func _gezielte_effekte(actor: Combatant, skill: Skill, nur_gegner := false) -> v
 			EffectBlock.Ziel.PARTY:
 				empfaenger = _living(allies_of(actor))
 			EffectBlock.Ziel.ALLE_GEGNER:
-				empfaenger = _living(opponents_of(actor))
+				empfaenger = _treffbare(actor)
 			_:
 				continue
 		if rng.randi_range(1, 100) > effect.chance_percent:
@@ -940,6 +1060,8 @@ func get_turn_preview(count := 5) -> Array[String]:
 func ai_take_turn(actor: Combatant) -> void:
 	if actor.is_boss and _boss_pre_turn(actor):
 		return  # Aufladung/Entfesselung hat den Zug verbraucht
+	if regel != null and not actor.is_boss and not actor.is_player and regel.gegner_zug(actor):
+		return
 	if _eigenheit_zug(actor):
 		return
 	if _try_flee(actor):
@@ -951,7 +1073,7 @@ func ai_take_turn(actor: Combatant) -> void:
 	if hat_aufladung(actor):
 		aufladung_ausloesen(actor)
 		return
-	var foes := _living(opponents_of(actor))
+	var foes := _treffbare(actor)
 	if foes.is_empty():
 		return
 	var heilen: Array[Skill] = []
@@ -1171,7 +1293,17 @@ func _stand_treffer(attacker: Combatant, target: Combatant) -> void:
 		return
 	var schwaeche := _treffer_element >= 0 and (target.element_faktor(_treffer_element) > 1.0
 		or (_treffer_element == Enums.Element.HOLY and target.is_undead))
-	target.stand = maxi(0, target.stand - (2 if schwaeche else 1))
+	var verlust := 2 if schwaeche else 1
+	if regel != null:
+		verlust = regel.stand_verlust(attacker, target, verlust)
+	stand_senken(target, verlust, attacker)
+
+
+## Nimmt einem stehenden Boss Standfestigkeit und bricht ihn bei 0.
+func stand_senken(target: Combatant, menge: int, attacker: Combatant = null) -> void:
+	if target.stand <= 0 or menge <= 0 or not target.is_alive():
+		return
+	target.stand = maxi(0, target.stand - menge)
 	if target.stand > 0:
 		return
 	target.taumel_bis = round_number + 1
@@ -1180,12 +1312,14 @@ func _stand_treffer(attacker: Combatant, target: Combatant) -> void:
 	log_line.emit(Loc.pick("%s ist gebrochen: in der nächsten Runde taumelt er, setzt aus und nimmt %s-fachen Schaden!",
 		"%s is broken: next round it staggers, cannot act and takes %s times the damage!")
 		% [target.display_name, Loc.zahl(TAUMEL_SCHADEN, 1).trim_suffix(",0").trim_suffix(".0")])
+	if regel != null:
+		regel.gebrochen(target)
 
 
 ## Rundenbeginn: wer ausgetaumelt hat, steht wieder mit voller Leiste.
 func _stand_erholen() -> void:
 	for gegner in enemies:
-		if gegner.stand_max > 0 and gegner.taumel_bis > 0 and round_number > gegner.taumel_bis:
+		if gegner.is_alive() and gegner.stand_max > 0 and gegner.taumel_bis > 0 and round_number > gegner.taumel_bis:
 			gegner.stand = gegner.stand_max
 			gegner.taumel_bis = 0
 			log_line.emit(Loc.pick("%s fängt sich wieder.", "%s recovers its footing.") % gegner.display_name)
@@ -1199,6 +1333,8 @@ func _boss_pre_turn(actor: Combatant) -> bool:
 	if actor.charge_active:
 		actor.charge_active = false
 		_unleash_charge(actor)
+		return true
+	if regel != null and regel.gegner_zug(actor):
 		return true
 	if _bannwelle(actor):
 		return true
@@ -1281,7 +1417,7 @@ func _bannwelle(actor: Combatant) -> bool:
 	if pause > 0:
 		_bannwelle_pause[actor] = pause - 1
 		return false
-	var helden := _living(opponents_of(actor))
+	var helden := _treffbare(actor)
 	if helden.is_empty():
 		return false
 	var helden_stufen := 0
@@ -1318,7 +1454,7 @@ func _unleash_charge(actor: Combatant) -> void:
 	log_line.emit(Loc.pick("💥 %s entfesselt den aufgeladenen Angriff!", "💥 %s unleashes the charged attack!") % actor.display_name)
 	_fx(&"entfesselt", actor, actor)
 	var physical := actor.innate_weapon_damage >= actor.innate_spell_damage
-	for target in _living(opponents_of(actor)):
+	for target in _treffbare(actor):
 		var victim := _apply_protection(target)
 		var dealt: int
 		if physical:
@@ -1401,6 +1537,10 @@ func _enter_boss_phase(boss: Combatant, phase: int) -> void:
 		add_count = (1 if phase <= 2 else 2) + (1 if _signatur2(boss) else 0)
 	if phase >= 4:
 		add_count = 1  # Aufstiegs-Phase: ein Begleiter, egal welche Signatur
+	if regel != null:
+		var eigene := regel.phase(boss, phase)
+		if eigene >= 0:
+			add_count = eigene
 	# Eine Logzeile je gerufenem Begleiter (Lutz 2026-11-02: bei zwei
 	# Begleitern stand nur eine Zeile da).
 	for i in add_count:
@@ -1563,6 +1703,10 @@ func initiative(combatant: Combatant) -> float:
 func _start_new_round() -> void:
 	round_number += 1
 	_stand_erholen()
+	_zug_begonnen.clear()
+	_rundenende_gemeldet = false
+	if regel != null:
+		regel.rundenbeginn()
 	var all := _living(players)
 	all.append_array(_living(enemies))
 	# Überraschung (Dungeon: von hinten erwischt): in Runde 1 handelt nur
@@ -1592,6 +1736,8 @@ func _start_new_round() -> void:
 			all.erase(combatant)
 			first.append(combatant)
 	_queue = first + all
+	if regel != null and not (round_number == 1 and ueberraschung == ERSTSCHLAG):
+		_queue.append_array(regel.zusatzzuege(false))
 	_schutz_zum_rundenbeginn()  # braucht die Zugfolge: Schutz nur für Wirker mit Zug
 	log_line.emit(Loc.pick("— Runde %d —", "— Round %d —") % round_number)
 
@@ -1623,6 +1769,8 @@ func upcoming_turns(count := 8, nur_laufende_runde := false, plan_vorrang := {})
 			if va != vb:
 				return va > vb
 			return initiative(a) > initiative(b))
+		if regel != null and not (round_number == 0 and ueberraschung == ERSTSCHLAG):
+			next_round.append_array(regel.zusatzzuege(true))
 		for actor in next_round:
 			if result.size() >= count:
 				break
@@ -1665,6 +1813,8 @@ func preview_mitigated(attacker: Combatant, target: Combatant, raw: float,
 		axis: Enums.DamageAxis,
 		subtypes: Array[Enums.PhysicalSubtype] = [], pierce := 0.0) -> int:
 	# Vorschau: keine Parade würfeln (das tat früher echten Gegenschlag-Schaden).
+	if regel != null:
+		raw *= regel.schaden_faktor(attacker, target, true)
 	var weaken := attacker.get_status(Enums.Status.WEAKEN)
 	if not weaken.is_empty():
 		raw *= 1.0 - weaken["potency"] / 100.0
@@ -1872,10 +2022,8 @@ func _process_turn_start(actor: Combatant) -> bool:
 	if taumelt(actor):
 		stunned = true
 		log_line.emit(Loc.pick("%s taumelt und setzt aus!", "%s staggers and skips the turn!") % actor.display_name)
-	# Betäubung/Einfrieren BRICHT die Boss-Aufladung — das Gegenspiel.
-	if stunned and actor.charge_active:
-		actor.charge_active = false
-		log_line.emit(Loc.pick("Die Aufladung von %s wird unterbrochen!", "%s's charge-up is interrupted!") % actor.display_name)
+	if stunned:
+		_aufladung_brechen(actor)
 	# Troll-Signature: regeneriert jede Runde — außer Brand oder Gift nagen.
 	if actor.is_boss and actor.boss_signature == &"regeneration" and actor.is_alive():
 		if had_dot:
@@ -1889,6 +2037,8 @@ func _process_turn_start(actor: Combatant) -> bool:
 		actor.set_meta(&"setzt_aus", stunned or erschoepft)
 		_eigenheit_zugbeginn(actor, had_dot, had_burn)
 	BossBeute.zugbeginn(self, actor, had_dot)  # Boss-Beute (Helden)
+	if regel != null and actor.is_alive():
+		regel.zug_beginn(actor)
 	if not actor.is_alive():
 		log_line.emit(Loc.pick("%s geht zu Boden!", "%s goes down!") % actor.display_name)
 	return stunned or erschoepft  # Erschöpfung setzt aus, bricht aber keine Boss-Aufladung
@@ -1919,7 +2069,7 @@ func _resolve_targets(actor: Combatant, form: Enums.SkillForm, primary: Combatan
 				single.append(primary)
 			return single
 		Enums.SkillForm.AOE:
-			return _living(opponents_of(actor))
+			return _treffbare(actor)
 		Enums.SkillForm.AURA:
 			return _living(allies_of(actor))
 		Enums.SkillForm.SELF:
@@ -2131,12 +2281,13 @@ func _apply_protection(target: Combatant) -> Combatant:
 	var deckung := target.get_status(Enums.Status.DECKUNG)
 	if not deckung.is_empty():
 		var beschuetzer: Combatant = deckung.get("beschuetzer")
-		if beschuetzer != null and is_instance_valid(beschuetzer) and beschuetzer.is_alive():
+		if beschuetzer != null and is_instance_valid(beschuetzer) and beschuetzer.is_alive() \
+				and (regel == null or regel.angreifbar(beschuetzer)):
 			log_line.emit(Loc.pick("%s fängt den Angriff für %s ab!", "%s takes the hit for %s!")
 				% [beschuetzer.display_name, target.display_name])
 			return beschuetzer
 	for ally in _living(allies_of(target)):
-		if ally != target and ally.has_status(Enums.Status.PROTECT):
+		if ally != target and ally.has_status(Enums.Status.PROTECT) and (regel == null or regel.angreifbar(ally)):
 			log_line.emit(Loc.pick("%s wirft sich schützend vor %s!", "%s leaps in front of %s!")
 				% [ally.display_name, target.display_name])
 			return ally
@@ -2202,7 +2353,7 @@ func _waffen_treffer(actor: Combatant, target: Combatant, raw: float, pierce: fl
 	var ueberschuss_haupt := _ueberschuss
 	# Armbrust: der Bolzen schlägt durch und trifft dahinter noch einen Gegner.
 	if familie == &"armbrust" and actor.is_alive():
-		for anderer in _living(opponents_of(actor)):
+		for anderer in _treffbare(actor):
 			if anderer == target:
 				continue
 			_fx(&"waffe", actor, anderer, {"fern": true})
@@ -2652,7 +2803,7 @@ func _apply_elemental_hit(actor: Combatant, target: Combatant, raw: float,
 			# fürs Überschlagen bleibt der des Hauptziels).
 			var ueberschuss_haupt := _ueberschuss
 			var others: Array[Combatant] = []
-			for foe in _living(opponents_of(actor)):
+			for foe in _treffbare(actor):
 				if foe != target:
 					others.append(foe)
 			if not others.is_empty():
@@ -2817,6 +2968,8 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		_ueberschuss = 0
 		return 0
 	raw *= eingang
+	if regel != null:
+		raw *= regel.schaden_faktor(attacker, target, false)
 	var stumpfer_treffer := treffer_achse == Enums.DamageAxis.PHYSICAL \
 		and (subtypes.is_empty() or Enums.PhysicalSubtype.BLUNT in subtypes)
 	var weaken := attacker.get_status(Enums.Status.WEAKEN)
@@ -2975,6 +3128,8 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 			% [target.display_name, stufe])
 	_eigenheit_nachher(attacker, target, dealt_final, treffer_achse)
 	BossBeute.nach_treffer(self, attacker, target, dealt_final)  # Boss-Beute (Helden)
+	if regel != null:
+		regel.nach_treffer(attacker, target, dealt_final)
 	if dealt_final > 0:
 		var liste: Array = _getroffen.get(target, [])
 		liste.append(attacker)
@@ -2984,12 +3139,17 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		target.add_status(Enums.Status.STUN, 1, 0)
 		_fx(&"zustand", attacker, target, {"status": Enums.Status.STUN})
 		log_line.emit(Loc.pick("%s ist von der Wucht benommen!", "%s is dazed by the blow!") % target.display_name)
-	if target.mercy_just:
-		target.mercy_just = false
-		log_line.emit(Loc.pick("Gnade! Der Heiligstab hält %s mit 1 HP am Leben.",
-			"Mercy! The holy staff keeps %s alive at 1 HP.") % target.display_name)
+	_gnade_melden(target)
 	_retaliate(attacker, target, dealt_final, treffer_achse)
 	return dealt_final
+
+
+func _gnade_melden(ziel: Combatant) -> void:
+	if not ziel.mercy_just:
+		return
+	ziel.mercy_just = false
+	log_line.emit(Loc.pick("Gnade! Der Heiligstab hält %s mit 1 HP am Leben.",
+		"Mercy! The holy staff keeps %s alive at 1 HP.") % ziel.display_name)
 
 
 ## Konter-Haltung (% Waffenschaden, nur gegen physische Treffer) und
@@ -3251,7 +3411,7 @@ func _fire_echoes(actor: Combatant) -> void:
 			continue
 		var target: Combatant = entry["target"]
 		if target == null or not target.is_alive() or not _im_kampf(target):
-			var pool := _living(opponents_of(actor))
+			var pool := _treffbare(actor)
 			if pool.is_empty():
 				continue
 			target = pool[rng.randi_range(0, pool.size() - 1)]
@@ -3836,6 +3996,9 @@ func _eigenheit_tode() -> void:
 			_fx(&"beschwoerung", null, c)
 			log_line.emit(Loc.pick("%s steht mit letzter Kraft wieder auf!", "%s rises again with its last strength!")
 				% c.display_name)
+			continue
+		if regel != null and regel.tod(c):
+			_tot_gemeldet.erase(c)
 			continue
 		Wandel.tod(self, c, vom_wandel)  # Weitergabe (Gegner) und Verglühen (Beschwörung), einmal je Tod
 		if c.rolle == GruppenRollen.TROMMLER:

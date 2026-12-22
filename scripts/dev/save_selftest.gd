@@ -32,6 +32,7 @@ func _init() -> void:
 	_test_fenster_x_nach_kampf()
 	_test_fortschritt_rundweg()
 	_test_rastlager_im_spielstand()
+	_test_grosse_bosse_im_spielstand()
 	_test_unbrauchbarer_lauf()
 	_test_serie_im_spielstand()
 	_test_lauf_laedt_in_den_dungeon()
@@ -599,6 +600,7 @@ func _test_formpruefung() -> void:
 		["version keine Zahl", "version", "eins"],
 		["tiefste_ebene keine Zahl", "tiefste_ebene", "neun"],
 		["echo kein Dictionary", "echo", [1, 2]],
+		["grosse_bosse kein Dictionary", "grosse_bosse", ["ahnin"]],
 		["Eintrag in karten_alt kein Dictionary", "karten_alt", [3]],
 	]
 	for fall in faelle:
@@ -964,6 +966,61 @@ func _test_rastlager_im_spielstand() -> void:
 		"„Weiter hinab“ nach dem Laden: Serie 1, sonst nichts doppelt")
 	gs.free()
 	neu.free()
+
+
+## Erste Siege über die großen Bosse mit Namen: optionales Feld „grosse_bosse“
+## ohne neue Dateiversion, einmal gezählt auch über Speichern und Laden hinweg.
+func _test_grosse_bosse_im_spielstand() -> void:
+	print("Große Bosse im Spielstand:")
+	var waechter := FehlerWaechter.anmelden()
+	var gs = load("res://autoload/game_state.gd").new()
+	gs.party = TestContent.make_party()
+	# Ein Stand der Version 3 von vorher: tiefer Einstieg und Echo, das Feld fehlt.
+	gs.tiefste_ebene = 72
+	gs.echo = {1: 4, 5: 3, 10: 2}
+	var alt: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
+	_check(int(alt["version"]) == 3 and (alt["grosse_bosse"] as Dictionary).is_empty(), "Version 3 bleibt, das Feld beginnt leer")
+	alt.erase("grosse_bosse")
+	_check(SaveManager.form_fehler(alt).is_empty(), "ein Stand ohne das Feld besteht die Formprüfung")
+	var neu = load("res://autoload/game_state.gd").new()
+	neu.apply_save_dict(alt)
+	_check(neu.grosse_bosse.is_empty() and neu.tiefste_ebene == 72 and neu.echo == {1: 4, 5: 3, 10: 2},
+		"alter Stand: keiner der zehn gilt als besiegt, Einstieg und Echo bleiben")
+	_check(not neu.ebenen_karte_bauen(14).legendary and not neu.ebenen_karte_bauen(29).legendary
+		and neu.ebenen_karte_bauen(2).times_completed == 4, "vorhandenes Echo ruht bei den Bossen mit Namen, sonst wirkt es")
+	# Sieg über den ersten, gespeichert zwischen Kampf und Rastlager.
+	neu.start_run(12, 5)
+	neu.ebene_wechseln(13)
+	neu.ebene_wechseln(14)
+	neu.current_run["boss_defeated"] = true
+	var erstsieg: Dictionary = neu.boss_besiegt(14)["erstsieg"]
+	_check(erstsieg.get("id", &"") == &"ahnin" and neu.ebenen_karte_bauen(14).legendary
+		and neu.ebenen_karte_bauen(14).times_completed == neu.echo_siege(5), "erster Sieg gebucht, danach wirkt das gespeicherte Echo")
+	var geladen = load("res://autoload/game_state.gd").new()
+	geladen.apply_save_dict(JSON.parse_string(JSON.stringify(neu.to_save_dict())))
+	var sieg: Dictionary = geladen.grosse_bosse.get(&"ahnin", {})
+	_check(geladen.grosse_bosse == neu.grosse_bosse and geladen.grosse_bosse.size() == 1 and typeof(sieg.get("zeit")) == TYPE_INT
+		and typeof(sieg.get("level")) == TYPE_INT and geladen.gold == neu.gold,
+		"Zeit, Party-Level und Gold überstehen den JSON-Rundweg %s" % [geladen.grosse_bosse])
+	_check(geladen.current_run["boss_defeated"] == true and (geladen.current_run["card"] as DungeonCard).legendary,
+		"der Lauf steht am Rastlager, die Ebene trägt das Echo")
+	var gold: int = geladen.gold
+	_check(geladen.boss_besiegt(14)["erstsieg"].is_empty() and geladen.gold == gold and geladen.grosse_bosse == neu.grosse_bosse,
+		"nach dem Laden zählt derselbe Boss nicht noch einmal als erster Sieg")
+	# Unsinn im Feld: Unbekanntes und Unvollständiges fällt weg.
+	alt["grosse_bosse"] = {"ahnin": {"zeit": 1700000000.0, "level": 9.0}, "koenig": {"zeit": 0.0, "level": 5.0},
+		"schmied": {"zeit": 1700000000.0}, "wurm": {"zeit": "gestern", "level": 5.0}, "glocke": 3.0, "drache": {"zeit": 5.0, "level": 5.0}}
+	geladen.apply_save_dict(alt)
+	_check(geladen.grosse_bosse == {&"ahnin": {"zeit": 1700000000, "level": 9}}, "nur brauchbare Einträge zählen %s" % [geladen.grosse_bosse])
+	alt["grosse_bosse"] = [1]
+	geladen.apply_save_dict(alt)
+	_check(geladen.grosse_bosse.is_empty(), "falsche Form im Feld: leer, kein Absturz")
+	neu.reset_to_new_game()
+	_check(neu.grosse_bosse.is_empty(), "ein neues Spiel beginnt ohne besiegte große Bosse")
+	gs.free()
+	neu.free()
+	geladen.free()
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
 
 
 ## Ein Haupt-Lauf, der sich nicht herstellen lässt: verworfen mit Vermerk, der

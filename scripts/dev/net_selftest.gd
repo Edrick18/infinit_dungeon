@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_test_trennung_im_portal()
 	_test_portal_praemie_sicher()
 	_test_boss_beute_ort()
+	_test_grosser_boss_gast()
 	_test_abstimmung_kommen_gehen()
 	_test_stand_und_laufende()
 	_test_kein_alleingang()
@@ -741,6 +742,38 @@ func _ruhen_netze(netze: Array, runden := 15) -> void:
 		for net in netze:
 			net._process(0.016)
 		OS.delay_msec(5)
+
+
+# --- Erster Sieg über einen großen Boss im Stand des Gasts ---------------------------
+
+## Der Gast erkennt den Boss selbst aus boss_ebene und portal; er zählt nur,
+## wenn er nach der Gutschrift im eigenen Einstieg liegt.
+func _test_grosser_boss_gast() -> void:
+	print("Großer Boss: erster Sieg im Stand des Gasts:")
+	var r := _runde(1)
+	var lyra := r.gaeste[0]
+	var gs := r.gaeste_gs[0]
+	# [eigener Einstieg vorher, Boss-Ebene (Index), Portal?, erwarteter Boss]
+	for fall in [[0, 14, false, &""], [12, 14, true, &""], [12, 14, false, &"ahnin"], [15, 14, false, &""],
+			[60, 74, false, &""], [72, 74, false, &"glocke"], [75, 77, false, &""]]:
+		gs.tiefste_ebene = fall[0]
+		var gold: int = gs.gold
+		var bekannt: int = gs.grosse_bosse.size()
+		var level: int = gs.party[0].level
+		_post(lyra)["beute"].clear()
+		r.host.award_guest(r.host.guest_ids()[0], {"xp": 100000, "gold": 10, "materials": {}, "items": [], "medaillen": 0,
+			"boss": true, "boss_ebene": fall[1], "portal": fall[2]})
+		var kam := _pump(r.netze(), func() -> bool: return _post(lyra)["beute"].size() == 1)
+		var erstsieg: Dictionary = _post(lyra)["beute"][0].get("erstsieg", {}) if kam else {}
+		_check(kam and erstsieg.get("id", &"") == fall[3] and gs.gold == gold + 10 + int(erstsieg.get("gold", 0))
+			and gs.grosse_bosse.size() == bekannt + (0 if fall[3] == &"" else 1),
+			"Einstieg bis Ebene %d, %s auf Ebene %d: %s" % [int(fall[0]) + 1, "Portal-Boss" if fall[2] else "Boss", int(fall[1]) + 1,
+				"zählt, +%d Gold" % int(erstsieg.get("gold", 0)) if fall[3] != &"" else "zählt nicht"])
+		if fall[3] != &"":
+			_check(int(gs.grosse_bosse.get(fall[3], {}).get("level", 0)) == level and gs.party[0].level > level,
+				"gemerkt ist das Party-Level vor den Sieg-XP (%d, danach %d)" % [level, gs.party[0].level])
+	_check(gs.material_count(&"rune_legendaer") == 1 and r.host_gs.grosse_bosse.is_empty(), "Rune im eigenen Stand, der Stand des Hosts bleibt")
+	_schliessen(r)
 
 
 # --- Host und Gast bauen dieselbe Ebene ----------------------------------------------

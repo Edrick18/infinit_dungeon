@@ -20,6 +20,8 @@ extends SceneTree
 ## richtig herum, Kreuz lotrecht, Schilde vor der Kleidung, Zughand, Stab an
 ## der Schulterplatte vorbei, Köcher, Sense/Flammenschwert, Gegenstände in
 ## Sonderposen aufrecht — in Ruhe und allen Animationsposen.
+## Große Bosse: Baupläne aller Gestalten (Budget, Glieder, Anker, Ruhepose,
+## Leitfarbe), Arena-Stile, Mittelstücke, gewöhnliche Bosse unverändert.
 
 var failures := 0
 
@@ -60,6 +62,7 @@ func _init() -> void:
 	_test_feinschliff()
 	_test_vorwaermen_und_formen()
 	_test_figur_lagen()
+	_test_grosse_bosse()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Grafik-Tests bestanden")
@@ -824,7 +827,7 @@ func _puppe_ok(f: Node3D) -> bool:
 	if teile > 2 * (1 + glieder.size()) or not _ohne_skalierung(f):
 		return false
 	var anim := String(f.get_meta("anim", ""))
-	if not Gliederpuppe.PROFILE.has(anim):
+	if Gliederpuppe.profil(anim).is_empty():
 		return false
 	Gliederpuppe.beleben(f, 1.7, 0.2, 0.1, true, 0.4)
 	var ende := Gliederpuppe.beleben(f, -1.0, Gliederpuppe.dauer(anim), Gliederpuppe.dauer(anim, "treffer"),
@@ -1449,6 +1452,194 @@ func _test_vorwaermen_und_formen() -> void:
 	var b2 := Bausatz.new()
 	b2.teil(Stil3D.kugel(0.2), Color.RED, Vector3.ZERO)
 	_check(b1.dreiecke() == b2.dreiecke() and b1.dreiecke() > 0, "gecachte Form liefert dieselbe Geometrie")
+
+
+# --- Große Bosse (BossBau, BossArena) -----------------------------------------------
+
+func _test_grosse_bosse() -> void:
+	print("Große Bosse:")
+	_check(GrosseBosse.REIHE.all(func(id: StringName) -> bool: return id in BossBau.ARTEN),
+		"alle zehn Bosse stehen in BossBau.ARTEN")
+	for gestalt in BossBau.ARTEN:
+		var da := BossBau.bauplan(gestalt) != null and BossBau.hat_funktion(gestalt, "bauen")
+		_check(da, "%s: Bauplan vorhanden und lädt" % gestalt)
+		if da:
+			_gestalt_pruefen(gestalt)
+	# Begleiter sind schon als Figur höchstens halb so hoch und breit wie ihr
+	# Boss; auf der Bühne sorgt GEFOLGE dafür (kampfszene_selftest).
+	for gestalt: StringName in BossBau.GEFOLGE:
+		var klein := BossBau.gegner_masse(gestalt)
+		var gross := BossBau.gegner_masse(BossBau.GEHOERT[gestalt], FigurenBau.KAMPF_BOSS_MASSSTAB)
+		if klein.is_empty() or gross.is_empty():
+			continue  # Bauplan fehlt, oben schon gemeldet
+		var a: AABB = klein["koerper"]
+		var b: AABB = gross["koerper"]
+		_check(a.size.y <= b.size.y * 0.55 and a.size.x <= b.size.x * 0.55 and float(BossBau.GEFOLGE[gestalt][0]) <= 0.5,
+			"%s: %.2f × %.2f neben %.2f × %.2f" % [gestalt, a.size.x, a.size.y, b.size.x, b.size.y])
+	_check(int(BossBau.GEFOLGE[&"schildarm"][1]) == -1 and int(BossBau.GEFOLGE[&"schlagarm"][1]) == 1,
+		"Schildarm steht links, Schlagarm rechts")
+	var golem := FigurenBau.gegner_figur(&"golem", &"", {"boss": true, "massstab": 1.1})
+	_check(BossBau.masse(golem).is_empty() and BossBau.gefolge_anteil(golem) == 0.0,
+		"gewöhnlicher Boss: gemessen wie bisher")
+	golem.free()
+	var stil := BiomStil.fuer(Enums.Biome.CAVE)
+	for id in GrosseBosse.REIHE:
+		_arena_pruefen(id, stil)
+	# Gewöhnliche Bosse: Siegelrot, Krone, dieselbe Halle wie immer.
+	_check(is_same(BossArena.stil(stil, &""), stil) and is_same(BossArena.stil(stil, &"unbekannt"), stil),
+		"ohne großen Boss bleibt der Biom-Stil derselbe")
+	var normal := KampfHalle.stimmung(stil, 1)
+	_check(normal["siegel"] == Color(1.0, 0.3, 0.24) and normal["schimmer"] == Color(1.0, 0.3, 0.3)
+		and (normal["spot"] as Color).is_equal_approx(KampfHalle.SPOT_FARBE.lerp(Color(1.0, 0.78, 0.7), 0.25)),
+		"gewöhnlicher Boss: Hallen-Stimmung unverändert rot")
+	_check(not KampfHalle._backen(stil).has("mitte"), "gewöhnliche Halle: kein Mittelstück")
+	var wolf := FigurenBau.schmuecken(FigurenBau.gegner_figur(&"wolf", &"", {"boss": true, "massstab": 1.1}),
+		"", false, "", true)
+	_check(wolf.has_meta("boss_krone") and _hat_farbe(wolf.find_child("Schmuck_boss_siegel", true, false),
+		Stil3D.farbe("boss_siegel")), "gewöhnlicher Boss: Krone und rotes Siegel")
+	wolf.free()
+	# Seitenverkehrtes Profil (Frostzwilling): Arme getauscht, y/z umgekehrt.
+	var muster := {"arm_r": {"idle": [2, 4.0, 0.5, 0.0, 0], "angriff": [[0.0, Vector3.ZERO], [0.2, Vector3(1, 2, 3)]]},
+		"hub": {"phase": [[0.3, Vector3(1, 2, 3)]]}}
+	var kehr := BossBau.spiegeln(muster)
+	_check(kehr.keys() == ["arm_l", "hub"] and kehr["arm_l"]["angriff"][1][1] == Vector3(1, -2, -3)
+		and float(kehr["arm_l"]["idle"][1]) == -4.0 and kehr["hub"]["phase"][0][1] == Vector3(1, 2, 3)
+		and muster["arm_r"]["angriff"][1][1] == Vector3(1, 2, 3), "Profil gespiegelt, Vorlage unberührt")
+
+
+## Eine Gestalt im Kampf-Maßstab: Budget, Glieder, Anker, Ruhepose, Schmuck.
+func _gestalt_pruefen(gestalt: StringName) -> void:
+	var gross := GrosseBosse.gibt_es(gestalt) or gestalt == &"zwilling_frost"
+	var massstab := FigurenBau.KAMPF_BOSS_MASSSTAB if gross else 1.0
+	var f := FigurenBau.gegner_figur(&"golem", gestalt, {"boss": gross, "massstab": massstab})
+	var dreiecke := int(Gliederpuppe.cache_daten(BossBau.schluessel(gestalt, massstab)).get("dreiecke", 99999))
+	_check(dreiecke <= BossBau.DREIECKE_MAX and _aufrufe(f) <= BossBau.AUFRUFE_MAX,
+		"%s: im Budget (%d Dreiecke, %d Zeichenaufrufe)" % [gestalt, dreiecke, _aufrufe(f)])
+	var anim := String(f.get_meta("anim", ""))
+	_check(_puppe_ok(f), "%s: höchstens 5 Glieder, Größe im Mesh, Profil %s, endet in Ruhe" % [gestalt, anim])
+	_check(f.has_meta("anker_kopf") and f.has_meta("anker_ruecken") and f.has_meta("leit"),
+		"%s: Kopf- und Rücken-Anker, Leitfarbe" % gestalt)
+	if anim.begins_with(Gliederpuppe.BOSS_PROFIL):
+		var glieder: Dictionary = f.get_meta("glieder", {})
+		var fremd := Gliederpuppe.profil(anim).keys().filter(func(g: Variant) -> bool:
+			return not glieder.has(g) and not String(g) in ["wurzel", "hub"])
+		_check(fremd.is_empty(), "%s: Profil bewegt nur vorhandene Glieder %s" % [gestalt, fremd])
+	var wahr := BossBau.masse(f)
+	var box: AABB = wahr.get("koerper", AABB())
+	var hoch := 0.0
+	for p: Vector3 in wahr.get("oben", PackedVector3Array()):
+		hoch = maxf(hoch, p.y)
+	_check(f.scale == Vector3.ONE and box.size.y > 0.3 and hoch > box.end.y * 0.3 and hoch <= box.end.y + 0.001
+		and is_same(BossBau.masse(f), wahr), "%s: Maße aus den Eckpunkten, einmal gemerkt (%s)" % [gestalt, box])
+	if gross:
+		FigurenBau.schmuecken(f, "", false, "", true)
+		_check(not f.has_meta("boss_krone") and _hat_farbe(f.find_child("Schmuck_boss_siegel", true, false),
+			BossBau.leitfarbe(gestalt)), "%s: Siegel in der Leitfarbe, keine Zusatzkrone" % gestalt)
+	f.free()
+
+
+## Arena eines großen Bosses: STIL, Hallen-Stimmung, Mittelstück.
+func _arena_pruefen(id: StringName, basis: Dictionary) -> void:
+	var fehler := _stil_fehler(id, basis)
+	_check(fehler.is_empty(), "%s: STIL nur aus PAL-Farben und bekannten Bauteilen %s" % [id, fehler])
+	var vorher := str(basis)
+	var arena := BossArena.stil(basis, id)
+	_check(str(basis) == vorher and not basis.has("leit"), "%s: Biom-Stil bleibt unverändert" % id)
+	var leit := BossBau.leitfarbe(id)
+	_check(StringName(arena.get("boss_id", &"")) == id and arena.get("leit") == leit, "%s: Stil trägt ID und Leitfarbe" % id)
+	var ohne := arena.duplicate()
+	ohne.erase("leit")
+	var gleich_hell := true
+	var spot_ok := true
+	for phase in [1, 2, 3]:
+		var mit_leit := KampfHalle.stimmung(arena, phase)
+		var rot := KampfHalle.stimmung(ohne, phase)
+		for k: String in rot:
+			if not rot[k] is Color:
+				gleich_hell = gleich_hell and rot[k] == mit_leit[k]
+		var spot: Color = mit_leit["spot"]
+		spot_ok = spot_ok and minf(spot.r, minf(spot.g, spot.b)) >= maxf(spot.r, maxf(spot.g, spot.b)) * 0.58
+	_check(gleich_hell, "%s: Halle so hell wie bei jedem Boss" % id)
+	_check(spot_ok, "%s: Spot färbt den Boss nicht um" % id)
+	_check(BossBau.hat_funktion(id, "mittelstueck"), "%s: Bauplan hat ein Mittelstück" % id)
+	var stueck := BossArena.mittelstueck(arena)
+	_check(stueck != null, "%s: Mittelstück ist nicht leer" % id)
+	if stueck == null:
+		return
+	var box := stueck.mesh().get_aabb()
+	# Ein eingesunkener Fuß darf im Dungeon nicht unter dem Podest vorschauen.
+	_check(stueck.dreiecke() <= BossArena.DREIECKE_MAX and box.size.x <= BossArena.BREITE_MAX + 0.01
+		and box.end.y <= BossArena.HOEHE_MAX + 0.01 and box.position.y > -1.3,
+		"%s: Mittelstück im Rahmen (%d Dreiecke, %s)" % [id, stueck.dreiecke(), box])
+	var lage := KampfHalle.mittelstueck_lage(box) * box
+	_check(lage.end.z <= KampfHalle.MITTELSTUECK_VORN + 0.01 and lage.size.x <= KampfHalle.MITTELSTUECK_BREITE + 0.01
+		and lage.end.y <= KampfHalle.MITTELSTUECK_HOEHE + 0.1 and absf(lage.get_center().x) < 0.01,
+		"%s: Mittelstück steht mittig hinter dem Runenkreis" % id)
+	_check(KampfHalle._backen(arena).has("mitte"), "%s: Halle backt das Mittelstück" % id)
+
+
+## Unbekannte Schlüssel, Farben und Bauteile im STIL eines Bosses.
+func _stil_fehler(id: StringName, basis: Dictionary) -> Array[String]:
+	var fehler: Array[String] = []
+	var tabelle: Variant = BossBau.konstante(id, &"STIL", null)
+	if not tabelle is Dictionary:
+		fehler.append("STIL fehlt")
+		return fehler
+	for k: String in tabelle:
+		if not k in ["misch", "mal", "plus", "setze", "kronen", "streu"]:
+			fehler.append(k)
+	var misch: Dictionary = tabelle.get("misch", {})
+	for k: String in misch:
+		if not basis.get(k) is Color or not Stil3D.PAL.has(misch[k][0]):
+			fehler.append("misch " + k)
+	for art: String in ["mal", "plus"]:
+		for k: String in tabelle.get(art, {}):
+			if not basis.has(k) and not (art == "mal" and k == "krone_anteil"):
+				fehler.append(art + " " + k)
+	for stueck in tabelle.get("streu", []):
+		if not stueck in BiomKulisse.DEKO:
+			fehler.append("streu " + str(stueck))
+	var setze: Dictionary = tabelle.get("setze", {})
+	for stueck in (tabelle.get("kronen", []) as Array) + (setze.get("kronen", []) as Array):
+		if not stueck in BiomKulisse.KRONEN:
+			fehler.append("kronen " + str(stueck))
+	for art in setze.get("deko_varianten", {}):
+		for stueck in setze["deko_varianten"][art]:
+			if not stueck in BiomKulisse.DEKO:
+				fehler.append("deko " + str(stueck))
+	if setze.has("partikel") and not setze["partikel"] in BiomStil.PARTIKEL_ARTEN:
+		fehler.append("partikel")
+	if setze.has("saeule") and not setze["saeule"] in BiomKulisse.SAEULEN:
+		fehler.append("saeule")
+	for k: String in setze:
+		if basis.get(k) is Color and not Stil3D.PAL.has(setze[k]):
+			fehler.append("setze " + k)
+		elif not basis.has(k) and not k in BossArena.KULISSE_SCHLUESSEL:
+			fehler.append("setze " + k)
+	# Nach dem Überlagern: jeder Wert hat noch den Typ des Biom-Stils.
+	var arena := BossArena.stil(basis, id)
+	for k: String in basis:
+		var zahl: bool = (basis[k] is int or basis[k] is float) and (arena[k] is int or arena[k] is float)
+		if typeof(arena[k]) != typeof(basis[k]) and not zahl:
+			fehler.append("Typ " + k)
+	return fehler
+
+
+## Trägt ein Mesh unter n (Vertexfarben) diese Farbe?
+func _hat_farbe(n: Node, farbe: Color) -> bool:
+	if n == null:
+		return false
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m := (mi as MeshInstance3D).mesh as ArrayMesh
+		if m == null or m.get_surface_count() == 0:
+			continue
+		var farben: Variant = m.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+		if farben == null:
+			continue
+		for c: Color in farben:
+			if absf(c.r - farbe.r) + absf(c.g - farbe.g) + absf(c.b - farbe.b) < 0.03:
+				return true
+	return false
 
 
 # --- Figur-Lagen: Waffen und Kleidung sitzen (ZweibeinerBau.messpunkte) -----------

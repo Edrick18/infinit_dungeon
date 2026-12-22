@@ -1488,6 +1488,65 @@ Stand 2026-12-17. Nur Optik — Werte bleiben unverändert.
   Kombinationen baubar, jede Seltenheit anders, voll legendär im
   Helden-Budget ≤ 8000 — zuletzt 7848).
 
+## 7n. Große Bosse (`scripts/stil3d/boss_bau.gd`, `boss_arena.gd`, `bosse/`)
+Zehn Bosse mit Namen (`GrosseBosse`) haben eigene Gestalt, Leitfarbe und
+Arena. Alle anderen Bosse bleiben, wie sie sind.
+- **Bauplan** `scripts/stil3d/bosse/<gestalt>.gd` (ohne `class_name`):
+  `GROESSE`, `ANIM` (Name aus `Gliederpuppe.PROFILE`) oder eigenes `PROFIL`
+  mit `ANIM := "boss_<gestalt>"`, wahlweise `POSEN` (Eintrag wie in
+  `Gliederpuppe.POSEN`; ohne sie spielen `woge`, `heulen`, `ruf` und `segen`
+  die Phasen-Pose), `static func bauen(pu, k)` mit `k["leit"]`. Nur die zehn
+  Bosse: `STIL` (Format wie `BiomStil.PRAEFIX_STIMMUNG`, unter `setze` auch
+  `saeule`, `kronen`, `krone_anteil`, `deko_varianten`) und
+  `static func mittelstueck(stil) -> Bausatz`. Gestalten: `BossBau.ARTEN`.
+  Fehlt ein Bauplan, steht die Figur des Grundtyps da. Der Frostzwilling
+  spielt das Profil des Glutzwillings seitenverkehrt (`GESPIEGELT`).
+- **Grenzen:** 12 000 Dreiecke mit Hülle, 5 Glieder, 12 Zeichenaufrufe je
+  Figur; Mittelstück 7 breit, 5,5 hoch, 6000 Dreiecke, Ursprung am Boden,
+  Blick nach +Z. Farben nur aus `Stil3D.PAL`. Keine Zusatzkrone
+  (`hat_krone`).
+- **Leitfarbe** (`BossBau.leitfarbe`, Figur-Meta `leit`, Stil-Schlüssel
+  `leit`): ersetzt Siegelrot bei Bodensiegel, Funken, Lichtsäule,
+  Torsäulen, Boss-Spot, Randlicht und Hallen-Stimmung. Als Licht immer über
+  `BossArena.licht`. Der Spot von oben bleibt fast neutral, Helligkeiten
+  und Licht-Budget (8) sind dieselben wie bei jedem Boss.
+- **Aufrufe:** Figur `FigurenBau.fuer_kaempfer(c)` (liest `boss_figur`) oder
+  `FigurenBau.gegner_figur(archetyp, gestalt, opt)`; Porträt-Schlüssel
+  `FigurenBau.schluessel_fuer(c)`; Arena
+  `KampfBuehne3D.aufbauen(BossArena.stil(stil, id))` oder nachträglich
+  `boss_arena(id)` (Koop-Gast). Den Biom-Stil nie selbst ändern —
+  `BossArena.stil` liefert eine Kopie.
+- **Kampf:** Das Mittelstück steht hinter dem Runenkreis
+  (`KampfHalle.mittelstueck_lage`, höchstens 5,6 × 4,2) an der Stelle der
+  mittleren Säule; dort sieht die Kamera nur gut drei Einheiten hoch.
+- **Größe im Kampf:** `BossBau.masse(figur)` merkt je Gestalt die äußersten
+  Eckpunkte. Die Bühne füllt damit den Platz zwischen Meldungsfenster und
+  Schild (`_skala_bis`, `_bosse_heben`), auch in hohen Fenstern (16:10, 4:3);
+  alle anderen Figuren werden wie bisher über Höhe und Dreisatz begrenzt und
+  stehen dadurch etwas niedriger. Die Reihe wird immer ohne Kamerabeben
+  gemessen (`_reihe_eng`), das Ergebnis gilt bis zu ihrer nächsten Änderung.
+  Tests ohne Fenster haben ein quadratisches Bild: erst `root.size` setzen.
+- **Platz und Begleiter** (Host und Gast, `KampfUi.gegner_einreihen`): Die
+  Boss-Körper stehen in der Bildmitte in einer breiteren Spalte
+  (`HAUPT_BREITE`), Begleiter links und rechts. `BossBau.GEFOLGE` nennt je
+  Gestalt den höchsten Anteil an der sichtbaren Höhe des Bosses und eine
+  feste Seite. `battle.enemies` behält seine Reihenfolge (Boss vorn);
+  Zielwahl und Zielliste folgen den Feldern (`_gegner_von_links`,
+  `_ziel_reihenfolge`). Das Netzfeld `seite` hält den Gast gleich.
+- **Wieder aufstehen** (Zwilling, Arme): `figur_mitte` liefert für Lebende,
+  die noch unsichtbar sind, ihren Platz in Ruhe; für Gefallene null.
+- **Mehrere Boss-Körper** (Meta `boss_koerper`, Zwillinge): Licht zwischen
+  den lebenden, Boss-Tod erst beim letzten (`stirbt_als_boss`). Arme,
+  Diener und Kokons tragen keinen Boss-Schmuck.
+- **Dungeon:** `DungeonWelt3D` fragt selbst `GrosseBosse.auf_karte` und
+  stellt Stil, Mittelstück (hinter der hinteren Raumwand, Grundriss und
+  Kollision unverändert) und Nebenkörper (`BossBau.NEBEN_DEM_BOSS`).
+- **Prüfen:** `gegner_pruefstand.tscn -- --gegner=boss:<gestalt>`;
+  `dungeon_shot.tscn -- --ebene=14 --boss-raum`, im Kampf dazu
+  `--szene=res://scenes/battle/battle_scene.tscn --boss`;
+  `zeichen_shot.tscn -- --ebene=14 --boss`; `grafik_selftest` (Block „Große
+  Bosse").
+
 ## 8. Lebendigkeit
 Keine Skelett-Animationen. Bewegung entsteht aus Transform-Tweens:
 Idle-Wippen (Meta `wippen`), Schleim-Quetschen (Meta `quetschen`),

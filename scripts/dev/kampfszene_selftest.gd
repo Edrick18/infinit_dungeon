@@ -27,6 +27,8 @@ func _initialize() -> void:
 	gs.slot_gesperrt = true
 	SaveManager.active_slot = 98
 	var waechter := FehlerWaechter.anmelden()
+	# Ohne Fenster ist das Bild sonst quadratisch (1280 × 1280).
+	_fenster(FENSTER[0][1])
 	# Die Prüfungen messen die ruhende Bühne; Auftritt und Hüpfen eigens.
 	load("res://scripts/stil3d/kampf_leben.gd").set("bewegt", false)
 	await _test_buehne_direkt()
@@ -47,6 +49,19 @@ func _initialize() -> void:
 	await _test_gast_rolle_und_blitz()
 	await _test_gast_funde()
 	await _test_boss_sieg(gs)
+	await _test_regelzeile(gs)
+	await _test_wiederaufstehen(gs)
+	await _test_rundenende_der_regel(gs)
+	await _test_grosser_auftritt(gs)
+	await _test_gast_grosser_boss()
+	await _test_boss_platz(gs)
+	await _test_boss_im_bild(gs)
+	await _test_boss_meldungen(gs)
+	await _test_zweiter_zug(gs)
+	await _test_effekt_beim_aufstehen(gs)
+	await _test_gast_figuren(gs)
+	await _test_gast_auftritt(gs)
+	_test_erstsieg_zeilen(gs)
 	await _test_sieg_mit_serie(gs)
 	await _test_blitzsieg_fenster(gs)
 	await _test_statuszeichen(gs)
@@ -1176,7 +1191,7 @@ func _test_gast_boss_tod() -> void:
 	var schild: Dictionary = szene._panels[1].get("schild", {})
 	_check(schild.has("root") and (schild["root"] as Control).is_ancestor_of(szene._panels[1]["hp"])
 		and not (schild["werte"] as Control).visible,
-		"Gast: Gegner-Schild wie beim Host, ohne Wertzeile (die rechnet nur der Host)")
+		"Gast: Gegner-Schild wie beim Host, ohne Abwehrwerte im Paket keine Wertzeile")
 	sfx._zuletzt.erase(&"level_up")
 	var effekte_vorher: int = buehne.effekte.get_child_count()
 	szene._apply_state(zustand.call(false))
@@ -1375,6 +1390,804 @@ func _test_boss_sieg(gs: Node) -> void:
 	gs.pending_battle = {}
 	gs.clear_run()
 	await _bilder(2)
+
+
+# --- Große Bosse (GrosseBosse) ----------------------------------------------------
+
+## Boss-Regel zum Stellen: ein Zustand je Kämpfer. Sie merkt sich, ob ihr
+## Rundenende noch während der Rundenauflösung der Kampfszene kam.
+class Proberegel extends BossRegel:
+	var zustaende := {}
+	var szene: Node
+	var enden: Array[bool] = []
+
+	func anzeige(kaempfer: Combatant) -> Dictionary:
+		return zustaende.get(kaempfer, {})
+
+	func rundenende() -> void:
+		enden.append(szene._resolving)
+
+
+## Kampf gegen Boss-Körper dieser Gestalten; der erste trägt die ID. Statt der
+## echten Regel gilt eine Proberegel. Ohne ID: gewöhnlicher Boss.
+func _grosser_kampf(gs: Node, id: StringName, gestalten: Array[StringName]) -> Node:
+	gs.first_time("kampf")  # das Hinweisfenster des ersten Kampfs ist hier nicht Thema
+	gs.party = TestContent.make_party()
+	gs.current_run = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31
+	var gegner: Array[Combatant] = []
+	for gestalt in gestalten:
+		var koerper := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 1, rng)
+		koerper.max_hp = 100000
+		koerper.hp = koerper.max_hp
+		koerper.is_boss = true
+		koerper.boss_figur = gestalt
+		gegner.append(koerper)
+	if id != &"":
+		gegner[0].grosser_boss = id
+		gegner[0].display_name = GrosseBosse.anzeige_name(id)
+	gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": gegner}
+	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	var regel := Proberegel.new()
+	regel.verbinden(szene.battle, gegner[0])
+	regel.szene = szene
+	szene.battle.regel = regel
+	return szene
+
+
+func _label_texte(knoten: Node) -> Array[String]:
+	var texte: Array[String] = []
+	for label in knoten.find_children("*", "Label", true, false):
+		texte.append((label as Label).text)
+	return texte
+
+
+## Zustand der Boss-Regel an Boss und Held, ohne dass sich ein Feld verschiebt;
+## dazu Tooltip, KI-Brücke und das Paket für Co-op-Gäste.
+func _test_regelzeile(gs: Node) -> void:
+	print("Kampfszene: Zustand einer Boss-Regel an Gegner und Held:")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var szene := _grosser_kampf(gs, &"schmied", [&"schmied"])
+	var battle: Battle = szene.battle
+	var regel: Proberegel = battle.regel
+	var boss: Combatant = battle.enemies[0]
+	var held: Combatant = battle.players[0]
+	var schild: Dictionary = szene._panels[boss]["schild"]
+	var karte: Dictionary = szene._panels[held]
+	var zeile: Label = schild["regel"]
+	var held_zeile: Label = karte["regel"]
+	szene._refresh_all()
+	await _bilder(4)
+	var masse := func() -> Array:
+		return [(szene._panels[boss]["root"] as Control).get_global_rect(), (schild["root"] as Control).get_global_rect(),
+			(karte["spalte"] as Control).get_global_rect()]
+	var vorher: Array = masse.call()
+	_check(zeile.visible and zeile.text == "" and zeile.size.y > 0.0 and not held_zeile.visible,
+		"ohne Zustand: am Boss eine leere Zeile mit eigenem Platz, am Helden keine")
+	var hitze := {"art": &"hitze", "wert": 9, "max": 20, "runden": 0, "warnung": false}
+	var rachen := {"art": &"rachen_held", "wert": 0, "max": 0, "runden": 2, "warnung": true}
+	regel.zustaende = {boss: hitze, held: rachen}
+	szene._refresh_all()
+	await _bilder(3)
+	_check(zeile.text == GrosseBosse.anzeige_text(hitze) and zeile.text != ""
+		and zeile.get_theme_color("font_color") == ui_theme.INFO, "am Boss steht „%s“" % zeile.text)
+	_check(held_zeile.visible and held_zeile.text == GrosseBosse.anzeige_text(rachen)
+		and held_zeile.get_theme_color("font_color") == ui_theme.ACHTUNG, "am Helden steht „%s“ in der Warnfarbe" % held_zeile.text)
+	_check(masse.call() == vorher, "Gegnerfeld, Schild und Heldenkarte bleiben genau, wo sie waren")
+	var kante: float = (karte["root"] as Control).global_position.y
+	_check(absf(held_zeile.get_global_rect().end.y - kante) <= 1.0 and held_zeile.size.x > 0.0,
+		"die Zeile des Helden sitzt auf dem oberen Kartenrand")
+	hitze["warnung"] = true
+	szene._refresh_all()
+	_check(zeile.get_theme_color("font_color") == ui_theme.ACHTUNG, "mit Warnung in der Warnfarbe")
+	_check(String(szene._enemy_tooltip(boss)).contains(GrosseBosse.regel_text(&"schmied")), "der Tooltip nennt die Regel")
+
+	# KI-Brücke: derselbe Wortlaut, dazu Standfestigkeit und Aufladen.
+	boss.charge_active = true
+	boss.stand_max = 12
+	boss.stand = 7
+	var ki = load("res://autoload/ki_bruecke.gd").new()
+	var daten: Dictionary = ki._kampf_daten(szene)
+	var feind: Dictionary = daten["gegner"][0]
+	_check(feind.get("regel", "") == zeile.text and daten["helden"][0].get("regel", "") == held_zeile.text
+		and daten["grosser_boss"]["titel"] == GrosseBosse.titel(&"schmied"), "KI-Brücke: Regelzustand an Boss und Held")
+	_check(feind["standfestigkeit"] == "7/12" and not feind["taumelt"] and feind["laedt_auf"] and feind["lebt"],
+		"KI-Brücke: Standfestigkeit %s, lädt auf" % feind["standfestigkeit"])
+	ki.free()
+
+	# Paket für Gäste: übersteht JSON (Kommazahlen, nur Kennungen und Zahlen).
+	var netz: Dictionary = JSON.parse_string(JSON.stringify(szene._unit_data(boss, "e")))
+	_check(netz["gboss"] == "schmied" and netz["bfig"] == "schmied" and kampf_ui.wahr(netz["laedt"])
+		and GrosseBosse.anzeige_text(kampf_ui.regel_lesen(netz["regel"])) == zeile.text,
+		"Gast-Paket: ID, Gestalt, Aufladen und Regelzustand")
+	_check(kampf_ui.abwehr_texte(kampf_ui.abwehr_lesen(netz["abwehr"])) == szene.abwehr_werte(boss)
+		and (szene._unit_data(held, "p")["abwehr"] as Dictionary).is_empty(), "Gast-Paket: Abwehr des Gegners in Zahlen")
+
+	# Ein Zähler am toten Boss sähe aus, als käme er zurück.
+	boss.hp = 0
+	szene._refresh_all()
+	_check(zeile.text == "" and szene._panels[boss]["root"].modulate == ui_theme.INAKTIV,
+		"gefallener Boss: kein Zustand mehr, das Feld verblasst")
+	boss.hp = boss.max_hp
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Zwillinge: Ein Körper fällt, sein Feld bleibt lesbar, er steht wieder auf.
+## Die Boss-Inszenierung gibt es erst für den letzten.
+func _test_wiederaufstehen(gs: Node) -> void:
+	print("Kampfszene: zwei Boss-Körper, einer steht wieder auf:")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var szene := _grosser_kampf(gs, &"zwillinge", [&"zwillinge", &"zwilling_frost"])
+	await _bilder(8)  # Boss-Auftritt: die Bühne kennt den Boss nach drei Bildern
+	var battle: Battle = szene.battle
+	var regel: Proberegel = battle.regel
+	var glut: Combatant = battle.enemies[0]
+	var frost: Combatant = battle.enemies[1]
+	var buehne = szene._buehne
+	var panel: Dictionary = szene._panels[frost]
+	var schild: Dictionary = panel["schild"]
+	var knopf: Button = panel["root"]
+	_check(_label_texte(szene).count(GrosseBosse.titel(&"zwillinge")) == 1, "ein Banner für beide Körper")
+	_check((schild["regel"] as Label).visible, "auch der zweite Körper hält Platz für die Regelzeile frei")
+	_check(szene._zweiter_boss_koerper(frost) and not szene._zweiter_boss_koerper(glut)
+		and String(szene._enemy_tooltip(frost)).contains(GrosseBosse.regel_text(&"zwillinge")),
+		"der zweite Körper zählt nicht als eigener Boss, nennt aber die Regel")
+	frost.hp = 0
+	regel.zustaende = {frost: {"art": &"zwilling", "wert": 0, "max": 0, "runden": 1, "warnung": false}}
+	szene._refresh_all()
+	szene._set_enemy_buttons_enabled(true)
+	_check((schild["regel"] as Label).text != "" and knopf.modulate == Color.WHITE
+		and (schild["name"] as Control).modulate == ui_theme.INAKTIV and knopf.disabled,
+		"gefallen: „%s“ bleibt hell, der Rest verblasst, kein Ziel" % (schild["regel"] as Label).text)
+	_check(not buehne.stirbt_als_boss(frost), "kein Boss-Tod, solange der andere lebt")
+	var ki = load("res://autoload/ki_bruecke.gd").new()
+	var gegner: Array = ki._kampf_daten(szene)["gegner"]
+	_check(gegner.size() == 2 and not gegner[1]["lebt"] and gegner[1]["hp_prozent"] == 0
+		and gegner[1].get("regel", "") == (schild["regel"] as Label).text, "KI-Brücke meldet den Gefallenen samt Zustand")
+	ki.free()
+	frost.hp = 30000
+	regel.zustaende = {}
+	szene._refresh_all()
+	szene._set_enemy_buttons_enabled(true)
+	_check((schild["regel"] as Label).text == "" and (schild["name"] as Control).modulate == Color.WHITE
+		and not knopf.disabled, "steht wieder auf: Feld hell, wieder als Ziel wählbar")
+	glut.hp = 0
+	frost.hp = 0
+	_check(buehne.stirbt_als_boss(glut) or buehne.stirbt_als_boss(frost), "fallen beide, folgt der Boss-Tod")
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Das Rundenende einer Boss-Regel gehört in die Rundenauflösung: Danach darf
+## sich vor der Befehlswahl nichts mehr ändern.
+func _test_rundenende_der_regel(gs: Node) -> void:
+	print("Kampfszene: Rundenende der Boss-Regel vor der Befehlsphase:")
+	var szene := _grosser_kampf(gs, &"schmied", [&"schmied"])
+	await _bilder(3)
+	var regel: Proberegel = szene.battle.regel
+	_alle_verteidigen(szene)
+	var bereit: bool = await _runde_abwarten(szene)
+	_check(bereit and szene.battle.round_number == 1 and regel.enden == [true],
+		"genau ein Rundenende, noch während die Runde läuft (%s)" % [regel.enden])
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Auftritt mit Titel und Regel: Die Befehlsphase wartet auf ihn, ein frischer
+## Druck überspringt ihn, und von selbst endet er nach höchstens 3,5 s Echtzeit.
+func _test_grosser_auftritt(gs: Node) -> void:
+	print("Kampfszene: Auftritt eines großen Bosses:")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	for id in GrosseBosse.REIHE:
+		var kontrast: float = kampf_ui.kontrast(kampf_ui.leitfarbe(id), ui_theme.KERBE)
+		_check(kontrast >= 4.5, "%s: Name lesbar auf der dunklen Leiste (%.1f:1)" % [id, kontrast])
+	var szene := _grosser_kampf(gs, &"schmied", [&"schmied"])
+	_check(not szene._auftritt_laeuft and szene._active != null, "in Tests beginnt die Befehlsphase sofort")
+	szene.queue_free()
+	await _bilder(2)
+
+	var blende: Node = root.get_node(^"Blende")
+	var sofort_vorher: bool = blende.sofort
+	blende.sofort = false
+	var ki = load("res://autoload/ki_bruecke.gd").new()
+	szene = _grosser_kampf(gs, &"schmied", [&"schmied"])
+	await _bilder(4)
+	var banner: Control = szene._auftritt_banner
+	var texte := _label_texte(banner) if banner != null else ([] as Array[String])
+	_check(texte.has(GrosseBosse.anzeige_name(&"schmied")) and texte.has(GrosseBosse.titel(&"schmied"))
+		and texte.has(GrosseBosse.regel_text(&"schmied")), "das Banner nennt Name, Titel und Regel")
+	_check(szene._auftritt_laeuft and szene._active == null and szene._pending_local.is_empty()
+		and not ki._kampf_wartet_auf_befehl(szene), "solange keine Befehlsphase, und die KI-Brücke ist nicht bereit")
+	var gehalten := InputEventKey.new()
+	for ereignis in InputMap.action_get_events(&"ui_accept"):
+		if ereignis is InputEventKey:
+			gehalten = ereignis.duplicate()
+			break
+	gehalten.pressed = true
+	gehalten.echo = true
+	Input.parse_input_event(gehalten)
+	Input.flush_buffered_events()
+	await _bilder(1)
+	_check(szene._auftritt_laeuft, "eine schon gehaltene Taste überspringt nichts")
+	_tippen(&"ui_accept")
+	var kopf := _kopf_text(szene)
+	var offen: int = szene._pending_local.size()
+	_check(not szene._auftritt_laeuft and szene._active != null and offen > 0 and ki._kampf_wartet_auf_befehl(szene),
+		"Bestätigen überspringt ihn, das Befehlsmenü ist offen")
+	_tippen(&"ui_accept")
+	await _bilder(2)
+	_check(_kopf_text(szene) == kopf and szene._pending_local.size() == offen, "derselbe Druck wählt dort noch nichts")
+	_check(not is_instance_valid(banner) and is_zero_approx(szene._buehne.rahmen_oben), "das Banner ist weg")
+	ki.free()
+	szene.queue_free()
+	await _bilder(2)
+
+	szene = _grosser_kampf(gs, &"schmied", [&"schmied"])
+	Engine.time_scale = 3.0  # das Kampftempo kürzt ihn nicht
+	var start := Time.get_ticks_msec()
+	while szene._auftritt_laeuft and Time.get_ticks_msec() - start < 8000:
+		await process_frame
+	var dauer := (Time.get_ticks_msec() - start) / 1000.0
+	_check(szene._active != null and dauer >= 2.5 and dauer <= 4.5, "von selbst endet er nach %.1f s Echtzeit" % dauer)
+	szene.queue_free()
+	await _bilder(2)
+	Engine.time_scale = 1.0
+
+	szene = _grosser_kampf(gs, &"", [&""])
+	_check(not szene._auftritt_laeuft and szene._active != null, "gewöhnlicher Boss: Befehlsphase wie bisher sofort")
+	szene.queue_free()
+	await _bilder(2)
+	blende.sofort = sofort_vorher
+
+
+## Co-op-Gast: alles zum großen Boss aus dem Paket des Hosts, in der eigenen
+## Sprache. Fehlende oder falsche Felder stören nicht.
+func _test_gast_grosser_boss() -> void:
+	print("Co-op-Kampfansicht: großer Boss beim Gast:")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._my_name = "Gastheld"
+	var rachen := {"art": "rachen_held", "wert": 0.0, "max": 0.0, "runden": 2.0, "warnung": true}
+	var hitze := {"art": "hitze", "wert": 9.0, "max": 20.0, "runden": 0.0, "warnung": false}
+	var held := {"id": 0.0, "side": "p", "name": "Gastheld", "hp": 50.0, "maxhp": 50.0, "mp": 9.0, "maxmp": 9.0,
+		"alive": true, "regel": rachen}
+	# Name in der anderen Sprache, wie von einem fremdsprachigen Host.
+	var boss := {"id": 1.0, "side": "e", "name": GrosseBosse.BOSSE[&"schmied"]["name"][0 if Loc.language == "en" else 1],
+		"hp": 400.0, "maxhp": 400.0, "alive": true, "boss": true, "arch": "aschekoloss", "gboss": "schmied",
+		"bfig": "schmied", "laedt": true, "regel": hitze,
+		"abwehr": {"hieb": 12.0, "tief": 4.0, "hoch": 12.0, "magie": 17.0, "arten": [1.0]}}
+	szene._apply_state({"round": 1.0, "order": [1.0, 0.0], "active": 1.0, "units": [held, boss]})
+	await _bilder(8)
+	var schild: Dictionary = szene._panels[1]["schild"]
+	var zeile: Label = schild["regel"]
+	var held_zeile: Label = szene._panels[0]["regel"]
+	_check((schild["name"] as Label).text == GrosseBosse.anzeige_name(&"schmied"), "Name des Bosses in der eigenen Sprache")
+	_check(zeile.text == GrosseBosse.anzeige_text(hitze) and zeile.text != "" and held_zeile.visible
+		and held_zeile.get_theme_color("font_color") == ui_theme.ACHTUNG,
+		"Regelzeile am Boss („%s“) und am Helden („%s“)" % [zeile.text, held_zeile.text])
+	_check((szene._panels[1]["status"] as Label).text.contains(kampf_ui.laedt_text()), "„%s“ am Boss" % kampf_ui.laedt_text())
+	_check((schild["werte"] as Control).visible != kampf_ui.enge_hoehe(szene)
+		and String(szene._panels[1]["root"].tooltip_text).contains(GrosseBosse.regel_text(&"schmied")),
+		"Abwehrwerte im Schild, die Regel im Tooltip")
+	_check(_label_texte(szene).has(GrosseBosse.titel(&"schmied")) and not szene._auftritt_laeuft,
+		"Banner mit Titel; in Tests wartet nichts auf ihn")
+	_check(String(szene._buehne._stil.get("boss_id", "")) == "schmied", "die Halle ist seine Arena")
+	boss.merge({"gboss": 7.0, "bfig": null, "regel": "?", "laedt": 1.0, "abwehr": [1.0]}, true)
+	held.erase("regel")
+	szene._apply_state({"round": 1.0, "units": [held, boss]})
+	_check(zeile.text == "" and held_zeile.text == ""
+		and not (szene._panels[1]["status"] as Label).text.contains(kampf_ui.laedt_text()),
+		"falsche und fehlende Felder: kein Zustand, kein Aufladen")
+	szene.queue_free()
+	await _bilder(2)
+
+	# Zwillinge: Der eine steht auf, während der andere fällt, im selben Paket.
+	szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._my_name = "Gastheld"
+	var paket := func(glut_lebt: bool, frost_lebt: bool) -> Dictionary:
+		var einheiten: Array = [held]
+		for i in 2:
+			var lebt: bool = [glut_lebt, frost_lebt][i]
+			einheiten.append({"id": i + 1, "side": "e", "name": ["Glut", "Frost"][i], "hp": 40 if lebt else 0, "maxhp": 40,
+				"alive": lebt, "boss": true, "arch": "wolf", "gboss": "zwillinge", "bfig": ["zwillinge", "zwilling_frost"][i],
+				"regel": {} if lebt else {"art": "zwilling", "wert": 0.0, "max": 0.0, "runden": 1.0, "warnung": false}})
+		return {"round": 1, "units": einheiten}
+	szene._apply_state(paket.call(true, true))
+	await _bilder(8)
+	_check(_label_texte(szene).count(GrosseBosse.titel(&"zwillinge")) == 1, "Zwillinge: ein Banner")
+	szene._apply_state(paket.call(true, false))
+	var frost: Dictionary = szene._panels[2]
+	_check(frost["root"].modulate == Color.WHITE and (frost["schild"]["regel"] as Label).text != ""
+		and (frost["schild"]["name"] as Control).modulate == ui_theme.INAKTIV,
+		"gefallen: „%s“ bleibt hell" % (frost["schild"]["regel"] as Label).text)
+	szene._apply_state(paket.call(false, true))
+	_check((frost["schild"]["name"] as Control).modulate == Color.WHITE and not szene._buehne.stirbt_als_boss(1),
+		"er steht wieder, der andere fällt ohne Boss-Tod")
+	szene._apply_state(paket.call(false, false))
+	_check(szene._buehne.stirbt_als_boss(2), "liegt auch er, folgt der Boss-Tod")
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Ein echter großer Boss mit seiner Regel und seinen Mitkämpfern.
+func _boss_kampf(gs: Node, id: StringName) -> Node:
+	gs.first_time("kampf")
+	gs.party = TestContent.make_party()
+	gs.current_run = {}
+	var ebene := int(GrosseBosse.BOSSE[id]["ebene"])
+	var karte := HauptDungeon.karte_fuer(ebene)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = EnemyFactory.encounter_seed(karte, ebene, -1)
+	gs.pending_battle = {"enemy_id": -1, "is_boss": false,
+		"enemies": EnemyFactory.make_encounter(karte, rng, true, ebene)}
+	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	return szene
+
+
+## Fenstergrößen (Bildpunkte) und Oberflächen-Größe der Optionen.
+const FENSTER := [["1280×720", Vector2i(1280, 720), 1.0], ["1920×1080", Vector2i(1920, 1080), 1.0],
+	["1152×648", Vector2i(1152, 648), 1.0], ["1280×800", Vector2i(1280, 800), 1.0],
+	["1024×768", Vector2i(1024, 768), 1.0], ["2560×1080", Vector2i(2560, 1080), 1.0],
+	["1280×720 mit 130 %", Vector2i(1280, 720), 1.3], ["1024×768 mit 130 %", Vector2i(1024, 768), 1.3]]
+
+
+func _fenster(groesse: Vector2i, oberflaeche := 1.0) -> void:
+	root.size = groesse
+	root.content_scale_factor = oberflaeche
+
+
+## Eine Boss-Gestalt in Ruhe an ihrem Platz, alle Eckpunkte ins Bild
+## projiziert: {"r": Rechteck, "fuss": Bild-x des Fußpunkts}. figur: frisch
+## gebaut, wird freigegeben.
+func _ruhe_lage(buehne: Variant, schluessel: Variant, figur: Node3D) -> Dictionary:
+	var kamera: Camera3D = buehne._kamera
+	kamera.h_offset = 0.0  # Beben des Auftritts
+	kamera.v_offset = 0.0
+	var e: Dictionary = buehne._eintraege[schluessel]
+	var ph: Control = e["ph"]
+	var mitte := ph.get_global_transform() * (ph.size * 0.5)
+	var grund: Array = buehne._grund_skala(e, e["fig"], Rect2(mitte - ph.size * 0.5, ph.size), false, buehne._wuchs)
+	var punkte := BossBau.eckpunkte(figur)
+	if grund.is_empty() or punkte.is_empty():
+		figur.free()
+		return {"r": Rect2(), "fuss": -1.0}
+	var boden: Vector3 = grund[0]
+	var stand: Basis = buehne._ruhe_basis(e, figur, boden, float(grund[1]) * float(e["breite_faktor"]))
+	figur.free()
+	var r := Rect2(kamera.unproject_position(boden + stand * punkte[0]), Vector2.ZERO)
+	for p in punkte:
+		r = r.expand(kamera.unproject_position(boden + stand * p))
+	return {"r": r, "fuss": kamera.unproject_position(boden).x}
+
+
+## Gegner, wie sie im Bild von links nach rechts stehen.
+func _von_links(szene: Node) -> Array[Combatant]:
+	var liste: Array[Combatant] = []
+	liste.assign(szene._enemy_buttons.keys())
+	liste.sort_custom(func(a: Combatant, b: Combatant) -> bool:
+		return (szene._enemy_buttons[a] as Control).global_position.x < (szene._enemy_buttons[b] as Control).global_position.x)
+	return liste
+
+
+## Verstöße gegen die Sitzordnung eines großen Bosses (leer = alles richtig):
+## Boss in der Bildmitte und vorn in battle.enemies, jede Figur über ihrem
+## Feld, Zielreihenfolge wie im Bild, Begleiter-Gestalten gut halb so hoch.
+func _platz_fehler(szene: Node, links: int, rechts: int) -> Array[String]:
+	var fehler: Array[String] = []
+	var gegner: Array[Combatant] = szene.battle.enemies
+	var boss := gegner[0]
+	var reihe := _von_links(szene)
+	if reihe.size() != gegner.size() or szene._gegner_von_links() != reihe:
+		fehler.append("Zielreihenfolge anders als im Bild")
+	if not boss.is_boss or reihe.find(boss) != links or reihe.size() - 1 - reihe.find(boss) != rechts:
+		fehler.append("Boss an Stelle %d von %d" % [reihe.find(boss) + 1, reihe.size()])
+	var mitte := (szene._enemy_buttons[boss] as Control).get_global_rect().get_center().x
+	if absf(mitte - root.get_visible_rect().get_center().x) > 2.0:
+		fehler.append("Boss-Feld bei %.0f px" % mitte)
+	var boss_r: Rect2 = _ruhe_lage(szene._buehne, boss, FigurenBau.fuer_kaempfer(boss))["r"]
+	for c in gegner:
+		var feld := (szene._enemy_buttons[c] as Control)
+		if not feld.is_ancestor_of(szene._buehne._eintraege[c]["ph"]):
+			fehler.append("%s: Figur hängt an fremdem Feld" % c.display_name)
+		if not c.boss_figur in BossBau.ARTEN:
+			continue
+		var lage := _ruhe_lage(szene._buehne, c, FigurenBau.fuer_kaempfer(c))
+		var rand := feld.get_global_rect()
+		if float(lage["fuss"]) < rand.position.x or float(lage["fuss"]) > rand.end.x:
+			fehler.append("%s: Figur steht nicht über ihrem Feld" % c.display_name)
+		var r: Rect2 = lage["r"]
+		if c != boss and (r.size.y < boss_r.size.y * 0.2 or r.size.y > boss_r.size.y * 0.55
+				or r.size.x > boss_r.size.x * 0.6):
+			fehler.append("%s: %.0f × %.0f px neben %.0f × %.0f px" % [c.display_name, r.size.x, r.size.y,
+				boss_r.size.x, boss_r.size.y])
+	return fehler
+
+
+## Große Bosse stehen in der Mitte, Begleiter kleiner daneben, auch wenn mitten
+## im Kampf welche kommen und gehen; beim Gast wie beim Host.
+func _test_boss_platz(gs: Node) -> void:
+	print("Kampfszene: Platz und Größe großer Bosse und ihrer Begleiter:")
+	var szene := _boss_kampf(gs, &"torwaechter")
+	await _bilder(8)
+	var fehler := _platz_fehler(szene, 1, 1)
+	_check(fehler.is_empty(), "Torwächter in der Mitte, Arme höchstens gut halb so groß %s" % [fehler])
+	var reihe := _von_links(szene)
+	var gestalten := reihe.map(func(c: Combatant) -> StringName: return c.boss_figur)
+	_check(gestalten == [&"schildarm", &"torwaechter", &"schlagarm"], "Schildarm links, Schlagarm rechts %s" % [gestalten])
+	# Tasten: links beginnen, mit „rechts“ von Feld zu Feld.
+	var held: Combatant = szene._active
+	szene._begin_target_selection(null)
+	await _bilder(2)
+	var folge: Array = []
+	var knopf := root.gui_get_focus_owner()
+	for i in reihe.size():
+		folge.append(szene._enemy_buttons.find_key(knopf))
+		if knopf != null:
+			knopf = knopf.find_valid_focus_neighbor(SIDE_RIGHT)
+	_check(folge == reihe, "Zielwahl mit Tasten von links nach rechts")
+	(szene._enemy_buttons[reihe[2]] as Button).pressed.emit()
+	_check(szene._plans.has(held) and szene._plans[held].get("target") == reihe[2], "ein Klick wählt den Gegner des Felds")
+
+	# Gast: dieselbe Reihe aus dem Paket des Hosts.
+	var gast = await _gast_dazu(szene)
+	await _bilder(8)
+	var ids := reihe.map(func(c: Combatant) -> int: return int(szene._net_ids[c]))
+	var gast_ids: Array = ids.duplicate()
+	gast_ids.sort_custom(func(a: int, b: int) -> bool:
+		return (gast._panels[a]["root"] as Control).global_position.x < (gast._panels[b]["root"] as Control).global_position.x)
+	_check(gast_ids == ids and gast._ziel_reihenfolge("e") == ids, "Gast: dieselbe Reihe und Zielliste %s" % [gast_ids])
+	var groessen: Array[Rect2] = []
+	for i in ids.size():
+		groessen.append(_ruhe_lage(gast._buehne, ids[i], FigurenBau.fuer_kaempfer(reihe[i]))["r"])
+	_check(groessen[0].size.y <= groessen[1].size.y * 0.55 and groessen[2].size.y <= groessen[1].size.y * 0.55
+		and absf((gast._panels[ids[1]]["root"] as Control).get_global_rect().get_center().x
+		- root.get_visible_rect().get_center().x) <= 2.0, "Gast: Körper in der Mitte und klar größer")
+	gast.queue_free()
+	szene.queue_free()
+	await _bilder(2)
+
+	# Diener kommen und gehen, der König bleibt in der Mitte.
+	szene = _boss_kampf(gs, &"koenig")
+	await _bilder(8)
+	fehler = _platz_fehler(szene, 2, 1)
+	_check(fehler.is_empty(), "König in der Mitte, Diener links und rechts, gut halb so hoch %s" % [fehler])
+	var kampf: Battle = szene.battle
+	reihe = _von_links(szene)
+	var neu: Combatant = kampf.regel._diener_bauen(kampf.enemies[0].level, kampf.rng)
+	_check(kampf.regel_gegner_dazu(neu), "ein Diener kommt dazu")
+	await _bilder(6)
+	fehler = _platz_fehler(szene, 2, 2)
+	_check(fehler.is_empty() and _von_links(szene) == reihe + ([neu] as Array[Combatant]),
+		"er steht rechts außen, die anderen bleiben stehen %s" % [fehler])
+	kampf.regel_gegner_weg(reihe[1])
+	await _bilder(6)
+	fehler = _platz_fehler(szene, 1, 2)
+	_check(fehler.is_empty(), "einer links geht: der König bleibt in der Mitte %s" % [fehler])
+	# Ändert sich die Reihe, während die Kamera bebt, gilt danach dasselbe Maß.
+	var buehne = szene._buehne
+	var vorher: float = buehne._eintraege[neu]["gefolge"]
+	var gemessen: Array[float] = []
+	var hoehen: Array[float] = []
+	for i in 6:
+		buehne.stoss(2.2)
+		await _bilder(1)
+		buehne._eng_abdruck = []
+		await _bilder(1)
+		gemessen.append(buehne._eintraege[neu]["gefolge"])
+		var sicht: Vector2 = buehne._sicht(buehne._eintraege[kampf.enemies[0]], true)
+		hoehen.append(sicht.y - sicht.x)
+	_check(gemessen.all(func(g: float) -> bool: return absf(g - vorher) < 0.01) and hoehen.max() - hoehen.min() < 12.0,
+		"Kamerabeben verfälscht weder die Größe der Diener noch die des Königs (%.0f–%.0f px)" % [hoehen.min(), hoehen.max()])
+	szene.queue_free()
+	await _bilder(2)
+
+	# Kokons schlüpfen: Der Schlüpfling nimmt die frei gewordene Seite.
+	szene = _boss_kampf(gs, &"weberin")
+	await _bilder(8)
+	kampf = szene.battle
+	fehler = _platz_fehler(szene, 0, 0)
+	_check(fehler.is_empty(), "Weberin allein in der Mitte %s" % [fehler])
+	var kokons: Array[Combatant] = []
+	for i in 2:
+		var kokon: Combatant = kampf.regel._kokon_bauen()
+		kokons.append(kokon)
+		kampf.regel_gegner_dazu(kokon)
+	await _bilder(6)
+	fehler = _platz_fehler(szene, 1, 1)
+	_check(fehler.is_empty(), "zwei Kokons: einer links, einer rechts %s" % [fehler])
+	kampf.regel._schluepfen(kokons[0])
+	await _bilder(6)
+	fehler = _platz_fehler(szene, 1, 1)
+	_check(fehler.is_empty() and _von_links(szene)[0] == kampf.enemies[-1], "der Schlüpfling steht links %s" % [fehler])
+	szene.queue_free()
+	await _bilder(2)
+
+	# Gewöhnliche Bosse: Reihenfolge und Reihe wie immer.
+	szene = _grosser_kampf(gs, &"", [&"", &"", &""])
+	await _bilder(8)
+	var felder: Array = szene._enemy_row.get_children()
+	_check(_von_links(szene) == szene.battle.enemies and szene._enemy_row.custom_minimum_size == Vector2.ZERO
+		and felder.all(func(f: Node) -> bool: return not f.has_meta(&"seite")), "gewöhnlicher Boss: Reihe unverändert")
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Große Bosse und ihre Begleiter bei allen Fenstergrößen: Die Gestalt füllt
+## den Platz zwischen Meldungsfenster und Schild und ragt in keines hinein,
+## gemessen an ihren Eckpunkten. Im 4:3-Bild ist mehr Platz, als sie braucht.
+func _test_boss_im_bild(gs: Node) -> void:
+	print("Kampfszene: große Bosse bei allen Fenstergrößen:")
+	for f: Array in FENSTER:
+		_fenster(f[1], f[2])
+		var bild := root.get_visible_rect().size
+		var fehler: Array[String] = []
+		var werte: Array[String] = []
+		for id: StringName in GrosseBosse.REIHE:
+			var szene := _boss_kampf(gs, id)
+			await _bilder(8)
+			var decke: float = (szene._buehne.deckel as Control).get_global_rect().end.y
+			var boss_r := Rect2()
+			for c: Combatant in szene.battle.enemies:
+				if not c.boss_figur in BossBau.ARTEN:
+					continue
+				var r: Rect2 = _ruhe_lage(szene._buehne, c, FigurenBau.fuer_kaempfer(c))["r"]
+				var schild: float = (szene._panels[c]["schild"]["root"] as Control).get_global_rect().position.y
+				var masse := "%s %.0f × %.0f px, %.0f unter dem Fenster, %.0f über dem Schild" % [c.display_name,
+					r.size.x, r.size.y, r.position.y - decke, schild - r.end.y]
+				if r.position.x < 0.0 or r.end.x > bild.x or r.position.y < decke or r.end.y > schild + 1.0:
+					fehler.append("ragt hinaus: " + masse)
+				if BossBau.GEFOLGE.has(c.boss_figur):
+					if r.size.y > boss_r.size.y * 0.55 or r.size.y < boss_r.size.y * 0.2:
+						fehler.append("%s neben %.0f px" % [masse, boss_r.size.y])
+				else:
+					boss_r = r
+					werte.append(masse)
+					if bild.y < 900.0 and r.position.y > decke + 20.0 and r.end.y < schild - 20.0:
+						fehler.append("zu klein: " + masse)
+			szene.queue_free()
+			await _bilder(2)
+		_check(fehler.is_empty(), "%s (Bild %.0f × %.0f): alle zehn im Bild, Begleiter höchstens gut halb so hoch %s" % [
+			f[0], bild.x, bild.y, fehler])
+		print("      " + "\n      ".join(werte))
+	_fenster(FENSTER[0][1])
+
+
+## Die Startmeldung der Regel eines großen Bosses folgt auf seinen Auftritt.
+func _test_boss_meldungen(gs: Node) -> void:
+	var szene := _boss_kampf(gs, &"ahnin")
+	await _bilder(3)
+	var zeilen: PackedStringArray = (szene._log_label as RichTextLabel).get_parsed_text().split("\n", false)
+	_check(zeilen.size() >= 2 and zeilen[0] == load("res://scripts/ui/kampf_ui.gd").auftritt_meldung(
+		[szene.battle.enemies[0].display_name]), "Log: erst der Auftritt, dann die Meldung der Regel %s" % [zeilen])
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Alles, was der Host über seinen Kampf schickt, als Paket nach JSON und zurück.
+func _paket(szene: Node) -> Dictionary:
+	var einheiten: Array = []
+	for c in szene.battle.players:
+		einheiten.append(szene._unit_data(c, "p"))
+	for c in szene.battle.enemies:
+		einheiten.append(szene._unit_data(c, "e"))
+	var folge: Array = szene.zugfolge().map(func(c: Combatant) -> int: return int(szene._net_ids[c]))
+	return JSON.parse_string(JSON.stringify({"round": 1, "units": einheiten, "order": folge, "active": -1}))
+
+
+## Gast-Ansicht zu diesem Kampf.
+func _gast_dazu(szene: Node) -> Node:
+	var gast = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(gast)
+	await _bilder(3)
+	gast._my_name = szene.battle.players[0].display_name
+	gast._apply_state(_paket(szene))
+	return gast
+
+
+func _zugfelder(szene: Node) -> Array:
+	return szene._turn_bar.get_children().filter(func(k: Node) -> bool:
+		return k is PanelContainer and not k.is_queued_for_deletion())
+
+
+## Der zweite Zug des Glockenwächters steht in der Leiste, auch bei voller
+## Besetzung und großer Oberfläche im Bild (Host und Gast).
+func _test_zweiter_zug(gs: Node) -> void:
+	print("Kampfszene: zweiter Zug eines großen Bosses in der Zugleiste:")
+	for f: Array in [FENSTER[0], FENSTER[6]]:
+		_fenster(f[1], f[2])
+		var szene := _boss_kampf(gs, &"glocke")
+		await _bilder(4)
+		var kampf: Battle = szene.battle
+		var boss := kampf.enemies[0]
+		while kampf.enemies.size() < EnemyFactory.BOSS_RUF_MAX_GEGNER:
+			if not kampf.regel_gegner_dazu(EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 5, kampf.rng)):
+				break
+		var alle := kampf.players.size() + kampf.enemies.size()
+		_check(szene.zugfolge().size() == alle and szene.zugfolge().count(boss) == 1,
+			"%s: vor dem vierten Schlag ein Zug je Kämpfer (%d)" % [f[0], alle])
+		kampf.regel._schlaege = kampf.regel.SCHLAEGE_MAX
+		szene._refresh_all()
+		var gast = await _gast_dazu(szene)
+		await _bilder(4)
+		var folge: Array[Combatant] = szene.zugfolge()
+		_check(folge.size() == alle + 1 and folge.count(boss) == 2 and folge[-1] == boss,
+			"Befehlsphase: sein zweiter Zug steht am Ende (%d Züge)" % folge.size())
+		for wer: Array in [["Host", szene], ["Gast", gast]]:
+			var leiste: Control = wer[1]._turn_bar
+			_check(_zugfelder(wer[1]).size() == alle + 1 and root.get_visible_rect().encloses(leiste.get_global_rect()),
+				"%s: %d Felder, die Leiste liegt im Bild (%.0f von %.0f px)" % [wer[0], _zugfelder(wer[1]).size(),
+				leiste.size.x, root.get_visible_rect().size.x])
+		# Rundenphase: Der Erste handelt, alle anderen und der zweite Zug folgen.
+		kampf._queue.assign(folge.slice(1))
+		szene._active = folge[0]
+		szene._resolving = true
+		_check(szene.zugfolge() == folge, "Rundenphase: auch dort nicht abgeschnitten")
+		szene._resolving = false
+		gast.queue_free()
+		szene.queue_free()
+		await _bilder(2)
+	_fenster(FENSTER[0][1])
+
+
+## Wartet, bis die Figur eines Gefallenen verschwunden ist (höchstens 3 s).
+func _bis_verschwunden(buehne: Variant, schluessel: Variant) -> bool:
+	var start := Time.get_ticks_msec()
+	while (buehne._eintraege[schluessel]["fig"] as Node3D).visible and Time.get_ticks_msec() - start < 3000:
+		await process_frame
+	return not (buehne._eintraege[schluessel]["fig"] as Node3D).visible
+
+
+## Steht ein Gefallener wieder auf, erscheint der Effekt dazu an seinem Platz,
+## obwohl seine Figur noch unsichtbar ist. Gefallene bekommen weiter keine.
+func _test_effekt_beim_aufstehen(gs: Node) -> void:
+	print("Kampfszene: Effekt beim Aufstehen (Zwilling, Arm):")
+	for fall: Array in [[&"zwillinge", 1], [&"torwaechter", 1]]:
+		var szene := _boss_kampf(gs, fall[0])
+		await _bilder(8)
+		var wer: Combatant = szene.battle.enemies[fall[1]]
+		var gast = await _gast_dazu(szene)
+		await _bilder(8)
+		var id := int(szene._net_ids[wer])
+		wer.hp = 0
+		gast._apply_state(_paket(szene))
+		var weg: bool = await _bis_verschwunden(szene._buehne, wer) and await _bis_verschwunden(gast._buehne, id)
+		gast._effekte([{"art": "treffer", "von": -1, "an": id}])
+		_check(weg and szene._ort_fuer(wer) == null and gast._ort_fuer(id) == null,
+			"%s gefallen: kein Ort für Effekte (Host und Gast)" % wer.display_name)
+		wer.hp = 10
+		var ort: Variant = szene._ort_fuer(wer)
+		# Beim Gast kommt der Effekt vor dem neuen Stand.
+		gast._effekte([{"art": "beschwoerung", "von": -1, "an": id}])
+		var ort_gast: Variant = gast._ort_fuer(id)
+		await _bilder(8)
+		var steht: Vector3 = szene._buehne.figur_mitte(wer)
+		var steht_gast: Vector3 = gast._buehne.figur_mitte(id)
+		_check(ort != null and (ort["welt"] as Vector3).distance_to(steht) < 0.1,
+			"%s steht auf: Effekt an seiner Körpermitte %s, dort steht er dann %s" % [wer.display_name, ort, steht])
+		_check(ort_gast != null and (ort_gast["welt"] as Vector3).distance_to(steht_gast) < 0.1,
+			"beim Gast ebenso, noch vor dem neuen Stand %s, dann %s" % [ort_gast, steht_gast])
+		gast.queue_free()
+		szene.queue_free()
+		await _bilder(2)
+
+
+## Gegnerfiguren stehen beim Gast so groß wie beim Host: gewöhnliche Bosse mit
+## großer Figur und ein großer Boss. Befehle und Karten bleiben im Bild, auch
+## bei 130 % Oberfläche.
+func _test_gast_figuren(gs: Node) -> void:
+	print("Co-op-Kampfansicht: Gegnerfiguren so groß wie beim Host:")
+	var netz: Node = root.get_node(^"Net")
+	var name_vorher: String = netz._my_hero_name
+	for f: Array in FENSTER:
+		_fenster(f[1], f[2])
+		for art: StringName in [&"schleimgott", &"kristallkoenigin", &"glocke"]:
+			var szene: Node
+			if art == &"glocke":
+				szene = _boss_kampf(gs, art)
+			else:
+				szene = _gewoehnlicher_boss(gs, art)
+			await _bilder(4)
+			netz._my_hero_name = szene.battle.players[0].display_name
+			var gast = await _gast_dazu(szene)
+			gast._show_command_menu()
+			await _bilder(6)
+			var boss: Combatant = szene.battle.enemies[0]
+			var id := int(szene._net_ids[boss])
+			var host_px: float = (szene._buehne._eintraege[boss]["ph"] as Control).size.y
+			var gast_px: float = (gast._buehne._eintraege[id]["ph"] as Control).size.y
+			var bild := root.get_visible_rect()
+			var unten := 0.0
+			for teil: Control in [gast._action_box.get_meta(&"fenster"), gast._party_row]:
+				unten = maxf(unten, teil.get_global_rect().end.y)
+			var host_unten := 0.0
+			for teil: Control in [szene._action_box.get_meta(&"fenster"), szene._party_row]:
+				host_unten = maxf(host_unten, teil.get_global_rect().end.y)
+			var tafel: Dictionary = gast._panels[id]
+			_check(absf(host_px - gast_px) <= (2.0 if art == &"glocke" or f[2] > 1.0 else 0.0) and maxf(unten, host_unten) <= bild.end.y
+				and (tafel["schild"]["werte"] as Control).visible == bool(tafel["mit_werten"])
+				and String((tafel["root"] as Control).tooltip_text).contains(szene.abwehr_werte(boss)["ruestung"]),
+				"%s, %s: Figurplatz Host %.0f, Gast %.0f px; Unterkante Host %.0f, Gast %.0f von %.0f; Wertzeile %s" % [
+				f[0], boss.display_name, host_px, gast_px, host_unten, unten, bild.end.y,
+				"im Schild" if tafel["mit_werten"] else "im Tooltip"])
+			gast.queue_free()
+			szene.queue_free()
+			await _bilder(2)
+	netz._my_hero_name = name_vorher
+	_fenster(FENSTER[0][1])
+
+
+func _gewoehnlicher_boss(gs: Node, art: StringName) -> Node:
+	gs.first_time("kampf")
+	gs.party = TestContent.make_party()
+	gs.current_run = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31
+	var boss := EnemyFactory.build(EnemyLibrary.get_archetype(art), 5, rng)
+	boss.is_boss = true
+	gs.pending_battle = {"enemy_id": -1, "is_boss": false, "enemies": [boss] as Array[Combatant]}
+	var szene = load("res://scenes/battle/battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	return szene
+
+
+## Der Auftritt beim Gast hält nur dessen eigenes Menü zurück.
+func _test_gast_auftritt(gs: Node) -> void:
+	print("Co-op-Kampfansicht: Auftritt des großen Bosses und Befehlsmenü:")
+	var netz: Node = root.get_node(^"Net")
+	var party: Array[Combatant] = TestContent.make_party()
+	gs.party = party
+	var name_vorher: String = netz._my_hero_name
+	netz._my_hero_name = party[0].display_name
+	var blende: Node = root.get_node(^"Blende")
+	var sofort_vorher: bool = blende.sofort
+	blende.sofort = false
+	var szene = load("res://scenes/battle/coop_battle_scene.tscn").instantiate()
+	root.add_child(szene)
+	await _bilder(3)
+	szene._my_name = party[0].display_name
+	szene._apply_state({"round": 1, "units": [
+		{"id": 0, "side": "p", "name": party[0].display_name, "hp": 50, "maxhp": 50, "mp": 9, "maxmp": 9, "alive": true},
+		{"id": 1, "side": "e", "name": "Boss", "hp": 40, "maxhp": 40, "alive": true, "boss": true, "arch": "wolf",
+			"gboss": "glocke", "bfig": "glocke"}]})
+	await _bilder(2)
+	var angriff := Loc.pick("Angriff", "Attack")
+	szene._show_command_menu()  # der Host fragt schon
+	await _bilder(1)
+	_check(szene._auftritt_laeuft and not _knopf_texte(szene).has(angriff), "das Menü wartet auf den Auftritt")
+	_tippen(&"ui_cancel")
+	await _bilder(2)
+	_check(not szene._auftritt_laeuft and _knopf_texte(szene).has(angriff), "Abbrechen überspringt ihn, das Menü öffnet")
+	szene.queue_free()
+	await _bilder(2)
+	blende.sofort = sofort_vorher
+	netz._my_hero_name = name_vorher
+
+
+## Zeilen des ersten Siegs im Ergebnisfenster (Host und Gast).
+func _test_erstsieg_zeilen(gs: Node) -> void:
+	print("Ergebnisfenster: erster Sieg über einen großen Boss:")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var erstsieg := {"id": &"glocke", "gold": 16501, "rune": &"rune_legendaer"}
+	var zeilen: Array = kampf_ui.erstsieg_zeilen(erstsieg)
+	var texte: Array = zeilen.map(func(z: Array) -> String: return (z[0] as Label).text)
+	_check(texte == gs.erstsieg_texte(erstsieg) and texte.size() == 4, "Texte wie vereinbart (%s)" % [texte])
+	_check(zeilen.map(func(z: Array) -> StringName: return z[1]) == [&"", &"gold", &"", &""]
+		and zeilen.map(func(z: Array) -> StringName: return z[2]) == [&"", &"", &"rune_legendaer", &""],
+		"Gold- und Runen-Symbol an ihren Zeilen")
+	for z: Array in zeilen:
+		(z[0] as Label).free()
+	_check(kampf_ui.erstsieg_zeilen({}).is_empty(), "ohne ersten Sieg keine Zeile")
 
 
 ## Blitzsieg im Sieg-Fenster: nach Runde 1 eine Zeile mit dem Gold-Bonus, der im

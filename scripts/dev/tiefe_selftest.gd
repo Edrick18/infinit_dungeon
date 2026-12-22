@@ -12,11 +12,11 @@ extends SceneTree
 ## Haupt-Dungeon ALLER Spieler geändert. War das Absicht (Kurve, Generator,
 ## WeltHash …): neuen Wert eintragen und Net.PROTOCOL_VERSION erhöhen, sonst
 ## stehen Host und Gast auf verschiedenen Ebenen.
-const PRUEFSUMME_SOLL := 3066952261
+const PRUEFSUMME_SOLL := 3295052347
 ## Dieselbe Frage gründlicher: alle Ebenen aus _test_begehbar samt Karte und
 ## Boss. Die Prüfsumme oben kennt nur 13 Ebenen, eine Regel für einzelne Ebenen
 ## (etwa die Schatzebenen) rutscht ihr durch.
-const WELT_SOLL := 2403173542
+const WELT_SOLL := 3139592484
 
 ## So viele Ebenen ab Ebene 1 baut _welt_ablaufen, dazu die tiefen.
 const ABLAUF_EBENEN := 300
@@ -167,6 +167,12 @@ func _test_rhythmus() -> void:
 	_check(DungeonGenerator.boss_nummer(2) == 1 and DungeonGenerator.boss_nummer(14) == 5
 		and DungeonGenerator.boss_nummer(3) == 0, "Bossnummer: Ebene 3 = 1., Ebene 15 = 5., Ebene 4 keiner")
 	_check(grosse == [15, 30, 45, 60], "großer Boss auf Ebene 15, 30, 45, 60 (%s)" % [grosse])
+	# Die zehn mit Namen stehen auf den ersten zehn dieser Ebenen, danach keiner.
+	var benannt := []
+	for ebene in 400:
+		if GrosseBosse.auf_karte(HauptDungeon.karte_fuer(ebene), ebene) != &"":
+			benannt.append(ebene + 1)
+	_check(benannt == range(15, 151, 15), "große Bosse mit Namen auf Ebene 15, 30 … 150 (%s)" % [benannt])
 	_check(DungeonGenerator.tiefe(9) == 0 and DungeonGenerator.tiefe(10) == 1 and DungeonGenerator.tiefe(29) == 2,
 		"Tiefe: Ebene 1–10 = 0, Ebene 11 = 1, Ebene 30 = 2")
 	var boni := []
@@ -418,23 +424,31 @@ func _test_gegnerstufe() -> void:
 
 func _test_grosser_boss() -> void:
 	print("Großer Boss:")
-	# Ebene 45 ist ein großer Boss; Vergleich: dieselbe Karte auf einer Boss-
-	# Ebene ohne den großen Boss (fünfte Bossnummer).
-	var karte := HauptDungeon.karte_fuer(44)
-	var gross := EnemyFactory.make_encounter(karte, _rng(7), true, 44)[0]
-	var normal := EnemyFactory.make_encounter(karte, _rng(7), true, 41)[0]
+	# Ebene 165 ist der erste gewürfelte große Boss; Vergleich: dieselbe Karte auf
+	# einer Boss-Ebene ohne den großen Boss (fünfte Bossnummer).
+	var karte := HauptDungeon.karte_fuer(164)
+	var gross := EnemyFactory.make_encounter(karte, _rng(7), true, 164)[0]
+	var normal := EnemyFactory.make_encounter(karte, _rng(7), true, 161)[0]
 	_check(gross.level == normal.level and gross.archetype_id == normal.archetype_id, "Vergleichs-Boss: gleiche Stufe, gleicher Typ")
-	var merkmale := EnemyFactory.grosser_boss_merkmale(karte, 44, gross.level, [])
+	var merkmale := EnemyFactory.grosser_boss_merkmale(karte, 164, gross.level, [])
 	var ohne_aura := true
 	for merkmal in merkmale:
 		ohne_aura = ohne_aura and merkmal.aura_status < 0
 	_check(merkmale.size() == EnemyFactory.GROSSER_BOSS_MERKMALE and merkmale[0] != merkmale[1] and ohne_aura,
 		"zwei verschiedene zusätzliche Merkmale, keine Anführer-Auren")
-	_check(merkmale == EnemyFactory.grosser_boss_merkmale(HauptDungeon.karte_fuer(44), 44, gross.level, []),
+	_check(merkmale == EnemyFactory.grosser_boss_merkmale(HauptDungeon.karte_fuer(164), 164, gross.level, []),
 		"Merkmale fest aus Welt und Ebene")
 	_check(gross.display_name != normal.display_name, "die Merkmale stehen im Namen (%s)" % gross.display_name)
 	_check(gross.loot_mult >= normal.loot_mult * EnemyFactory.GROSSER_BOSS_BEUTE - 0.001,
 		"doppelte Beute (×%.2f gegen ×%.2f)" % [gross.loot_mult, normal.loot_mult])
+	# Ebene 45 steht fest: der Boss mit Namen, ebenfalls mit doppelter Beute.
+	var fest := HauptDungeon.karte_fuer(44)
+	var schmied := EnemyFactory.make_encounter(fest, _rng(7), true, 44)[0]
+	var sonst := EnemyFactory.make_encounter(fest, _rng(7), true, 41)[0]
+	_check(schmied.display_name == GrosseBosse.anzeige_name(&"schmied") and schmied.level == DungeonGenerator.gegner_stufe(fest, 44)
+		and schmied.loot_mult >= 1.5 * EnemyFactory.GROSSER_BOSS_BEUTE - 0.001, "Ebene 45: %s, Stufe %d, Beute ×%.2f"
+		% [schmied.display_name, schmied.level, schmied.loot_mult])
+	_check(sonst.display_name != schmied.display_name, "dieselbe Karte auf einer anderen Boss-Ebene: kein Boss mit Namen")
 
 
 func _test_truhen() -> void:
@@ -475,6 +489,12 @@ func _test_tiefe() -> void:
 		var regel := karte.tiefen_regel
 		if regel != Sonderregeln.tiefen_regel_fuer(karte, ebene) or (regel != &"" and regel not in Sonderregeln.KAMPF_REGELN):
 			fremd.append(ebene + 1)
+		# Ein großer Boss mit Namen bringt seine eigene Regel mit; auf seiner Ebene
+		# ruht die der Tiefe.
+		if GrosseBosse.auf_ebene(ebene) != &"":
+			if regel != &"":
+				fremd.append(ebene + 1)
+			continue
 		var block := HauptDungeon.block(ebene)
 		if je_block.get_or_add(block, regel) != regel and block not in gemischt:
 			gemischt.append(block)
@@ -505,8 +525,15 @@ func _test_tiefe() -> void:
 	var tief := HauptDungeon.karte_fuer(200)
 	_check(Sonderregeln.hat(tief, tief.tiefen_regel) and tief.tiefen_regel in Sonderregeln.regeln(tief)
 		and not DungeonGenerator.tiefen_hinweis(tief, 200).is_empty(), "die Regel der Tiefe wirkt und hat einen Hinweistext")
-	_check(DungeonGenerator.ebenen_text(14, true).contains("15") and DungeonGenerator.ebenen_text(14, true) != DungeonGenerator.ebenen_text(11, true),
-		"HUD: großer Boss eigens benannt")
+	_check(DungeonGenerator.ebenen_text(14, true) == Loc.pick("Die Blinde Ahnin · Ebene 15  · Tiefe 1", "The Blind Ancestress · floor 15  · depth 1")
+		and DungeonGenerator.ebenen_text(164, true).begins_with(Loc.pick("Großer Boss · Ebene 165", "Great boss · floor 165"))
+		and DungeonGenerator.ebenen_text(11, true).begins_with(Loc.pick("Boss-Ebene 12", "Boss floor 12")),
+		"HUD: großer Boss mit seinem Namen, ab Ebene 165 ohne („%s“)" % DungeonGenerator.ebenen_text(14, true))
+	_check(DungeonGenerator.boss_ziel_text(12, false) == Loc.pick("Großer Boss auf Ebene 15", "Great boss on floor 15")
+		and DungeonGenerator.boss_ziel_text(162, false) == Loc.pick("Großer Boss auf Ebene 165", "Great boss on floor 165")
+		and DungeonGenerator.boss_ziel_text(15, false) == Loc.pick("Boss auf Ebene 18", "Boss on floor 18")
+		and DungeonGenerator.boss_ziel_text(12, false, TestContent.portal_karte(10, 1, 14)) == Loc.pick("Boss auf Ebene 15", "Boss on floor 15"),
+		"HUD: das Ziel kündigt den großen Boss ohne Namen an, nie in einer Portal-Karte")
 	_check(DungeonGenerator.ebenen_text(12, false) == Loc.pick("Ebene 13  · Tiefe 1", "Floor 13  · depth 1")
 		and DungeonGenerator.ebenen_text(3, false) == Loc.pick("Ebene 4", "Floor 4"),
 		"HUD: Ebene und Tiefe, ohne Zuschlag auf die Gegner („%s“)" % DungeonGenerator.ebenen_text(12, false))
@@ -617,6 +644,12 @@ func _test_unabhaengig(gs: Node) -> void:
 	gs.tiefste_ebene = 400
 	for nummer in range(1, 134):
 		gs.echo[nummer] = 7
+	# Bei den großen Bossen mit Namen wirkt es erst nach dem ersten Sieg.
+	var ruht := GrosseBosse.REIHE.all(func(id: StringName) -> bool:
+		return not gs.ebenen_karte_bauen(int(GrosseBosse.BOSSE[id]["ebene"])).legendary)
+	_check(ruht, "das Echo ruht bei großen Bossen mit Namen bis zum ersten Sieg")
+	for id in GrosseBosse.REIHE:
+		gs.grosse_bosse[id] = {"zeit": 1, "level": 1}
 	for held: Combatant in gs.party:
 		held.level = 90
 	gs.start_run(300, 987654321)
@@ -638,6 +671,7 @@ func _test_unabhaengig(gs: Node) -> void:
 	_check(echo_anders.is_empty(), "das Echo steht nur auf Boss-Ebenen und ändert ihren Aufbau nicht %s" % [echo_anders])
 	gs.clear_run()
 	gs.echo.clear()
+	gs.grosse_bosse.clear()
 	gs.tiefste_ebene = 0
 	gs.party = TestContent.make_party()
 
@@ -749,6 +783,7 @@ func _test_lauf(gs: Node) -> void:
 	_check(gs.tiefste_ebene == 12, "Gutschrift senkt nie und zählt nur Boss-Ebenen")
 	gs.clear_run()
 	# Spielstand wächst nicht mit der Tiefe.
+	gs.grosse_bosse.clear()
 	gs.start_run(0, 4000000000)
 	var groessen := {}
 	for ebene in range(1, 101):
@@ -761,13 +796,17 @@ func _test_lauf(gs: Node) -> void:
 		gs.ebene_wechseln(ebene)
 		if ebene in [10, 100]:
 			groessen[ebene] = JSON.stringify(gs.to_save_dict()["current_run"]).length()
-	# Nur längere Zahlen dürfen dazukommen: Ebene (10 » 100) und Serie (3 » 33).
-	_check(groessen[100] <= groessen[10] + 3, "Laufdaten wachsen nicht mit der Tiefe (Ebene 11: %d, Ebene 101: %d Zeichen)"
+	# Nur längere Zahlen dürfen dazukommen: Ebene (10 » 100), Serie (3 » 33) und
+	# in der Bilanz das Gold der ersten Siege (0 » fünfstellig).
+	_check(groessen[100] <= groessen[10] + 7, "Laufdaten wachsen nicht mit der Tiefe (Ebene 11: %d, Ebene 101: %d Zeichen)"
 		% [groessen[10], groessen[100]])
+	_check(gs.grosse_bosse.keys() == [&"ahnin", &"koenig", &"schmied", &"wurm", &"glocke", &"wurzel"]
+		and int(gs.current_run["bilanz"]["materialien"]) == 1, "bis Ebene 100: sechs erste Siege, eine Rune %s" % [gs.grosse_bosse.keys()])
 	_check(gs.tiefste_ebene == 99 and JSON.stringify(gs.to_save_dict()["echo"]).length() < 33 * 8 + 3,
 		"Fortschritt und Echo bleiben klein (%d Zeichen für 33 Bosse)" % JSON.stringify(gs.to_save_dict()["echo"]).length())
 	gs.clear_run()
 	gs.echo.clear()
+	gs.grosse_bosse.clear()
 	gs.tiefste_ebene = 0
 
 

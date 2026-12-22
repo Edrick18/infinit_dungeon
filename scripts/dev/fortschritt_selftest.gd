@@ -332,11 +332,32 @@ func _test_chronik() -> void:
 		and alles.contains("Tiefste betretene Ebene:[/b] 4") and alles.contains("Abgeschlossene Portal-Karten:[/b] 1")
 		and alles.contains("Gefallene Helden:[/b] 1"), "Lexikon-Kategorie Chronik zeigt die Zahlen")
 	_check(LexiconLibrary.chronik_entries(null).size() == eintraege.size(), "ohne Spielstand: alles 0, kein Absturz")
+	# Große Bosse: die zehn mit Tag und Party-Level oder „noch nicht besiegt“
+	# (mittags in UTC ist in fast jeder Zeitzone derselbe Tag).
+	state.grosse_bosse = {&"koenig": {"zeit": int(Time.get_unix_time_from_datetime_string("2026-12-22T12:00:00")), "level": 12}}
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var offen := Loc.pick("noch nicht besiegt", "not defeated yet")
+		var liste := _chronik_grosse_bosse(state)
+		_check(liste.size() == 10 and liste[0] == Loc.pick("[b]Ebene 15 · Die Blinde Ahnin:[/b] ", "[b]Floor 15 · The Blind Ancestress:[/b] ") + offen
+			and liste[1] == Loc.pick("[b]Ebene 30 · Der Leere König:[/b] besiegt am 22.12.2026, Party-Level 12",
+			"[b]Floor 30 · The Hollow King:[/b] defeated on 2026-12-22, party level 12")
+			and "\n".join(liste).count(offen) == 9, "%s: Chronik der großen Bosse %s" % [sprache, liste.slice(0, 2)])
+		_check("\n".join(_chronik_grosse_bosse(null)).count(offen) == 10, "%s: ohne Spielstand sind alle zehn offen" % sprache)
+	Loc.set_language("de")
 	var gefunden := false
 	for kategorie in LexiconLibrary.categories():
 		gefunden = gefunden or kategorie["id"] == &"chronik"
 	_check(gefunden, "Chronik ist eine Lexikon-Kategorie")
 	state.free()
+
+
+## Zeilen des Chronik-Eintrags „Große Bosse“.
+func _chronik_grosse_bosse(state: Node) -> PackedStringArray:
+	for eintrag in LexiconLibrary.chronik_entries(state):
+		if eintrag["title"] == Loc.pick("Große Bosse", "Great bosses"):
+			return String(eintrag["body"]).split("\n")
+	return PackedStringArray()
 
 
 func _test_chronik_alter_stand() -> void:

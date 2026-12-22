@@ -3,6 +3,8 @@ extends Node
 ## 3D-Figuren der Kampfbühne. Slot 99, nur im Speicher.
 ##   godot --path . res://scripts/dev/zeichen_shot.tscn -- --shot=<pfad.png>
 ##     Kampf:  [--feinde=wolf,baer,troll] [--boss] [--stufe=20] [--englisch]
+##             [--ebene=N] (statt --stufe: Karte der Haupt-Ebene N, Index ab 0;
+##             mit --boss auf 14, 29, 44 … der große Boss)
 ##             [--zustaende=WEAKEN+SCHWEIGEN+SLOW,STUN+MARKED] (je Gegner eine
 ##             Gruppe, Namen aus Enums.Status; fehlt eine Gruppe, gilt die letzte)
 ##             [--verteidigen] (erster Held und erster Gegner verteidigen: Rückmeldung
@@ -73,8 +75,13 @@ func _kampf() -> void:
 		held.mp = held.max_mp
 	GameState.start_run()
 	GameState.current_run["card"] = CardFactory.make_card(int(_wert("stufe", "20")), rng)
+	var ebene := 0
+	if _wert("ebene") != "":
+		ebene = maxi(0, int(_wert("ebene")))
+		GameState.current_run["card"] = HauptDungeon.karte_fuer(ebene)
+	GameState.current_run["floor"] = ebene
 	var boss := "--boss" in _args
-	var feinde := EnemyFactory.make_encounter(GameState.current_run["card"], rng, boss)
+	var feinde := EnemyFactory.make_encounter(GameState.current_run["card"], rng, boss, ebene)
 	if _wert("feinde") != "":
 		var liste: Array[Combatant] = []
 		for id in _wert("feinde").split(","):

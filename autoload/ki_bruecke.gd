@@ -260,7 +260,8 @@ func _bereit() -> bool:
 
 
 func _kampf_wartet_auf_befehl(kampf: Variant) -> bool:
-	return kampf._active != null and not kampf._resolving \
+	# Während des Auftritts eines großen Bosses gibt es noch kein Befehlsmenü.
+	return kampf._active != null and not kampf._resolving and not kampf._auftritt_laeuft \
 		and kampf._active in kampf._pending_local
 
 
@@ -333,25 +334,42 @@ func _kampf_daten(kampf: Variant) -> Dictionary:
 	var battle: Battle = kampf.battle
 	var daten := {"runde": battle.round_number + 1, "boss": battle.has_boss(),
 		"vorbei": battle.is_over}
+	for feind in battle.enemies:
+		if feind.grosser_boss != &"":
+			# Was das Banner und der Tooltip im Spiel zeigen.
+			daten["grosser_boss"] = {"name": GrosseBosse.anzeige_name(feind.grosser_boss),
+				"titel": GrosseBosse.titel(feind.grosser_boss), "regel": GrosseBosse.regel_text(feind.grosser_boss)}
+			break
 	var helden: Array = []
 	for held in battle.players:
-		helden.append({"id": int(kampf._net_ids.get(held, -1)), "name": held.display_name,
+		var held_daten := {"id": int(kampf._net_ids.get(held, -1)), "name": held.display_name,
 			"lv": held.level, "hp": "%d/%d" % [held.hp, held.max_hp],
 			"mp": "%d/%d" % [held.mp, held.max_mp], "lebt": held.is_alive(),
 			"status": _status_namen(held), "plan": kampf._plan_text(held),
-			"beschworen": held.is_summon})
+			"beschworen": held.is_summon}
+		_regel_eintragen(held_daten, kampf, held)
+		helden.append(held_daten)
 	daten["helden"] = helden
 	var gegner: Array = []
 	for feind in battle.enemies:
-		if not feind.is_alive():
+		# Gefallene nur, wenn sie wieder aufstehen (Zwillinge): kein Ziel, aber
+		# im Spiel steht es an ihrem Feld.
+		if not feind.is_alive() and (kampf._regel_jetzt(feind) as Dictionary).is_empty():
 			continue
 		var elemente: Array = []
 		for paar in KampfUi.element_wissen(feind):
 			elemente.append("%s x%.2f" % [Enums.Element.keys()[int(paar[0])], float(paar[1])])
 		# HP als Prozent: so viel verrät auch die Lebensleiste im Spiel.
-		gegner.append({"id": int(kampf._net_ids.get(feind, -1)), "name": feind.display_name,
-			"lv": feind.level, "hp_prozent": maxi(1, ceili(100.0 * feind.hp / maxf(1.0, feind.max_hp))),
-			"status": _status_namen(feind), "bekannte_elemente": elemente, "boss": feind.is_boss})
+		var feind_daten := {"id": int(kampf._net_ids.get(feind, -1)), "name": feind.display_name,
+			"lv": feind.level, "lebt": feind.is_alive(),
+			"hp_prozent": maxi(1, ceili(100.0 * feind.hp / maxf(1.0, feind.max_hp))) if feind.is_alive() else 0,
+			"status": _status_namen(feind), "bekannte_elemente": elemente, "boss": feind.is_boss,
+			"laedt_auf": feind.charge_active}
+		if feind.stand_max > 0:
+			feind_daten["standfestigkeit"] = "%d/%d" % [kampf._stand_jetzt(feind), feind.stand_max]
+			feind_daten["taumelt"] = kampf._taumelt_jetzt(feind)
+		_regel_eintragen(feind_daten, kampf, feind)
+		gegner.append(feind_daten)
 	daten["gegner"] = gegner
 	var reihe: Array = []
 	for kaempfer: Combatant in kampf.zugfolge():
@@ -377,6 +395,14 @@ func _kampf_daten(kampf: Variant) -> Dictionary:
 				and not String(kampf.befehl_gesperrt("flee")).is_empty()),
 			"zuruecknehmen": not kampf._local_done.is_empty()}
 	return daten
+
+
+## Zustand der Boss-Regel an diesem Kämpfer, im Wortlaut der Anzeige („Hitze
+## 9/20“). Ohne Zustand fehlt das Feld.
+func _regel_eintragen(daten: Dictionary, kampf: Variant, kaempfer: Combatant) -> void:
+	var text := GrosseBosse.anzeige_text(kampf._regel_jetzt(kaempfer))
+	if not text.is_empty():
+		daten["regel"] = text
 
 
 ## Zustand im Dungeon. `ort` ist "haupt" oder "portal", `ebene` zählt am

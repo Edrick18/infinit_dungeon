@@ -1222,7 +1222,7 @@ func _test_dungeon_hud(gs: Node) -> void:
 ## Dasselbe HUD bei 130 % Oberfläche, so voll, wie es im Spiel werden kann:
 ## einmal die Portal-Karte (Portal-Chip, zwei Sonderregeln, Esc-Text mit der
 ## Haupt-Ebene, keine Serie), einmal der Haupt-Dungeon (Serie, Tiefenregel,
-## „Portal entdeckt“).
+## „Portal entdeckt“), einmal die Ebene des großen Bosses mit dem längsten Namen.
 func _test_hud_gross(party: Array[Combatant], regeln: Array) -> void:
 	var minimap = load("res://scripts/ui/minimap.gd")
 	root.content_scale_factor = 1.3
@@ -1231,8 +1231,10 @@ func _test_hud_gross(party: Array[Combatant], regeln: Array) -> void:
 	var minimap_rect := Rect2(bild.size.x - minimap.MAX_GROESSE - 12.0, 12.0, minimap.MAX_GROESSE, minimap.MAX_GROESSE)
 	for sprache in ["de", "en"]:
 		Loc.set_language(sprache)
-		for im_portal in [true, false]:
-			var wer := "%s, 130 %%, %s" % [sprache, "Portal-Karte" if im_portal else "Haupt-Ebene"]
+		for art: String in ["Portal-Karte", "Haupt-Ebene", "Letzter Torwächter"]:
+			var im_portal := art == "Portal-Karte"
+			var beim_boss := art == "Letzter Torwächter"
+			var wer := "%s, 130 %%, %s" % [sprache, art]
 			var hud = load("res://scripts/ui/dungeon_hud.gd").new()
 			hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			root.add_child(hud)
@@ -1251,6 +1253,9 @@ func _test_hud_gross(party: Array[Combatant], regeln: Array) -> void:
 				"tresor": Loc.pick("Tresor: Schlüssel fehlt", "Vault: key missing"),
 				"segen": Loc.pick("Segen: %s", "Blessing: %s") % DungeonGenerator.segen_wirkung(&"segen_schutz"),
 			}
+			if beim_boss:  # nur Gang und Boss-Raum: kein Portal, kein Tresor, keine Regel der Tiefe
+				werte.merge({"ebene": DungeonGenerator.ebenen_text(149, true), "ziel": DungeonGenerator.boss_ziel_text(149, true),
+					"portal": "", "regel": "", "tresor": ""}, true)
 			for i in 5:
 				hud.aktualisieren("Legendäre Kristallhöhle der Stürme", werte, party)
 				await _bilder(1)
@@ -1263,9 +1268,12 @@ func _test_hud_gross(party: Array[Combatant], regeln: Array) -> void:
 			_check(not leiste.grow(2.0).intersects(tasten), "%s: Party-Karten vor den Tastenhinweisen (%s | %s)" % [wer, leiste, tasten])
 			_check(not leiste.intersects(kopf) and not leiste.intersects(minimap_rect) and not kopf.grow(2.0).intersects(minimap_rect),
 				"%s: Kopf, Minimap und Party-Karten getrennt (%s | %s)" % [wer, kopf, leiste])
-			var portal_chip: Label = hud._chips["portal"]
-			_check(portal_chip.is_visible_in_tree() and kopf.encloses(_hud_rect(portal_chip)) and portal_chip.text == String(werte["portal"]),
-				"%s: Portal-Chip im Kopf („%s“)" % [wer, portal_chip.text])
+			var chip_name := "ebene" if beim_boss else "portal"
+			var chip: Label = hud._chips[chip_name]
+			_check(chip.is_visible_in_tree() and kopf.encloses(_hud_rect(chip)) and chip.text == String(werte[chip_name])
+				and chip.size.x >= chip.get_combined_minimum_size().x, "%s: Chip im Kopf, nicht abgeschnitten („%s“)" % [wer, chip.text])
+			if beim_boss:
+				_check(chip.text.contains(GrosseBosse.anzeige_name(&"torwaechter")), "%s: die Boss-Ebene trägt seinen Namen" % wer)
 			hud.queue_free()
 			await _bilder(1)
 	root.content_scale_factor = 1.0
@@ -1295,11 +1303,15 @@ func _party_leidend(party: Array[Combatant]) -> void:
 
 ## Rastlager nach einem tiefen Boss: neuer Rekord, Einstieg, Bilanz, vier
 ## Party-Zeilen mit langen Namen und allen Leiden, zwei Zeilen zur Serie,
-## darunter beide Knöpfe mit ihrem Zusatz zur Heilung.
+## darunter beide Knöpfe mit ihrem Zusatz zur Heilung. Bei 130 % dazu der große
+## Boss mit dem längsten Namen.
 func _test_rastlager(gs: Node) -> void:
 	print("Rastlager: Party-Zeilen mit langen Namen und allen Leiden, beschriftete Knöpfe:")
 	var run_vorher: Dictionary = gs.current_run
 	var tiefste_vorher: int = gs.tiefste_ebene
+	var grosse_vorher: Dictionary = gs.grosse_bosse.duplicate(true)
+	var gold_vorher: int = gs.gold
+	var material_vorher: Dictionary = gs.materials.duplicate()
 	var party: Array[Combatant] = gs.party
 	var stufen: Array[int] = []
 	for held in party:
@@ -1307,14 +1319,21 @@ func _test_rastlager(gs: Node) -> void:
 	var sprache_vorher := Loc.language
 	for groesse in GROESSEN:
 		root.content_scale_factor = groesse
-		for sprache in ["de", "en"]:
+		# [Sprache, Boss-Ebene (Index)]: Ebene 300 (dreistellig im Knopf), bei
+		# 130 % dazu Ebene 150 („Der Letzte Torwächter“).
+		var faelle: Array = [["de", 299], ["en", 299]]
+		if groesse > 1.0:
+			faelle.append_array([["de", 149], ["en", 149]])
+		for fall: Array in faelle:
+			var sprache: String = fall[0]
+			var ebene: int = fall[1]
 			Loc.set_language(sprache)
-			var wer := "%s, %d %%" % [sprache, roundi(groesse * 100.0)]
-			gs.tiefste_ebene = 297
-			_lauf_auf(gs, 299)  # Ebene 300: Boss-Ebene, dreistellig im Knopf
+			var wer := "%s, %d %%, Ebene %d" % [sprache, roundi(groesse * 100.0), ebene + 1]
+			gs.tiefste_ebene = ebene - 2
+			_lauf_auf(gs, ebene)
 			gs.current_run["bilanz"] = _grosse_bilanz()
 			gs.current_run["boss_defeated"] = true
-			gs.boss_besiegt(299)  # wie der Kampf: der Einstieg ist gesichert
+			gs.boss_besiegt(ebene)  # wie der Kampf: der Einstieg ist gesichert
 			# Die längsten Zeilen zur Serie: Der Boss zählt nicht, und die
 			# Rückkehr nennt das Ende einer dreistelligen Serie.
 			gs.current_run["serie"] = 112
@@ -1334,12 +1353,14 @@ func _test_rastlager(gs: Node) -> void:
 							zeilen += 1
 							break
 				_check(zeilen == party.size() and knoepfe == ([
-					Loc.pick("Weiter hinab (Ebene 301) — ohne Heilung", "Descend further (floor 301) — no healing"),
+					Loc.pick("Weiter hinab (Ebene %d) — ohne Heilung", "Descend further (floor %d) — no healing") % (ebene + 2),
 					Loc.pick("Zurück in die Stadt — Party wird geheilt", "Back to town — party is healed")] as Array[String]),
 					"%s: %d Party-Zeilen, beide Knöpfe %s" % [wer, zeilen, knoepfe])
-				var erwartet: Array[String] = [Loc.pick("Boss der Ebene 300 besiegt.", "Boss of floor 300 defeated."),
+				var erwartet: Array[String] = [Loc.pick("Boss der Ebene 300 besiegt.", "Boss of floor 300 defeated.") if ebene == 299
+						else Loc.pick("Der Letzte Torwächter, großer Boss der Ebene 150, besiegt.",
+						"The Last Gatekeeper, great boss of floor 150, defeated."),
 					Loc.pick("Neuer tiefster Boss.", "New deepest boss."),
-					Loc.pick("Einstieg bis Ebene 301 möglich.", "Entry up to floor 301 available.")]
+					Loc.pick("Einstieg bis Ebene %d möglich.", "Entry up to floor %d available.") % (ebene + 2)]
 				erwartet.append_array(szene.rastlager_serie_zeilen())
 				var fehlend := _fehlende(erwartet, texte)
 				_check(erwartet.size() == 5 and erwartet[3].contains("112") and erwartet[4].contains("112") and fehlend.is_empty(),
@@ -1353,6 +1374,9 @@ func _test_rastlager(gs: Node) -> void:
 		party[i].statuses.clear()
 	gs.current_run = run_vorher
 	gs.tiefste_ebene = tiefste_vorher
+	gs.grosse_bosse = grosse_vorher
+	gs.gold = gold_vorher
+	gs.materials = material_vorher
 	await _bilder(2)
 
 
@@ -1510,8 +1534,10 @@ func _test_einstiegsfenster(gs: Node) -> void:
 	var run_vorher: Dictionary = gs.current_run
 	var tiefste_vorher: int = gs.tiefste_ebene
 	var letzter_vorher: Dictionary = gs.letzter_lauf
+	var grosse_vorher: Dictionary = gs.grosse_bosse
 	gs.current_run = {}
 	gs.tiefste_ebene = 300
+	gs.grosse_bosse = {}  # alle zehn offen: der längste Name und die längste Liste
 	gs.letzter_lauf = {"einstieg": 298, "ebene": 300, "ausgang": gs.AUSGANG_NIEDERLAGE, "serie": 112,
 		"bilanz": _grosse_bilanz(true), "ende_s": 0.0, "portale": 12}
 	var sprache_vorher := Loc.language
@@ -1535,9 +1561,20 @@ func _test_einstiegsfenster(gs: Node) -> void:
 				var texte := _texte(fenster)
 				var erwartet: Array[String] = [Loc.pick("Dungeon-Tor", "Dungeon Gate"),
 					Loc.pick("Tiefster besiegter Boss: Ebene 300", "Deepest boss defeated: floor 300"), stadt.einstieg_vorschau_text(300)]
+				var grosse: Array[String] = stadt.grosse_bosse_zeilen()
+				_check(grosse.size() == 2 and grosse[0].contains(GrosseBosse.anzeige_name(&"torwaechter")) and grosse[1].ends_with(" 15, 30, 45, 60, 75, 90, 105, 120, 135"),
+					"%s: nächster großer Boss mit dem längsten Namen, neun weitere offen %s" % [wer, grosse])
+				erwartet.append_array(grosse)
 				erwartet.append_array(stadt.portal_zeilen())
 				var fehlend := _fehlende(erwartet, texte)
-				_check(fehlend.is_empty() and erwartet.size() >= 9, "%s: tiefster Boss, letzter Lauf und Vorschau — fehlend: %s" % [wer, fehlend])
+				_check(fehlend.is_empty() and erwartet.size() >= 11, "%s: tiefster Boss, große Bosse, letzter Lauf und Vorschau — fehlend: %s" % [wer, fehlend])
+				stadt._einstieg_setzen(147)  # Vorschau „Großer Boss auf Ebene 150“
+				await _bilder(3)
+				fehler = _fenster_fehler(fenster)
+				_check(fehler.is_empty() and _texte(fenster).has(stadt.einstieg_vorschau_text(147)),
+					"%s: auch mit der Vorschau auf den großen Boss im Bild %s" % [wer, fehler.slice(0, 5)])
+				stadt._einstieg_setzen(300)
+				await _bilder(3)
 				var knoepfe := _texte(fenster, "Button")
 				_check(knoepfe == (["‹", Loc.pick("Betreten ab Ebene 301", "Enter from floor 301"), "›", Loc.pick("Ebene 1", "Floor 1"),
 					Loc.pick("Tiefster Einstieg (301)", "Deepest entry (301)"), Loc.pick("Zurück (Esc)", "Back (Esc)")] as Array[String]),
@@ -1557,6 +1594,7 @@ func _test_einstiegsfenster(gs: Node) -> void:
 	Loc.set_language(sprache_vorher)
 	gs.current_run = run_vorher
 	gs.tiefste_ebene = tiefste_vorher
+	gs.grosse_bosse = grosse_vorher
 	gs.letzter_lauf = letzter_vorher
 	await _bilder(2)
 

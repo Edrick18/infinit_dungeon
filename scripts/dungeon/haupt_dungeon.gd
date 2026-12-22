@@ -97,7 +97,7 @@ static func block_seed(block_nr: int) -> int:
 	return WeltHash.mische([WELT_SEED, "block", block_nr])
 
 
-## Biom einer Ebene: Blöcke 0 bis 3 fest, danach ein Wurf unter den Biomen, die
+## Biom einer Ebene: Blöcke 0 bis 4 fest, danach ein Wurf unter den Biomen, die
 ## auf der Anfangsstufe des Blocks freigeschaltet sind, nie zweimal dasselbe
 ## hintereinander. Jeder Block braucht das Biom seines Vorgängers, daher die
 ## Reihe von vorn (gemerkt) statt einer Rekursion.
@@ -179,6 +179,7 @@ static func pruefsumme() -> int:
 		teile.append_array(punkt)
 	for ebene: int in PRUEFSUMME_EBENEN:
 		_ebene_erfassen(teile, ebene)
+	teile.append_array(GrosseBosse.pruefteile())
 	_pruefsumme = WeltHash.mische(teile)
 	return _pruefsumme
 

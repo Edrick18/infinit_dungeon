@@ -2,7 +2,8 @@ extends Node3D
 ## Dev-Werkzeug: Gegner-Prüfstand (Waffen- und Kleidungs-Sitz der Gegner,
 ## STIL-3D.md 7h-7k). Je Gegner seine Drehungen nebeneinander.
 ##   godot --path . res://scripts/dev/gegner_pruefstand.tscn -- --shot=<pfad.png>
-##     --gegner=<id>[:boss|:elite][;…]   (Archetyp-IDs wie FigurenBau.fuer_archetyp)
+##     --gegner=<id>[:boss|:elite][;…]   (Archetyp-IDs wie FigurenBau.fuer_archetyp;
+##       boss:<gestalt> = Gestalt der großen Bosse aus BossBau.ARTEN, z. B. boss:ahnin;boss:kokon)
 ##     [--drehungen=0,40,-40,90,180] (Grad je Spalte; 0 = Blick zur Kamera)
 ##     [--pose=idle:<s>|geh:<s>|angriff:<s>|treffer:<s>|phase:<s>|panzer|segen|ruf|woge|heulen|stachel:<s>|ruhe]
 ##     [--abstand=1.3] (Spaltenabstand)
@@ -83,6 +84,15 @@ func _ready() -> void:
 
 func _gegner(spec: String) -> Node3D:
 	var f := spec.split(":")
+	if f[0] == "boss" and f.size() > 1:
+		var gestalt := StringName(f[1])
+		if not gestalt in BossBau.ARTEN:
+			print("PRUEFSTAND unbekannte Gestalt: ", gestalt)
+		elif BossBau.bauplan(gestalt) == null:
+			print("PRUEFSTAND ohne Bauplan (Figur des Grundtyps): ", gestalt)
+		# Maßstab wie im Kampf: Bosse und der zweite Zwilling größer als Helfer.
+		var gross := GrosseBosse.gibt_es(gestalt) or gestalt == &"zwilling_frost"
+		return BossBau.gegner(gestalt, FigurenBau.KAMPF_BOSS_MASSSTAB if gross else 1.0)
 	var opt := {}
 	if f.size() > 1 and f[1] == "boss":
 		opt = {"boss": true, "massstab": FigurenBau.KAMPF_BOSS_MASSSTAB}

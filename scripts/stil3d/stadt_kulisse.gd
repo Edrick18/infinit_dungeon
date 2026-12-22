@@ -192,6 +192,7 @@ func _szene_bauen() -> void:
 	_haendler_stand(_ort_knoten(w, &"haendler"))
 	_schmiede_haus(_ort_knoten(w, &"schmiede"))
 	_portal(_ort_knoten(w, &"portal"))
+	_trophaeen(w)
 	_lagerfeuer(_ort_knoten(w, &"lagerfeuer"))
 	_schmuck(w)
 	_umland(w)
@@ -520,6 +521,172 @@ func _wirbel(p: Node3D, pos: Vector3) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = pos
 	p.add_child(mi)
+
+
+# --- Trophäen der großen Bosse ---------------------------------------------------
+
+## Schwebende Terrasse links vor dem Dungeon-Tor, außerhalb des Platzes und
+## damit der Laufwege: Mitte (x, z), Drehung um Y in Grad (lokal +Z zeigt zur
+## Kamera, wenn der Held am Tor steht) und halbe Grundfläche.
+const TROPHAEEN_POS := Vector2(-8.68, 4.8)
+const TROPHAEEN_DREH := 32.0
+const TROPHAEEN_HALB := Vector2(1.55, 0.95)
+## Zwei Reihen zu fünf Sockeln: Abstand nebeneinander, Lage der Reihen und
+## Höhe der hinteren Stufe.
+const TROPHAEEN_JE_REIHE := 5
+const TROPHAEEN_ABSTAND := 0.62
+const TROPHAEEN_REIHE_Z := [0.5, -0.45]
+const TROPHAEEN_STUFE := 0.5
+const SOCKEL_HOEHE := 0.36
+## Zuletzt gebackene Terrasse: [Schlüssel, Körper, Hülle]. Die Stadt entsteht
+## bei jedem Betreten neu, die Trophäen ändern sich selten.
+static var _trophaeen_mesh: Array = []
+
+
+## Zehn Sockel in der Reihenfolge der Ebenen; wer besiegt ist, dessen Zeichen
+## steht darauf.
+func _trophaeen(w: Node3D) -> void:
+	var n := trophaeen_knoten(GameState.grosse_bosse)
+	n.position = Vector3(TROPHAEEN_POS.x, 0.0, TROPHAEEN_POS.y)
+	n.rotation_degrees.y = TROPHAEEN_DREH
+	w.add_child(n)
+
+
+## Terrasse mit den Trophäen als ein gebackenes Objekt (zwei Zeichenaufrufe).
+## besiegt: Boss-IDs als Schlüssel (GameState.grosse_bosse).
+static func trophaeen_knoten(besiegt: Dictionary) -> Node3D:
+	var schluessel := ""
+	for id in GrosseBosse.REIHE:
+		schluessel += "1" if besiegt.has(id) else "0"
+	if _trophaeen_mesh.is_empty() or String(_trophaeen_mesh[0]) != schluessel:
+		var b := trophaeen_bausatz(besiegt)
+		_trophaeen_mesh = [schluessel, b.mesh(), b.huelle()]
+	return Bausatz.knoten_aus("Trophaeen", _trophaeen_mesh[1], _trophaeen_mesh[2])
+
+
+static func trophaeen_bausatz(besiegt: Dictionary) -> Bausatz:
+	var b := Bausatz.new()
+	b.sparsam = true
+	var stein := Stil3D.farbe("stein")
+	var hell := Stil3D.farbe("stein_hell")
+	var dunkel := Stil3D.farbe("stein_dunkel")
+	var fuge := Stil3D.farbe("fuge")
+	var fels := Stil3D.farbe("hoehle_tief").lerp(dunkel, 0.6)
+	# Platte mit Fels darunter, hinten eine Stufe höher.
+	b.teil(Stil3D.box(TROPHAEEN_HALB.x * 2.0, 0.24, TROPHAEEN_HALB.y * 2.0), dunkel, Vector3(0, -0.12, 0))
+	b.teil(Stil3D.box(TROPHAEEN_HALB.x * 2.0 - 0.1, TROPHAEEN_STUFE, 0.88), stein, Vector3(0, TROPHAEEN_STUFE * 0.5, -0.47))
+	b.teil(Stil3D.zylinder(0.8, 0.25, 1.1, 7), fels, Vector3(-0.62, -0.78, 0), Vector3(0, 12, 6))
+	b.teil(Stil3D.zylinder(0.78, 0.2, 0.9, 7), fels, Vector3(0.66, -0.68, 0), Vector3(0, 40, -8))
+	for i in GrosseBosse.REIHE.size():
+		var id: StringName = GrosseBosse.REIHE[i]
+		var hinten := i >= TROPHAEEN_JE_REIHE
+		var ort := Vector3((i % TROPHAEEN_JE_REIHE - 2) * TROPHAEEN_ABSTAND, TROPHAEEN_STUFE if hinten else 0.0,
+			float(TROPHAEEN_REIHE_Z[1 if hinten else 0]))
+		b.teil(Stil3D.box(0.38, SOCKEL_HOEHE - 0.06, 0.38), stein, ort + Vector3(0, (SOCKEL_HOEHE - 0.06) * 0.5, 0))
+		b.teil(Stil3D.box(0.46, 0.06, 0.46), hell, ort + Vector3(0, SOCKEL_HOEHE - 0.03, 0))
+		if besiegt.has(id):
+			b.teil(Stil3D.box(0.28, 0.12, 0.03), Stil3D.farbe(GrosseBosse.farbe(id)), ort + Vector3(0, 0.16, 0.2), Vector3.ZERO, false)
+			_trophaee(b, id, ort + Vector3(0, SOCKEL_HOEHE, 0))
+		else:
+			b.teil(Stil3D.box(0.28, 0.02, 0.28), fuge, ort + Vector3(0, SOCKEL_HOEHE, 0), Vector3.ZERO, false)
+	return b
+
+
+## Zeichen eines großen Bosses auf seinem Sockel (o = Mitte der Oberseite),
+## höchstens 0,7 hoch und 0,6 breit, Vorderseite +Z.
+static func _trophaee(b: Bausatz, id: StringName, o: Vector3) -> void:
+	var farbe := Stil3D.farbe(GrosseBosse.farbe(id))
+	match id:
+		&"ahnin":  # Kristallfächer
+			for i in 5:
+				var w := (i - 2) * 0.43
+				var lang := 0.62 - absf(i - 2) * 0.1
+				b.teil(Stil3D.kegel(0.075, lang, 6), farbe, o + Vector3(sin(w) * lang * 0.5, 0.02 + cos(w) * lang * 0.5, 0),
+					Vector3(0, 0, -rad_to_deg(w)), true, 0.35)
+			b.teil(Stil3D.kugel(0.12, 0.16, 8), Stil3D.farbe("stein_dunkel"), o + Vector3(0, 0.03, 0.03))
+		&"koenig":  # gebrochene Krone auf einem Kissen, vorn fehlt ein Stück
+			b.teil(Stil3D.box(0.42, 0.1, 0.42), Stil3D.farbe("umhang"), o + Vector3(0, 0.05, 0))
+			for i in 8:
+				if i == 1:
+					continue
+				var a := TAU * i / 8.0
+				var zacke := 0.12 if i == 0 or i == 2 else 0.26
+				var rand := Vector3(sin(a) * 0.2, 0.0, cos(a) * 0.2)
+				b.teil(Stil3D.box(0.18, 0.15, 0.05), farbe, o + rand + Vector3(0, 0.18, 0), Vector3(0, rad_to_deg(a), 0))
+				b.teil(Stil3D.kegel(0.07, zacke, 4), farbe, o + rand + Vector3(0, 0.24 + zacke * 0.5, 0), Vector3(0, rad_to_deg(a), 0))
+			b.teil(Stil3D.kegel(0.06, 0.2, 4), farbe, o + Vector3(0.12, 0.05, 0.25), Vector3(0, 20, 80))
+		&"schmied":  # Hammer, Schlagflächen glühen
+			b.teil(Stil3D.zylinder(0.045, 0.05, 0.46, 8), Stil3D.farbe("holz"), o + Vector3(0, 0.23, 0))
+			b.teil(Stil3D.box(0.4, 0.24, 0.24), Stil3D.farbe("eisen"), o + Vector3(0, 0.54, 0))
+			for seite in [-1.0, 1.0]:
+				b.teil(Stil3D.box(0.08, 0.28, 0.28), farbe, o + Vector3(0.23 * seite, 0.54, 0), Vector3.ZERO, true, 0.6)
+		&"wurm":  # Zahnring
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.18
+			ring.outer_radius = 0.29
+			ring.rings = 16
+			ring.ring_segments = 6
+			b.teil(ring, farbe, o + Vector3(0, 0.32, 0), Vector3(90, 0, 0))
+			b.teil(Stil3D.zylinder(0.21, 0.21, 0.04, 14), Stil3D.farbe("mund"), o + Vector3(0, 0.32, -0.02), Vector3(90, 0, 0), false)
+			for i in 8:
+				var a := TAU * i / 8.0
+				b.teil(Stil3D.kegel(0.05, 0.15, 5), Stil3D.farbe("knochen"), o + Vector3(sin(a) * 0.15, 0.32 + cos(a) * 0.15, 0.04),
+					Vector3(0, 0, 180.0 - rad_to_deg(a)))
+		&"glocke":  # Glocke im Joch
+			for seite in [-1.0, 1.0]:
+				b.teil(Stil3D.box(0.06, 0.62, 0.1), Stil3D.farbe("holz"), o + Vector3(0.24 * seite, 0.31, 0))
+			b.teil(Stil3D.box(0.6, 0.09, 0.13), Stil3D.farbe("holz"), o + Vector3(0, 0.63, 0))
+			b.teil(Stil3D.kugel(0.11, -1.0, 10), farbe, o + Vector3(0, 0.46, 0))
+			b.teil(Stil3D.zylinder(0.11, 0.17, 0.26, 12), farbe, o + Vector3(0, 0.33, 0))
+			b.teil(Stil3D.zylinder(0.17, 0.21, 0.07, 12), farbe, o + Vector3(0, 0.17, 0))
+			b.teil(Stil3D.kugel(0.055, -1.0, 8), Stil3D.farbe("messing_dunkel"), o + Vector3(0, 0.1, 0))
+		&"wurzel":  # Wurzelarm mit gespreizten Fingern
+			var rinde := Stil3D.farbe("braun")
+			b.teil(Stil3D.zylinder(0.08, 0.15, 0.24, 8), rinde, o + Vector3(0, 0.12, 0))
+			b.teil(Stil3D.zylinder(0.07, 0.08, 0.2, 8), rinde, o + Vector3(0.04, 0.31, 0), Vector3(0, 0, -20))
+			for i in 4:
+				var w := -0.85 + i * 0.6
+				b.teil(Stil3D.kegel(0.045, 0.3, 6), rinde, o + Vector3(0.07 + sin(w) * 0.16, 0.39 + cos(w) * 0.16, 0),
+					Vector3(0, 0, -rad_to_deg(w)))
+			for fleck: Vector3 in [Vector3(-0.09, 0.07, 0.09), Vector3(0.1, 0.22, 0.05), Vector3(0.0, 0.38, 0.05)]:
+				b.teil(Stil3D.kugel(0.08, 0.11, 8), farbe, o + fleck)
+		&"zwillinge":  # Glut- und Eis-Splitter
+			for seite in [-1.0, 1.0]:
+				var splitter := farbe if seite < 0.0 else Stil3D.farbe("kristall")
+				b.teil(Stil3D.kegel(0.12, 0.64, 5), splitter, o + Vector3(0.15 * seite, 0.32, 0), Vector3(0, 0, -9.0 * seite), true, 0.5)
+				b.teil(Stil3D.kegel(0.07, 0.3, 5), splitter, o + Vector3(0.07 * seite, 0.15, 0.12), Vector3(14, 0, 10.0 * seite), true, 0.5)
+		&"hirsch":  # Geweih, dazwischen eine Laterne
+			var horn := Stil3D.farbe("knochen")
+			b.teil(Stil3D.kugel(0.1, 0.14, 8), horn, o + Vector3(0, 0.05, 0))
+			for seite in [-1.0, 1.0]:
+				b.teil(Stil3D.zylinder(0.035, 0.045, 0.3, 6), horn, o + Vector3(0.14 * seite, 0.15, 0), Vector3(0, 0, -52.0 * seite))
+				b.teil(Stil3D.kegel(0.038, 0.42, 6), horn, o + Vector3(0.26 * seite, 0.44, 0), Vector3(0, 0, 0))
+				b.teil(Stil3D.kegel(0.03, 0.2, 5), horn, o + Vector3(0.2 * seite, 0.36, 0), Vector3(0, 0, 40.0 * seite))
+			b.teil(Stil3D.box(0.15, 0.18, 0.15), farbe, o + Vector3(0, 0.3, 0), Vector3.ZERO, true, 0.8)
+			b.teil(Stil3D.prisma(0.22, 0.1, 0.22), Stil3D.farbe("eisen"), o + Vector3(0, 0.44, 0))
+			b.teil(Stil3D.zylinder(0.03, 0.03, 0.12, 6), Stil3D.farbe("eisen"), o + Vector3(0, 0.17, 0))
+		&"weberin":  # Maske mit sechs Augen und Spinnenbeinen
+			var bein := Stil3D.farbe("schatten")
+			var maske := Stil3D.farbe("weiss")
+			for seite in [-1.0, 1.0]:
+				for i in 3:
+					b.teil(Stil3D.kegel(0.035, 0.27, 5), bein, o + Vector3(0.2 * seite, 0.22 + i * 0.14, -0.04),
+						Vector3(0, 0, (-110.0 + i * 32.0) * seite))
+			b.teil(Stil3D.zylinder(0.2, 0.2, 0.1, 14), maske, o + Vector3(0, 0.42, 0), Vector3(90, 0, 0))
+			b.teil(Stil3D.prisma(0.36, 0.36, 0.1), maske, o + Vector3(0, 0.2, 0), Vector3(0, 0, 180))
+			for seite in [-1.0, 1.0]:
+				b.teil(Stil3D.kugel(0.05, -1.0, 8), farbe, o + Vector3(0.08 * seite, 0.38, 0.05), Vector3.ZERO, false, 0.9)
+				b.teil(Stil3D.kugel(0.032, -1.0, 6), farbe, o + Vector3(0.12 * seite, 0.48, 0.05), Vector3.ZERO, false, 0.9)
+				b.teil(Stil3D.kugel(0.032, -1.0, 6), farbe, o + Vector3(0.04 * seite, 0.5, 0.05), Vector3.ZERO, false, 0.9)
+		&"torwaechter":  # Torbogen mit Licht dahinter
+			var stein := Stil3D.farbe("stein_hell")
+			b.teil(Stil3D.box(0.3, 0.46, 0.04), farbe, o + Vector3(0, 0.25, 0), Vector3.ZERO, false, 0.8)
+			for seite in [-1.0, 1.0]:
+				b.teil(Stil3D.box(0.12, 0.38, 0.18), stein, o + Vector3(0.21 * seite, 0.19, 0))
+			for i in 5:
+				var a := (i - 2) * PI / 5.0
+				b.teil(Stil3D.box(0.15, 0.12, 0.18), stein, o + Vector3(sin(a) * 0.21, 0.4 + cos(a) * 0.21, 0),
+					Vector3(0, 0, -rad_to_deg(a)))
 
 
 ## Ein Bewohner an seinem Platz. Er steht auf gesperrter Fläche, der Held

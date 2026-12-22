@@ -42,6 +42,9 @@ var tiefste_ebene := 0
 ## Echo: Boss-Nummer (int, ab 1) » Siege, die zählen (partei_ueberlegen). Jeder
 ## macht diesen Boss stärker und seine Beute besser (DungeonCard.LEGACY_*).
 var echo: Dictionary = {}
+## Erste Siege über die großen Bosse mit Namen: Boss-ID (GrosseBosse) »
+## {"zeit": Unix-Zeit, "level": Party-Level im Kampf}. Fehlt einer, ist er offen.
+var grosse_bosse: Dictionary = {}
 ## Rohdaten der Karten aus Ständen vor dem Haupt-Dungeon (Lager und Archiv).
 ## Das Spiel liest sie nicht; to_save_dict schreibt sie unverändert zurück.
 var karten_alt: Array = []
@@ -434,6 +437,7 @@ func reset_to_new_game() -> void:
 	materials.clear()
 	tiefste_ebene = 0
 	echo.clear()
+	grosse_bosse = {}
 	karten_alt = []
 	karten_alt_archiv = []
 	merchant_orders.clear()
@@ -954,6 +958,17 @@ func average_party_level() -> int:
 	return maxi(1, roundi(float(total) / party.size()))
 
 
+## Schnitt der eigenen Helden, ohne die der Co-op-Gäste (Liste der großen Bosse).
+func eigenes_party_level() -> int:
+	var helden := eigene_helden()
+	if helden.is_empty():
+		return 1
+	var summe := 0
+	for held in helden:
+		summe += held.level
+	return maxi(1, roundi(float(summe) / helden.size()))
+
+
 ## Stufe, nach der die Preise im Dorf wachsen: Schnitt der Gruppe.
 func preisstufe() -> int:
 	return average_party_level()
@@ -1302,7 +1317,7 @@ static func _run_seed_gueltig(run_seed: int) -> int:
 ## Lauf eines Co-op-Hosts zählt das Echo des Gasts nicht.
 func ebenen_karte_bauen(ebene: int) -> DungeonCard:
 	var karte := HauptDungeon.karte_fuer(maxi(0, ebene))
-	var siege := 0 if coop_guest_run else echo_siege(DungeonGenerator.boss_nummer(maxi(0, ebene)))
+	var siege := 0 if coop_guest_run else echo_wirksam(maxi(0, ebene))
 	if siege > 0 and karte != null:
 		karte.legendary = true
 		karte.times_completed = siege
@@ -1600,19 +1615,22 @@ static func _serie_lesen(wert: Variant) -> int:
 
 
 ## Boss der Ebene (current_run["floor"]) besiegt. Zählt in der Chronik; im
-## Haupt-Dungeon geht der Einstieg danach bis hinter diesen Boss, und sein Echo
-## wächst, wenn die Party nicht überlegen war. Im Lauf eines Co-op-Hosts
-## passiert nichts (Gäste: tiefste_ebene_gutschreiben, Chronik über Net).
-func boss_besiegt(ebene: int) -> void:
+## Haupt-Dungeon geht der Einstieg danach bis hinter diesen Boss, sein Echo
+## wächst, wenn die Party nicht überlegen war, und ein großer Boss mit Namen
+## gibt beim ersten Mal seine Belohnung (auch einer überlegenen Party). Im Lauf
+## eines Co-op-Hosts passiert nichts (Gäste: tiefste_ebene_gutschreiben,
+## erstsieg_als_gast, Chronik über Net).
+## Liefert immer {"erstsieg": …}: {} oder {"id", "gold", "rune"} (_erstsieg_buchen).
+func boss_besiegt(ebene: int) -> Dictionary:
 	if coop_guest_run:
-		return
+		return {"erstsieg": {}}
 	var karte: Variant = current_run.get("card")
 	chronik_add("bosse")
 	if karte is DungeonCard:
 		chronik["hoechste_stufe"] = maxi(chronik_wert("hoechste_stufe"), EnemyFactory.boss_stufe(karte, ebene))
 	var nummer := DungeonGenerator.boss_nummer(ebene)
 	if im_portal() or nummer <= 0:
-		return
+		return {"erstsieg": {}}
 	if ebene + 1 > tiefste_ebene:
 		tiefste_ebene = ebene + 1
 		current_run["neuer_rekord"] = true
@@ -1620,6 +1638,78 @@ func boss_besiegt(ebene: int) -> void:
 		else HauptDungeon.stufe(ebene)
 	if not partei_ueberlegen(stufe):
 		echo[nummer] = echo_siege(nummer) + 1
+	var gross := GrosseBosse.auf_karte(karte as DungeonCard, ebene) if karte is DungeonCard else &""
+	return {"erstsieg": _erstsieg_buchen(gross, eigenes_party_level())}
+
+
+## Erster Sieg über einen großen Boss: hält ihn fest und schreibt Gold (nach der
+## Boss-Stufe ohne Echo) und gegebenenfalls die Rune gut. {} ohne großen Boss
+## oder wenn er schon besiegt war, sonst {"id": StringName, "gold": int,
+## "rune": StringName (&"" = keine)}. level: Party-Level vor den Sieg-XP.
+func _erstsieg_buchen(id: StringName, level: int) -> Dictionary:
+	if not GrosseBosse.gibt_es(id) or grosse_bosse.has(id):
+		return {}
+	var daten: Dictionary = GrosseBosse.BOSSE[id]
+	var rune: StringName = daten["rune"]
+	var betrag := Scaling.gold_preis(GrosseBosse.GOLD_BASIS, HauptDungeon.stufe(int(daten["ebene"])))
+	grosse_bosse[id] = {"zeit": maxi(1, int(Time.get_unix_time_from_system())), "level": maxi(1, level)}
+	gold += betrag
+	bilanz_add("gold", betrag)
+	if rune != &"":
+		add_material(rune)
+		bilanz_add("materialien")
+	return {"id": id, "gold": betrag, "rune": rune}
+
+
+## Co-op-Gast hat den Boss auf boss_ebene (Index, nie im Portal) mitbesiegt: Der
+## Erstsieg zählt im eigenen Stand nur, wenn der Boss nach
+## tiefste_ebene_gutschreiben im eigenen Einstieg liegt. Rückgabe wie
+## _erstsieg_buchen.
+func erstsieg_als_gast(boss_ebene: int, level: int) -> Dictionary:
+	if boss_ebene + 1 > tiefste_ebene:
+		return {}
+	return _erstsieg_buchen(GrosseBosse.auf_ebene(boss_ebene), level)
+
+
+## Zeilen zu einem Erstsieg fürs Ergebnisfenster (Host und Gast): Titel, Gold,
+## gegebenenfalls Rune, Trophäe. Leer bei {}.
+static func erstsieg_texte(erstsieg: Dictionary) -> Array[String]:
+	var zeilen: Array[String] = []
+	if erstsieg.is_empty():
+		return zeilen
+	zeilen.append(Loc.pick("Erster Sieg: %s", "First victory: %s")
+		% GrosseBosse.anzeige_name(StringName(erstsieg.get("id", &""))))
+	zeilen.append(Loc.pick("+%s Gold", "+%s gold") % Loc.ganzzahl(int(erstsieg.get("gold", 0))))
+	var rune := StringName(erstsieg.get("rune", &""))
+	if rune != &"":
+		zeilen.append("+1 %s" % MaterialLibrary.display_name(rune))
+	zeilen.append(Loc.pick("Trophäe am Dungeon-Tor", "Trophy at the Dungeon Gate"))
+	return zeilen
+
+
+## Der nächste große Boss: der flachste offene hinter dem tiefsten Einstieg,
+## sonst der tiefste offene davor. &"" = alle zehn besiegt.
+func naechster_grosser_boss() -> StringName:
+	var davor: StringName = &""
+	for id in GrosseBosse.REIHE:
+		if grosse_bosse.has(id):
+			continue
+		if int(GrosseBosse.BOSSE[id]["ebene"]) >= tiefste_ebene:
+			return id
+		davor = id
+	return davor
+
+
+## Ebenen (ab 1 gezählt) der offenen großen Bosse vor dem tiefsten Einstieg,
+## ohne den nächsten (naechster_grosser_boss).
+func offene_grosse_bosse_davor() -> Array[int]:
+	var naechster := naechster_grosser_boss()
+	var ebenen: Array[int] = []
+	for id in GrosseBosse.REIHE:
+		var ebene := int(GrosseBosse.BOSSE[id]["ebene"])
+		if id != naechster and ebene < tiefste_ebene and not grosse_bosse.has(id):
+			ebenen.append(ebene + 1)
+	return ebenen
 
 
 ## Co-op-Gast hat als Kämpfer den Boss auf boss_ebene (Index) mitbesiegt: Der
@@ -1633,6 +1723,16 @@ func tiefste_ebene_gutschreiben(boss_ebene: int) -> void:
 ## Siege, die für das Echo dieses Bosses (Nummer ab 1) zählen.
 func echo_siege(boss_nr: int) -> int:
 	return int(echo.get(boss_nr, 0))
+
+
+## Echo, das auf dieser Haupt-Ebene (Index) wirkt. Bei einem großen Boss mit
+## Namen erst nach dem ersten Sieg über ihn: Was ein Stand von vorher
+## mitbringt, galt einem anderen Boss. Der gespeicherte Wert bleibt.
+func echo_wirksam(ebene: int) -> int:
+	var gross := GrosseBosse.auf_ebene(ebene)
+	if gross != &"" and not grosse_bosse.has(gross):
+		return 0
+	return echo_siege(DungeonGenerator.boss_nummer(ebene))
 
 
 ## Liegt das höchste Level der Party mindestens UEBERLEGEN_AB über der Stufe?
@@ -2015,6 +2115,10 @@ func to_save_dict() -> Dictionary:
 	for nummer in echo:
 		echo_dict[str(nummer)] = int(echo[nummer])
 
+	var grosse_dict := {}
+	for id in grosse_bosse:
+		grosse_dict[String(id)] = (grosse_bosse[id] as Dictionary).duplicate()
+
 	var orders_list: Array = []
 	for order in merchant_orders:
 		orders_list.append(MerchantOrders.to_dict(order))
@@ -2035,6 +2139,7 @@ func to_save_dict() -> Dictionary:
 		"materials": materials_dict,
 		"tiefste_ebene": tiefste_ebene,
 		"echo": echo_dict,
+		"grosse_bosse": grosse_dict,
 		"karten_alt": karten_alt,
 		"karten_alt_archiv": karten_alt_archiv,
 		"merchant_orders": orders_list,
@@ -2155,6 +2260,8 @@ func apply_save_dict(data: Dictionary) -> void:
 			var siege := _zahl_lesen(echo_daten[schluessel])
 			if str(schluessel).is_valid_int() and int(str(schluessel)) > 0 and siege > 0:
 				echo[int(str(schluessel))] = siege
+	# Vor dem Lauf: Das Echo seiner Ebene hängt davon ab (echo_wirksam).
+	grosse_bosse = _grosse_bosse_lesen(data.get("grosse_bosse"))
 	karten_alt = _liste_lesen(data.get("karten_alt")).duplicate(true)
 	karten_alt_archiv = _liste_lesen(data.get("karten_alt_archiv")).duplicate(true)
 
@@ -2259,6 +2366,25 @@ static func _zahl_lesen(wert: Variant, ersatz := 0) -> int:
 
 static func _wahr(wert: Variant) -> bool:
 	return wert is bool and wert
+
+
+## Erste Siege über die großen Bosse; Stände ohne das Feld: keine. Unbekannte
+## Bosse und Einträge ohne brauchbare Zeit oder Level fallen weg.
+static func _grosse_bosse_lesen(wert: Variant) -> Dictionary:
+	var siege := {}
+	if not wert is Dictionary:
+		return siege
+	for schluessel in wert:
+		var id := StringName(str(schluessel))
+		var eintrag: Variant = wert[schluessel]
+		if not GrosseBosse.gibt_es(id) or not eintrag is Dictionary:
+			continue
+		# Obergrenze Jahr 9999: Die Chronik rechnet die Zeit in ein Datum um.
+		var zeit := mini(_zahl_lesen(eintrag.get("zeit")), 253402300799)
+		var level := _zahl_lesen(eintrag.get("level"))
+		if zeit > 0 and level > 0:
+			siege[id] = {"zeit": zeit, "level": level}
+	return siege
 
 
 static func _liste_lesen(wert: Variant) -> Array:

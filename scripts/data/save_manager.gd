@@ -33,6 +33,8 @@ const SLOT_COUNT := 5
 ## das Feld beim Speichern fallen — die Tränke in den Inventaren wären weg.
 ## 3: ein Haupt-Dungeon statt Karten (Felder "tiefste_ebene", "echo",
 ## "karten_alt"); die Umwandlung steht in StandMigration.
+## Weiter 3 trotz des Feldes "grosse_bosse": Ein Spiel von davor ließe es beim
+## Speichern weg, dann zählen die großen Bosse mit Namen wieder als offen.
 const VERSION := 3
 
 ## Zustände von lesen().
@@ -70,6 +72,7 @@ const FELD_FORM := {
 	"materials": ZAHLEN,
 	"tiefste_ebene": ZAHL,
 	"echo": OBJEKT,
+	"grosse_bosse": OBJEKT,
 	"karten_alt": OBJEKTE,
 	"karten_alt_archiv": OBJEKTE,
 	# Nur in Ständen bis Version 2 (Eingabe der Migration).

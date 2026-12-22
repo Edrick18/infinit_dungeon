@@ -57,7 +57,17 @@ const MIN_UMGEBUNG := 0.36
 const BOSS_UMGEBUNG := Color(0.6, 0.32, 0.44)
 const BOSS_SPOT := Color(1.0, 0.24, 0.16)
 const BOSS_RAND := Color(1.0, 0.2, 0.12)
+const BOSS_SPOT_WINKEL := 13.0
 const SPOT_FARBE := Color(1.0, 0.9, 0.74)
+## Mittelstück eines großen Bosses (BossArena): Vorderkante gleich hinter dem
+## Runenkreis, verkleinert auf diese Breite und Höhe (die Kamera sieht dort
+## nur gut drei Einheiten hoch) und höchstens auf diesen Maßstab.
+const MITTELSTUECK_VORN := -5.2
+const MITTELSTUECK_BREITE := 5.6
+const MITTELSTUECK_HOEHE := 4.2
+const MITTELSTUECK_MASSSTAB := 0.8
+## Säule in der Bildmitte (Index in SAEULEN_WINKEL): weicht dem Mittelstück.
+const MITTEL_SAEULE := 3
 
 ## Gebackene Säulen/Kulisse je Biom (Meshes), damit der nächste Kampf nicht
 ## neu backt.
@@ -140,16 +150,42 @@ static func stimmung(stil: Dictionary, phase: int) -> Dictionary:
 	werte["schimmer"] = Color(1.0, 0.3, 0.3)
 	werte["boss_spot"] = 2.2 + 0.8 * stufe
 	werte["boss_rand"] = 4.2 + 0.8 * stufe
+	if stil.has("leit"):
+		# Großer Boss: gleiche Helligkeiten, statt Rot seine Leitfarbe. Der Spot
+		# von oben bleibt fast neutral (Figuren in Eigenfarben).
+		var leit: Color = stil["leit"]
+		var licht := BossArena.licht(leit)
+		var grund := BossArena.licht(leit, 0.55) * 0.6
+		grund.a = 1.0
+		werte["ambient"] = ambient.lerp(grund, 0.4 + 0.2 * stufe)
+		werte["sonne"] = sonne.lerp(BossArena.licht(leit, 0.6), 0.5 + 0.3 * stufe)
+		werte["spot"] = SPOT_FARBE.lerp(BossArena.licht(leit, 0.35), 0.25 + 0.25 * stufe)
+		werte["siegel"] = licht.lerp(BossArena.licht(leit, 1.2), stufe)
+		werte["schimmer"] = licht
 	return werte
 
 
+## Lage des Mittelstücks (Umriss box) hinter dem Boss: mittig, auf dem
+## Kampfkreis stehend, Vorderkante bei MITTELSTUECK_VORN.
+static func mittelstueck_lage(box: AABB) -> Transform3D:
+	var f := minf(MITTELSTUECK_MASSSTAB, minf(MITTELSTUECK_BREITE / maxf(0.1, box.size.x),
+		MITTELSTUECK_HOEHE / maxf(0.1, box.end.y)))
+	return Transform3D(Basis.from_scale(Vector3.ONE * f),
+		Vector3(-box.get_center().x * f, 0.08, MITTELSTUECK_VORN - box.end.z * f))
+
+
 ## Baut Umgebung, Licht, Boden, Säulen, Fackeln, Kulisse, Untergrund und
-## Partikel unter eltern. Liefert die Teile, die die Bühne später ändert:
-## env, sonne, spot, boss_spot, fackeln, siegel (Material), untergrund
-## (Material).
+## Partikel unter eltern (große Bosse: dazu das Mittelstück). Liefert die
+## Teile, die die Bühne später ändert: env, sonne, spot, boss_spot,
+## boss_rand, fackeln, siegel (Material), untergrund (Material).
 static func bauen(eltern: Node3D, stil: Dictionary) -> Dictionary:
 	var teile := {}
 	var start := stimmung(stil, 0)
+	var boss_licht := BOSS_SPOT
+	var rand_licht := BOSS_RAND
+	if stil.has("leit"):
+		boss_licht = BossArena.licht(stil["leit"], 1.2)
+		rand_licht = boss_licht
 	# Umgebung: Filmic wie im Dungeon, Hintergrund = Biom-Tiefe (linear!).
 	var welt := WorldEnvironment.new()
 	var env := Environment.new()
@@ -183,10 +219,10 @@ static func bauen(eltern: Node3D, stil: Dictionary) -> Dictionary:
 	# Roter Boss-Spot: von Anfang an da (Energie 0), damit der Boss-Auftritt
 	# keine neue Shader-Variante übersetzen muss; die Bühne richtet ihn aus.
 	var boss_spot := SpotLight3D.new()
-	boss_spot.light_color = BOSS_SPOT
+	boss_spot.light_color = boss_licht
 	boss_spot.light_energy = 0.0
 	boss_spot.spot_range = 16.0
-	boss_spot.spot_angle = 13.0
+	boss_spot.spot_angle = BOSS_SPOT_WINKEL
 	boss_spot.spot_angle_attenuation = 0.8
 	eltern.add_child(boss_spot)
 	boss_spot.look_at_from_position(MITTE + Vector3(0, 9.0, 3.5), MITTE)
@@ -196,7 +232,7 @@ static func bauen(eltern: Node3D, stil: Dictionary) -> Dictionary:
 	# den Boss): Kanten und Rücken glühen rot, die Vorderseite bleibt im
 	# neutralen Licht.
 	var boss_rand := SpotLight3D.new()
-	boss_rand.light_color = BOSS_RAND
+	boss_rand.light_color = rand_licht
 	boss_rand.light_energy = 0.0
 	boss_rand.spot_range = 8.0
 	boss_rand.spot_angle = 34.0
@@ -210,6 +246,8 @@ static func bauen(eltern: Node3D, stil: Dictionary) -> Dictionary:
 	var gebacken := _backen(stil)
 	eltern.add_child(Bausatz.knoten_aus("Hallensaeulen", gebacken["saeulen"][0], gebacken["saeulen"][1]))
 	eltern.add_child(Bausatz.knoten_aus("Hallenkulisse", gebacken["kulisse"][0], gebacken["kulisse"][1]))
+	if gebacken.has("mitte"):
+		eltern.add_child(Bausatz.knoten_aus("Mittelstueck", gebacken["mitte"][0], gebacken["mitte"][1]))
 	teile["fackeln"] = _fackeln(eltern, stil)
 
 	# Untergrund: Sternen-Nebel in Biomfarbe unter und hinter der Halle.
@@ -293,14 +331,20 @@ static func _boden(eltern: Node3D, stil: Dictionary, teile: Dictionary) -> void:
 ## zwischengespeichert; Schlüssel = alles, was in die Meshes eingeht).
 static func _backen(stil: Dictionary) -> Dictionary:
 	var schluessel := hash([int(stil.get("biom", 0)), stil.get("wand"), stil.get("deckel"), stil.get("kulisse"),
-		stil.get("streu", []), snappedf(float(stil.get("streu_anteil", 0.0)), 0.001)])
+		stil.get("streu", []), snappedf(float(stil.get("streu_anteil", 0.0)), 0.001),
+		String(stil.get("boss_id", ""))])
 	if _gebacken.has(schluessel):
 		return _gebacken[schluessel]
 	if _gebacken.size() >= BACK_CACHE_MAX:
 		_gebacken.clear()
 	var saeule := BiomKulisse.saeule_bausatz(stil, SAEULEN_HOEHE)
 	var saeulen := Bausatz.new()
-	for stelle in saeulen_stellen():
+	var mitte := BossArena.mittelstueck(stil)
+	var stellen := saeulen_stellen()
+	for i in stellen.size():
+		if mitte != null and i == MITTEL_SAEULE:
+			continue
+		var stelle := stellen[i]
 		saeulen.bausatz(saeule, Transform3D(Basis(Vector3.UP, zur_mitte(stelle)), stelle))
 	var kulisse := BiomKulisse.hallen_kulisse(stil, kulisse_stellen())
 	# Biom-Deko am Arenarand (Varianten wie im Dungeon).
@@ -321,6 +365,10 @@ static func _backen(stil: Dictionary) -> Dictionary:
 		kulisse.bausatz(stueck, Transform3D(Basis(Vector3.UP, zur_mitte(stelle)).scaled(Vector3.ONE * 1.3),
 			stelle))
 	var fertig := {"saeulen": [saeulen.mesh(), saeulen.huelle()], "kulisse": [kulisse.mesh(), kulisse.huelle()]}
+	if mitte != null:
+		var gestellt := Bausatz.new()
+		gestellt.bausatz(mitte, mittelstueck_lage(mitte.mesh().get_aabb()))
+		fertig["mitte"] = [gestellt.mesh(), gestellt.huelle()]
 	_gebacken[schluessel] = fertig
 	return fertig
 

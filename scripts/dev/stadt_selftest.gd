@@ -46,6 +46,7 @@ func _initialize() -> void:
 		if gs.party.is_empty():
 			gs.recruit("Probe", load("res://scripts/data/hero_library.gd").STARTER_LOADOUTS.keys()[0])
 		_test_geometrie()
+		_test_trophaeen()
 		_test_weiche()
 		_test_stand_zeile(gs)
 		await _test_szene()
@@ -128,6 +129,47 @@ func _test_geometrie() -> void:
 		"Dungeon-Tor steht hinter seiner Tür (verdeckt den Helden nicht)")
 
 
+## Trophäen der großen Bosse: eine gebackene Terrasse außerhalb des Platzes, je
+## besiegtem Boss ein eigenes Zeichen, sonst ein leerer Sockel.
+func _test_trophaeen() -> void:
+	print("Trophäen neben dem Dungeon-Tor:")
+	var stadt_skript = load("res://scripts/ui/stadt_scene.gd")
+	var kulisse_skript = load("res://scripts/stil3d/stadt_kulisse.gd")
+	var mitte: Vector2 = kulisse_skript.TROPHAEEN_POS
+	var halb: Vector2 = kulisse_skript.TROPHAEEN_HALB
+	var drehung := deg_to_rad(float(kulisse_skript.TROPHAEEN_DREH))
+	var x_achse := Vector2(cos(drehung), -sin(drehung))
+	var z_achse := Vector2(sin(drehung), cos(drehung))
+	var naechster := INF
+	for sx in 21:
+		for sz in 21:
+			var punkt := mitte + x_achse * halb.x * (sx / 10.0 - 1.0) + z_achse * halb.y * (sz / 10.0 - 1.0)
+			naechster = minf(naechster, punkt.length())
+	_check(naechster >= kulisse_skript.PLATZ_RADIUS and naechster > stadt_skript.LAUF_RADIUS,
+		"die Terrasse liegt außerhalb des Platzes und der Laufwege (%.2f)" % naechster)
+	_check(mitte.distance_to(kulisse_skript.ORTE[&"portal"]["pos"]) < 4.0, "sie steht beim Dungeon-Tor")
+	var leer: Bausatz = kulisse_skript.trophaeen_bausatz({})
+	var alle := {}
+	var ohne_zeichen: Array[String] = []
+	for id in GrosseBosse.REIHE:
+		alle[id] = {"zeit": 1, "level": 1}
+		var einer: Bausatz = kulisse_skript.trophaeen_bausatz({id: alle[id]})
+		if einer.dreiecke() <= leer.dreiecke():
+			ohne_zeichen.append(String(id))
+	_check(ohne_zeichen.is_empty() and alle.size() == 10, "jeder der zehn hat ein Zeichen %s" % [ohne_zeichen])
+	var voll: Bausatz = kulisse_skript.trophaeen_bausatz(alle)
+	_check(leer.dreiecke() > 0 and voll.dreiecke() <= 9000, "Dreiecke mit Hülle: leer %d, alle zehn %d" % [leer.dreiecke(), voll.dreiecke()])
+	var kasten := voll.mesh().get_aabb()
+	_check(kasten.end.y <= 2.0 and absf(kasten.position.x) <= halb.x + 0.3 and kasten.end.x <= halb.x + 0.3,
+		"nichts ragt weit über die Platte hinaus (%s)" % kasten)
+	var knoten: Node3D = kulisse_skript.trophaeen_knoten(alle)
+	var knoten_leer: Node3D = kulisse_skript.trophaeen_knoten({})
+	_check(knoten.get_child_count() == 2 and (knoten.get_child(0) as MeshInstance3D).mesh != (knoten_leer.get_child(0) as MeshInstance3D).mesh,
+		"ein Objekt mit Körper und Hülle, nach einem Sieg neu gebacken")
+	knoten.free()
+	knoten_leer.free()
+
+
 ## Das alte Hub leitet weiter: ohne Helden Taverne, sonst Stadt (auch Gäste).
 func _test_weiche() -> void:
 	print("Weiche im alten Hub:")
@@ -172,6 +214,7 @@ func _test_szene() -> void:
 		if knoten != null and knoten.get_child_count() > 6:
 			gebaut += 1
 	_check(gebaut == 5, "fünf Orte gebaut (%d)" % gebaut)
+	_check(kulisse.find_child("Trophaeen", true, false) != null, "die Terrasse für die Trophäen steht")
 	_check(kulisse._held != null and kulisse._held.is_inside_tree(), "Held steht auf dem Platz")
 	_check(stadt.held_pos.distance_to(kulisse.tuer(&"portal")) < 0.01, "ohne Herkunft: Ankunft am Dungeon-Tor")
 	_check(stadt._nah == &"portal" and stadt._schild.visible
@@ -454,6 +497,7 @@ func _test_einstieg(gs: Node) -> void:
 	print("Einstiegsfenster mit Auswahl:")
 	gs.letzter_lauf = {}
 	gs.tiefste_ebene = 9
+	gs.grosse_bosse = {}
 	change_scene_to_file(STADT)
 	await _bilder(4)
 	var stadt: Node = current_scene
@@ -468,6 +512,8 @@ func _test_einstieg(gs: Node) -> void:
 		Loc.pick("Zurück (Esc)", "Back (Esc)")] as Array[String]), "Auswahl, Sprünge und Zurück %s" % [knoepfe])
 	_check(_zeilen(stadt._fenster).has(Loc.pick("Tiefster besiegter Boss: Ebene 9", "Deepest boss defeated: floor 9")),
 		"der tiefste besiegte Boss steht da")
+	_check(_zeilen(stadt._fenster).has(Loc.pick("Nächster großer Boss: Ebene 15 · Die Blinde Ahnin", "Next great boss: floor 15 · The Blind Ancestress")),
+		"der nächste große Boss steht da")
 	# Vorgabe: der tiefste Einstieg, dessen Gegnerstufe der Party-Schnitt trägt.
 	var schnitt: int = gs.average_party_level()
 	var erwartet := 0
@@ -530,6 +576,22 @@ func _test_einstieg(gs: Node) -> void:
 	_check(not stadt.ki_gehe_zu(&"taverne"), "KI-Brücke: bei offenem Fenster abgelehnt")
 	stadt._esc()
 	await _bilder(1)
+	# Zeilen zu den großen Bossen und die Vorschau auf ihre Ebenen.
+	gs.tiefste_ebene = 72
+	_check(stadt.grosse_bosse_zeilen() == ([Loc.pick("Nächster großer Boss: Ebene 75 · Der Glockenwächter", "Next great boss: floor 75 · The Bell Warden"),
+		Loc.pick("Offen: Ebene 15, 30, 45, 60", "Open: floors 15, 30, 45, 60")] as Array[String]),
+		"tiefer Einstieg ohne Siege: nächster und offene davor %s" % [stadt.grosse_bosse_zeilen()])
+	_check(stadt.einstieg_vorschau_text(72).contains(Loc.pick("Großer Boss auf Ebene 75", "great boss on floor 75"))
+		and stadt.einstieg_vorschau_text(75).ends_with(Loc.pick("  Boss auf Ebene 78", "  boss on floor 78")),
+		"Vorschau nennt den großen Boss (%s)" % stadt.einstieg_vorschau_text(72))
+	for id in [&"ahnin", &"koenig", &"schmied"]:
+		gs.grosse_bosse[id] = {"zeit": 1, "level": 1}
+	_check(stadt.grosse_bosse_zeilen().size() == 2 and stadt.grosse_bosse_zeilen()[1] == Loc.pick("Offen: Ebene 60", "Open: floor 60"),
+		"nur noch einer davor offen")
+	for id in GrosseBosse.REIHE:
+		gs.grosse_bosse[id] = {"zeit": 1, "level": 1}
+	_check(stadt.grosse_bosse_zeilen().is_empty(), "alle zehn besiegt: keine Zeile")
+	gs.grosse_bosse = {}
 	gs.tiefste_ebene = 0
 
 

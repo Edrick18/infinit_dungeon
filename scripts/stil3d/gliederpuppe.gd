@@ -1358,8 +1358,27 @@ static func pose_fuer(anim: String, skill: String, form: int, zauber: bool) -> S
 	return pose if _pose_spur(anim, pose) != null else ""
 
 
+## Profilnamen der großen Bosse; Posen, die eine Gestalt ohne eigene POSEN
+## mit ihrer Phasen-Pose spielt.
+const BOSS_PROFIL := "boss_"
+const BOSS_POSE_PHASE := ["woge", "heulen", "ruf", "segen"]
+
+
+## Animationsprofil zu einem Namen: PROFILE, für Gestalten der großen Bosse
+## ("boss_<gestalt>") das PROFIL ihres Bauplans (BossBau).
+static func profil(anim: String) -> Dictionary:
+	if anim.begins_with(BOSS_PROFIL):
+		return BossBau.profil(anim)
+	return PROFILE.get(anim, {})
+
+
 ## Spur einer Pose: String (Name einer Profil-Spur), Dictionary oder null.
 static func _pose_spur(anim: String, pose: String) -> Variant:
+	if anim.begins_with(BOSS_PROFIL):
+		var gestalt := BossBau.posen(anim)
+		if gestalt.has(pose):
+			return gestalt[pose]
+		return "phase" if pose in BOSS_POSE_PHASE and dauer(anim, "phase") > 0.0 else null
 	var eigen: Dictionary = POSEN.get(anim, {})
 	if eigen.has(pose):
 		return eigen[pose]
@@ -1415,13 +1434,13 @@ static func hub_anwenden(fig: Node3D) -> void:
 static func beleben(fig: Node3D, zeit: float, aktion_t := -1.0, treffer_t := -1.0, geht := false,
 		phase_t := -1.0, pose_t := -1.0, pose := "") -> Vector3:
 	var anim := String(fig.get_meta("anim", ""))
-	var profil: Dictionary = PROFILE.get(anim, {})
+	var tabelle := profil(anim)
 	var glieder: Dictionary = fig.get_meta("glieder", {})
 	var spur: Variant = _pose_spur(anim, pose) if pose_t >= 0.0 and not pose.is_empty() else null
 	var wurzel := Vector3.ZERO
 	_hub = Vector3.ZERO
-	for glied_name in profil:
-		var eintrag: Dictionary = profil[glied_name]
+	for glied_name in tabelle:
+		var eintrag: Dictionary = tabelle[glied_name]
 		var grad := _versatz(eintrag, zeit, aktion_t, treffer_t, geht, phase_t)
 		if spur != null:
 			if spur is String:
@@ -1441,7 +1460,7 @@ static func beleben(fig: Node3D, zeit: float, aktion_t := -1.0, treffer_t := -1.
 			g.rotation = (g.get_meta("ruhe") as Vector3) + grad * GRAD
 	if spur is Dictionary:  # Pose-Glieder, die das Profil sonst nicht bewegt
 		for glied_name in spur:
-			if not profil.has(glied_name):
+			if not tabelle.has(glied_name):
 				wurzel = _glied_setzen(glieder, glied_name, _schluessel(spur[glied_name], pose_t), wurzel)
 	return wurzel
 
@@ -1504,9 +1523,9 @@ static func ruhe(fig: Node3D) -> void:
 ## Dauer der Angriffs-Animation eines Profils (längstes Glied).
 static func dauer(anim: String, art := "angriff") -> float:
 	var ende := 0.0
-	var profil: Dictionary = PROFILE.get(anim, {})
-	for glied_name in profil:
-		var eintrag: Dictionary = profil[glied_name]
+	var tabelle := profil(anim)
+	for glied_name in tabelle:
+		var eintrag: Dictionary = tabelle[glied_name]
 		if eintrag.has(art):
 			var keys: Array = eintrag[art]
 			ende = maxf(ende, float(keys[keys.size() - 1][0]))

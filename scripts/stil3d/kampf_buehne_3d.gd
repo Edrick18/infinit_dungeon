@@ -30,6 +30,13 @@ const QUETSCH_DAUER := 0.4
 const GEGNER_GROESSE := 1.32
 const WUCHS_STUFEN: Array[float] = [GEGNER_GROESSE, 1.24, 1.16, 1.08, 1.0]
 const DECKEL_LUFT := 4.0  ## Abstand des Scheitels zum Meldungsfenster
+## Große Bosse füllen den Platz darunter nach ihren Eckpunkten; so viel Luft
+## (Faktor) bleibt fürs Atmen und Wippen.
+const BOSS_LUFT := 1.03
+## So weit (Bildpunkte bei 720 Zeilen) rückt ein großer Boss höchstens nach
+## hinten, damit seine vorderen Füße nicht im Schild stehen (_bosse_heben). In
+## höheren Bildern wird er größer und rückt um die halbe Mehrhöhe weiter.
+const HEBEN_MAX := 40.0
 ## Treffer: jeder Schlag hält die Figur kurz an, ein kritischer länger.
 const HIT_STOP_KURZ := 0.045
 ## Ein fallender Gegner schwillt kurz an, ehe er zerplatzt (Sekunden).
@@ -67,7 +74,10 @@ var _kamera: Camera3D
 ## Schlüssel » {"ph": Control, "fig": Node3D, "basis": Vector3, "lebt": Callable,
 ##             "tot": float, "phase": float, "teile": Array (Meshes ohne Hüllen),
 ##             "blitz_mat", "blitz_tween", "stopp", "quetsch",
-##             "status" (Körperzeichen), "kopf"/"kopf_spalten"/"kopfreihe" (Kopfzeichen)}
+##             "status" (Körperzeichen), "kopf"/"kopf_spalten"/"kopfreihe" (Kopfzeichen),
+##             nur Gestalten großer Bosse: "oben"/"unten" (BossBau.masse),
+##             "heben" und "sohle" (_bosse_heben), "gefolge" (Größenfaktor
+##             eines Begleiters, _gefolge_messen)}
 var _eintraege: Dictionary = {}
 var _fackeln: Array[Node3D] = []
 var _zeit := 0.0
@@ -105,10 +115,15 @@ var _stoss := 0.0
 var _ruck := Vector2.ZERO
 ## Halle (KampfHalle.bauen): Umgebung, Lichter, Siegel, Untergrund.
 var _halle: Dictionary = {}
+var _halle_knoten: Node3D  ## alles aus KampfHalle.bauen (boss_arena tauscht es aus)
+var _grund_stil: Dictionary = {}  ## Stil aus aufbauen(), ohne spätere boss_arena
 var _stil: Dictionary = {}
+var _vignette: CanvasLayer
 var _fackel_faktor := 1.0
 var _boss_schluessel: Variant = null
 var _boss_phase := 0
+## Gleitender Lichtpunkt bei mehreren Boss-Körpern (_boss_spot_folgen).
+var _boss_licht_ort: Variant = null
 var _stimmung_tween: Tween
 var _proben: Array[Node] = []
 ## Ein Schatten-Material für alle Figuren; der Zielring (ein Knoten) wandert
@@ -118,14 +133,15 @@ var _zielring: MeshInstance3D
 var _ziel: Variant = null
 
 
-## stil = BiomStil.fuer(biom) (leer = Wald).
+## stil = BiomStil.fuer(biom) (leer = Wald), beim großen Boss
+## BossArena.stil(…). Kennt die Szene den Boss erst später: boss_arena().
 func aufbauen(stil: Dictionary = {}) -> void:
-	_stil = stil if not stil.is_empty() else BiomStil.fuer(Enums.Biome.FOREST)
-	_halle = KampfHalle.bauen(self, _stil)
-	_fackeln = _halle["fackeln"]
+	_grund_stil = stil if not stil.is_empty() else BiomStil.fuer(Enums.Biome.FOREST)
+	_stil = _grund_stil
+	_halle_bauen()
 	get_viewport().msaa_3d = Viewport.MSAA_4X
 	get_viewport().use_debanding = true  # dunkle Verläufe (Nebel, Lichtinsel) ohne Treppen
-	WeltMaterial.vignette(self, 0.55 + float(_stil.get("vignette_plus", 0.0)))
+	_vignette = WeltMaterial.vignette(self, _vignette_staerke())
 	_fackel_faktor = float(KampfHalle.stimmung(_stil, 0)["fackeln"])
 
 	_kamera = Camera3D.new()
@@ -142,6 +158,45 @@ func aufbauen(stil: Dictionary = {}) -> void:
 	_zielring.visible = false
 	add_child(_zielring)
 	_vorwaermen()
+
+
+## Halle zu _stil unter einem eigenen Knoten; eine ältere weicht vorher
+## (zwei WorldEnvironments gelten nicht zugleich).
+func _halle_bauen() -> void:
+	if is_instance_valid(_halle_knoten):
+		if _stimmung_tween != null and _stimmung_tween.is_valid():
+			_stimmung_tween.kill()  # hält Lichter der alten Halle
+		remove_child(_halle_knoten)
+		_halle_knoten.queue_free()
+	_halle_knoten = Node3D.new()
+	_halle_knoten.name = "Halle"
+	add_child(_halle_knoten)
+	_halle = KampfHalle.bauen(_halle_knoten, _stil)
+	_fackeln = _halle["fackeln"]
+
+
+func _vignette_staerke() -> float:
+	return 0.55 + float(_stil.get("vignette_plus", 0.0))
+
+
+## Arena eines großen Bosses nachträglich setzen (Koop-Gast: der Boss steht
+## erst mit dem ersten Stand des Hosts fest); &"" = zurück zur Biom-Halle.
+## Gleiche ID: nichts zu tun. Figuren und Effekte bleiben stehen.
+func boss_arena(boss_id: StringName) -> void:
+	if _halle.is_empty() or not is_inside_tree():
+		return
+	var neu := BossArena.stil(_grund_stil, boss_id)
+	if StringName(neu.get("boss_id", &"")) == StringName(_stil.get("boss_id", &"")):
+		return
+	_stil = neu
+	_halle_bauen()
+	if not _proben.is_empty():
+		_boss_lichter_vorwaermen()  # das Vorwärmen läuft noch
+	((_vignette.get_child(0) as ColorRect).material as ShaderMaterial).set_shader_parameter("staerke",
+		_vignette_staerke())
+	_fackel_faktor = float(KampfHalle.stimmung(_stil, 0)["fackeln"])
+	if _boss_phase > 0:
+		_stimmung(KampfHalle.stimmung(_stil, _boss_phase), 0.6)
 
 
 ## Shader vorwärmen: Compatibility übersetzt einen Shader erst beim ersten
@@ -177,13 +232,7 @@ func _vorwaermen() -> void:
 	zeichen.scale = Vector3.ONE * 0.001
 	_proben.append(zeichen)
 	_proben.append_array(effekte.vorwaermen(ort))
-	# Boss-Spot und Randlicht ebenso kurz gezählt (Energie 0 zählt nicht, s.
-	# vorwaermen).
-	var boss_spot: SpotLight3D = _halle["boss_spot"]
-	var boss_rand: SpotLight3D = _halle["boss_rand"]
-	for licht: SpotLight3D in [boss_spot, boss_rand]:
-		if licht.light_energy <= 0.0:
-			licht.light_energy = KampfEffekte.VORWAERM_ENERGIE
+	_boss_lichter_vorwaermen()
 	var aufraeumen := create_tween()
 	aufraeumen.tween_interval(0.4)
 	aufraeumen.tween_callback(func() -> void:
@@ -193,8 +242,16 @@ func _vorwaermen() -> void:
 		_proben.clear()
 		effekte.vorwaermen_ende()
 		if _boss_phase == 0:  # Boss-Auftritt hat die Lichter schon übernommen
-			boss_spot.light_energy = 0.0
-			boss_rand.light_energy = 0.0)
+			(_halle["boss_spot"] as SpotLight3D).light_energy = 0.0
+			(_halle["boss_rand"] as SpotLight3D).light_energy = 0.0)
+
+
+## Boss-Spot und Randlicht kurz mitzählen lassen (Energie 0 zählt nicht, s.
+## _vorwaermen).
+func _boss_lichter_vorwaermen() -> void:
+	for licht: SpotLight3D in [_halle["boss_spot"], _halle["boss_rand"]]:
+		if licht.light_energy <= 0.0:
+			licht.light_energy = KampfEffekte.VORWAERM_ENERGIE
 
 
 ## Figur an einen UI-Platzhalter binden. lebt() entscheidet über Verpuffen.
@@ -205,8 +262,10 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 	# Halle, das Randlicht nur die Figuren (KampfHalle.FIGUR_EBENE).
 	for teil in figur.find_children("*", "GeometryInstance3D", true, false):
 		(teil as GeometryInstance3D).layers = KampfHalle.FIGUR_EBENE
-	var hoehe := maxf(0.3, PortraitStudio._umriss(figur).end.y)  # bei Skala 1
-	var koerper := koerper_umriss(figur)
+	# Bei Skala 1; Gestalten großer Bosse nach ihren Eckpunkten.
+	var wahr := BossBau.masse(figur)
+	var hoehe := maxf(0.3, PortraitStudio._umriss(figur).end.y if wahr.is_empty() else float(wahr["hoehe"]))
+	var koerper: AABB = koerper_umriss(figur) if wahr.is_empty() else wahr["koerper"]
 	figur.visible = false  # erst zeigen, wenn der Platzhalter Layout hat
 	# Kontaktschatten: eigener Knoten am Boden (die Figur wippt, schwebt und
 	# dreht sich darüber), so breit wie der Körper.
@@ -227,6 +286,9 @@ func anmelden(schluessel: Variant, platzhalter: Control, figur: Node3D, lebt: Ca
 		"phase": float(absi(hash(str(schluessel))) % 628) / 100.0, "teile": teile, "overlay": vorher,
 		"blitz_mat": null, "blitz_tween": null, "stopp": 0.0, "quetsch": QUETSCH_DAUER,
 		"aktion": -1.0, "treffer_t": -1.0, "phase_t": -1.0, "puls_alt": 1.0}
+	if not wahr.is_empty():
+		_eintraege[schluessel]["oben"] = wahr["oben"]
+		_eintraege[schluessel]["unten"] = wahr["unten"]
 	var gegner := 0
 	for anderer: Dictionary in _eintraege.values():
 		gegner += 0 if anderer.get("held", false) else 1
@@ -270,13 +332,15 @@ func hat(schluessel: Variant) -> bool:
 ## violettes Umgebungslicht, roter Spot auf den Boss — dazu Beben und
 ## zweimaliges Aufglühen. (Eine Kamerafahrt passt nicht: die Figuren stehen
 ## jedes Bild unter ihren UI-Plätzen, nur die Arena würde zoomen.)
+## Mehrere Boss-Körper (Zwillinge): ein Aufruf für einen genügt, die übrigen
+## erkennt die Bühne selbst (_ist_boss_koerper) und lässt sie mit aufglühen.
 func boss_intro(schluessel: Variant) -> void:
 	if not _eintraege.has(schluessel):
 		return
 	_boss_schluessel = schluessel
 	_boss_phase = maxi(_boss_phase, 1)
 	_stimmung(KampfHalle.stimmung(_stil, _boss_phase), 1.3)
-	_aufgluehen(schluessel)
+	_aufgluehen(schluessel, true)
 
 
 ## Boss-Phasenwechsel: kurzer Lichtblitz (Spot und Umgebung schlagen hell-
@@ -288,7 +352,7 @@ func boss_phase(schluessel: Variant, phase: int) -> void:
 	_boss_schluessel = schluessel
 	_boss_phase = maxi(_boss_phase, maxi(2, phase))
 	_eintraege[schluessel]["phase_t"] = 0.0  # Gliederpuppe: Phasen-Pose (nur Optik)
-	_lichtblitz(Color(1.0, 0.8, 0.75), 0.8)
+	_lichtblitz(BossArena.licht(_stil["leit"], 0.3) if _stil.has("leit") else Color(1.0, 0.8, 0.75), 0.8)
 	_aufgluehen(schluessel)
 
 
@@ -310,21 +374,52 @@ func _lichtblitz(farbe: Color, dauer: float) -> void:
 		_stimmung(KampfHalle.stimmung(_stil, _boss_phase), dauer))
 
 
+## Boss-Körper dieses Kampfs: der Boss des Auftritts und jede weitere Figur
+## mit Boss-Schmuck (Meta "boss_koerper": Zwillinge). Arme, Diener und Kokons
+## tragen keinen und fallen wie gewöhnliche Gegner.
+func _ist_boss_koerper(schluessel: Variant) -> bool:
+	if _boss_schluessel == null or not _eintraege.has(schluessel):
+		return false
+	var fig: Variant = _eintraege[schluessel]["fig"]
+	return is_same(schluessel, _boss_schluessel) \
+		or (is_instance_valid(fig) and (fig as Node3D).has_meta(&"boss_koerper"))
+
+
+## Lebende Boss-Körper außer `ohne` (Schlüssel).
+func _lebende_bosse(ohne: Variant = null) -> Array:
+	var liste := []
+	for schluessel in _eintraege:
+		if (ohne == null or not is_same(schluessel, ohne)) and _ist_boss_koerper(schluessel) \
+				and bool(_eintraege[schluessel]["lebt"].call()):
+			liste.append(schluessel)
+	return liste
+
+
 ## Stirbt diese Figur mit der Boss-Inszenierung (statt zu verpuffen)? Dann
-## spielt die Bühne Klang und Effekte selbst, sobald sie fällt.
+## spielt die Bühne Klang und Effekte selbst, sobald sie fällt. Nur der letzte
+## Boss-Körper: solange ein anderer lebt, zerplatzt sie wie jeder Gegner und
+## steht wieder da, sobald sie wieder lebt.
 func stirbt_als_boss(schluessel: Variant) -> bool:
-	return _boss_schluessel != null and is_same(schluessel, _boss_schluessel) and _eintraege.has(schluessel)
+	return _ist_boss_koerper(schluessel) and _lebende_bosse(schluessel).is_empty()
 
 
-## Sekunden, bis der gefallene Boss zerfallen ist (0 = kein Boss, er lebt,
-## oder alles vorbei) — so lange wartet das Ergebnisfenster.
+## Sekunden, bis der gefallene Boss zerfallen ist (0 = kein Boss, einer lebt
+## noch, oder alles vorbei) — so lange wartet das Ergebnisfenster.
 func boss_tod_rest() -> float:
-	if _boss_schluessel == null or not _eintraege.has(_boss_schluessel):
+	if _boss_schluessel == null or not _lebende_bosse().is_empty():
 		return 0.0
-	var e: Dictionary = _eintraege[_boss_schluessel]
-	if e["lebt"].call():
-		return 0.0
-	return maxf(0.0, BOSS_TOD_WANKEN + BOSS_TOD_ZERFALL - float(e.get("abgang", -BOSS_TOD_VORLAUF)))
+	var rest := 0.0
+	for schluessel in _eintraege:
+		if _ist_boss_koerper(schluessel) and not _schon_zerplatzt(_eintraege[schluessel]):
+			rest = maxf(rest, BOSS_TOD_WANKEN + BOSS_TOD_ZERFALL
+				- float(_eintraege[schluessel].get("abgang", -BOSS_TOD_VORLAUF)))
+	return rest
+
+
+## Gefallen, während ein anderer Boss-Körper noch lebte (zerplatzen bzw.
+## Verblassen) — der Boss-Tod holt die Figur nicht zurück.
+func _schon_zerplatzt(e: Dictionary) -> bool:
+	return not e.has("abgang") and (e.has("platz_t") or float(e["tot"]) > 0.0)
 
 
 ## Ein Bild des Boss-Tods; liefert den Zerfall (0 = steht noch, 1 = weg).
@@ -376,6 +471,7 @@ func faehigkeit(schluessel: Variant, skill: String, form: int, zauber: bool) -> 
 ## Zurück zur normalen Hallen-Stimmung (Co-op: neuer Kampf in derselben Szene).
 func stimmung_normal() -> void:
 	_boss_schluessel = null
+	_boss_licht_ort = null
 	_boss_phase = 0
 	_stimmung(KampfHalle.stimmung(_stil, 0), 0.6)
 
@@ -410,25 +506,40 @@ func _stimmung(werte: Dictionary, dauer: float) -> void:
 	_stimmung_tween = t
 
 
-## Beben und zweimaliges Aufglühen des Bosses (Auftritt und Phasen).
-func _aufgluehen(schluessel: Variant) -> void:
+## Beben und zweimaliges Aufglühen des Bosses (Auftritt und Phasen); alle =
+## auch die übrigen Boss-Körper.
+func _aufgluehen(schluessel: Variant, alle := false) -> void:
+	var koerper: Array = [schluessel]
+	if alle:
+		koerper.append_array(_lebende_bosse(schluessel))
 	stoss(2.2)
-	blitz(schluessel, false)
+	for k in koerper:
+		blitz(k, false)
 	var tween := create_tween()
 	tween.tween_interval(0.55)
 	tween.tween_callback(func() -> void:
 		stoss(1.4)
-		blitz(schluessel, false))
+		for k in koerper:
+			blitz(k, false))
 
 
-## Körpermitte einer Figur in der Welt (Ziel für Effekte und Projektile).
+## Körpermitte einer Figur in der Welt (Ziel für Effekte und Projektile), null
+## für verschwundene Gefallene. Wer gerade aufsteht oder erst erscheint, lebt
+## schon, ist aber noch nicht zu sehen: Für ihn gilt sein Platz in Ruhe.
 func figur_mitte(schluessel: Variant) -> Variant:
 	if not _eintraege.has(schluessel):
 		return null
-	var figur: Node3D = _eintraege[schluessel]["fig"]
-	if not figur.visible:
+	var e: Dictionary = _eintraege[schluessel]
+	var figur: Node3D = e["fig"]
+	if figur.visible:
+		return figur.global_position + Vector3(0, float(e["hoehe"]) * figur.scale.y * 0.5, 0)
+	if not bool(e["lebt"].call()):
 		return null
-	return figur.global_position + Vector3(0, float(_eintraege[schluessel]["hoehe"]) * figur.scale.y * 0.5, 0)
+	var ruhe := _ruhelage(e, true)
+	if ruhe.is_empty():
+		return null
+	var hoch := float(figur.get_meta("schwebt", 0.0)) + float(e["hoehe"]) * (e["basis"] as Vector3).y * 0.5
+	return (ruhe[0] as Vector3) + Vector3(0, hoch * float(ruhe[1]), 0)
 
 
 ## Treffer: Figur weicht kurz von der Kamera weg (klingt in ~0.25 s ab) und
@@ -1188,7 +1299,7 @@ func _process(delta: float) -> void:
 		var lebendig: bool = e["lebt"].call()
 		var wanken := 0.0
 		var schwellen := 1.0
-		if not lebendig and (e.has("abgang") or stirbt_als_boss(schluessel)):
+		if not lebendig and (e.has("abgang") or (not _schon_zerplatzt(e) and stirbt_als_boss(schluessel))):
 			e["tot"] = _boss_tod_takt(schluessel, e, figur, delta)
 			# Wanken: schwillt an, solange der Boss noch steht, und legt sich im Zerfall.
 			var t := float(e["abgang"])
@@ -1197,6 +1308,8 @@ func _process(delta: float) -> void:
 		elif held or not KampfLeben.bewegt:
 			e["tot"] = 0.0 if lebendig else minf(1.0, float(e["tot"]) + delta * 3.0)
 			e.erase("abgang")
+			if lebendig:
+				e.erase("platz_t")
 		else:
 			# Ein gefallener Gegner bleibt stehen, bis zerplatzen() ihn holt: Er
 			# schwillt an, zittert und ist dann auf einen Schlag weg.
@@ -1314,7 +1427,7 @@ func _grund_skala(e: Dictionary, figur: Node3D, rect: Rect2, mit_rahmen: bool, w
 	var halb_fov := tan(deg_to_rad(FOV * 0.5))
 	var kamera_pos := _kamera.global_position
 	var blick := -_kamera.global_transform.basis.z
-	var fuss := Vector2(rect.get_center().x, rect.end.y)
+	var fuss := Vector2(rect.get_center().x, rect.end.y - float(e.get("heben", 0.0)))
 	var o := _kamera.project_ray_origin(fuss)
 	var n := _kamera.project_ray_normal(fuss)
 	if n.y > -0.001:
@@ -1323,6 +1436,7 @@ func _grund_skala(e: Dictionary, figur: Node3D, rect: Rect2, mit_rahmen: bool, w
 	var tiefe := (boden - kamera_pos).dot(blick)
 	var welt_pro_px := 2.0 * tiefe * halb_fov / bild_h
 	var skala := rect.size.y * welt_pro_px * (1.0 if e.get("held", false) else wuchs)
+	var gross: bool = e.has("oben")  # Gestalt eines großen Bosses: perspektivisch genau
 	# Deckel: Riesen (Bosse, Golems) ragen nie unter das Meldungsfenster —
 	# gemessen an der ins Bild projizierten Höhe samt Eigengröße der Figur.
 	if deckel != null and is_instance_valid(deckel):
@@ -1330,11 +1444,133 @@ func _grund_skala(e: Dictionary, figur: Node3D, rect: Rect2, mit_rahmen: bool, w
 		var basis: Vector3 = e["basis"]
 		var oben := (float(e["hoehe"]) + float(figur.get_meta("schwebt", 0.0))) * skala * basis.y
 		var figur_px := fuss.y - _kamera.unproject_position(boden + Vector3(0, oben, 0)).y
-		if platz_px > 24.0 and figur_px > platz_px:
+		if platz_px > 24.0 and gross:
+			skala = minf(skala, _skala_bis(e, figur, boden, "oben", fuss.y - platz_px))
+		elif platz_px > 24.0 and figur_px > platz_px:
 			skala *= platz_px / figur_px
 	if mit_rahmen and rahmen_oben > 0.0:
-		skala *= _rahmen_faktor(e, figur, boden, fuss.y, skala)
+		if not gross:
+			skala *= _rahmen_faktor(e, figur, boden, fuss.y, skala)
+		elif fuss.y - rahmen_oben - RAHMEN_LUFT >= 24.0:
+			skala = minf(skala, _skala_bis(e, figur, boden, "oben", rahmen_oben + RAHMEN_LUFT))
+	if e.has("sohle"):
+		skala = minf(skala, _skala_bis(e, figur, boden, "unten", rect.end.y + float(e["sohle"])))
+	if e.has("gefolge"):
+		skala *= float(e["gefolge"])
 	return [boden, skala]
+
+
+## Größte Skala, mit der die Gestalt eines großen Bosses unter der Bildzeile
+## zeile_px bleibt (kante "oben") bzw. über ihr ("unten"), perspektivisch genau
+## aus ihren äußersten Eckpunkten (BossBau.masse) samt Drehung und Schweben.
+func _skala_bis(e: Dictionary, figur: Node3D, boden: Vector3, kante: String, zeile_px: float) -> float:
+	var sicht := _kamera.global_transform.basis
+	var zeile := (1.0 - 2.0 * zeile_px / get_viewport().get_visible_rect().size.y) * tan(deg_to_rad(FOV * 0.5))
+	# Ebene durch Kamera (samt Beben) und Bildzeile: Punkte mit Abstand > 0
+	# lägen jenseits.
+	var ebene := (sicht.y + sicht.z * zeile) * (1.0 if kante == "oben" else -1.0)
+	var frei := -(boden - _kamera.get_camera_transform().origin).dot(ebene)
+	var stand := _ruhe_basis(e, figur, boden, 1.0)
+	var schweben := Vector3(0, float(figur.get_meta("schwebt", 0.0)), 0)
+	var weit := 0.0
+	for p: Vector3 in e[kante]:
+		weit = maxf(weit, (stand * p + schweben).dot(ebene))
+	if weit <= 0.0 or frei <= 0.0:
+		return INF
+	return frei / (weit * (BOSS_LUFT if kante == "oben" else 1.0))
+
+
+## Drehung und Größe, mit der eine Gegnerfigur in Ruhe an ihrem Platz steht.
+func _ruhe_basis(e: Dictionary, figur: Node3D, boden: Vector3, skala: float) -> Basis:
+	var kamera_pos := _kamera.global_position
+	var seite := -1.0 if boden.x > 0.0 else 1.0
+	var drehung := deg_to_rad(float(figur.get_meta("drehung", 0.0))) * seite
+	var gier := atan2(kamera_pos.x - boden.x, kamera_pos.z - boden.z) + drehung
+	var basis: Vector3 = e["basis"]
+	return Basis.from_euler(Vector3(0.0, gier, 0.0)) * Basis.from_scale(basis * skala)
+
+
+## [Fußpunkt, Skala] einer Figur in Ruhe, ohne Letterbox; leer, solange sie
+## keinen Platz hat. mit_breite: samt Verkleinern in einer zu engen Reihe.
+func _ruhelage(e: Dictionary, mit_breite: bool) -> Array:
+	if not is_instance_valid(e["ph"]) or not is_instance_valid(e["fig"]):
+		return []
+	var ph: Control = e["ph"]
+	if not ph.is_visible_in_tree() or ph.size.y < 2.0:
+		return []
+	var mitte := ph.get_global_transform() * (ph.size * 0.5)
+	var grund := _grund_skala(e, e["fig"], Rect2(mitte - ph.size * 0.5, ph.size), false, _wuchs)
+	if mit_breite and _eng and not grund.is_empty() and ph.has_meta(&"max_breite"):
+		var f := _breiten_faktoren(e, e["fig"], grund[0], grund[1], float(ph.get_meta(&"max_breite")))
+		grund[1] = float(grund[1]) * minf(f.x, f.y)
+	return grund
+
+
+## Oberster und unterster Punkt einer Gestalt großer Bosse im Bild (Bild-y, in
+## Ruhe); ZERO, solange sie keinen Platz hat.
+func _sicht(e: Dictionary, mit_breite: bool) -> Vector2:
+	var grund := _ruhelage(e, mit_breite)
+	if grund.is_empty():
+		return Vector2.ZERO
+	var boden: Vector3 = grund[0]
+	var stand := _ruhe_basis(e, e["fig"], boden, float(grund[1]))
+	var oben := INF
+	var unten := -INF
+	for p: Vector3 in e["oben"]:
+		oben = minf(oben, _kamera.unproject_position(boden + stand * p).y)
+	for p: Vector3 in e["unten"]:
+		unten = maxf(unten, _kamera.unproject_position(boden + stand * p).y)
+	return Vector2(oben, unten)
+
+
+## Was vor dem Fußpunkt steht (Beine, Trümmer), liegt im Bild tiefer als er.
+## Reicht es bei einem großen Boss bis ins Schild (Meta &"luft" am Platzhalter:
+## Bildpunkte bis dorthin), rückt die Figur nach hinten ("heben"). Genügt das
+## nicht (hohe Fenster), begrenzt "sohle" ihre Größe (_grund_skala). Begleiter
+## stehen vorn, für sie gilt nur "sohle".
+func _bosse_heben() -> void:
+	var weit := HEBEN_MAX + maxf(0.0, get_viewport().get_visible_rect().size.y - 720.0) * 0.5
+	for e: Dictionary in _eintraege.values():
+		if not e.has("oben") or not is_instance_valid(e["fig"]) or not is_instance_valid(e["ph"]) \
+				or not (e["ph"] as Control).has_meta(&"luft"):
+			continue
+		var ph: Control = e["ph"]
+		var luft := float(ph.get_meta(&"luft"))
+		var schild := (ph.get_global_transform() * (ph.size * 0.5)).y + ph.size.y * 0.5 + luft
+		e["heben"] = 0.0
+		e.erase("sohle")
+		for i in (0 if BossBau.gefolge_anteil(e["fig"]) > 0.0 else 6):
+			# Weiter hinten ist unter dem Meldungsfenster weniger Platz: Die Figur
+			# wird dabei auch kleiner, der nächste Schritt darf zurückgehen.
+			var neu := clampf(float(e["heben"]) + _sicht(e, true).y - schild, 0.0, weit)
+			if absf(neu - float(e["heben"])) < 0.5:
+				break
+			e["heben"] = neu
+		e["sohle"] = luft
+
+
+## Begleiter eines großen Bosses (BossBau.GEFOLGE) stehen höchstens so hoch im
+## Bild wie ihr Anteil an seinem Körper: Ihn begrenzen das Meldungsfenster und
+## in einer engen Reihe seine Breite, sie nicht. Ohne Boss-Körper auf der Bühne
+## bleibt der letzte Faktor.
+func _gefolge_messen() -> void:
+	var boss_px := 0.0
+	var gefolge: Array[Dictionary] = []
+	for e: Dictionary in _eintraege.values():
+		if not e.has("oben") or not is_instance_valid(e["fig"]):
+			continue
+		if BossBau.gefolge_anteil(e["fig"]) > 0.0:
+			gefolge.append(e)
+		else:
+			var sicht := _sicht(e, true)
+			boss_px = maxf(boss_px, sicht.y - sicht.x)
+	if boss_px <= 0.0:
+		return
+	for e in gefolge:
+		e["gefolge"] = 1.0
+		var sicht := _sicht(e, false)
+		if sicht.y > sicht.x:
+			e["gefolge"] = minf(1.0, boss_px * BossBau.gefolge_anteil(e["fig"]) / (sicht.y - sicht.x))
 
 
 ## Passt die Gegnerreihe (Platzhalter mit Meta &"max_breite", KampfUi) nicht
@@ -1360,15 +1596,27 @@ func _reihe_eng() -> bool:
 			abdruck.append(c.is_visible_in_tree())
 	if abdruck != _eng_abdruck:
 		_eng_abdruck = abdruck
+		# Gemessen wird ohne Kamerabeben: Das Ergebnis gilt bis zur nächsten
+		# Änderung der Reihe, nicht nur für dieses Bild.
+		var beben := Vector2(_kamera.h_offset, _kamera.v_offset)
+		_kamera.h_offset = 0.0
+		_kamera.v_offset = 0.0
 		# Größte Vergrößerung, mit der die Reihe noch passt. Passt sie auch
 		# ungewachsen nicht, begrenzt _breite_im_bild jede Figur einzeln.
 		for stufe in WUCHS_STUFEN:
 			_wuchs = stufe
+			_eng = false
+			_bosse_heben()
+			_gefolge_messen()
 			_eng = bool(reihe_messung()["eng"])
 			if not _eng:
 				break
 		if _eng:
 			_wuchs = GEGNER_GROESSE
+			_bosse_heben()
+			_gefolge_messen()
+		_kamera.h_offset = beben.x
+		_kamera.v_offset = beben.y
 	return _eng
 
 
@@ -1414,12 +1662,7 @@ func reihe_messung() -> Dictionary:
 ## Ohne Puls/Squash — Ausfallschritt und Treffer-Federn bleiben wie gehabt.
 func _umriss_x(e: Dictionary, figur: Node3D, boden: Vector3, skala: float) -> Vector3:
 	var box: AABB = e["koerper"]
-	var kamera_pos := _kamera.global_position
-	var seite := -1.0 if boden.x > 0.0 else 1.0
-	var drehung := deg_to_rad(float(figur.get_meta("drehung", 0.0))) * seite
-	var gier := atan2(kamera_pos.x - boden.x, kamera_pos.z - boden.z) + drehung
-	var basis: Vector3 = e["basis"]
-	var t := Transform3D(Basis.from_euler(Vector3(0.0, gier, 0.0)) * Basis.from_scale(basis * skala), boden)
+	var t := Transform3D(_ruhe_basis(e, figur, boden, skala), boden)
 	var m := box.get_center()
 	var fuss_x := _kamera.unproject_position(boden).x
 	var links := fuss_x
@@ -1567,10 +1810,14 @@ func _glieder_beleben(e: Dictionary, figur: Node3D, puls: float, delta: float) -
 
 ## Der rote Boss-Spot (Boden um den Boss) und das rote Randlicht (von hinten
 ## auf die Figur) folgen der Boss-Figur (sie steht jedes Bild unter ihrem
-## UI-Platz); fällt der Boss, erlöschen beide.
+## UI-Platz); fällt der Boss, erlöschen beide. Bei mehreren Boss-Körpern
+## stehen sie zwischen den lebenden und gleiten zum letzten.
 func _boss_spot_folgen(delta: float) -> void:
 	if _boss_schluessel == null or _halle.is_empty():
 		return
+	var lebende := _lebende_bosse()
+	if not lebende.is_empty() and not lebende.any(func(k: Variant) -> bool: return is_same(k, _boss_schluessel)):
+		_boss_schluessel = lebende[0]
 	var spot: SpotLight3D = _halle["boss_spot"]
 	var rand: SpotLight3D = _halle["boss_rand"]
 	if not _eintraege.has(_boss_schluessel):
@@ -1584,6 +1831,16 @@ func _boss_spot_folgen(delta: float) -> void:
 		rand.light_energy = maxf(0.0, rand.light_energy - delta * 8.0)
 		return
 	var fuss := figur.global_position
+	if lebende.size() > 1:
+		fuss = Vector3.ZERO
+		for k in lebende:
+			fuss += (_eintraege[k]["fig"] as Node3D).global_position / float(lebende.size())
+		if _boss_licht_ort == null:
+			_boss_licht_ort = fuss
+	if _boss_licht_ort != null:
+		fuss = (_boss_licht_ort as Vector3).lerp(fuss, 1.0 - exp(-delta * 5.0))
+		_boss_licht_ort = fuss
+	spot.spot_angle = KampfHalle.BOSS_SPOT_WINKEL * (1.5 if lebende.size() > 1 else 1.0)
 	spot.look_at_from_position(fuss + Vector3(0, 9.0, 3.5), fuss + Vector3(0, 0.5, 0))
 	# Randlicht schräg von hinten oben (Kicker): trifft Flanken und Oberseiten,
 	# nie die Vorderseite — Höhe nach der sichtbaren Figurhöhe.

@@ -497,6 +497,9 @@ func _test_im_portal() -> void:
 	_check(state.current_run["boss_zaehlt"] == false and state.serie_nach_abstieg() == 2, "auch das Merkfeld der Serie sagt nein")
 	_check(state.chronik_wert("bosse") == bosse + 1 and state.chronik_wert("hoechste_stufe") == EnemyFactory.boss_stufe(karte, 2),
 		"in der Chronik zählt er, mit seiner Stufe (%d)" % state.chronik_wert("hoechste_stufe"))
+	var gold: int = state.gold
+	_check(state.boss_besiegt(14) == {"erstsieg": {}} and state.grosse_bosse.is_empty() and state.gold == gold,
+		"in einer Portal-Karte gibt es keinen ersten Sieg über einen großen Boss")
 	var ohne_bilanz: Dictionary = state._run_to_dict(state.current_run["stapel"][0])
 	var stapel_soll: Dictionary = JSON.parse_string(stapel_vorher)
 	ohne_bilanz.erase("bilanz")

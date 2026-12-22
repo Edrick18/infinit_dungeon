@@ -171,6 +171,11 @@ var rolle: StringName = &""
 var merkmal_verbraucht := {}
 ## Boss-Besonderheit (BossBesonderheiten.gd), leer ohne.
 var boss_besonderheit: StringName = &""
+## Großer Boss mit eigener Kampfregel (GrosseBosse.BOSSE), sonst leer.
+var grosser_boss: StringName = &""
+## Eigene Gestalt aus BossBau (Boss, Diener, Arm, Kokon …), leer = Figur des
+## Grundtyps. Geht als "bfig" an Koop-Gäste.
+var boss_figur: StringName = &""
 ## Boss-Aufstieg (EnemyFactory.AUFSTIEGE): zusätzliche Stärken ab Kartenstufe 50.
 var boss_aufstiege: Array[StringName] = []
 ## Faktor auf alle MP-Kosten (Sonderregel Manaflut) — setzt die Kampfszene.

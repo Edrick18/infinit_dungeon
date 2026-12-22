@@ -188,10 +188,11 @@ static func wuerfeln(card: DungeonCard, rng: RandomNumberGenerator) -> void:
 ## der nächsten Tiefe kommt eine neue. Nur Regeln mit erreichter Mindeststufe
 ## und keine, die die Karte schon trägt. Im Haupt-Dungeon zählt die Stufe zu
 ## Beginn der Tiefe, damit die Regel in ihr nicht wechselt.
-## "" = keine (Tiefe 0 oder noch keine Regel freigeschaltet).
+## "" = keine (Tiefe 0, noch keine Regel freigeschaltet oder die Ebene eines
+## großen Bosses mit Namen: der bringt seine eigene Regel mit).
 static func tiefen_regel_fuer(card: DungeonCard, ebene: int) -> StringName:
 	var tiefe := DungeonGenerator.tiefe(ebene)
-	if card == null or tiefe < 1:
+	if card == null or tiefe < 1 or GrosseBosse.auf_karte(card, ebene) != &"":
 		return &""
 	var stufe := HauptDungeon.stufe(tiefe * DungeonGenerator.TIEFE_ALLE) if card.haupt_ebene >= 0 \
 		else DungeonGenerator.gegner_stufe(card, ebene)

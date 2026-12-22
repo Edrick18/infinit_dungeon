@@ -1870,7 +1870,8 @@ func _show_completion() -> void:
 		return
 
 	box.add_child(Bildschirm.fenster_titel(Loc.pick("Rastlager", "Rest camp")))
-	_fenster_zeile(box, Loc.pick("Boss der Ebene %d besiegt.", "Boss of floor %d defeated.") % (floor_index + 1))
+	_fenster_zeile(box, DungeonGenerator.boss_besiegt_text(floor_index,
+		GameState.coop_guest_run or GameState.grosse_bosse.has(GrosseBosse.auf_ebene(floor_index))))
 	if GameState.current_run.get("neuer_rekord", false):
 		_fenster_zeile(box, Loc.pick("Neuer tiefster Boss.", "New deepest boss.")) \
 			.add_theme_color_override("font_color", UiTheme.GUT)

@@ -446,15 +446,16 @@ func _portal() -> void:
 	_einstieg_zeigen()
 
 
-## Einstiegsfenster: tiefster Boss, letzter Lauf, darunter der Start-Knopf mit
-## der gewählten Ebene. A/D auf ihm (oder ‹ ›) geht einen Abschnitt weiter, die
-## beiden Knöpfe darunter springen an die Enden. Ohne besiegten Boss gibt es
-## nur Ebene 1. Der letzte Lauf steht in einer Scroll-Liste: Bei großer
-## Oberfläche bleiben die Knöpfe im Bild.
+## Einstiegsfenster: tiefster Boss, offene große Bosse, letzter Lauf, darunter
+## der Start-Knopf mit der gewählten Ebene. A/D auf ihm (oder ‹ ›) geht einen
+## Abschnitt weiter, die beiden Knöpfe darunter springen an die Enden. Ohne
+## besiegten Boss gibt es nur Ebene 1. Die Zeilen stehen in einer Scroll-Liste:
+## Bei großer Oberfläche bleiben die Knöpfe im Bild.
 func _einstieg_zeigen() -> void:
 	var tiefste := GameState.tiefste_ebene
 	var zeilen: Array[String] = [Loc.pick("Noch kein Boss besiegt.", "No boss defeated yet.") if tiefste <= 0
 		else Loc.pick("Tiefster besiegter Boss: Ebene %d", "Deepest boss defeated: floor %d") % tiefste]
+	zeilen.append_array(grosse_bosse_zeilen())
 	zeilen.append_array(portal_zeilen())
 	var box := wahl_zeigen(ort_name(&"portal"), [[einstieg_knopf_text(0), _einstieg_starten]], zeilen)
 	var liste := Bildschirm.liste_einbauen(box)
@@ -541,13 +542,18 @@ static func einstieg_knopf_text(ebene: int) -> String:
 	return Loc.pick("Betreten ab Ebene %d", "Enter from floor %d") % (ebene + 1)
 
 
-## „Gegnerstufe 19 · Party-Schnitt 17 · Boss auf Ebene 30“ zu einem Einstieg.
-## Die Stufe ist die der Ebene selbst, wie später im Dungeon (dunkle Ebene: +1).
+## „Gegnerstufe 19 · Party-Schnitt 17 · Großer Boss auf Ebene 30“ zu einem
+## Einstieg. Die Stufe ist die der Ebene selbst, wie später im Dungeon (dunkle
+## Ebene: +1).
 static func einstieg_vorschau_text(ebene: int) -> String:
-	return Loc.pick("Gegnerstufe %d  ·  Party-Schnitt %d  ·  Boss auf Ebene %d",
-		"Enemy tier %d  ·  party average %d  ·  boss on floor %d") % [
+	var boss := ebene + DungeonGenerator.BOSS_ALLE
+	var ziel := (Loc.pick("Großer Boss auf Ebene %d", "great boss on floor %d")
+		if DungeonGenerator.ist_grosser_boss(boss - 1)
+		else Loc.pick("Boss auf Ebene %d", "boss on floor %d")) % boss
+	return Loc.pick("Gegnerstufe %d  ·  Party-Schnitt %d  ·  %s",
+		"Enemy tier %d  ·  party average %d  ·  %s") % [
 		DungeonGenerator.gegner_stufe(HauptDungeon.karte_fuer(ebene), ebene),
-		GameState.average_party_level(), ebene + DungeonGenerator.BOSS_ALLE]
+		GameState.average_party_level(), ziel]
 
 
 func _einstieg_starten() -> void:
@@ -557,6 +563,24 @@ func _einstieg_starten() -> void:
 		return
 	GameState.start_run(einstieg_ebene)
 	_wechseln(DUNGEON_SCENE, &"portal")
+
+
+## Offene große Bosse mit Namen: der nächste, darunter die Ebenen der offenen
+## vor dem tiefsten Einstieg („Offen: Ebene 15, 30“). Leer, wenn alle zehn
+## besiegt sind.
+static func grosse_bosse_zeilen() -> Array[String]:
+	var zeilen: Array[String] = []
+	var id := GameState.naechster_grosser_boss()
+	if id == &"":
+		return zeilen
+	zeilen.append(Loc.pick("Nächster großer Boss: Ebene %d · %s", "Next great boss: floor %d · %s")
+		% [int(GrosseBosse.BOSSE[id]["ebene"]) + 1, GrosseBosse.anzeige_name(id)])
+	var davor := GameState.offene_grosse_bosse_davor()
+	if not davor.is_empty():
+		zeilen.append((Loc.pick("Offen: Ebene %s", "Open: floor %s") if davor.size() == 1
+			else Loc.pick("Offen: Ebene %s", "Open: floors %s"))
+			% ", ".join(davor.map(func(ebene: int) -> String: return str(ebene))))
+	return zeilen
 
 
 ## Zeilen zum letzten Lauf mit Ausgang und Bilanz (leer, wenn es noch keinen

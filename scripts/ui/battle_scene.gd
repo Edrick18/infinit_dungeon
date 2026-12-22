@@ -84,6 +84,11 @@ var _weiter_gehalten := false
 ## einen Befehl bestätigen noch „Weiter“ auslösen.
 var _bestaetigen_gesperrt_bis := 0
 const BESTAETIGEN_SPERRE_MS := 250
+## Auftritt eines großen Bosses (GrosseBosse): Solange er läuft, wartet das
+## eigene Befehlsmenü. Gäste im Co-op warten nicht mit.
+signal auftritt_fertig
+var _auftritt_laeuft := false
+var _auftritt_banner: Control
 ## Lesepausen dieses Kampfs: alle und die davon abgekürzten (Selftest).
 var _pausen := {"alle": 0, "gekuerzt": 0}
 
@@ -180,7 +185,11 @@ func _ready() -> void:
 		rng.seed = card.seed
 		foes = EnemyFactory.make_encounter(card, rng)
 	_fighting_party = party
-	battle.log_line.connect(_on_log)
+	# Was die Regel eines großen Bosses beim Start meldet, kommt nach der
+	# Auftrittsmeldung ins Log.
+	var start_zeilen: Array[String] = []
+	var merken := func(text: String) -> void: start_zeilen.append(text)
+	battle.log_line.connect(merken)
 	battle.battle_ended.connect(_on_battle_ended)
 	battle.battle_fled.connect(_on_battle_fled)
 	battle.combatant_added.connect(_on_combatant_added)
@@ -190,6 +199,8 @@ func _ready() -> void:
 	battle.eigenheit_gekontert.connect(_eigenheit_entdecken)
 	battle.effekt.connect(func(daten: Dictionary) -> void: _fx_puffer.append(daten))
 	battle.start(party, foes)
+	battle.log_line.disconnect(merken)
+	battle.log_line.connect(_on_log)
 	battle.ueberraschung = int(_dungeon_context.get("ueberraschung", Battle.KEINE_UEBERRASCHUNG))
 
 	# Co-op: stabile Netz-IDs für den Kampf-Sync + Gast-Nachrichten abonnieren.
@@ -202,12 +213,14 @@ func _ready() -> void:
 		Net.guest_left.connect(_on_guest_left)
 
 	for enemy in foes:
-		_enemy_row.add_child(_make_enemy_panel(enemy))
+		_gegner_einreihen(enemy)
 	for member in party:
 		_party_row.add_child(_make_party_panel(member))
 
 	_refresh_all()
 	_on_log(KampfUi.auftritt_meldung(foes.map(func(f: Combatant) -> String: return f.display_name)))
+	for zeile in start_zeilen:
+		_on_log(zeile)
 	if not _blessing_note.is_empty():
 		_on_log(_blessing_note)
 	var karte := _regel_karte()
@@ -232,7 +245,14 @@ func _ready() -> void:
 	elif battle.ueberraschung == Battle.HINTERHALT:
 		KampfUi.banner(self, Loc.pick("Hinterhalt!", "Ambush!"), UiTheme.ACCENT,
 			&"hinterhalt", KampfUi.BANNER_KLANG_NACH)
+	# Großer Boss: Die Befehlsphase beginnt nach seinem Auftritt. Mit Gästen
+	# beginnt sie sofort (sie wählen an ihrem Bildschirm), nur das eigene Menü
+	# wartet (_show_next_local).
+	if _auftritt_laeuft and _coop_fighters.is_empty():
+		await auftritt_fertig
 	_begin_command_phase()
+	if _auftritt_laeuft:
+		await auftritt_fertig
 
 	# Onboarding: die Kommandophase beim allerersten Kampf erklären.
 	if GameState.first_time("kampf"):
@@ -302,6 +322,8 @@ func _show_next_local() -> void:
 	if battle.is_over or _resolving:
 		return
 	if not _pending_local.is_empty():
+		if _auftritt_laeuft:
+			return  # das Menü öffnet _auftritt_beenden
 		Sfx.play(&"zug")
 		_show_actions(_pending_local[0])
 		return
@@ -449,9 +471,15 @@ func _resolve_round() -> void:
 		_refresh_all()
 		_broadcast_state()
 		_broadcast_plans()
-		if battle.round_pending():
+		if battle.round_pending() and battle.regel == null:
 			break  # Runde abgearbeitet » neue Kommandophase
+		# Mit Boss-Regel läuft die Schleife noch einmal: next_turn(true) ruft ihr
+		# Rundenende, dessen Effekte und Zahlen vor der Befehlsphase kommen.
 	_active = null
+	if battle.regel != null and is_inside_tree():
+		# Stand nach dem Rundenende, auch wenn es den Kampf beendet hat.
+		_refresh_all()
+		_broadcast_state()
 	if not battle.is_over:
 		battle.runden_schutz_aufheben()
 	if not battle.is_over and is_inside_tree():
@@ -488,6 +516,11 @@ func _pause_abkuerzbar() -> bool:
 ## Bestätigen-Taste außerhalb der Menüs. Läuft vor der GUI und vor dem
 ## Fokus-Netz (das den Druck sonst für einen Knopf verbrauchen würde).
 func _input(event: InputEvent) -> void:
+	if _auftritt_laeuft:
+		if KampfUi.auftritt_abbruch(event):
+			get_viewport().set_input_as_handled()
+			_auftritt_beenden()
+		return
 	if event.is_action_released(&"ui_accept"):
 		_weiter_gehalten = false
 		return
@@ -774,7 +807,20 @@ func _unit_data(combatant: Combatant, side: String) -> Dictionary:
 		"sh": int(combatant.get_status(Enums.Status.SHIELD).get("potency", 0)),
 		# Standfestigkeit (nur Bosse, sonst stand_max 0).
 		"stand": _stand_jetzt(combatant), "stand_max": combatant.stand_max,
-		"taumelt": _taumelt_jetzt(combatant)}
+		"taumelt": _taumelt_jetzt(combatant),
+		# Große Bosse: ID (auch am zweiten Körper), Gestalt und Regelzustand.
+		# Dazu Aufladen und Abwehr.
+		# Nur Kennungen und Zahlen: Den Text baut der Gast in seiner Sprache.
+		"gboss": String(_grosser_boss_von(combatant)), "bfig": String(combatant.boss_figur),
+		"regel": KampfUi.regel_lesen(_regel_jetzt(combatant)), "laedt": combatant.charge_active,
+		"abwehr": {} if combatant.is_player else abwehr_zahlen(combatant),
+		# Platz neben einem großen Boss (KampfUi.gegner_einreihen), 0 = keiner.
+		"seite": _seite_von(combatant)}
+
+
+func _seite_von(combatant: Combatant) -> int:
+	var panel: Variant = _enemy_buttons.get(combatant)
+	return int((panel as Control).get_meta(&"seite", 0)) if is_instance_valid(panel) else 0
 
 
 func _broadcast_plans() -> void:
@@ -1264,10 +1310,10 @@ func _begin_target_selection(skill: Skill) -> void:
 	_set_enemy_buttons_enabled(true)
 	_show_target_previews()
 	# Tastatur: das zuletzt gewählte Ziel fokussieren, sonst das erste lebende
-	# (Pfeile wechseln, Enter wählt).
+	# von links (Pfeile wechseln, Enter wählt).
 	var first: Button = null
 	var gemerkt: Button = null
-	for enemy in _enemy_buttons:
+	for enemy in _gegner_von_links():
 		if not enemy.is_alive():
 			continue
 		if first == null:
@@ -1275,6 +1321,16 @@ func _begin_target_selection(skill: Skill) -> void:
 		if enemy == _gemerkt("gegner"):
 			gemerkt = _enemy_buttons[enemy]
 	KampfUi.start_fokus([gemerkt, first, cancel])
+
+
+## Gegner in der Reihenfolge ihrer Felder. battle.enemies kann anders sortiert
+## sein: Dort steht ein großer Boss vorn, im Bild in der Mitte.
+func _gegner_von_links() -> Array[Combatant]:
+	var liste: Array[Combatant] = []
+	liste.assign(_enemy_buttons.keys())
+	liste.sort_custom(func(a: Combatant, b: Combatant) -> bool:
+		return (_enemy_buttons[a] as Button).get_index() < (_enemy_buttons[b] as Button).get_index())
+	return liste
 
 
 func _on_enemy_clicked(enemy: Combatant) -> void:
@@ -1535,6 +1591,7 @@ func _ziel_zeigen() -> void:
 # --- Kampfende --------------------------------------------------------------
 
 func _on_battle_ended(victory: bool) -> void:
+	_auftritt_beenden()  # Co-op: Ein Hinterhalt kann unter dem Banner enden
 	# Das Fenster erscheint mitten in der Runde: Wer Pausen wegdrückt, soll
 	# mit dem nächsten Druck nicht „Weiter“ auslösen.
 	if _pause_abkuerzbar():
@@ -1581,19 +1638,19 @@ func _on_battle_ended(victory: bool) -> void:
 		# Gegnerstufe der Ebene (endlose Ebenen): Darauf würfelt die Beute, und
 		# daran hängen die Boss-Aufträge und ob ein Boss zählt.
 		var tier := DungeonGenerator.gegner_stufe(karte, ebene)
-		# Jagd-Aufträge des Händlers zählen jeden echten Kill mit.
-		var kill_count := 0
+		# Jagd-Aufträge des Händlers zählen jeden echten Kill mit. Zwei Körper
+		# eines großen Bosses (Zwillinge) sind ein Sieg.
+		var gezaehlte: Array[Combatant] = []
 		for foe in battle.enemies:
-			if not foe.is_summon:
-				kill_count += 1
-		GameState.note_kills(kill_count)
-		for foe in battle.enemies:
-			if not foe.is_summon:
-				GameState.record_kill(foe.archetype_id)
+			if not foe.is_summon and not _zweiter_boss_koerper(foe):
+				gezaehlte.append(foe)
+		GameState.note_kills(gezaehlte.size())
+		for foe in gezaehlte:
+			GameState.record_kill(foe.archetype_id)
 		# Händler-Aufträge mit Bezug zum Bestiarium (Grundtyp, Elite-Merkmal, Boss).
 		var gefallene: Array = []
-		for foe in battle.enemies:
-			if not foe.is_summon and not foe.is_alive():
+		for foe in gezaehlte:
+			if not foe.is_alive():
 				gefallene.append(foe)
 		MerchantOrders.kampf_zaehlen(GameState.merchant_orders, gefallene,
 			bool(_dungeon_context["is_boss"]), karte, tier)
@@ -1625,7 +1682,11 @@ func _on_battle_ended(victory: bool) -> void:
 		var medaille_moeglich := is_boss_kampf and not GameState.partei_ueberlegen(tier)
 		if is_boss_kampf:
 			GameState.serien_boss_merken(helden_im_kampf)
-			_boss_sieg_buchen(karte, ebene, tier)
+			for eintrag: Array in KampfUi.erstsieg_zeilen(_boss_sieg_buchen(karte, ebene, tier)):
+				if eintrag[1] == &"" and eintrag[2] == &"":
+					box.add_child(eintrag[0])
+				else:
+					_beute_zeile(box, eintrag[0], eintrag[1], null, eintrag[2])
 		var xp_total := LootGenerator.xp_fuer(real_foes, is_boss_kampf, run_affixes, -1, serien_faktor)
 		# Nachzügler-Bonus: der niedrigste Held bekommt die Hälfte (VOR dem
 		# Level-Up berechnen — sonst verschiebt der erste Aufstieg die Verteilung).
@@ -2005,12 +2066,14 @@ func _beute_icons_setzen() -> void:
 ## Boss besiegt, im Haupt-Dungeon wie im Portal: Boss-Merker des Laufs,
 ## Einstieg, Echo, Chronik und Boss-Aufträge — einmal je Boss. Beute und
 ## Buchung entstehen im selben Bild: Ein Spielstand enthält beides oder nichts.
-func _boss_sieg_buchen(karte: DungeonCard, ebene: int, stufe: int) -> void:
+## Liefert den Erstsieg über einen großen Boss (GameState.boss_besiegt), sonst {}.
+func _boss_sieg_buchen(karte: DungeonCard, ebene: int, stufe: int) -> Dictionary:
 	if GameState.current_run.get("boss_defeated", false):
-		return
+		return {}
 	GameState.current_run["boss_defeated"] = true
-	GameState.boss_besiegt(ebene)
+	var ergebnis: Dictionary = GameState.boss_besiegt(ebene)
 	GameState.note_boss_cleared(karte.biome, stufe)
+	return ergebnis.get("erstsieg", {})
 
 
 # --- UI-Aufbau --------------------------------------------------------------
@@ -2021,6 +2084,12 @@ func _build_layout() -> void:
 	var karte := GameState.current_run.get("card") as DungeonCard
 	if karte != null:
 		stil = DungeonWelt3D.karten_stil(karte)
+	# Arena eines großen Bosses. Die Gegner stehen hier noch im wartenden Kampf:
+	# _ready liest ihn erst nach dem Aufbau aus.
+	for foe: Combatant in GameState.pending_battle.get("enemies", []):
+		if foe.grosser_boss != &"":
+			stil = BossArena.stil(stil, foe.grosser_boss)
+			break
 	_buehne = KampfBuehne3D.new()
 	add_child(_buehne)
 	_buehne.aufbauen(stil)
@@ -2073,6 +2142,11 @@ func _build_layout() -> void:
 	UiTheme.fokus_tafel_platz(_enemy_row, SIDE_BOTTOM, [_enemy_row, unten["spalte"]])
 
 
+func _gegner_einreihen(enemy: Combatant) -> void:
+	KampfUi.gegner_einreihen(_enemy_row, _make_enemy_panel(enemy), enemy.boss_figur,
+		enemy.is_boss and enemy.boss_figur in BossBau.ARTEN)
+
+
 func _make_enemy_panel(enemy: Combatant) -> Control:
 	var button := Button.new()
 	button.flat = true
@@ -2100,9 +2174,16 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	box.add_child(sprite_center)
 	var hf := KampfUi.figur_faktor(self)
 	var groesse := roundi(128 * enemy.sprite_scale * (1.2 if enemy.is_boss else 1.0) * hf)
+	# Regelzeile großer Bosse: Das Feld ist von Anfang an um sie höher. Reicht
+	# das Bild dafür nicht, wird die Figur etwas kleiner. Bei niedrigem Bild
+	# (130 % Oberfläche) gilt das für jeden Boss, sonst fehlten unten Befehle.
+	var mit_regel := (enemy.is_boss and enemy.boss_figur != &"") or not battle.regel_anzeige(enemy).is_empty()
+	var regel_hoehe := KampfUi.REGEL_HOEHE if mit_regel else 0
+	if mit_regel or (enemy.is_boss and KampfUi.enge_hoehe(self)):
+		groesse = mini(groesse, KampfUi.figur_hoechstens(self, GEGNER_HOEHE - 64.0 + regel_hoehe))
 	var luft := KampfUi.figur_luft(groesse)
 	button.custom_minimum_size = Vector2(maxf(GEGNER_BREITE, groesse + 16) + SCHILD_ZUGABE,
-		GEGNER_HOEHE - 64.0 + maxf(64.0 * hf, groesse) + luft.custom_minimum_size.y)
+		GEGNER_HOEHE - 64.0 + maxf(64.0 * hf, groesse) + luft.custom_minimum_size.y + regel_hoehe)
 	# Unsichtbarer Platzhalter: hier steht die 3D-Figur der Arena. Puls- und
 	# Wackel-Tweens laufen weiter auf ihm, die Figur übernimmt sie.
 	var sprite := Control.new()
@@ -2110,13 +2191,14 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	sprite.pivot_offset = Vector2(groesse, groesse) * 0.5
 	sprite_center.add_child(sprite)
 	button.set_meta(&"figur_platz", sprite)  # KampfUi.gegnerreihe_einpassen
+	sprite.set_meta(&"luft", luft.custom_minimum_size.y + 4.0)  # bis zum Schild, KampfBuehne3D
 	if enemy.is_boss:
 		button.set_meta(&"boss_panel", true)  # bei 7–8 Gegnern breiter (KampfUi.BOSS_PANEL_BREITE)
 	_buehne.anmelden(enemy, sprite, FigurenBau.fuer_kaempfer(enemy), enemy.is_alive)
 
 	# Schild unter der Figur (KampfUi.gegner_schild): Name, HP, Werte, Chips.
 	box.add_child(luft)
-	var schild := KampfUi.gegner_schild(enemy.display_name, enemy.is_boss)
+	var schild := KampfUi.gegner_schild(enemy.display_name, enemy.is_boss, mit_regel)
 	box.add_child(schild["root"])
 	var hp_bar: ProgressBar = schild["hp"]
 	hp_bar.max_value = enemy.max_hp
@@ -2221,6 +2303,9 @@ func _make_type_chip(text: String, color: Color) -> Control:
 ## Element-Auswirkungen und seine Angriffe.
 func _enemy_tooltip(enemy: Combatant) -> String:
 	var lines: Array[String] = [enemy.display_name]
+	var grosser_boss := _grosser_boss_von(enemy)
+	if grosser_boss != &"":
+		lines.append(GrosseBosse.regel_text(grosser_boss))
 	var elements := _attack_elements(enemy)
 	var type_names: Array[String] = []
 	for element in elements:
@@ -2313,9 +2398,10 @@ func _refresh_all() -> void:
 			_abwehr_zeigen(combatant, panel["schild"])
 			KampfUi.stand_zeigen(panel["schild"], _stand_jetzt(combatant), combatant.stand_max,
 				_taumelt_jetzt(combatant))
+		KampfUi.regel_zeigen(panel.get("schild", panel), _regel_jetzt(combatant))
 		var names: Array[String] = []
 		if combatant.charge_active:
-			names.append(Loc.pick("⚡ LÄDT AUF", "⚡ CHARGING"))
+			names.append(KampfUi.laedt_text())
 		for entry in combatant.statuses:
 			names.append(Battle.status_label(entry, combatant))
 		panel["status"].text = ", ".join(names)
@@ -2328,8 +2414,27 @@ func _refresh_all() -> void:
 			for entry in combatant.statuses:
 				ids.append(int(entry["status"]))
 			_buehne.status_setzen(combatant, ids if combatant.is_alive() else [])
-		panel["root"].modulate = Color.WHITE if combatant.is_alive() \
-			else UiTheme.INAKTIV
+		if panel.has("schild"):
+			KampfUi.gegner_daempfen(panel, combatant.is_alive())
+		else:
+			panel["root"].modulate = Color.WHITE if combatant.is_alive() else UiTheme.INAKTIV
+
+
+## Weiterer Körper eines großen Bosses (Zwillinge): Nur der erste trägt die ID.
+func _zweiter_boss_koerper(c: Combatant) -> bool:
+	return battle.regel != null and c.is_boss and c.grosser_boss == &""
+
+
+## Großer Boss, zu dem dieser Boss-Körper gehört; &"" = keiner.
+func _grosser_boss_von(c: Combatant) -> StringName:
+	if _zweiter_boss_koerper(c) and battle.regel.boss != null:
+		return battle.regel.boss.grosser_boss
+	return c.grosser_boss
+
+
+## Zustand der Boss-Regel, der an diesem Kämpfer steht ({} = keiner).
+func _regel_jetzt(c: Combatant) -> Dictionary:
+	return KampfUi.regel_stand(battle.regel_anzeige(c), c.is_alive())
 
 
 ## Taumelt der Boss in der Runde, um die es gerade geht? In der Befehlsphase
@@ -2374,12 +2479,15 @@ func _refresh_turn_bar() -> void:
 ## Zugfolge für Leiste, Co-op-Gäste und KI-Brücke. Befehlsphase: Vorschau
 ## der kommenden Runde mit den Plänen (Flinkheit/Wucht). Während der Runde:
 ## wer handelt, dann der Rest DIESER Runde. Alle lebenden Kämpfer passen
-## hinein (Spieltest 2026-10-23: bei 7 abgeschnitten, Wählender doppelt).
+## hinein (Spieltest 2026-10-23: bei 7 abgeschnitten, Wählender doppelt), dazu
+## die zweiten Züge einer Boss-Regel.
 func zugfolge() -> Array[Combatant]:
 	var order: Array[Combatant] = []
 	if battle.is_over:
 		return order
 	var alle := battle.players.size() + battle.enemies.size()
+	if battle.regel != null:
+		alle += battle.regel.zusatzzuege(true).size()
 	if _resolving:
 		if _active != null and _active.is_alive():
 			order.append(_active)
@@ -2509,7 +2617,7 @@ func _on_combatant_added(combatant: Combatant) -> void:
 	if combatant.is_player:
 		_party_row.add_child(_make_party_panel(combatant))
 	else:
-		_enemy_row.add_child(_make_enemy_panel(combatant))
+		_gegner_einreihen(combatant)
 	_refresh_all()
 	_broadcast_state()
 
@@ -2693,35 +2801,27 @@ func _gast_held(peer_id: int) -> Combatant:
 ## "ruestung", "magie" und "luecke" — die Schadensart, die am besten durch die
 ## Rüstung geht (leer, wenn alle etwa gleich gut treffen).
 static func abwehr_werte(gegner: Combatant) -> Dictionary:
+	return KampfUi.abwehr_texte(abwehr_zahlen(gegner))
+
+
+## Dieselbe Abwehr in Zahlen (Minderung in Prozent), auch für Co-op-Gäste: je
+## Schadensart zeigt die Rüstungsklasse, was durchgeht. "hieb", die kleinste und
+## größte Minderung ("tief", "hoch"), die Arten mit der kleinsten, "magie".
+static func abwehr_zahlen(gegner: Combatant) -> Dictionary:
 	var level := maxi(1, roundi(GameState.average_party_level()))
-	var magisch := Combatant.minderung(gegner.total_magic_resist(), level)
-	# Je Schadensart (Hieb/Stich/Stumpf): Rüstungsklasse zeigt, was durchgeht.
 	var werte := {}
 	for art in [Enums.PhysicalSubtype.SLASH, Enums.PhysicalSubtype.PIERCE, Enums.PhysicalSubtype.BLUNT]:
 		werte[art] = roundi(100.0 * Combatant.minderung(gegner.armor_against(art), level))
-	var tiefst: int = werte.values().min()
-	var hoechst: int = werte.values().max()
-	var ruestung := Loc.pick("Rüstung −%d %%", "Armor −%d%%") % werte[Enums.PhysicalSubtype.SLASH]
-	var luecke := ""
-	if hoechst - tiefst >= 3:
-		var gut: Array[String] = []
-		for art in werte:
-			if werte[art] == tiefst:
-				gut.append(Enums.physical_subtype_name(art))
-		ruestung = Loc.pick("Rüstung −%d-%d %%", "Armor −%d-%d%%") % [tiefst, hoechst]
-		luecke = "/".join(gut)
-	return {"ruestung": ruestung, "magie": Loc.pick("Magie −%d %%", "Magic −%d%%") % roundi(magisch * 100.0),
-		"luecke": luecke}
+	var tief: int = werte.values().min()
+	var arten: Array = werte.keys().filter(func(art: int) -> bool: return werte[art] == tief)
+	return {"hieb": werte[Enums.PhysicalSubtype.SLASH], "tief": tief, "hoch": werte.values().max(), "arten": arten,
+		"magie": roundi(100.0 * Combatant.minderung(gegner.total_magic_resist(), level))}
 
 
 ## Dieselben Werte als Text für den Gegner-Tooltip:
 ## „Rüstung −4-8 % (Stich ▲)“ und darunter „Magie −17 %“.
 static func abwehr_text(gegner: Combatant) -> String:
-	var werte := abwehr_werte(gegner)
-	var text: String = werte["ruestung"]
-	if not String(werte["luecke"]).is_empty():
-		text += " (%s ▲)" % werte["luecke"]
-	return text + "\n" + String(werte["magie"])
+	return KampfUi.abwehr_tooltip(abwehr_werte(gegner))
 
 
 ## Eigenheit des Bosses (fürs Boss-Banner, rein beschreibend).
@@ -2735,8 +2835,10 @@ const BOSS_HINWEISE := {
 }
 
 
-## Boss-Auftritt: Kamerafahrt vom Boss in die Übersicht + Banner mit Name
-## und Eigenheit (Lutz: der Bosskampf soll sich wie der Höhepunkt anfühlen).
+## Boss-Auftritt: Licht und Beben der Bühne, dazu das Banner mit Name und
+## Eigenheit (Lutz: der Bosskampf soll sich wie der Höhepunkt anfühlen). Große
+## Bosse zeigen Titel und Regel, und die Befehlsphase wartet auf sie. Stehen
+## mehrere Boss-Körper da (Zwillinge), gilt der Auftritt dem ersten.
 func _boss_auftritt() -> void:
 	var boss: Combatant = null
 	for foe in battle.enemies:
@@ -2745,6 +2847,23 @@ func _boss_auftritt() -> void:
 			break
 	if boss == null:
 		return
+	if GrosseBosse.gibt_es(boss.grosser_boss):
+		_auftritt_banner = KampfUi.grosser_auftritt(self, boss.grosser_boss, _buehne)
+		# Tests und headless warten nicht (wie die Blende).
+		_auftritt_laeuft = not Blende.sofort
+		if _auftritt_laeuft:
+			_auftritt_abwarten()
+	else:
+		_boss_banner_zeigen(boss)
+	Sfx.play(&"boss_auftritt")
+	# Figuren-Positionen stehen erst nach dem ersten Layout fest.
+	for i in 3:
+		await get_tree().process_frame
+	if is_inside_tree() and _buehne != null:
+		_buehne.boss_intro(boss)
+
+
+func _boss_banner_zeigen(boss: Combatant) -> void:
 	var hinweise: Array[String] = []
 	if BOSS_HINWEISE.has(boss.boss_signature):
 		hinweise.append(Loc.pick(BOSS_HINWEISE[boss.boss_signature][0], BOSS_HINWEISE[boss.boss_signature][1]))
@@ -2756,9 +2875,23 @@ func _boss_auftritt() -> void:
 	# Name ohne Modifikator-Liste — die stehen als Hinweis darunter.
 	var boss_name := boss.display_name.trim_prefix("Boss: ").get_slice(" [", 0)
 	KampfUi.boss_banner(self, boss_name, "\n".join(hinweise), _buehne)
-	Sfx.play(&"boss_auftritt")
-	# Figuren-Positionen stehen erst nach dem ersten Layout fest.
-	for i in 3:
-		await get_tree().process_frame
-	if is_inside_tree() and _buehne != null:
-		_buehne.boss_intro(boss)
+
+
+func _auftritt_abwarten() -> void:
+	await KampfUi.auftritt_abwarten(_auftritt_banner)
+	if is_inside_tree():
+		_auftritt_beenden()
+
+
+## Auftritt vorbei oder übersprungen: Banner weg, das eigene Befehlsmenü öffnet.
+## Der Druck, der ihn übersprungen hat, soll dort nicht gleich bestätigen.
+func _auftritt_beenden() -> void:
+	if not _auftritt_laeuft:
+		return
+	_auftritt_laeuft = false
+	KampfUi.boss_banner_ende(_auftritt_banner, _buehne)
+	_auftritt_banner = null
+	_bestaetigen_gesperrt_bis = Time.get_ticks_msec() + BESTAETIGEN_SPERRE_MS
+	auftritt_fertig.emit()  # ohne Gäste beginnt damit die Befehlsphase (_ready)
+	if _active == null and not _pending_local.is_empty():
+		_show_next_local()

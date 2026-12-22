@@ -15,6 +15,8 @@ func _init() -> void:
 	_test_explored_resets_on_new_run()
 	_test_einstieg()
 	_test_boss_fortschritt()
+	_test_erstsieg()
+	_test_naechster_grosser_boss()
 	_test_gast_gutschrift()
 	_test_recruiting()
 	_test_bank_training()
@@ -195,6 +197,91 @@ func _test_boss_fortschritt() -> void:
 	state.free()
 
 
+## Großer Boss mit Namen: Der erste Sieg zählt genau einmal und gibt seine
+## Belohnung, auch einer überlegenen Party.
+func _test_erstsieg() -> void:
+	print("Große Bosse: erster Sieg:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.party = TestContent.make_party()
+	for held: Combatant in state.party:
+		held.level = 9
+	state.tiefste_ebene = 12
+	state.echo = {5: 2}  # Echo aus der Zeit vor den Bossen mit Namen
+	state.start_run(12, 1)
+	_bis_ebene(state, 14)
+	_check(not (state.current_run["card"] as DungeonCard).legendary and state.echo_siege(5) == 2,
+		"vor dem ersten Sieg wirkt ein vorhandenes Echo nicht")
+	var gold: int = state.gold
+	var soll := Scaling.gold_preis(GrosseBosse.GOLD_BASIS, HauptDungeon.stufe(14))
+	var ergebnis: Dictionary = state.boss_besiegt(14)
+	_check(ergebnis["erstsieg"].get("id", &"") == &"ahnin" and ergebnis["erstsieg"].get("gold", 0) == soll
+		and ergebnis["erstsieg"].get("rune", &"x") == &"" and state.gold == gold + soll,
+		"Ebene 15: +%d Gold, keine Rune %s" % [soll, ergebnis])
+	_check(int(state.current_run["bilanz"].get("gold", 0)) == soll and state.grosse_bosse.size() == 1
+		and int(state.grosse_bosse[&"ahnin"]["level"]) == 9 and int(state.grosse_bosse[&"ahnin"]["zeit"]) > 0,
+		"Gold steht in der Bilanz, Zeit und Party-Level sind gemerkt")
+	_check(state.echo == {5: 3} and state.ebenen_karte_bauen(14).times_completed == 3, "danach wirkt das Echo samt den alten Siegen")
+	_check(state.boss_besiegt(14)["erstsieg"].is_empty() and state.gold == gold + soll and state.echo == {5: 4},
+		"zweiter Sieg: nur noch das Echo wächst")
+	# Überlegene Party, Boss mit Rune.
+	for held: Combatant in state.party:
+		held.level = 90
+	state.tiefste_ebene = 72
+	state.start_run(72, 1)
+	_bis_ebene(state, 74)
+	var glocke: Dictionary = state.boss_besiegt(74)["erstsieg"]
+	_check(glocke.get("id", &"") == &"glocke" and glocke.get("rune", &"") == &"rune_legendaer"
+		and state.material_count(&"rune_legendaer") == 1 and int(state.current_run["bilanz"].get("materialien", 0)) == 1,
+		"Ebene 75: dazu eine Rune, auch bei überlegener Party")
+	_check(state.echo_siege(25) == 0, "ihr Echo wächst dabei nicht")
+	# Andere Bosse geben nichts dergleichen: gewöhnliche und gewürfelte große.
+	for ebene in [74, 77, 164]:
+		state.tiefste_ebene = maxi(state.tiefste_ebene, ebene - 2)
+		state.start_run(ebene - 2, 1)
+		_bis_ebene(state, ebene)
+		_check(state.boss_besiegt(ebene) == {"erstsieg": {}}, "Ebene %d: kein erster Sieg" % (ebene + 1))
+	# Im Lauf eines Hosts bucht der Gast hier nichts.
+	state.koop_lauf_beginnen(state.lauf_dict_neu(29, 7))
+	_check(state.boss_besiegt(29) == {"erstsieg": {}} and not state.grosse_bosse.has(&"koenig"), "als Gast: nichts")
+	state.koop_lauf_beenden()
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		var zeilen: Array[String] = state.erstsieg_texte(glocke)
+		_check(zeilen.size() == 4 and zeilen[0].contains(GrosseBosse.anzeige_name(&"glocke"))
+			and zeilen[1].contains(Loc.ganzzahl(int(glocke["gold"]))) and zeilen[2].contains(MaterialLibrary.display_name(&"rune_legendaer"))
+			and state.erstsieg_texte(ergebnis["erstsieg"]).size() == 3 and state.erstsieg_texte({}).is_empty(),
+			"%s: Zeilen fürs Ergebnisfenster %s" % [sprache, zeilen])
+	Loc.set_language("de")
+	state.free()
+
+
+## Anzeige am Dungeon-Tor: der flachste offene hinter dem tiefsten Einstieg,
+## sonst der tiefste offene davor; dazu die übrigen offenen davor.
+func _test_naechster_grosser_boss() -> void:
+	print("Große Bosse: der nächste und die offenen davor:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	var alle: Array[int] = [15, 30, 45, 60, 75, 90, 105, 120, 135]
+	# [tiefste Ebene (Index), nächster, offene davor (ab 1 gezählt)]
+	for fall in [[0, &"ahnin", 0], [12, &"ahnin", 0], [15, &"koenig", 1], [72, &"glocke", 4], [75, &"wurzel", 5], [150, &"torwaechter", 9]]:
+		state.tiefste_ebene = fall[0]
+		_check(state.naechster_grosser_boss() == fall[1] and state.offene_grosse_bosse_davor() == alle.slice(0, fall[2]),
+			"Einstieg bis Ebene %d: %s, davor %s" % [int(fall[0]) + 1, state.naechster_grosser_boss(), state.offene_grosse_bosse_davor()])
+	var sieg := {"zeit": 1, "level": 1}
+	state.tiefste_ebene = 60
+	state.grosse_bosse = {&"ahnin": sieg, &"schmied": sieg}
+	_check(state.naechster_grosser_boss() == &"glocke" and state.offene_grosse_bosse_davor() == ([30, 60] as Array[int]),
+		"besiegte fallen aus der Liste")
+	state.tiefste_ebene = 300
+	state.grosse_bosse.erase(&"schmied")
+	state.grosse_bosse[&"torwaechter"] = sieg
+	_check(state.naechster_grosser_boss() == &"weberin" and state.offene_grosse_bosse_davor() == ([30, 45, 60, 75, 90, 105, 120] as Array[int]),
+		"alles schon passiert: der tiefste offene, die übrigen darunter")
+	for id in GrosseBosse.REIHE:
+		state.grosse_bosse[id] = sieg
+	_check(state.naechster_grosser_boss() == &"" and state.offene_grosse_bosse_davor().is_empty(), "alle zehn besiegt: keiner mehr")
+	state.free()
+
+
 ## Mitgekämpfter Boss des Hosts: höchstens ein Abschnitt über dem eigenen Stand.
 func _test_gast_gutschrift() -> void:
 	print("Gutschrift für Co-op-Gäste:")
@@ -204,6 +291,18 @@ func _test_gast_gutschrift() -> void:
 		state.tiefste_ebene_gutschreiben(fall[0])
 		_check(state.tiefste_ebene == fall[1], "Boss auf Index %d: Einstieg bis Index %d" % [fall[0], fall[1]])
 	_check(state.echo.is_empty(), "ohne Echo")
+	# Erster Sieg nur innerhalb des eigenen Einstiegs (nach der Gutschrift).
+	var gold: int = state.gold
+	_check(state.erstsieg_als_gast(14, 7).is_empty() and state.gold == gold and state.grosse_bosse.is_empty(),
+		"großer Boss jenseits des eigenen Einstiegs: bleibt offen")
+	state.tiefste_ebene_gutschreiben(14)
+	state.tiefste_ebene_gutschreiben(14)
+	var erstsieg: Dictionary = state.erstsieg_als_gast(14, 7)
+	_check(state.tiefste_ebene == 15 and erstsieg.get("id", &"") == &"ahnin" and int(erstsieg.get("gold", 0)) > 0
+		and state.gold == gold + int(erstsieg.get("gold", 0)) and int(state.grosse_bosse[&"ahnin"]["level"]) == 7,
+		"im eigenen Einstieg: erster Sieg samt Gold")
+	_check(state.erstsieg_als_gast(14, 7).is_empty() and state.erstsieg_als_gast(11, 7).is_empty() and state.erstsieg_als_gast(-1, 7).is_empty(),
+		"noch einmal, gewöhnlicher Boss, keine Ebene: nichts")
 	state.free()
 
 

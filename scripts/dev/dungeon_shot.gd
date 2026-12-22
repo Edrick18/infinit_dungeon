@@ -11,7 +11,9 @@ extends Node
 ##            Portal-Karte | ihr Boss ist besiegt, das Ergebnisfenster steht)
 ##            [--rastlager] (Dungeon mit --ebene=2, 5, 8 …: der Boss ist besiegt, das Rastlager steht)
 ##     Stadt: [--einstieg] (Einstiegsfenster am Dungeon-Tor) [--tiefste=N] (tiefster Einstieg, Index)
-##     Kampf: [--feinde=wolf,baer,schleim] (feste Archetypen) [--boss] [--schmuck] [--animtest] [--ueberraschung=1|-1] [--wissen]
+##            [--trophaeen=N] (Trophäen der ersten N großen Bosse stehen in der Stadt)
+##     Kampf: [--ebene=N] (Gegner dieser Haupt-Ebene; mit --boss auf 14, 29, 44 … der große Boss)
+##            [--feinde=wolf,baer,schleim] (feste Archetypen) [--boss] [--schmuck] [--animtest] [--ueberraschung=1|-1] [--wissen]
 ##     Optik: [--biom=0..4] (Wald, Höhle, Ruinen, Krypta, Höllenschlund; mit --stufe)
 ##            [--namen=P,O,S] (Namensteile = Varianten der Umgebung) [--kartenseed=N]
 ##            [--neben-treppe] (Held zwei Felder neben der Treppe, ohne sie zu betreten)
@@ -74,6 +76,8 @@ func _ready() -> void:
 		GameState.party.clear()
 	if _wert("party") != "":
 		_test_party(int(_wert("party")))
+	for i in mini(int(_wert("trophaeen", "0")), GrosseBosse.REIHE.size()):
+		GameState.grosse_bosse[GrosseBosse.REIHE[i]] = {"zeit": 1, "level": 1}
 	if _wert("tiefste") != "":
 		GameState.tiefste_ebene = maxi(0, int(_wert("tiefste")))
 	var szenen_pfad := "res://scenes/dungeon/dungeon_scene.tscn"
@@ -179,7 +183,8 @@ func _ready() -> void:
 		var boss := "--boss" in OS.get_cmdline_user_args()
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 99
-		var feinde := EnemyFactory.make_encounter(GameState.current_run["card"], rng, boss)
+		var feinde := EnemyFactory.make_encounter(GameState.current_run["card"], rng, boss,
+			int(GameState.current_run.get("floor", 0)))
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--feinde="):
 				# Optik-Prüfung: Begegnung aus festen Archetypen (z. B. wolf,baer,schleim);

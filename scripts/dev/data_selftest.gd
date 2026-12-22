@@ -766,6 +766,38 @@ func _test_lexikon_abgleich() -> void:
 			"%s: „Echo der Bosse“ nennt den Deckel nach %d Siegen (+%d Stufen, +%d %%, +%d %%)"
 			% [sprache, deckel_siege[0], echo_stufen_max, echo_beute_max, echo_xp_max])
 
+		# Große Bosse: der Regel-Eintrag mit Spanne und Runen, dahinter je Boss aus
+		# GrosseBosse einer mit Ebene, Beiname, Kampfregel und Belohnung.
+		var grosse := _lexikon_text(LexiconLibrary.TITEL_GROSSE_BOSSE)
+		var gegner_eintraege := LexiconLibrary.entries(&"gegner")
+		var stelle := -1
+		for i in gegner_eintraege.size():
+			if gegner_eintraege[i]["title"] == Loc.pick(LexiconLibrary.TITEL_GROSSE_BOSSE, "The great bosses"):
+				stelle = i + 1
+		var gross_fehlt: Array[String] = []
+		for i in GrosseBosse.REIHE.size():
+			var id: StringName = GrosseBosse.REIHE[i]
+			var gross_daten: Dictionary = GrosseBosse.BOSSE[id]
+			var eintrag: Dictionary = gegner_eintraege[stelle + i] if stelle > 0 and stelle + i < gegner_eintraege.size() else {}
+			var text := String(eintrag.get("body", ""))
+			var gold := Loc.ganzzahl(Scaling.gold_preis(GrosseBosse.GOLD_BASIS, HauptDungeon.stufe(int(gross_daten["ebene"]))))
+			var pflicht: Array[String] = [Loc.pick("Ebene %d", "Floor %d") % (int(gross_daten["ebene"]) + 1),
+				GrosseBosse.titel(id), GrosseBosse.regel_text(id), Loc.pick("%s Gold", "%s gold") % gold]
+			if gross_daten["rune"] != &"":
+				pflicht.append(MaterialLibrary.display_name(gross_daten["rune"]))
+				if not grosse.contains(MaterialLibrary.display_name(gross_daten["rune"])):
+					gross_fehlt.append("%s: Rune im Regel-Eintrag" % id)
+			if eintrag.get("title", "") != GrosseBosse.anzeige_name(id):
+				gross_fehlt.append("%s: Eintrag" % id)
+			for teil in pflicht:
+				if teil.is_empty() or not text.contains(teil):
+					gross_fehlt.append("%s: %s" % [id, teil])
+		_check(GrosseBosse.REIHE.size() == 10 and gross_fehlt.is_empty(),
+			"%s: das Lexikon führt jeden großen Boss mit Ebene, Kampfregel und Belohnung %s" % [sprache, gross_fehlt])
+		_check(grosse.contains(Loc.pick("Auf Ebene 15 bis 150", "From floor 15 to 150"))
+			and grosse.contains(Loc.pick("Ab Ebene 165", "From floor 165")) and DungeonGenerator.ist_grosser_boss(164)
+			and GrosseBosse.auf_ebene(164) == &"", "%s: „Die großen Bosse“ nennt die Ebenen 15 bis 150 und den Wechsel ab 165" % sprache)
+
 		# Portale & Portal-Karten: Chance, erste Ebene, Länge, Stufen, Legendär.
 		var portale := _lexikon_text("Portale & Portal-Karten")
 		_check(portale.contains(Loc.pick("mit %s Chance", "with a %s chance") % _prozent(portal["chance"]))

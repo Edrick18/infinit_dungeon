@@ -620,7 +620,12 @@ static func boss_archetyp(card: DungeonCard, ebene: int,
 	var pool := boss_pool(card.biome, boss_stufe(card, ebene, true))
 	if pool.is_empty():
 		return null
-	return pool[rng.randi_range(0, pool.size() - 1)]
+	var gewuerfelt := pool[rng.randi_range(0, pool.size() - 1)]
+	# Große Bosse mit Namen stehen fest; der Griff davor bleibt derselbe.
+	var gross := GrosseBosse.auf_karte(card, ebene)
+	if gross != &"":
+		return EnemyLibrary.get_archetype(GrosseBosse.BOSSE[gross]["basis"])
+	return gewuerfelt
 
 
 ## Großer Boss (jeder fünfte): zwei zusätzliche Merkmale und doppelte Beute.
@@ -646,6 +651,61 @@ static func grosser_boss_merkmale(card: DungeonCard, ebene: int, tier: int,
 			break
 		result.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
 	return result
+
+
+## Gegnergruppe eines großen Bosses mit Namen: der Boss samt Mitkämpfern seiner
+## Regel. Nichts daran ist gewürfelt: keine Variante, kein Element, keine
+## Merkmale, keine Besonderheit, kein Aufstieg.
+static func _grosser_boss_bauen(card: DungeonCard, id: StringName, archetype: EnemyArchetype,
+		tier: int, grundstufe: int, rng: RandomNumberGenerator) -> Array[Combatant]:
+	var regel := GrosseBosse.regel_fuer(id)
+	var boss := grosser_boss_koerper(id, archetype, tier, card.biome, rng)
+	boss.loot_mult *= 1.5 * GROSSER_BOSS_BEUTE
+	if card.legendary:
+		boss.loot_mult *= card.legacy_beute_faktor()
+		boss.xp_mult *= card.legacy_xp_faktor()
+	var escort_pool := EnemyLibrary.archetypes_for_biome(card.biome, false, grundstufe)
+	var ruf := boss_ruf_id(archetype.id, escort_pool, card.seed)
+	boss.boss_add_id = ruf if ruf != &"" else escort_pool[rng.randi_range(0, escort_pool.size() - 1)].id
+	var gruppe: Array[Combatant] = [boss]
+	gruppe.append_array(regel.mitkaempfer(boss, tier, rng))
+	_apply_dangerous_affix(gruppe, card)
+	_apply_card_rarity(gruppe, card)
+	return gruppe
+
+
+## Ein Körper eines großen Bosses mit den Werten seiner Stufe (bei den Zwillingen
+## zweimal gebraucht). Beute und Begleiter setzt _grosser_boss_bauen.
+static func grosser_boss_koerper(id: StringName, archetype: EnemyArchetype, tier: int, biome: int,
+		rng: RandomNumberGenerator) -> Combatant:
+	var boss := build(archetype, tier, rng, [], biome, Enums.Element.NONE, false)
+	boss.display_name = GrosseBosse.anzeige_name(id)
+	boss.grosser_boss = id
+	boss.boss_figur = id
+	boss.ist_bossgegner = true
+	boss.is_boss = true
+	boss.eigenheit = &""
+	boss.charge_cooldown = 4
+	boss.max_hp = roundi(boss.max_hp * boss_hp_faktor(tier) * boss_typ_leben(archetype.id, tier)
+		* GrosseBosse.faktor(id, "hp"))
+	boss.hp = boss.max_hp
+	var schlag := boss_schaden_faktor(tier) * boss_typ_schaden(archetype.id, tier)
+	boss.stats.strength = roundi(boss.stats.strength * schlag)
+	boss.stats.intelligence = roundi(boss.stats.intelligence * schlag)
+	# Der eigene Faktor wirkt auch auf die Waffen- und Zauberwerte. Sonst machte
+	# er auf niedriger Stufe kaum etwas aus.
+	daempfe_schaden(boss, GrosseBosse.faktor(id, "schaden"))
+	var eigene := GrosseBosse.regel_fuer(id).skills(tier)
+	if not eigene.is_empty():
+		boss.skills = eigene
+		return boss
+	for kombo in EnemyLibrary.kombos_fuer(archetype.id, tier):
+		var schon := false
+		for skill in boss.skills:
+			schon = schon or skill.display_name == kombo.display_name
+		if not schon:
+			boss.skills.append(kombo)
+	return boss
 
 
 ## Seed eines Encounters: Karten-Seed + Ebene + Gegner-ID (Boss: -1).
@@ -687,6 +747,9 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		# Erster rng-Griff = Pool-Griff (wie boss_figur_id).
 		var archetype := boss_archetyp(card, ebene, rng)
 		assert(archetype != null, "Kein Boss-Archetyp für Biom %d" % card.biome)
+		var gross_id := GrosseBosse.auf_karte(card, ebene)
+		if gross_id != &"":
+			return _grosser_boss_bauen(card, gross_id, archetype, tier, grundstufe, rng)
 		var boss_element := _roll_element_layer(grundstufe, rng)
 		if card.sonderregel == Sonderregeln.ELEMENTARSTURM:
 			boss_element = card.sonder_element

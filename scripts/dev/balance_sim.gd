@@ -10,7 +10,8 @@ extends SceneTree
 ## vergleichen Kämpfe, keine Ebenen.
 ## Env-Schalter: PFAD=1 (Abstieg von Ebene 1 an: Level der Party gegen die
 ## Stufen-Kurve), PORTAL=1 (Portal-Karten gegen Haupt-Abschnitte), ECHO=1
-## (Belohnung und Härte eines Bosses je früherem Sieg), VERSCHLEISS=1
+## (Belohnung und Härte eines Bosses je früherem Sieg), GROSS=1 (Sieg-% gegen
+## die zehn großen Bosse mit Namen), VERSCHLEISS=1
 ## (Verschleiß über einen Abschnitt mit Tränken, Schreinen und Feldzaubern;
 ## mit VORSPRUNG=-3,0,3 auf anderem Party-Level), URSACHE=1 (welche Gruppen die
 ## Party vor dem Boss besiegen), BOSS=1 (Boss-Tabelle, mit STUFEN=40,50,60 eigene Stufen),
@@ -30,6 +31,13 @@ var _letzte_aktion := ""  ## ZUGDIAG: was der Held zuletzt getan hat
 const SIM_ELIXIERE := 2
 var _elixiere := {}
 var _wiederbelebt := 0  ## GEFAHR: Wiederbelebungen (Zauber + Elixier)
+## Kennt die Party die Regel eines großen Bosses (BossRegel.sim_ziel,
+## sim_zurueckhalten)? GROSS=1 misst beides.
+var _kennt_regel := true
+var _kampf_log := false  ## GROSS=1 LAGE=1 LOG=1: Log eines Kampfs ausgeben
+var _sofort := 0  ## LAGE: Helden, die eine einzige Gegner-Aktion aus voller HP (ab 90 %) fällt
+var _sofort_messen := false
+var _brueche := 0  ## GROSS: wie oft ein Boss gebrochen wurde
 
 
 func _init() -> void:
@@ -70,6 +78,10 @@ func _init() -> void:
 		return
 	if OS.get_environment("ECHO") == "1":
 		_echo_tabelle()
+		quit(0)
+		return
+	if OS.get_environment("GROSS") == "1":
+		_grosse_bosse()
 		quit(0)
 		return
 	if OS.get_environment("WAFFEN_PARTY") == "1":
@@ -188,6 +200,7 @@ func _run_battle(party: Array[Combatant], foes: Array[Combatant], seed_value: in
 	for member in party:
 		member.statuses.clear()
 	battle.start(party, foes)
+	battle.effekt.connect(_bruch_zaehlen)
 	var turns := 0
 	while not battle.is_over and turns < MAX_TURNS:
 		_runde_planen(battle, party)
@@ -207,6 +220,13 @@ func _run_battle(party: Array[Combatant], foes: Array[Combatant], seed_value: in
 	# Metallschleime) zählen wie im Spiel als Sieg, nicht als Niederlage.
 	return {"won": battle.is_over and not battle._living(party).is_empty(),
 		"rounds": battle.round_number}
+
+
+func _bruch_zaehlen(daten: Dictionary) -> void:
+	var an: Combatant = daten.get("an")
+	if daten.get("art") == &"status" and daten.get("status", -1) == Enums.Status.STUN \
+			and an != null and an.stand_max > 0 and an.stand <= 0:
+		_brueche += 1
 
 
 ## Inventare für diesen Kampf: vor einem Boss trägt jeder Held SIM_ELIXIERE
@@ -330,6 +350,12 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 	for foe in foes:
 		if foe.max_hp > haupt.max_hp:
 			haupt = foe
+	var regel := battle.regel if _kennt_regel else null
+	var wunsch: Combatant = regel.sim_ziel(actor) if regel != null else null
+	if wunsch != null and wunsch.is_alive():
+		haupt = wunsch
+	else:
+		wunsch = null
 	for skill in schwaechen:
 		for effekt in skill.get_effect_blocks():
 			if effekt.status in Combatant.STUFEN_STATUS and not haupt.has_status(effekt.status):
@@ -341,7 +367,8 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 				battle.use_skill(actor, skill, haupt)
 				return
 	# 3b. Brechen und entladen: wer zum Brechen nicht gebraucht wird, sammelt.
-	if _sammeln(battle, actor):
+	# Ebenso, wenn die Regel eines großen Bosses gerade zum Warten rät.
+	if _sammeln(battle, actor) or (regel != null and regel.sim_zurueckhalten(actor)):
 		var fokus := actor.get_status(Enums.Status.FOCUS)
 		if fokus.is_empty() or int(fokus["potency"]) < Battle.FOCUS_MAX:
 			_letzte_aktion = "konzentrieren"
@@ -366,10 +393,10 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 		var wahl: Array[Skill] = passend if not passend.is_empty() else 			(neutral if not neutral.is_empty() else angreifen)
 		var skill: Skill = wahl[battle.rng.randi_range(0, wahl.size() - 1)]
 		_letzte_aktion = "skill"
-		battle.use_skill(actor, skill, battle._ki_angriffsziel(actor, skill, foes))
+		battle.use_skill(actor, skill, wunsch if wunsch != null else battle._ki_angriffsziel(actor, skill, foes))
 		return
 	_letzte_aktion = "grundangriff"
-	battle.basic_attack(actor, foes[battle.rng.randi_range(0, foes.size() - 1)])
+	battle.basic_attack(actor, wunsch if wunsch != null else foes[battle.rng.randi_range(0, foes.size() - 1)])
 
 
 ## Hat `ziel` einen Stufen-Effekt des Skills noch unter Stufe 2?
@@ -407,6 +434,10 @@ func _schutz_skill(actor: Combatant) -> Skill:
 ## leer (das Fenster kommt), oder die Helden, die in dieser Runde noch dran sind,
 ## leeren sie allein. Im Taumeln schlagen alle zu.
 func _sammeln(battle: Battle, actor: Combatant) -> bool:
+	# Zwei Bosskörper: Taumelt einer, wird zugeschlagen.
+	for gegner in battle._living(battle.opponents_of(actor)):
+		if battle.taumelt(gegner):
+			return false
 	for gegner in battle._living(battle.opponents_of(actor)):
 		if gegner.stand_max <= 0 or battle.taumelt(gegner):
 			continue
@@ -415,7 +446,11 @@ func _sammeln(battle: Battle, actor: Combatant) -> bool:
 		var spaeter := 0
 		for wer in battle._queue:
 			if wer != actor and wer.is_player and not wer.is_summon and wer.is_alive():
-				spaeter += wer.weapon_hit_count()
+				# Wen die Regel des großen Bosses auf Arm, Kokon oder Diener
+				# schickt, der hilft nicht beim Brechen.
+				var wunsch: Combatant = battle.regel.sim_ziel(wer) if battle.regel != null and _kennt_regel else null
+				if wunsch == null or wunsch == gegner:
+					spaeter += wer.weapon_hit_count()
 		return spaeter >= gegner.stand
 	return false
 
@@ -1635,6 +1670,252 @@ func _echo_sieg(ebenen: Array[int], n: int, vorsprung: int, kaempfe: int) -> flo
 	return 100.0 * siege / maxi(1, ebenen.size() * kaempfe)
 
 
+# --- GROSS=1: die zehn großen Bosse mit Namen ------------------------------------
+
+## Einzelner Kampf je Boss mit voller Party, ohne Tränke (_run_battle),
+## Ausrüstung auf der Stufe der Ebene. LEVEL = Vorsprung der Party auf die
+## Stufe des Bosses. „kennt“ = die Party spielt nach der Regel, „ohne“ = sie
+## beachtet sie nicht. HP und SCHADEN probieren Faktoren zusätzlich zu denen
+## der Tabelle (GrosseBosse.BOSSE) durch, ohne sie zu ändern.
+##   GROSS=1 [EBENEN=15,30] [LEVEL=0,3,6] [KAEMPFE=40] [HELDEN=4] [HP=1.0,1.2] [SCHADEN=1.0] [OHNE=0]
+## LAGE=1 misst dagegen den ersten Versuch wie bei PFAD: siehe _gross_lage.
+func _grosse_bosse() -> void:
+	if OS.get_environment("LAGE") == "1":
+		_gross_lage()
+		return
+	var kaempfe := maxi(1, _zahl("KAEMPFE", 40))
+	var helden := clampi(_zahl("HELDEN", 4), 1, 4)
+	var ebenen: Array = _zahlen("EBENEN", GrosseBosse.REIHE.map(func(id: StringName) -> int:
+		return int(GrosseBosse.BOSSE[id]["ebene"]) + 1))
+	print("Große Bosse: %d Kämpfe je Zelle, %d Helden" % [kaempfe, helden])
+	print("  Ebene | Stufe | Boss                 | Vorsprung |   HP× | Schad× | Sieg kennt | Runden | Gefallen | Brüche | Sieg ohne")
+	for ebene_ab_1: int in ebenen:
+		var id := GrosseBosse.auf_ebene(ebene_ab_1 - 1)
+		if id == &"":
+			print("  Ebene %d hat keinen großen Boss mit Namen." % ebene_ab_1)
+			continue
+		var stufe := HauptDungeon.stufe(ebene_ab_1 - 1)
+		for hp in _faktoren("HP"):
+			for schaden in _faktoren("SCHADEN"):
+				for vorsprung: int in _zahlen("LEVEL", [0, 3, 6]):
+					var mit := _gross_messen(ebene_ab_1 - 1, vorsprung, kaempfe, helden, hp, schaden, true)
+					var ohne := _gross_messen(ebene_ab_1 - 1, vorsprung, kaempfe, helden, hp, schaden, false) \
+						if _zahl("OHNE", 1) == 1 else {"sieg": -1.0}
+					print("  %5d | %5d | %-20s | %+9d | %5.2f | %6.2f | %8.0f %% | %6.1f | %8.1f | %6.1f | %6.0f %%" % [ebene_ab_1,
+						stufe, GrosseBosse.anzeige_name(id), vorsprung, hp, schaden, mit["sieg"], mit["runden"],
+						mit["gefallen"], mit["brueche"], ohne["sieg"]])
+
+
+## Vorsprung der Party (Level minus Stufe) zu Beginn des Abschnitts, je Boss in
+## der Reihe. Gemessen mit PFAD, alle Gruppen bekämpft.
+const LAGE_VORSPRUNG := [2, 2, 3, 5, 5, 5, 5, 5, 5, 5]
+const LAGE_SCHRITTE := 6  ## Halbierungen der Suche
+const LAGE_SOFORT_MAX := 2.0  ## Einpendeln: höchstens so viele Sofort-Tode je Kampf (Magier und Heiler dürfen fallen)
+const LAGE_FRUEH_MAX := 10.0  ## … und so viel Prozent Niederlagen vor Runde 4
+
+
+## Erster Versuch wie im Spiel: Die Party beginnt den Abschnitt mit dem üblichen
+## Vorsprung und voller Ausstattung, spielt die beiden Ebenen davor (ohne
+## Portale) und steht mit dem, was übrig ist, vor dem Boss. Dieser Stand wird
+## gemerkt und gegen verschiedene Faktoren gespielt.
+## SUCHE=35 sucht je HP-Faktor den Schadensfaktor, bei dem die Party so oft
+## gewinnt (Prozent); ohne SUCHE gelten die Werte aus SCHADEN.
+##   GROSS=1 LAGE=1 [EBENEN=15,30] [KAEMPFE=20] [WUERFE=2] [MEHR=0,2] (Level
+##       zusätzlich zum üblichen Vorsprung) [HP=1.0,1.5] [SCHADEN=1.0] [SUCHE=35] [OHNE=0]
+##       [RUNDEN=10] (mit SUCHE: pendelt HP- und Schadensfaktor zugleich ein, [SCHRITTE=14])
+##       [LOG=1] (je Zeile dazu das Log des ersten Kampfs)
+func _gross_lage() -> void:
+	var kaempfe := maxi(1, _zahl("KAEMPFE", 20))
+	var ziel := _zahl("SUCHE", 0)
+	print("Große Bosse, erster Versuch mit Verschleiß: %d Läufe × %d Würfe" % [kaempfe, maxi(1, _zahl("WUERFE", 2))])
+	print("  Ebene | Stufe | Boss                 | Level | erreicht | HP/MP beim Boss | HP× | Schad× | Sieg | Runden | Gefallen | Brüche | Sofort-Tode | vor Runde 4 verloren | Sieg ohne Regel")
+	for ebene_ab_1: int in _zahlen("EBENEN", GrosseBosse.REIHE.map(func(id: StringName) -> int:
+			return int(GrosseBosse.BOSSE[id]["ebene"]) + 1)):
+		var ebene := ebene_ab_1 - 1
+		var id := GrosseBosse.auf_ebene(ebene)
+		if id == &"":
+			continue
+		for mehr: int in _zahlen("MEHR", [0]):
+			var vorsprung: int = LAGE_VORSPRUNG[GrosseBosse.REIHE.find(id)] + mehr
+			var staende := _lagen_vorbereiten(ebene, vorsprung, kaempfe)
+			if staende.is_empty():
+				print("  %5d | %-20s | %+d: kein Lauf erreicht den Boss" % [ebene_ab_1, GrosseBosse.anzeige_name(id), vorsprung])
+				continue
+			var kopf := "  %5d | %5d | %-20s | %+5d | %6.0f %% | %5.0f / %3.0f %%   |" % [ebene_ab_1, HauptDungeon.stufe(ebene),
+				GrosseBosse.anzeige_name(id), vorsprung, 100.0 * staende.size() / kaempfe,
+				_mittel(staende, "hp_anteil"), _mittel(staende, "mp_anteil")]
+			if _zahl("RUNDEN", 0) > 0 and ziel > 0:
+				_lage_einpendeln(kopf, ebene, staende, float(ziel), float(_zahl("RUNDEN", 0)))
+				continue
+			for hp in _faktoren("HP"):
+				if ziel <= 0:
+					for schaden in _faktoren("SCHADEN"):
+						_lage_zeile(kopf, ebene, staende, hp, schaden)
+					continue
+				var unten := 0.4
+				var oben := 5.0
+				for i in LAGE_SCHRITTE:
+					var mitte := sqrt(unten * oben)
+					if float(_lage_messen(ebene, staende, hp, mitte, true)["sieg"]) > ziel:
+						unten = mitte
+					else:
+						oben = mitte
+				_lage_zeile(kopf, ebene, staende, hp, snappedf(sqrt(unten * oben), 0.01))
+
+
+## Beide Faktoren zugleich: HP nach der Kampflänge, Schaden nach dem Anteil der
+## Siege. Kleiner werdende Schritte, das Ergebnis ist das Mittel der zweiten Hälfte.
+func _lage_einpendeln(kopf: String, ebene: int, staende: Array[Dictionary], ziel: float, ziel_runden: float) -> void:
+	var hp := log(_faktoren("HP")[0])
+	var schaden := log(_faktoren("SCHADEN")[0])
+	var summe := Vector2.ZERO
+	var schritte := maxi(4, _zahl("SCHRITTE", 14))
+	@warning_ignore("integer_division")
+	var ab := schritte / 2
+	for i in schritte:
+		var w := _lage_messen(ebene, staende, exp(hp), exp(schaden), true)
+		var kraft := 1.0 / (1.0 + 0.25 * i)
+		hp = clampf(hp + kraft * log(ziel_runden / float(w["runden"])), log(0.5), log(12.0))
+		# Zu viele Sofort-Tode: Der Schaden sinkt, dann entscheidet die Länge.
+		var zu_hart := float(w["sofort"]) > LAGE_SOFORT_MAX or float(w["frueh"]) > LAGE_FRUEH_MAX
+		if zu_hart:
+			schaden -= kraft * 0.35
+		else:
+			schaden += kraft * 1.2 * (float(w["sieg"]) - ziel) / 100.0
+		schaden = clampf(schaden, log(0.3), log(8.0))
+		if i >= ab:
+			summe += Vector2(hp, schaden)
+	summe /= float(schritte - ab)
+	_lage_zeile(kopf, ebene, staende, snappedf(exp(summe.x), 0.05), snappedf(exp(summe.y), 0.05))
+
+
+func _lage_zeile(kopf: String, ebene: int, staende: Array[Dictionary], hp: float, schaden: float) -> void:
+	var mit := _lage_messen(ebene, staende, hp, schaden, true)
+	var ohne := _lage_messen(ebene, staende, hp, schaden, false) if _zahl("OHNE", 1) == 1 else {"sieg": -1.0}
+	print(kopf + " %4.2f | %5.2f | %3.0f %% | %5.1f | %7.1f | %5.1f | %5.2f | %3.0f %% | %3.0f %%" % [hp, schaden, mit["sieg"], mit["runden"],
+		mit["gefallen"], mit["brueche"], mit["sofort"], mit["frueh"], ohne["sieg"]])
+	if OS.get_environment("LOG") == "1":
+		_kampf_log = true
+		_lage_messen(ebene, [staende[0]] as Array[Dictionary], hp, schaden, true)
+		_kampf_log = false
+
+
+static func _mittel(staende: Array[Dictionary], feld: String) -> float:
+	var summe := 0.0
+	for stand in staende:
+		summe += 100.0 * float(stand[feld])
+	return summe / staende.size()
+
+
+## Spielt je Lauf den Abschnitt bis vor den Boss und merkt sich den Stand der
+## Party. Läufe, die vorher enden, fehlen.
+func _lagen_vorbereiten(ebene: int, vorsprung: int, kaempfe: int) -> Array[Dictionary]:
+	var staende: Array[Dictionary] = []
+	var b := HauptDungeon.abschnitt(ebene)
+	var gear := HauptDungeon.stufe_fuer_abschnitt(maxi(0, b - 1))
+	for i in kaempfe:
+		_gear_salz = i + 1
+		var party := _make_party(HauptDungeon.stufe(ebene) + vorsprung, gear)
+		_gear_salz = 0
+		var z := _zustand(party, "standard")
+		z["abschnitt"] = 1
+		z["wurf"] = i * 1000 + 1
+		z["run_seed"] = 77001 + i * 7919
+		for held in party:
+			held.reset_for_battle(true)
+		var steht := true
+		for davor in range(b * DungeonGenerator.BOSS_ALLE, ebene):
+			steht = steht and _verschleiss_ebene(z, davor, 1.0)
+		if steht:
+			_laufen(z, float(_ebene_lesen(_karte(z, ebene), ebene)["ziel"]))
+			_versorgen(party, VERSORGUNG_HP_BOSS, VERSORGUNG_MP_BOSS)
+			var helden: Array = []
+			for held in party:
+				helden.append({"hp": held.hp, "mp": held.mp, "items": held.items.duplicate(),
+					"statuses": held.statuses.duplicate(true)})
+			staende.append({"party": party, "segen": z["segen"], "helden": helden,
+				"hp_anteil": _stand(party, true), "mp_anteil": _stand(party, false)})
+		(z["lager"] as Node).free()
+	return staende
+
+
+func _lage_messen(ebene: int, staende: Array[Dictionary], hp: float, schaden: float, kennt: bool) -> Dictionary:
+	var karte := HauptDungeon.karte_fuer(ebene)
+	var wuerfe := maxi(1, _zahl("WUERFE", 2))
+	var siege := 0
+	var runden := 0
+	var gefallen := 0
+	var frueh := 0
+	_brueche = 0
+	_sofort = 0
+	_sofort_messen = true
+	_kennt_regel = kennt
+	for nr in staende.size():
+		var stand: Dictionary = staende[nr]
+		var party: Array[Combatant] = stand["party"]
+		for wurf in wuerfe:
+			for i in party.size():
+				var merk: Dictionary = stand["helden"][i]
+				party[i].hp = merk["hp"]
+				party[i].mp = merk["mp"]
+				party[i].items.assign(merk["items"])
+				party[i].statuses.assign((merk["statuses"] as Array).duplicate(true))
+			GrosseBosse.mess_faktor = {"hp": hp, "schaden": schaden}
+			var rng := RandomNumberGenerator.new()
+			rng.seed = EnemyFactory.encounter_seed(karte, ebene, -1)
+			var gegner := EnemyFactory.make_encounter(karte, rng, true, ebene)
+			GrosseBosse.mess_faktor = {"hp": 1.0, "schaden": 1.0}
+			var ergebnis := _verschleiss_kampf(party, gegner, 990000 + ebene * 97 + nr * 613 + wurf * 31, stand["segen"])
+			siege += 1 if ergebnis["won"] else 0
+			var dauer := (ergebnis["battle"] as Battle).round_number
+			runden += dauer
+			frueh += 1 if not ergebnis["won"] and dauer < 4 else 0
+			gefallen += party.size() - _lebende(party)
+	_kennt_regel = true
+	_sofort_messen = false
+	var n := float(staende.size() * wuerfe)
+	return {"sieg": 100.0 * siege / n, "runden": runden / n, "gefallen": gefallen / n, "brueche": _brueche / n,
+		"sofort": _sofort / n, "frueh": 100.0 * frueh / n}
+
+
+## Kommazahlen aus einem Schalter, ohne ihn [1.0].
+static func _faktoren(schalter: String) -> Array[float]:
+	var liste: Array[float] = []
+	for teil in OS.get_environment(schalter).split(",", false):
+		liste.append(teil.to_float())
+	return liste if not liste.is_empty() else [1.0] as Array[float]
+
+
+func _gross_messen(ebene: int, vorsprung: int, kaempfe: int, helden: int, hp: float, schaden: float,
+		kennt: bool) -> Dictionary:
+	var karte := HauptDungeon.karte_fuer(ebene)
+	var stufe := HauptDungeon.stufe(ebene)
+	var siege := 0
+	var runden := 0
+	var gefallen := 0
+	_brueche = 0
+	_kennt_regel = kennt
+	for i in kaempfe:
+		_gear_salz = i + 1
+		var party := _make_party(stufe + vorsprung, stufe)
+		while party.size() > helden:
+			party.pop_back()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = EnemyFactory.encounter_seed(karte, ebene, -1)
+		GrosseBosse.mess_faktor = {"hp": hp, "schaden": schaden}
+		var gegner := EnemyFactory.make_encounter(karte, rng, true, ebene)
+		GrosseBosse.mess_faktor = {"hp": 1.0, "schaden": 1.0}
+		var ergebnis := _run_battle(party, gegner, 770000 + ebene * 97 + i * 613)
+		siege += 1 if ergebnis["won"] else 0
+		runden += int(ergebnis["rounds"])
+		for held in party:
+			gefallen += 0 if held.is_alive() else 1
+	_gear_salz = 0
+	_kennt_regel = true
+	return {"sieg": 100.0 * siege / kaempfe, "runden": float(runden) / kaempfe,
+		"gefallen": float(gefallen) / kaempfe, "brueche": float(_brueche) / kaempfe}
+
+
 # --- VERSCHLEISS=1: Verschleiß über einen Abschnitt -----------------------------
 
 ## Seit „keine Heilung nach dem Kampf“ (Lutz 2026-11-09) entscheidet nicht der
@@ -2217,7 +2498,10 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 		for held in party:
 			if held.is_alive():
 				held.add_status(wirkung[0], DungeonGenerator.SEGEN_RUNDEN, wirkung[1])
+	if _kampf_log:
+		battle.log_line.connect(func(text: String) -> void: print("      | " + text))
 	battle.start(party, gegner)
+	battle.effekt.connect(_bruch_zaehlen)
 	_spur = {"r1": 0.0, "oneshot": 0, "flaeche": 0, "kontrolle": 0, "tote_r2": 0, "heiler_r2": 0, "aufbau": 0, "zuege": 0}
 	var geflohen := false
 	var zuege := 0
@@ -2246,6 +2530,14 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 				vorher.append(held.hp)
 			battle.ai_take_turn(actor)
 			_spur_gegnerzug(battle, party, vorher)
+		elif _sofort_messen:
+			var volle: Array[Combatant] = []
+			for held in party:
+				if held.hp >= 0.9 * held.max_hp:
+					volle.append(held)
+			battle.ai_take_turn(actor)
+			for held in volle:
+				_sofort += 0 if held.is_alive() else 1
 		else:
 			battle.ai_take_turn(actor)
 		zuege += 1

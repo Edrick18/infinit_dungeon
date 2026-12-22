@@ -1005,8 +1005,8 @@ static func opfer_meldung(gold: int) -> String:
 
 # --- Endlose Ebenen: Anzeige und Licht der Tiefe ---------------------------------
 
-## „Boss auf Ebene 6“ (leer auf der Boss-Ebene). In Portal-Karten wartet er auf
-## der letzten Ebene, dafür muss die Karte mitkommen.
+## „Boss auf Ebene 6“, „Großer Boss auf Ebene 15“ (leer auf der Boss-Ebene). In
+## Portal-Karten wartet er auf der letzten Ebene, dafür muss die Karte mitkommen.
 static func boss_ziel_text(ebene: int, boss_ebene: bool, card: DungeonCard = null) -> String:
 	if boss_ebene:
 		return ""
@@ -1014,14 +1014,20 @@ static func boss_ziel_text(ebene: int, boss_ebene: bool, card: DungeonCard = nul
 		return Loc.pick("Boss auf Ebene %d", "Boss on floor %d") % (card.portal_ebenen + 1)
 	@warning_ignore("integer_division")
 	var boss := (ebene / BOSS_ALLE + 1) * BOSS_ALLE
+	if ist_grosser_boss(boss - 1):
+		return Loc.pick("Großer Boss auf Ebene %d", "Great boss on floor %d") % boss
 	return Loc.pick("Boss auf Ebene %d", "Boss on floor %d") % boss
 
 
-## HUD-Text der Ebene: „Ebene 4“, „Boss-Ebene 6“, „Großer Boss · Ebene 15“,
-## ab Tiefe 1 mit „· Tiefe 1“.
+## HUD-Text einer Ebene des Haupt-Dungeons: „Ebene 4“, „Boss-Ebene 6“, „Die
+## Blinde Ahnin · Ebene 15“, ab Ebene 165 „Großer Boss · Ebene 165“, ab Tiefe 1
+## mit „· Tiefe 1“.
 static func ebenen_text(ebene: int, boss_ebene: bool) -> String:
 	var text: String
-	if boss_ebene and ist_grosser_boss(ebene):
+	var name_gross := GrosseBosse.anzeige_name(GrosseBosse.auf_ebene(ebene)) if boss_ebene else ""
+	if not name_gross.is_empty():
+		text = Loc.pick("%s · Ebene %d", "%s · floor %d") % [name_gross, ebene + 1]
+	elif boss_ebene and ist_grosser_boss(ebene):
 		text = Loc.pick("Großer Boss · Ebene %d", "Great boss · floor %d") % (ebene + 1)
 	elif boss_ebene:
 		text = Loc.pick("Boss-Ebene %d", "Boss floor %d") % (ebene + 1)
@@ -1031,6 +1037,17 @@ static func ebenen_text(ebene: int, boss_ebene: bool) -> String:
 	if tiefe > 0:
 		text += Loc.pick("  · Tiefe %d", "  · depth %d") % tiefe
 	return text
+
+
+## Erste Zeile im Rastlager: der Boss dieser Haupt-Ebene, ein großer mit Namen.
+## mit_namen = false: Der große Boss zählt noch als offen (in einem Stand von
+## früher fiel hier ein anderer Boss).
+static func boss_besiegt_text(ebene: int, mit_namen := true) -> String:
+	var name_gross := GrosseBosse.anzeige_name(GrosseBosse.auf_ebene(ebene))
+	if mit_namen and not name_gross.is_empty():
+		return Loc.pick("%s, großer Boss der Ebene %d, besiegt.", "%s, great boss of floor %d, defeated.") \
+			% [name_gross, ebene + 1]
+	return Loc.pick("Boss der Ebene %d besiegt.", "Boss of floor %d defeated.") % (ebene + 1)
 
 
 ## Je Tiefe wird das Licht dunkler (Umgebung und Hauptlicht), mit Untergrenze.

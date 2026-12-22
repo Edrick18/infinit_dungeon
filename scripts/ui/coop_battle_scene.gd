@@ -33,7 +33,16 @@ var _log_label: RichTextLabel
 var _turn_bar: HBoxContainer
 var _buehne: KampfBuehne3D  ## 3D-Arena hinter der UI (STIL-3D.md 7c)
 var _studio: PortraitStudio  ## Porträts für Zugleiste/Party
-var _boss_gezeigt := -1  ## Netz-ID des Bosses, dessen Auftritt schon lief
+var _boss_gezeigt := false  ## der Boss-Auftritt dieses Kampfs lief schon
+## Auftritt eines großen Bosses: Er hält nur das eigene Befehlsmenü zurück, nie
+## den Host. Fragt der Host inzwischen nach dem Befehl, öffnet es danach.
+var _auftritt_laeuft := false
+var _auftritt_banner: Control
+var _menue_wartet := false
+## Bis dahin (ms) bestätigt nichts: Der Druck, der den Auftritt übersprungen
+## hat, soll nicht gleich einen Befehl geben.
+var _bestaetigen_gesperrt_bis := 0
+const BESTAETIGEN_SPERRE_MS := 250
 
 
 func _exit_tree() -> void:
@@ -132,8 +141,11 @@ func _on_new_battle(data: Dictionary) -> void:
 		_result_overlay.queue_free()
 	_result_overlay = null
 	_units.clear()
-	_boss_gezeigt = -1
+	_menue_wartet = false
+	_auftritt_beenden()
+	_boss_gezeigt = false
 	_buehne.stimmung_normal()  # Boss-Stimmung des alten Kampfs zurücknehmen
+	_buehne.boss_arena(&"")
 	for id in _panels:
 		_buehne.abmelden(id)  # Figur weg, bevor ihr Platzhalter frei wird
 		_panels[id].get("spalte", _panels[id]["root"]).queue_free()
@@ -173,6 +185,11 @@ func _apply_state(data: Dictionary) -> void:
 	_round = maxi(_round, int(data.get("round", 0)))
 	_refresh_info()
 	var seen := {}
+	# Erst alle übernehmen: Ob ein Boss-Körper als letzter fällt (Zwillinge),
+	# hängt vom neuen Stand des anderen ab.
+	var alte := _units.duplicate()
+	for unit: Dictionary in data.get("units", []):
+		_units[int(unit.get("id", -1))] = unit
 	for unit_variant in data.get("units", []):
 		var unit: Dictionary = unit_variant
 		var id := int(unit.get("id", -1))
@@ -181,16 +198,15 @@ func _apply_state(data: Dictionary) -> void:
 		# (Schleim-Stapeln etc. ersetzen Kämpfer mitten im Kampf). Ein Gegner
 		# derselben Art, der nur anders heißt (aufgehobene Gruppen-Rolle),
 		# behält sein Panel: nur der Name wechselt.
-		var vorher: Dictionary = _units.get(id, {})
+		var vorher: Dictionary = alte.get(id, {})
 		if _panels.has(id) and String(vorher.get("name", "")) != String(unit.get("name", "")):
 			if _panels[id].has("schild") and String(vorher.get("arch", "")) == String(unit.get("arch", "")) \
 					and not String(unit.get("arch", "")).is_empty():
-				(_panels[id]["schild"]["name"] as Label).text = String(unit.get("name", "?"))
+				(_panels[id]["schild"]["name"] as Label).text = _anzeige_name(unit)
 			else:
 				_panels[id].get("spalte", _panels[id]["root"]).queue_free()
 				_panels.erase(id)
-		var war_lebendig := bool(_units.get(id, {}).get("alive", true))
-		_units[id] = unit
+		var war_lebendig := bool(vorher.get("alive", true))
 		# Chronik: der eigene Held ist gefallen.
 		if war_lebendig and not bool(unit.get("alive", true)) and String(unit.get("side", "")) == "p" \
 				and String(unit.get("name", "")) == _my_name:
@@ -213,10 +229,14 @@ func _apply_state(data: Dictionary) -> void:
 			panel["mp"].max_value = maxi(1, int(unit.get("maxmp", 1)))
 			panel["mp"].value = int(unit.get("mp", 0))
 		var status_names: Array = unit.get("st", [])
+		if KampfUi.wahr(unit.get("laedt")):
+			status_names = [KampfUi.laedt_text()] + status_names
 		panel["status"].text = ", ".join(status_names)
+		KampfUi.regel_zeigen(panel.get("schild", panel), KampfUi.regel_lesen(unit.get("regel")))
 		if panel.has("schild"):
 			KampfUi.stand_zeigen(panel["schild"], int(unit.get("stand", 0)),
 				int(unit.get("stand_max", 0)), bool(unit.get("taumelt", false)))
+			_abwehr_zeigen(panel, unit)
 		if panel.has("plan"):
 			KampfUi.karte_zeilen(panel)
 		# Element-Wissen des Hosts (▲ schwach · ▼ resistent) — nur bei Änderung neu.
@@ -229,8 +249,10 @@ func _apply_state(data: Dictionary) -> void:
 					GameState.entdecke_element(schluessel, int(eintrag[0]))
 			KampfUi.wissen_chips(panel["wissen"], unit.get("sw", []))
 			KampfUi.schild_chips(panel["schild"])
-		panel["root"].modulate = Color.WHITE if bool(unit.get("alive", true)) \
-			else UiTheme.INAKTIV
+		if panel.has("schild"):
+			KampfUi.gegner_daempfen(panel, bool(unit.get("alive", true)))
+		else:
+			panel["root"].modulate = Color.WHITE if bool(unit.get("alive", true)) else UiTheme.INAKTIV
 	for id in _panels.keys():
 		if not seen.has(id):
 			_buehne.abmelden(id)
@@ -271,7 +293,7 @@ func _apply_order(order: Array, active_id: int) -> void:
 		var slot := KampfUi.zug_feld(
 			_unit_sprite(unit, KampfUi.ZUG_BILD_AKTIV if is_current else KampfUi.ZUG_BILD),
 			UiTheme.HP_FILL if String(unit.get("side", "")) == "p" else UiTheme.ACCENT, is_current)
-		slot.tooltip_text = String(unit.get("name", "?")) \
+		slot.tooltip_text = _anzeige_name(unit) \
 			+ (Loc.pick("  (am Zug)", "  (acting)") if is_current else "")
 		_turn_bar.add_child(slot)
 		first = false
@@ -290,6 +312,8 @@ func _apply_plans(data: Dictionary) -> void:
 
 
 func _on_battle_ended(data: Dictionary) -> void:
+	_menue_wartet = false
+	_auftritt_beenden()
 	_clear_actions()
 	var victory := bool(data.get("victory", false))
 	var fled := bool(data.get("fled", false))
@@ -329,6 +353,10 @@ func _on_battle_ended(data: Dictionary) -> void:
 	# Beute-Übersicht: das Paket, das der Host für DEINEN Helden geschnürt
 	# hat — es liegt bereits im eigenen Spielstand.
 	if victory and not _last_gains.is_empty():
+		var erstsieg: Variant = _last_gains.get("erstsieg")
+		if erstsieg is Dictionary:
+			for eintrag: Array in KampfUi.erstsieg_zeilen(erstsieg):
+				box.add_child(eintrag[0])
 		var xp_gold := Label.new()
 		xp_gold.text = "+%d XP   ·   +%d Gold" % [int(_last_gains.get("xp", 0)),
 			int(_last_gains.get("gold", 0))]
@@ -464,6 +492,9 @@ func _on_gains(gains: Dictionary) -> void:
 
 func _show_command_menu() -> void:
 	if _my_down:
+		return
+	if _auftritt_laeuft:
+		_menue_wartet = true  # _auftritt_beenden öffnet es
 		return
 	_clear_actions()
 	var hero := Net.my_local_hero()
@@ -744,12 +775,12 @@ func _show_targets(base: Dictionary, side: String, title: String) -> void:
 	_action_box.add_child(head)
 	var first: Button = null
 	var gemerkt: Button = null
-	for id in _units:
+	for id in _ziel_reihenfolge(side):
 		var unit: Dictionary = _units[id]
 		if String(unit.get("side", "")) != side or not bool(unit.get("alive", true)):
 			continue
 		var button := Button.new()
-		button.text = "%s (%d/%d HP)" % [String(unit.get("name", "?")),
+		button.text = "%s (%d/%d HP)" % [_anzeige_name(unit),
 			int(unit.get("hp", 0)), int(unit.get("maxhp", 1))]
 		var pick := base.duplicate()
 		pick["target"] = id
@@ -767,6 +798,31 @@ func _show_targets(base: Dictionary, side: String, title: String) -> void:
 	back.pressed.connect(_show_command_menu)
 	_action_box.add_child(back)
 	KampfUi.start_fokus([gemerkt, first, back])
+
+
+## Gegner in der Reihenfolge, in der sie im Bild von links nach rechts stehen,
+## Helden wie vom Host geschickt.
+func _ziel_reihenfolge(side: String) -> Array:
+	if side != "e":
+		return _units.keys()
+	var stellen := {}
+	for id in _units:
+		if String(_units[id].get("side", "")) == "e":
+			stellen[id] = (_panels[id]["root"] as Control).get_index() if _panels.has(id) else stellen.size()
+	var ids := stellen.keys()
+	ids.sort_custom(func(a: Variant, b: Variant) -> bool: return int(stellen[a]) < int(stellen[b]))
+	return ids
+
+
+## Läuft vor den Knöpfen: überspringt den Auftritt eines großen Bosses und
+## schluckt die Bestätigen-Taste kurz danach.
+func _input(event: InputEvent) -> void:
+	if _auftritt_laeuft:
+		if KampfUi.auftritt_abbruch(event):
+			get_viewport().set_input_as_handled()
+			_auftritt_beenden()
+	elif event.is_action_pressed(&"ui_accept") and Time.get_ticks_msec() < _bestaetigen_gesperrt_bis:
+		get_viewport().set_input_as_handled()
 
 
 ## Abbrechen-Taste: löst in Untermenü und Zielwahl des eigenen Helden „Zurück“
@@ -800,6 +856,25 @@ func _my_unit() -> Dictionary:
 		if String(_units[id].get("name", "")) == _my_name:
 			return _units[id]
 	return {}
+
+
+## ID des großen Bosses aus dem Zustand des Hosts; &"" = keiner.
+static func _boss_id(unit: Dictionary) -> StringName:
+	var boss_id := StringName(str(unit.get("gboss", "")))
+	return boss_id if GrosseBosse.gibt_es(boss_id) else &""
+
+
+## Name eines Kämpfers. Große Bosse und ihre weiteren Körper (Zwilling, Arm,
+## Kokon) heißen in der Sprache des Gasts.
+func _anzeige_name(unit: Dictionary) -> String:
+	var name_text := str(unit.get("name", "?"))
+	var boss_id := _boss_id(unit)
+	if boss_id != &"" and name_text in (GrosseBosse.BOSSE[boss_id]["name"] as Array):
+		return GrosseBosse.anzeige_name(boss_id)
+	var gestalt := StringName(str(unit.get("bfig", "")))
+	if name_text in (GrosseBosse.KOERPER_NAMEN.get(gestalt, []) as Array):
+		return GrosseBosse.koerper_name(gestalt)
+	return name_text
 
 
 ## Aktueller MP-Stand des eigenen Helden — aus dem Host-Zustand, nicht aus
@@ -880,7 +955,14 @@ func _make_panel(unit: Dictionary) -> void:
 		_buehne.anmelden(id, held_platz, held_figur,
 			func() -> bool: return bool(_units.get(id, {}).get("alive", true)))
 		return
-	# Gegner: unsichtbarer Rahmen — die 3D-Figur der Arena steht dahinter.
+	# Gegner: unsichtbarer Rahmen — die 3D-Figur der Arena steht dahinter. Er
+	# wächst mit seinem Inhalt.
+	var boss_id := _boss_id(unit)
+	if boss_id != &"":
+		# Erst jetzt kennt der Gast den Boss: Die Halle wird zu seiner Arena.
+		_buehne.boss_arena(boss_id)
+	var mit_regel := boss_id != &"" or not KampfUi.regel_lesen(unit.get("regel")).is_empty() \
+		or (bool(unit.get("boss", false)) and str(unit.get("bfig", "")) != "")
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	panel.custom_minimum_size = Vector2(132, 0)
@@ -892,16 +974,29 @@ func _make_panel(unit: Dictionary) -> void:
 	# Platzhalter für die 3D-Figur der Arena (wie beim Host).
 	var groesse := roundi(128 * float(unit.get("scale", 1.0))
 		* (1.2 if bool(unit.get("boss", false)) else 1.0) * KampfUi.figur_faktor(self))
+	# Unter der Figur: Schild und Status, ggf. Regel- und Wertzeile. Mit Regel
+	# bleibt die Figur wie beim Host so klein, dass die Befehle darunter ins Bild
+	# passen, bei niedrigem Bild jeder Boss. Sonst behält ein gewöhnlicher Boss
+	# seine Größe: Ist er zu hoch, stehen die Abwehrwerte nur im Tooltip.
+	var unter := 106.0 + (KampfUi.REGEL_HOEHE if mit_regel else 0)
+	var mit_werten := not KampfUi.enge_hoehe(self)
+	var hoechstens := KampfUi.figur_hoechstens(self, unter + (18.0 if mit_werten else 0.0))
+	if mit_regel or (bool(unit.get("boss", false)) and not mit_werten):
+		groesse = mini(groesse, hoechstens)
+	elif groesse > hoechstens:
+		mit_werten = false
 	var platz := Control.new()
 	platz.custom_minimum_size = Vector2(groesse, groesse)
 	sprite_center.add_child(platz)
 	panel.set_meta(&"figur_platz", platz)  # KampfUi.gegnerreihe_einpassen
+	var luft := KampfUi.figur_luft(groesse)
+	platz.set_meta(&"luft", luft.custom_minimum_size.y + 4.0)  # bis zum Schild, KampfBuehne3D
 	_buehne.anmelden(id, platz, _figur_fuer(unit),
 		func() -> bool: return bool(_units.get(id, {}).get("alive", true)))
-	# Schild unter der Figur wie beim Host (Name, HP, entdeckte Schwächen);
-	# die Abwehrwerte rechnet nur der Host.
-	box.add_child(KampfUi.figur_luft(groesse))
-	var schild := KampfUi.gegner_schild(String(unit.get("name", "?")), bool(unit.get("boss", false)))
+	# Schild unter der Figur wie beim Host (Name, HP, Regel, entdeckte
+	# Schwächen); die Abwehrwerte schickt der Host als Zahlen.
+	box.add_child(luft)
+	var schild := KampfUi.gegner_schild(_anzeige_name(unit), bool(unit.get("boss", false)), mit_regel)
 	box.add_child(schild["root"])
 	var status_label := Label.new()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -910,25 +1005,82 @@ func _make_panel(unit: Dictionary) -> void:
 	status_label.add_theme_constant_override("outline_size", 4)
 	status_label.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.9))
 	box.add_child(status_label)
+	_maus_durch(box)  # den Tooltip trägt der Rahmen (_abwehr_zeigen)
 	_panels[id] = {"root": panel, "hp": schild["hp"], "status": status_label, "wissen": schild["wissen"],
-		"schild": schild, "sw": ""}
-	_enemy_row.add_child(panel)
+		"schild": schild, "sw": "", "mit_werten": mit_werten}
+	var gestalt := StringName(str(unit.get("bfig", "")))
+	KampfUi.gegner_einreihen(_enemy_row, panel, gestalt,
+		bool(unit.get("boss", false)) and gestalt in BossBau.ARTEN, int(unit.get("seite", 0)))
 
 
-## Boss-Auftritt wie beim Host (Gong, Halle dunkelt ab, roter Spot) — einmal
-## je Boss, sobald seine Figur nach dem ersten Layout steht.
+static func _maus_durch(knoten: Control) -> void:
+	knoten.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for kind in knoten.get_children():
+		if kind is Control:
+			_maus_durch(kind)
+
+
+## Abwehrwerte aus den Zahlen des Hosts: im Schild und mit der Regel eines
+## großen Bosses im Tooltip. Ohne das Feld bleibt die Wertzeile verborgen,
+## ebenso, wenn sie nicht ins Bild passt ("mit_werten").
+func _abwehr_zeigen(panel: Dictionary, unit: Dictionary) -> void:
+	var zeilen: Array[String] = [_anzeige_name(unit)]
+	var boss_id := _boss_id(unit)
+	if boss_id != &"":
+		zeilen.append(GrosseBosse.regel_text(boss_id))
+	var zahlen := KampfUi.abwehr_lesen(unit.get("abwehr"))
+	if not zahlen.is_empty():
+		var werte := KampfUi.abwehr_texte(zahlen)
+		zeilen.append(KampfUi.abwehr_tooltip(werte))
+		if panel["mit_werten"]:
+			KampfUi.schild_werte(panel["schild"], werte["ruestung"], werte["magie"], werte["luecke"])
+	(panel["root"] as Control).tooltip_text = "\n".join(zeilen) if zeilen.size() > 1 else ""
+
+
+## Boss-Auftritt wie beim Host (Gong, Halle dunkelt ab, Spot auf dem Boss),
+## einmal je Kampf und für den ersten Boss-Körper (Zwillinge sind zwei). Große
+## Bosse zeigen dazu ihr Banner; so lange wartet das eigene Befehlsmenü.
 func _boss_stimmung() -> void:
+	if _boss_gezeigt:
+		return
 	for id in _units:
 		var unit: Dictionary = _units[id]
-		if bool(unit.get("boss", false)) and bool(unit.get("alive", true)) and _boss_gezeigt != int(id) \
-				and _buehne.hat(id):
-			_boss_gezeigt = int(id)
-			for i in 3:
-				await get_tree().process_frame
-			if is_inside_tree():
-				_buehne.boss_intro(id)
-				Sfx.play(&"boss_auftritt")
-			return
+		if not bool(unit.get("boss", false)) or not bool(unit.get("alive", true)) or not _buehne.hat(id):
+			continue
+		_boss_gezeigt = true
+		var boss_id := _boss_id(unit)
+		if boss_id != &"":
+			_auftritt_banner = KampfUi.grosser_auftritt(self, boss_id, _buehne)
+			_auftritt_laeuft = not Blende.sofort  # Tests und headless warten nicht
+			if _auftritt_laeuft:
+				_auftritt_abwarten(_auftritt_banner)
+		for i in 3:
+			await get_tree().process_frame
+		if is_inside_tree() and _buehne.hat(id):
+			_buehne.boss_intro(id)
+			Sfx.play(&"boss_auftritt")
+		return
+
+
+func _auftritt_abwarten(banner: Control) -> void:
+	await KampfUi.auftritt_abwarten(banner)
+	# Inzwischen kann der nächste Kampf mit eigenem Auftritt laufen.
+	if is_inside_tree() and is_same(banner, _auftritt_banner):
+		_auftritt_beenden()
+
+
+## Auftritt vorbei oder übersprungen: Banner weg, das Befehlsmenü öffnet, wenn
+## der Host schon gefragt hat.
+func _auftritt_beenden() -> void:
+	if not _auftritt_laeuft:
+		return
+	_auftritt_laeuft = false
+	KampfUi.boss_banner_ende(_auftritt_banner, _buehne)
+	_auftritt_banner = null
+	_bestaetigen_gesperrt_bis = Time.get_ticks_msec() + BESTAETIGEN_SPERRE_MS
+	if _menue_wartet:
+		_menue_wartet = false
+		_show_command_menu()
 
 
 ## Kampf-Effekte vom Host (Netz-IDs statt Kämpfern) abspielen.
@@ -937,6 +1089,10 @@ func _effekte(ereignisse: Array) -> void:
 		# Krits: Ruck + Hit-Stop spielt KampfEffekte beim Einschlag.
 		if String(e.get("art", "")) == "phase":
 			KampfUi.phasen_auftritt(self, _buehne, int(e.get("an", -1)), int(e.get("phase", 2)))
+		elif String(e.get("art", "")) == "beschwoerung" and _units.has(int(e.get("an", -1))):
+			# Ein Gefallener steht wieder auf (Zwilling, Arm). Der Stand dazu kommt
+			# erst nach den Effekten, seine Figur braucht der Effekt schon jetzt.
+			_units[int(e["an"])]["alive"] = true
 	_buehne.effekte.abspielen(ereignisse, _ort_fuer)
 
 
@@ -956,13 +1112,15 @@ func _ort_fuer(id: Variant) -> Variant:
 func _figur_fuer(unit: Dictionary) -> Node3D:
 	var figur_id := String(unit.get("figur", ""))
 	var arch := String(unit.get("arch", ""))
+	var gestalt := StringName(str(unit.get("bfig", "")))
 	var figur: Node3D
 	var boss := bool(unit.get("boss", false)) and figur_id == ""
 	var rang := String(unit.get("rang", ""))
 	if figur_id != "":
 		figur = FigurenBau.fuer_archetyp(StringName(figur_id))
-	elif arch != "":
-		figur = FigurenBau.fuer_archetyp(StringName(arch), FigurenBau.gegner_optionen(boss, rang,
+	elif arch != "" or gestalt != &"":
+		# Gestalt eines großen Bosses (Combatant.boss_figur) vor dem Archetyp.
+		figur = FigurenBau.gegner_figur(StringName(arch), gestalt, FigurenBau.gegner_optionen(boss, rang,
 			String(unit.get("var", "")), int(unit.get("el", Enums.Element.NONE))))
 	else:
 		var held_name := String(unit.get("name", "?"))
@@ -982,8 +1140,8 @@ func _unit_sprite(unit: Dictionary, size: int) -> Control:
 		# Porträt aus der 3D-Figur (Farbe, Ausrüstung, Rang — wie beim Host).
 		tex = _studio.textur("%s|%s|%s|%s|%s|%s" % [arch, unit_name, unit.get("tile", -1),
 			str(unit.get("aus", {})), unit.get("rang", ""),
-			"%s%s%s|%s|%s" % [unit.get("gulden", false), unit.get("sonder", ""), unit.get("boss", false),
-				unit.get("var", ""), unit.get("el", Enums.Element.NONE)]],
+			"%s%s%s|%s|%s|%s" % [unit.get("gulden", false), unit.get("sonder", ""), unit.get("boss", false),
+				unit.get("var", ""), unit.get("el", Enums.Element.NONE), unit.get("bfig", "")]],
 			func() -> Node3D: return _figur_fuer(unit))
 	if tex == null and arch != "":
 		tex = SpriteLib.enemy(StringName(arch))

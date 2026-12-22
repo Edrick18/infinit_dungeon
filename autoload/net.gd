@@ -59,7 +59,9 @@ const MAX_GUESTS := 3  # Party-Größe 4 = eigener Held + bis zu 3 Gäste
 ## 4: Wandel-Affixe (neue Affix-IDs „wandel_…“ auf der Ausrüstung der Helden)
 ## 5: Ein Haupt-Dungeon: Ort-ID statt Karte, dungeon_* statt map_*,
 ##    Welt-Prüfsumme im hello, Portale, state_request, Beute ohne Karten
-const PROTOCOL_VERSION := 5
+## 6: Zehn große Bosse mit Namen: feste Bosse auf Ebene 15 bis 150, Zustand
+##    ihrer Regel und eigene Gestalt im Kampfstand
+const PROTOCOL_VERSION := 6
 
 ## Ort-ID der Präsenz ("floor"): >= 0 Ebene des Haupt-Dungeons (Index), ab
 ## PORTAL_ORT_BASIS eine Portal-Karte, -1 = weg, ORT_STADT = auf dem Stadtplatz.
@@ -1830,12 +1832,15 @@ func _apply_guest_event(peer_id: int, data: Dictionary) -> void:
 
 ## DQ9-Regel: Der Gast nimmt XP/Gold/Items/Materialien mit nach Hause —
 ## direkt in den EIGENEN Spielstand. Hat er einen Boss des Haupt-Dungeons
-## mitbesiegt, wächst auch sein Einstieg (höchstens um einen Abschnitt).
+## mitbesiegt, wächst auch sein Einstieg (höchstens um einen Abschnitt); liegt
+## ein großer Boss dann in Reichweite, zählt sein Erstsieg (gains["erstsieg"]).
 func _apply_gains(gains: Dictionary) -> void:
 	var gs := _game_state()
 	if gs == null:
 		return
+	gains.erase("erstsieg")  # setzt nur der Gast selbst
 	var xp := int(gains.get("xp", 0))
+	var level_im_kampf: int = gs.eigenes_party_level()  # vor den Sieg-XP
 	if xp > 0:
 		for member in gs.party:
 			if member.display_name == _my_hero_name:
@@ -1857,6 +1862,10 @@ func _apply_gains(gains: Dictionary) -> void:
 			gs.tiefste_ebene_gutschreiben(_zahl(gains["boss_ebene"], -1))
 			if int(gs.tiefste_ebene) > einstieg_vorher:
 				gains["neuer_einstieg"] = int(gs.tiefste_ebene) + 1  # Anzeige, ab 1
+			# Großer Boss mit Namen: eigener Erstsieg, Belohnung schon gutgeschrieben.
+			var erstsieg: Dictionary = gs.erstsieg_als_gast(_zahl(gains["boss_ebene"], -1), level_im_kampf)
+			if not erstsieg.is_empty():
+				gains["erstsieg"] = erstsieg
 	gs.gold += int(gains.get("gold", 0))
 	gs.bilanz_add("gold", int(gains.get("gold", 0)))
 	var mats: Dictionary = gains.get("materials", {})

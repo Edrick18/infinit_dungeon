@@ -93,6 +93,8 @@ var _fackeln: Array[Node3D] = []
 var _licht_orte: Array[Vector3] = []
 var _licht_daten: Array[Dictionary] = []
 var _boss_licht := -1  ## Index der Boss-Lichtquelle (nur solange er lebt)
+## Großer Boss dieser Ebene (GrosseBosse), &"" = gewöhnlicher Boss oder keiner.
+var _grosser_boss: StringName = &""
 var _boss_lebt := false
 ## Örtliche Effekte (Lichtsäulen, Funken) ohne Figur: nur nahe sichtbar.
 var _lokal: Array[Node3D] = []
@@ -119,10 +121,12 @@ var _zeit := 0.0
 
 ## stil = BiomStil.fuer(biom) (bzw. DungeonWelt3D.biom_stil); die Welt
 ## arbeitet mit der abgedunkelten Kopie (Daemmerung) — der Stil selbst und
-## der Kampfraum bleiben unverändert.
+## der Kampfraum bleiben unverändert. Die Ebene eines großen Bosses bekommt
+## dessen Arena-Stil; Karte und Ebene liest die Welt an der Szene über ihr.
 func aufbauen(map: DungeonMap, stil: Dictionary, deko: Array[Dictionary], start_px: Vector2) -> void:
 	_map = map
-	_stil = Daemmerung.dungeon(stil)
+	_grosser_boss = _grosser_boss_der_szene()
+	_stil = Daemmerung.dungeon(BossArena.stil(stil, _grosser_boss))
 	_blob_mat = WeltMaterial.material("blob", {"deckkraft": 0.55})
 	_ring_mat = WeltMaterial.material("blob", {"farbe": Stil3D.farbe("gold"), "deckkraft": 0.85, "ring": 1.0})
 	_umgebung()
@@ -150,6 +154,23 @@ func aufbauen(map: DungeonMap, stil: Dictionary, deko: Array[Dictionary], start_
 	_vorwaermen()
 
 
+## ID des großen Bosses aus "card" und "floor_index" der Dungeon-Szene;
+## &"" ohne Boss-Raum, auf Portal- und Testkarten und ohne Szene (Tests).
+func _grosser_boss_der_szene() -> StringName:
+	var szene := get_parent()
+	if szene == null or not _map.has_boss:
+		return &""
+	var karte := szene.get(&"card") as DungeonCard
+	var ebene: Variant = szene.get(&"floor_index")
+	return GrosseBosse.auf_karte(karte, int(ebene)) if karte != null and ebene is int else &""
+
+
+## Farbe von Siegel, Säulen und Boss-Licht: Leitfarbe des großen Bosses,
+## sonst Siegelrot.
+func _boss_farbe() -> Color:
+	return _stil.get("leit", Stil3D.farbe("boss_siegel"))
+
+
 ## Figuren der Ebene vorab backen (STIL-3D.md 7g, Mesh-Cache der
 ## Gliederpuppe): jede Gegnerart des Ebenen-Pools (auch spätere Nachschub-
 ## Arten), der Boss und der eigene Held. Sonst baut das erste Bild alle Arten
@@ -157,7 +178,13 @@ func aufbauen(map: DungeonMap, stil: Dictionary, deko: Array[Dictionary], start_
 ## Art kostet mitten im Laufen einen Hänger. Danach legen Figuren nur noch
 ## Nodes an (< 0.1 ms).
 func figuren_vorwaermen(arten: Array, boss_id: StringName, held: Combatant) -> void:
-	FigurenBau.vorwaermen(arten, boss_id, BOSS_MASSSTAB, held)
+	if boss_id == &"" or _grosser_boss == &"":
+		FigurenBau.vorwaermen(arten, boss_id, BOSS_MASSSTAB, held)
+		return
+	var gestalten: Array = [_grosser_boss]
+	for neben: Array in BossBau.NEBEN_DEM_BOSS.get(_grosser_boss, []):
+		gestalten.append(neben[0])
+	FigurenBau.vorwaermen(arten, &"", BOSS_MASSSTAB, held, gestalten)
 
 
 ## Shader vorwärmen: Compatibility übersetzt einen Shader erst beim ersten
@@ -575,12 +602,14 @@ func _treppe_bauen() -> void:
 
 ## Boss-Arena im Boss-Raum (Grundriss unverändert): Bodensiegel, Feuerschalen
 ## in den Ecken und am Eingang, rote Lichtsäule über dem Eingang; der Boss
-## selbst bekommt Aura, Säule und ein eigenes Licht (aktualisieren()).
+## selbst bekommt Aura, Säule und ein eigenes Licht (aktualisieren()). Große
+## Bosse: alles in der Leitfarbe, dazu das Mittelstück an der hinteren Wand.
 func _boss_raum_bauen() -> void:
 	var raum := WeltBau.boss_raum(_map)
 	if raum.size.x <= 0:
 		return
-	var siegel_farbe := Stil3D.farbe("boss_siegel")
+	var siegel_farbe := _boss_farbe()
+	_boss_mittelstueck_bauen(raum)
 	var mitte := Vector3(raum.position.x + raum.size.x * 0.5, 0.0, raum.position.y + raum.size.y * 0.5)
 	var siegel := WeltMaterial.bodenbild("siegel", minf(raum.size.x, raum.size.y) - 0.6,
 		{"farbe": siegel_farbe, "staerke": 0.7})
@@ -609,7 +638,59 @@ func _boss_raum_bauen() -> void:
 		add_child(tor_schein)
 		_lokal.append(tor_schein)
 	var boss := Vector3(_map.boss_cell.x + 0.5, 0.0, _map.boss_cell.y + 0.5)
-	_boss_licht = _licht_dazu(boss + Vector3(0, 1.8, 0), siegel_farbe, 0.75, 4.0, false)
+	var licht_farbe := BossArena.licht(siegel_farbe) if _stil.has("leit") else siegel_farbe
+	_boss_licht = _licht_dazu(boss + Vector3(0, 1.8, 0), licht_farbe, 0.75, 4.0, false)
+
+
+## Mittelstück eines großen Bosses (Thron, Esse, Glockenstuhl …) in der Mitte
+## der hinteren Raumwand: Die Vorderkante schließt mit der Wand ab, der Körper
+## steht dahinter auf einem eigenen Felssockel über der Tiefe. Grundriss und
+## Kollision bleiben; die Wandstücke an seiner Stelle verschwinden ganz.
+func _boss_mittelstueck_bauen(raum: Rect2i) -> void:
+	var stueck := BossArena.mittelstueck(_stil)
+	if stueck == null:
+		return
+	var box := stueck.mesh().get_aabb()
+	# Die Raumecken bleiben frei (Feuerschalen).
+	var f := minf(1.0, (raum.size.x - 2.0) / maxf(0.5, box.size.x))
+	var mitte_x := raum.position.x + raum.size.x * 0.5
+	var x0 := floori(mitte_x - box.size.x * f * 0.5 + 0.01)
+	var x1 := ceili(mitte_x + box.size.x * f * 0.5 - 0.01)
+	var tiefe := box.size.z * f + 0.3
+	for y in range(raum.position.y - ceili(tiefe), raum.position.y):
+		for x in range(x0, x1):
+			if _map.is_floor(Vector2i(x, y)):
+				return  # hinter der Wand liegt ein Raum: kein Platz
+	var vorn := raum.position.y - 0.02
+	var oben := SOCKEL_OBEN + 0.03
+	var stein: Color = (_stil["wand"] as Color) * 0.85
+	var b := Bausatz.new()
+	b.teil(Stil3D.box(x1 - x0, 0.9, tiefe), stein, Vector3((x0 + x1) * 0.5, oben - 0.45, vorn - tiefe * 0.5))
+	b.teil(Stil3D.box((x1 - x0) * 0.8, 0.9, tiefe * 0.72), stein * 0.7,
+		Vector3((x0 + x1) * 0.5, oben - 1.3, vorn - tiefe * 0.55))
+	b.bausatz(stueck, Transform3D(Basis.from_scale(Vector3.ONE * f),
+		Vector3(mitte_x - box.get_center().x * f, oben, vorn - 0.02 - box.end.z * f)))
+	add_child(b.knoten("Mittelstueck"))
+	for x in range(x0, x1):
+		_wand_entfernen(Vector2i(x, raum.position.y - 1))
+
+
+## Eine Wand samt Krone und Anbauten dauerhaft ausblenden (der Sockel bleibt).
+func _wand_entfernen(c: Vector2i) -> void:
+	var w: Dictionary = _waende.get(c, {})
+	if w.is_empty():
+		return
+	w["weg"] = true
+	var weg := Transform3D(Basis(), VERSTECKT)
+	_koerper_mm.set_instance_transform(w["i"], weg)
+	_deckel_mm.set_instance_transform(w["i"], weg)
+	if w.has("krone"):
+		var krone: Array = w["krone"]
+		for mm in [krone[0], krone[1]]:
+			if mm != null:
+				(mm as MultiMesh).set_instance_transform(krone[2], weg)
+	for teil in w.get("anbau", []):
+		(teil as Node3D).visible = false
 
 
 ## Boss-Gang: Banner an den sichtbaren Wandseiten, Fackeln in festem Takt.
@@ -620,7 +701,8 @@ func _boss_gang_schmuck(c: Vector2i, hoehe: float) -> void:
 			continue
 		var sichtbar: bool = richtung.x > 0 or richtung.y > 0  # Seite zeigt zur Kamera
 		if takt == 0 and sichtbar:
-			var banner := FigurenBau.banner(Stil3D.farbe("banner"))
+			var banner := FigurenBau.banner(_boss_farbe().darkened(0.45) if _stil.has("leit")
+				else Stil3D.farbe("banner"))
 			add_child(banner)
 			var aussen := Vector3(richtung.x, 0, richtung.y)
 			banner.position = Vector3(c.x + 0.5, SOCKEL_OBEN + hoehe - 0.06, c.y + 0.5) + aussen * 0.5
@@ -711,12 +793,13 @@ func aktualisieren(delta: float, szene: Node) -> void:
 		# Größe im Mesh (Bausatz-/Teil-Maßstab 1.5) statt Node-Skalierung: die
 		# Kontur bleibt so dick wie bei allen anderen Figuren.
 		var boss_bauen := func() -> Node3D:
-			return FigurenBau.fuer_archetyp(boss_id, {"boss": true, "massstab": BOSS_MASSSTAB})
+			return FigurenBau.gegner_figur(boss_id, _grosser_boss, {"boss": true, "massstab": BOSS_MASSSTAB})
 		var boss := _figur("boss", boss_bauen, pos, gesehen)
 		boss.rotation.y = atan2(spieler.x - pos.x, spieler.z - pos.z)
 		if not boss.has_meta("saeule"):
 			_boss_saeule(boss)
 		ziele.append(Vector2(pos.x, pos.z))
+		_neben_dem_boss(boss, pos, gesehen, ziele)
 
 	if _map.stairs_cell.x >= 0:
 		ziele.append(Vector2(_map.stairs_cell.x + 0.5, _map.stairs_cell.y + 0.5))
@@ -750,6 +833,20 @@ func aktualisieren(delta: float, szene: Node) -> void:
 	# Erstes Bild (Ebene betreten, Rückkehr aus dem Kampf): Wände stehen
 	# sofort richtig, statt vor dem Helden erst abzusinken.
 	_sicht_aktualisieren(INF if _bilder == 1 else delta, Vector2(spieler.x, spieler.z), ziele)
+
+
+## Zweiter Körper bzw. Arme eines großen Bosses (BossBau.NEBEN_DEM_BOSS):
+## reine Optik, berührt wird weiter nur die Boss-Zelle. Arme drehen sich mit
+## dem Boss, der Zwilling steht fest.
+func _neben_dem_boss(boss: Node3D, pos: Vector3, gesehen: Dictionary, ziele: Array[Vector2]) -> void:
+	for neben: Array in BossBau.NEBEN_DEM_BOSS.get(_grosser_boss, []):
+		var gestalt: StringName = neben[0]
+		var versatz: Vector3 = neben[1]
+		var ort := pos + (Basis(Vector3.UP, boss.rotation.y) * versatz if neben[2] else versatz)
+		var fig := _figur("boss_" + String(gestalt),
+			func() -> Node3D: return BossBau.gegner(gestalt, BOSS_MASSSTAB), ort, gesehen)
+		fig.rotation.y = boss.rotation.y
+		ziele.append(Vector2(ort.x, ort.z))
 
 
 func _welt(px: Vector2) -> Vector3:
@@ -1101,7 +1198,7 @@ func _ziel_licht(fig: Node3D, farbe: Color, fleck: float, hoehe := 2.4, staerke 
 ## Lichtsäulen ist sie auf der ganzen Boss-Ebene sichtbar (Meta
 ## "saeule_weit"), also schon aus dem Gang als Wegweiser.
 func _boss_saeule(boss: Node3D) -> void:
-	var rot := Stil3D.farbe("boss_siegel")
+	var rot := _boss_farbe()
 	var ausgleich := Vector3.ONE / boss.scale
 	var teile: Array[Node3D] = []
 	# Unterhalb von Scheitel (+ Krone) bleiben Kern und Mantel ganz aus: der
@@ -1323,7 +1420,7 @@ func _sicht_aktualisieren(delta: float, held: Vector2, ziele: Array[Vector2]) ->
 		for x in range(bereich[0], bereich[2]):
 			var c := Vector2i(x, y)
 			var w = _waende.get(c)
-			if w == null:
+			if w == null or w.has("weg"):  # weg = hier steht das Mittelstück
 				continue
 			var p := Vector2(x + 0.5, y + 0.5)
 			var ziel_stand := 0.0 if _verdeckt(p, held, nah, w["vor"]) else 1.0
