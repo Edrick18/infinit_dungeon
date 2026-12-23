@@ -9,7 +9,7 @@ const DUNGEON_SCENE := "res://scenes/dungeon/dungeon_scene.tscn"
 const MAIN_SCENE := "res://scenes/main.tscn"
 
 var _units := {}    ## Netz-ID » letzter Unit-Zustand vom Host
-var _panels := {}   ## Netz-ID » {"root", "hp", ("mp"), "status", ("plan")}
+var _panels := {}   ## Netz-ID » {"root", "hp", ("mp"), "status", ("plan"), ("preview")}
 var _my_name := ""  ## Session-Name meines Helden beim Host
 var _host_name := "?"
 var _round := 1
@@ -26,6 +26,11 @@ var _ergebnis_freigeben: Callable
 ## "ziel_e"/"ziel_p" (Netz-ID je Seite), "item"} der letzten Wahl. Bestimmt nur
 ## den Startfokus der Menüs und beginnt in jedem Kampf leer.
 var _zeiger := {}
+## Offene Zielwahl an einem Gegner, für die der Host die Schadensvorschau
+## rechnet: Skill-Slot, ANGRIFF oder KEINE_ZIELWAHL.
+var _vorschau_fuer := KEINE_ZIELWAHL
+const ANGRIFF := -1
+const KEINE_ZIELWAHL := -2
 
 var _info_label: Label
 var _enemy_row: HBoxContainer
@@ -120,6 +125,8 @@ func _on_net_message(_peer_id: int, type: String, data: Dictionary) -> void:
 			if not _my_down:
 				Sfx.play(&"zug")
 			_show_command_menu()
+		"vorschau":
+			_vorschau_zeigen(data)
 
 
 ## Der Host hat einen NEUEN Kampf begonnen, während diese Ansicht noch offen
@@ -240,7 +247,8 @@ func _apply_state(data: Dictionary) -> void:
 		KampfUi.regel_zeigen(panel.get("schild", panel), KampfUi.regel_lesen(unit.get("regel")))
 		if panel.has("schild"):
 			KampfUi.stand_zeigen(panel["schild"], int(unit.get("stand", 0)),
-				int(unit.get("stand_max", 0)), bool(unit.get("taumelt", false)))
+				int(unit.get("stand_max", 0)), bool(unit.get("taumelt", false)),
+				KampfUi.taumel_faktor_lesen(unit.get("taumel_faktor")))
 			_abwehr_zeigen(panel, unit)
 		if panel.has("plan"):
 			KampfUi.karte_zeilen(panel)
@@ -772,6 +780,25 @@ func _on_skill_pressed(skill: Skill, index: int) -> void:
 
 func _show_enemy_targets(base: Dictionary) -> void:
 	_show_targets(base, "e", Loc.pick("Ziel wählen …", "Choose a target …"))
+	_vorschau_fuer = int(base.get("skill", ANGRIFF))
+	Net.send_to_host("cmd_vorschau", {"skill": _vorschau_fuer})
+
+
+## Schadensvorschau des Hosts an den Gegnern zeigen. Kommt sie zu spät (andere
+## Wahl, Menü zu), verfällt sie.
+func _vorschau_zeigen(data: Dictionary) -> void:
+	if _vorschau_fuer == KEINE_ZIELWAHL or not data.get("ziele") is Array \
+			or not (data.get("skill") is float or data.get("skill") is int) or int(data["skill"]) != _vorschau_fuer:
+		return
+	for ziel: Variant in data["ziele"]:
+		if ziel is Dictionary and (ziel.get("id") is float or ziel.get("id") is int) and _panels.has(int(ziel["id"])):
+			KampfUi.vorschau_zeigen(_panels[int(ziel["id"])], KampfUi.vorschau_lesen(ziel))
+
+
+func _vorschau_leeren() -> void:
+	_vorschau_fuer = KEINE_ZIELWAHL
+	for id in _panels:
+		KampfUi.vorschau_zeigen(_panels[id], {})
 
 
 func _show_ally_targets(base: Dictionary) -> void:
@@ -899,6 +926,7 @@ func _log(text: String) -> void:
 
 
 func _clear_actions() -> void:
+	_vorschau_leeren()  # sie gehört zur Zielwahl, die hier endet
 	for child in _action_box.get_children():
 		child.queue_free()
 	KampfUi.befehle_aufploppen(_action_box)
@@ -1008,6 +1036,12 @@ func _make_panel(unit: Dictionary) -> void:
 	box.add_child(luft)
 	var schild := KampfUi.gegner_schild(_anzeige_name(unit), bool(unit.get("boss", false)), mit_regel)
 	box.add_child(schild["root"])
+	panel.set_meta(&"werte", schild["werte"])  # KampfUi.gegnerreihe_einpassen
+	# Schadensvorschau der Zielwahl wie beim Host unter dem Schild, am Boss
+	# darüber; auch dort, wenn die Spalte sonst nicht ins Bild passte.
+	var ueber := int(unit.get("stand_max", 0)) > 0 or groesse > KampfUi.figur_hoechstens(self,
+		unter + (18.0 if mit_werten else 0.0) + KampfUi.VORSCHAU_HOEHE)
+	var vorschau := KampfUi.vorschau_feld(luft, box, ueber)
 	var status_label := Label.new()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1017,7 +1051,7 @@ func _make_panel(unit: Dictionary) -> void:
 	box.add_child(status_label)
 	_maus_durch(box)  # den Tooltip trägt der Rahmen (_abwehr_zeigen)
 	_panels[id] = {"root": panel, "hp": schild["hp"], "status": status_label, "wissen": schild["wissen"],
-		"schild": schild, "sw": "", "mit_werten": mit_werten}
+		"schild": schild, "sw": "", "mit_werten": mit_werten, "preview": vorschau}
 	var gestalt := StringName(str(unit.get("bfig", "")))
 	KampfUi.gegner_einreihen(_enemy_row, panel, gestalt,
 		bool(unit.get("boss", false)) and gestalt in BossBau.ARTEN, int(unit.get("seite", 0)))

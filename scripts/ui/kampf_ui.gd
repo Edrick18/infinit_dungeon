@@ -42,6 +42,12 @@ const HAUPT_BREITE := 300.0
 ## Bühne müsste sie verkleinern.
 const SCHILD_WUNSCH := 204.0
 const SCHILD_WUNSCH_BIS := 5
+## Innenrand des Gegner-Schilds links und rechts.
+const SCHILD_RAND := 4.0
+## Begleiter eines großen Bosses ab FIGUR_BREITE_AB Gegnern: Figurenplatz
+## höchstens so groß, gemessen an der Spalte. Breite Körper (Spinnen, etwa das
+## Anderthalbfache ihres Platzes) bleiben so in ihr und kleiner als der Boss.
+const BEGLEITER_PLATZ := 0.66
 ## Luft zwischen Figur-Platzhalter und Schild (Anteil der Figurgröße): Durch
 ## den Blick von schräg oben ragen die Füße unter den Platz — ohne Luft
 ## verdeckt die Tafel sie.
@@ -50,6 +56,7 @@ const FIGUR_LUFT := 0.16
 const AKTIONEN_MIN_HOEHE := 160.0
 ## Höhe der Regelzeile großer Bosse im Gegner-Schild, samt Zeilenabstand.
 const REGEL_HOEHE := 18
+const REGEL_UEBERHANG := 15.0  ## je Seite über die Heldenkarte hinaus
 
 
 ## Unter 720 Bildpunkten Höhe (Oberfläche größer gestellt) rückt der Kampf
@@ -366,14 +373,32 @@ static func gegnerreihe_einpassen(reihe_oder_frei: Variant, abstand_soll: int) -
 		for i in n:
 			soll_je[i] = maxf(soll_je[i], SCHILD_WUNSCH)
 		summe = summe_wunsch
+	# Viele Begleiter, auf einer Seite mehr: Der freie Platz gegenüber zählt mit,
+	# sonst stünde der Boss nicht in der Mitte (_boss_mittig).
+	var luecken := n - 1
+	if begleitet and n > SCHILD_WUNSCH_BIS:
+		var neben := 0.0
+		var mehr := 0
+		for i in n:
+			var platz := signi(int(panels[i].get_meta(&"seite", 1)))
+			neben += soll_je[i] * platz
+			mehr += platz
+		summe += absf(neben)
+		luecken += absi(mehr)
 	var abstand := abstand_soll
-	if n > 1 and summe + abstand_soll * (n - 1) > breite:
-		abstand = clampi(floori((breite - summe) / (n - 1)), 4, abstand_soll)
+	if n > 1 and summe + abstand_soll * luecken > breite:
+		abstand = clampi(floori((breite - summe) / luecken), 4, abstand_soll)
 	reihe.add_theme_constant_override("separation", abstand)
-	var faktor := minf(1.0, (breite - abstand * (n - 1)) / maxf(1.0, summe))
+	var faktor := minf(1.0, (breite - abstand * luecken) / maxf(1.0, summe))
+	var voll := begleitet and n >= FIGUR_BREITE_AB
 	for i in n:
 		var panel := panels[i]
 		panel.custom_minimum_size.x = floorf(soll_je[i] * faktor)
+		if panel.has_meta(&"werte"):
+			var werte: Control = panel.get_meta(&"werte")
+			werte.set_meta(&"platz", panel.custom_minimum_size.x - 2.0 * SCHILD_RAND)
+			werte.set_meta(&"knapp", voll and enge_hoehe(reihe))
+			_werte_umbrechen(werte)
 		var platz: Variant = panel.get_meta(&"figur_platz", null)
 		if is_instance_valid(platz) and platz is Control:
 			var figur := platz as Control
@@ -381,7 +406,10 @@ static func gegnerreihe_einpassen(reihe_oder_frei: Variant, abstand_soll: int) -
 				figur.set_meta(&"soll_groesse", figur.custom_minimum_size)
 				figur.set_meta(&"soll_pivot", figur.pivot_offset)
 			var soll: Vector2 = figur.get_meta(&"soll_groesse")
-			var f := minf(1.0, panel.custom_minimum_size.x / maxf(1.0, soll.x))
+			var platz_b := panel.custom_minimum_size.x
+			if voll and int(panel.get_meta(&"seite", 1)) != 0:
+				platz_b *= BEGLEITER_PLATZ
+			var f := minf(1.0, platz_b / maxf(1.0, soll.x))
 			figur.custom_minimum_size = (soll * f).floor()
 			figur.pivot_offset = (figur.get_meta(&"soll_pivot") as Vector2) * f
 			figur.set_meta(&"max_breite", panel.custom_minimum_size.x + abstand)
@@ -453,7 +481,9 @@ static func party_karte(platz: Control, name: String, name_farbe := UiTheme.TEXT
 	status_label.visible = false
 	plan_label.visible = false
 	# Zustand einer Boss-Regel („Im Rachen, 2 R.“): liegt über dem oberen
-	# Kartenrand auf dem Platz der Figur, die Karte wächst dafür nicht.
+	# Kartenrand auf dem Platz der Figur, die Karte wächst dafür nicht. Er ragt
+	# seitlich über die Karte hinaus: Bei großer Oberfläche ist sie schmaler als
+	# der Text, und nur ein Held trägt einen Zustand.
 	var schicht := Control.new()
 	schicht.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var regel := _regel_zeile(UiTheme.SCHRIFT_NEBEN)
@@ -461,6 +491,8 @@ static func party_karte(platz: Control, name: String, name_farbe := UiTheme.TEXT
 	regel.add_theme_constant_override("outline_size", 5)
 	regel.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.95))
 	regel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	regel.offset_left = -REGEL_UEBERHANG
+	regel.offset_right = REGEL_UEBERHANG
 	regel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	schicht.add_child(regel)
 	schicht.item_rect_changed.connect(func() -> void:
@@ -750,7 +782,8 @@ static func figur_luft(groesse: float) -> Control:
 
 ## Standfestigkeit eines Bosses im Gegner-Schild (Host + Co-op-Gast): ein
 ## Kästchen je Punkt, darauf Wort und Zahl. Ist sie leer, sagt er „GEBROCHEN“;
-## in der Taumel-Runde ist der ganze Balken golden und sagt „TAUMELT“. Ohne
+## in der Taumel-Runde ist der ganze Balken golden und sagt „TAUMELT“, dazu den
+## Schadensfaktor samt Kampfregel (Battle.taumel_faktor). Ohne
 ## Leiste (stand_max 0) unsichtbar.
 class StandBalken:
 	extends Control
@@ -778,14 +811,14 @@ class StandBalken:
 		_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(_text)
 
-	func setzen(stand: int, stand_max: int, taumelt: bool) -> void:
+	func setzen(stand: int, stand_max: int, taumelt: bool, faktor := Battle.TAUMEL_SCHADEN) -> void:
 		_stand = stand
 		_stand_max = stand_max
 		_taumelt = taumelt
 		visible = stand_max > 0
 		if taumelt:
 			_text.text = Loc.pick("TAUMELT · Schaden ×%s", "STAGGERED · damage ×%s") \
-				% Loc.zahl(Battle.TAUMEL_SCHADEN, 1).trim_suffix(",0").trim_suffix(".0")
+				% Loc.zahl(faktor, 2).rstrip("0").rstrip(",.")
 		elif stand <= 0:
 			_text.text = Loc.pick("GEBROCHEN · taumelt gleich", "BROKEN · staggers next")
 		else:
@@ -815,8 +848,89 @@ class StandBalken:
 			draw_rect(feld, UiTheme.MESSING, false, 1.0)
 
 
-static func stand_zeigen(schild: Dictionary, stand: int, stand_max: int, taumelt: bool) -> void:
-	(schild["stand"] as StandBalken).setzen(stand, stand_max, taumelt)
+static func stand_zeigen(schild: Dictionary, stand: int, stand_max: int, taumelt: bool,
+		faktor := Battle.TAUMEL_SCHADEN) -> void:
+	(schild["stand"] as StandBalken).setzen(stand, stand_max, taumelt, faktor)
+
+
+## Schadensfaktor im Taumeln aus dem Netzfeld "taumel_faktor"; fehlt er oder
+## ist er Unsinn, gilt der übliche.
+static func taumel_faktor_lesen(wert: Variant) -> float:
+	var gueltig: bool = (wert is float or wert is int) and is_finite(float(wert)) and float(wert) > 0.0
+	return float(wert) if gueltig else Battle.TAUMEL_SCHADEN
+
+
+## Höhe der Zeile mit der Schadensvorschau, samt Zeilenabstand.
+const VORSCHAU_HOEHE := 22
+
+## Feld für die Schadensvorschau der Zielwahl an einem Gegner (Host + Co-op-
+## Gast), mit dunkler Kontur wie der Status, damit es auch auf hellem
+## Hallenboden lesbar bleibt. Es steht unter dem Schild: Die Tooltip-Tafel unter
+## der Gegnerreihe verdeckt es nicht. `ueber`: in der Luft über dem Schild, wo die
+## Spalte nicht höher werden darf. Bei Bossen macht sie schon die Standfestigkeit
+## höher.
+static func vorschau_feld(luft: Control, box: VBoxContainer, ueber: bool) -> Label:
+	var feld := Label.new()
+	feld.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	feld.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART  # sonst schöbe ein langer Text die Tafel auf den Nachbarn
+	feld.add_theme_constant_override("line_spacing", 0)  # drei Zeilen bleiben über den Kugeln der Helden
+	feld.add_theme_font_size_override("font_size", 13)
+	feld.add_theme_constant_override("outline_size", 5)
+	feld.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.9))
+	feld.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ueber:
+		feld.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		feld.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		feld.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		luft.add_child(feld)
+	else:
+		box.add_child(feld)
+	return feld
+
+
+## Vorschau an einem Gegner zeigen (battle_scene._estimate_action); {} = leeren.
+static func vorschau_zeigen(panel: Dictionary, daten: Dictionary) -> void:
+	var feld: Label = panel.get("preview")
+	if feld == null:
+		return
+	feld.text = vorschau_text(daten) if not daten.is_empty() else ""
+	feld.modulate = UiTheme.GUT if daten.get("effective", false) else UiTheme.BELOHNUNG
+
+
+## „≈24 Schaden  +5 Brand !“ aus den Zahlen der Vorschau: "schaden", "teile"
+## ([Art, Zahl] je Nebenwirkung) und "effective" (trifft eine Schwäche).
+static func vorschau_text(daten: Dictionary) -> String:
+	var teile: Array[String] = []
+	if int(daten["schaden"]) > 0:
+		teile.append(Loc.pick("≈%d Schaden", "≈%d damage") % int(daten["schaden"]))
+	for teil: Array in daten["teile"]:
+		match String(teil[0]):
+			"brand":
+				teile.append(Loc.pick("+%d Brand", "+%d burn") % int(teil[1]))
+			"gift":
+				teile.append(Loc.pick("+%d Gift", "+%d poison") % int(teil[1]))
+			"einfrieren":
+				teile.append(Loc.pick("Einfrieren ×%d", "freeze ×%d") % int(teil[1]))
+			"durchnaesst":
+				teile.append(Battle.status_display_name(Enums.Status.DURCHNAESST))
+			"schlamm":
+				teile.append(Loc.pick("Schlamm", "mud"))
+	var text := "  ".join(teile)
+	return text + " !" if daten["effective"] and not text.is_empty() else text
+
+
+## Vorschau eines Ziels aus der Nachricht "vorschau" des Hosts. Art und Zahlen,
+## den Text baut der Gast in seiner Sprache.
+static func vorschau_lesen(wert: Variant) -> Dictionary:
+	if not wert is Dictionary:
+		return {}
+	var daten: Dictionary = wert
+	var teile: Array = []
+	if daten.get("teile") is Array:
+		for teil: Variant in daten["teile"]:
+			if teil is Array and (teil as Array).size() == 2:
+				teile.append([str(teil[0]), zahl(teil[1])])
+	return {"schaden": zahl(daten.get("schaden")), "teile": teile, "effective": wahr(daten.get("effective"))}
 
 
 ## Zeile für den Zustand einer Boss-Regel. Zu lange Texte enden auf „…“,
@@ -944,8 +1058,8 @@ static func abwehr_tooltip(werte: Dictionary) -> String:
 static func gegner_schild(name: String, boss := false, mit_regel := false) -> Dictionary:
 	var tafel := PanelContainer.new()
 	var stil := UiTheme.glas_tafel()
-	stil.content_margin_left = 4
-	stil.content_margin_right = 4
+	stil.content_margin_left = SCHILD_RAND
+	stil.content_margin_right = SCHILD_RAND
 	stil.content_margin_top = 1
 	stil.content_margin_bottom = 3
 	if boss:
@@ -982,6 +1096,7 @@ static func gegner_schild(name: String, boss := false, mit_regel := false) -> Di
 		var zelle := Label.new()
 		zelle.add_theme_font_size_override("font_size", UiTheme.SCHRIFT_MARKE)
 		zelle.add_theme_color_override("font_color", UiTheme.TEXT)
+		zelle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		werte.add_child(zelle)
 		zellen.append(zelle)
 	var chips := HFlowContainer.new()
@@ -1008,10 +1123,27 @@ static func schild_werte(schild: Dictionary, ruestung: String, magie: String, lu
 	(schild["ruestung"] as Label).text = ruestung
 	(schild["magie"] as Label).text = magie
 	(schild["werte"] as Control).visible = true
+	_werte_umbrechen(schild["werte"])
 	var chip_luecke: Control = schild["luecke"]
 	(chip_luecke.get_child(0) as Label).text = "▲ " + luecke
 	chip_luecke.visible = not luecke.is_empty()
 	schild_chips(schild)
+
+
+## In einem schmalen Feld (viele Gegner, Meta &"platz" an der Wertzeile) bricht
+## ein zu langer Wert um, sonst schöbe er die Tafel auf den Nachbarn. Fehlt bei
+## niedrigem Bild auch die Höhe (Meta &"knapp"), steht er nur im Tooltip.
+static func _werte_umbrechen(werte: Control) -> void:
+	if bool(werte.get_meta(&"knapp", false)):
+		werte.visible = false
+	var platz := float(werte.get_meta(&"platz", INF))
+	for zelle: Label in werte.get_children():
+		var zu_lang := ceilf(zelle.get_theme_font(&"font").get_string_size(zelle.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			zelle.get_theme_font_size(&"font_size")).x) > platz
+		zelle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if zu_lang else TextServer.AUTOWRAP_OFF
+		zelle.custom_minimum_size.x = platz if zu_lang else 0.0
+		if zu_lang:
+			zelle.text = zelle.text.replace(" %", "\u00a0%")  # Zahl und Zeichen bleiben zusammen
 
 
 ## Die Chip-Zeile eines Gegner-Schilds zeigt sich nur, wenn sie etwas enthält

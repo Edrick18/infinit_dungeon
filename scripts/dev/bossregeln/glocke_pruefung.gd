@@ -11,6 +11,8 @@ func pruefe(t) -> void:
 	_test_schlaege(t, 1)
 	_test_aussetzen(t)
 	_test_brechen(t)
+	_test_taumeln(t)
+	_test_skills_und_phasen(t)
 	_test_zwischen_den_zuegen(t)
 	_test_aufladung(t)
 	_test_begleiter_und_tod(t)
@@ -89,36 +91,26 @@ func _test_schlaege(t, anzahl: int) -> void:
 	t.pruefe(b.regel_anzeige(b.players[0]).is_empty(), "keine Anzeige an den Helden")
 
 
-## Mit voller Glocke: Zwischen Aufladen und Entfesseln liegt immer ein
-## Rundenwechsel, sonst gäbe die Party dazwischen keine Befehle.
+## Er lädt nie auf, auch wenn seine Pause schon abgelaufen ist.
 func _test_aufladung(t) -> void:
-	for pause in range(1, Battle.BOSS_CHARGE_COOLDOWN + 1):
-		var b := _kampf(t)
-		var boss := b.enemies[0]
-		_voll(t, b)
-		boss.charge_cooldown = pause
-		var geladen: Array[int] = []
-		var entfesselt: Array[int] = []
-		b.effekt.connect(func(daten: Dictionary) -> void:
-			if daten.get("art") == &"aufladung":
-				geladen.append(b.round_number)
-			elif daten.get("art") == &"entfesselt":
-				entfesselt.append(b.round_number))
-		for i in 8:
-			for held in b.players:
-				held.hp = held.max_hp
-			_runde(b)
-		var getrennt := not geladen.is_empty() and not entfesselt.is_empty()
-		for i in mini(geladen.size(), entfesselt.size()):
-			getrennt = getrennt and entfesselt[i] == geladen[i] + 1
-		t.pruefe(getrennt, "volle Glocke, Pause %d: lädt in den Runden %s, entfesselt in %s" % [pause, str(geladen), str(entfesselt)])
-	# Zwischen seinen beiden Zügen betäubt: Der zweite fällt aus, die Aufladung auch.
 	var b := _kampf(t)
 	var boss := b.enemies[0]
+	boss.charge_cooldown = 1
+	var geladen: Array[int] = []
+	b.effekt.connect(func(daten: Dictionary) -> void:
+		if daten.get("art") == &"aufladung":
+			geladen.append(b.round_number))
+	for i in Battle.BOSS_CHARGE_COOLDOWN * 3:
+		for held in b.players:
+			held.hp = held.max_hp
+		_runde(b)
+	t.pruefe(geladen.is_empty() and not boss.charge_active, "keine Aufladung in %d Runden" % (Battle.BOSS_CHARGE_COOLDOWN * 3))
+	# Zwischen seinen beiden Zügen betäubt: Der zweite fällt aus.
+	b = _kampf(t)
+	boss = b.enemies[0]
 	_voll(t, b)
-	boss.charge_active = true
 	boss.add_status(Enums.Status.STUN, 1, 0)
-	t.pruefe(b._zusatzzug_faellt_aus(boss) and not boss.charge_active, "Betäubung vor dem zweiten Zug bricht die Aufladung")
+	t.pruefe(b._zusatzzug_faellt_aus(boss), "Betäubung vor dem zweiten Zug: Er fällt aus")
 
 
 func _test_aussetzen(t) -> void:
@@ -149,13 +141,55 @@ func _test_brechen(t) -> void:
 	_voll(t, b)
 	# Noch vor seinem ersten Zug gebrochen.
 	var folge := _runde(b, func(wer: Combatant) -> void: b.stand_senken(boss, 99, wer))
-	t.pruefe(_schlaege(b) == 0, "Brechen setzt die Schläge auf null")
+	t.pruefe(_schlaege(b) == Glocke.SCHLAEGE_MAX, "nach dem Bruch bleiben die Schläge bis zum Taumeln stehen")
 	t.pruefe(folge.count(boss) == 1, "der zweite Zug dieser Runde entfällt, der erste bleibt")
 	t.pruefe(b.upcoming_turns(20).count(boss) == 1, "auch die Vorschau zeigt ihn nur noch einmal")
 	folge = _runde(b)
-	t.pruefe(folge.count(boss) == 0 and _schlaege(b) == 0, "im Taumeln kein Zug und kein Schlag")
+	t.pruefe(folge.count(boss) == 0 and _schlaege(b) == 0, "im Taumeln kein Zug, danach null Schläge")
 	folge = _runde(b)
 	t.pruefe(folge.count(boss) == 1 and _schlaege(b) == 1, "steht er wieder, beginnt er bei eins")
+	# In der Runde des Bruchs zählt sein Zug nicht mehr als Schlag.
+	b = _kampf(t)
+	boss = b.enemies[0]
+	_runde(b)
+	_runde(b, func(wer: Combatant) -> void: b.stand_senken(boss, 99, wer))
+	t.pruefe(_schlaege(b) == 1, "gebrochen zählt sein Zug nicht als Schlag")
+
+
+## Dreifacher Schaden je Schlag, mindestens dreifach; steht er, gilt nichts davon.
+func _test_taumeln(t) -> void:
+	for anzahl in Glocke.SCHLAEGE_MAX + 1:
+		var b := _kampf(t)
+		var boss := b.enemies[0]
+		var held := b.players[0]
+		for i in anzahl:
+			_runde(b)
+		t.pruefe(b.regel.schaden_faktor(held, boss, true) == 1.0, "%d Schläge, er steht: Faktor 1" % anzahl)
+		_runde(b, func(wer: Combatant) -> void: b.stand_senken(boss, 99, wer))
+		var soll := float(maxi(1, anzahl))
+		t.pruefe(b.regel.schaden_faktor(held, boss, true) == soll, "%d Schläge: Vorschau vor dem Taumeln ×%d" % [anzahl, roundi(3 * soll)])
+		var gesehen: Array[float] = []
+		_runde(b, func(wer: Combatant) -> void:
+			gesehen.append(b.stand_faktor(boss) * b.regel.schaden_faktor(wer, boss, false))
+			b.defend(wer))
+		t.pruefe(gesehen.size() == 4 and gesehen.all(func(f: float) -> bool: return is_equal_approx(f, Battle.TAUMEL_SCHADEN * soll)),
+			"%d Schläge: im Taumeln für jeden Helden ×%d" % [anzahl, roundi(3 * soll)])
+		t.pruefe(b.regel.schaden_faktor(held, boss, true) == 1.0 and b.regel.schaden_faktor(boss, held, false) == 1.0,
+			"%d Schläge: danach wieder Faktor 1, sein eigener Schaden bleibt gleich" % anzahl)
+
+
+func _test_skills_und_phasen(t) -> void:
+	var regel := Glocke.new()
+	for stufe in [1, 35]:
+		var liste := regel.skills(stufe)
+		t.pruefe(not liste.is_empty() and liste.all(func(s: Skill) -> bool: return s.has_source(Enums.SkillSource.WEAPON)),
+			"Stufe %d: nur Angriffe mit der Waffe" % stufe)
+	t.pruefe_abschwaechung(&"glocke", {})
+	var b := _kampf(t)
+	var boss := b.enemies[0]
+	b._enter_boss_phase(boss, 2)
+	t.pruefe(boss.boss_phase == 2 and not boss.has_status(Enums.Status.ATK_UP) and b.enemies.size() == 2,
+		"Phase 2 ruft einen Begleiter und stärkt ihn nicht")
 
 
 ## Bruch, nachdem er schon einmal gehandelt hat.
@@ -196,10 +230,14 @@ func _test_sim(t) -> void:
 	var b := _kampf(t)
 	var boss := b.enemies[0]
 	var held := b.players[0]
-	t.pruefe(b.regel.sim_ziel(held) == null, "Sim: anfangs freie Zielwahl")
-	for i in Glocke.SIM_BRECHEN_AB:
-		_runde(b)
-	t.pruefe(b.regel.sim_ziel(held) == boss, "Sim: ab %d Schlägen auf den Wächter" % Glocke.SIM_BRECHEN_AB)
-	t.pruefe(not b.regel.sim_zurueckhalten(held), "Sim: niemand hält sich zurück")
+	t.pruefe(b.regel.sim_ziel(held) == null and not b.regel.sim_zurueckhalten(held), "Sim: volle Leiste, freie Wahl")
+	boss.stand = 1
+	t.pruefe(b.regel.sim_ziel(held) == null and b.regel.sim_zurueckhalten(held) and b.regel.sim_schonen(held),
+		"Sim: Der nächste Treffer bräche ihn zu früh, der Held hält sich zurück")
+	boss.stand = boss.stand_max
+	_voll(t, b)
+	boss.stand = 1
+	t.pruefe(b.regel.sim_ziel(held) == boss and not b.regel.sim_zurueckhalten(held) and b.regel.sim_brechen(held),
+		"Sim: mit vollen Schlägen auf den Wächter")
 	boss.hp = 0
-	t.pruefe(b.regel.sim_ziel(held) == null, "Sim: kein toter Wächter als Ziel")
+	t.pruefe(b.regel.sim_ziel(held) == null and not b.regel.sim_brechen(held), "Sim: kein toter Wächter als Ziel")

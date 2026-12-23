@@ -63,7 +63,9 @@ const MAX_GUESTS := 3  # Party-Größe 4 = eigener Held + bis zu 3 Gäste
 ##    ihrer Regel und eigene Gestalt im Kampfstand
 ## 7: Von Hand gesetzte Ebenen (HauptDungeon.VORGABEN): Labyrinth auf Ebene 5,
 ##    Verfluchter Bock auf 6, Arena auf 14, dazu gestaffelte Rollen
-const PROTOCOL_VERSION := 7
+## 8: Schadensvorschau für den Gast (cmd_vorschau, vorschau), Schadensfaktor im
+##    Taumeln im Kampfstand, neue Regeln und Werte großer Bosse
+const PROTOCOL_VERSION := 8
 
 ## Ort-ID der Präsenz ("floor"): >= 0 Ebene des Haupt-Dungeons (Index), ab
 ## PORTAL_ORT_BASIS eine Portal-Karte, -1 = weg, ORT_STADT = auf dem Stadtplatz.
@@ -1079,6 +1081,7 @@ const GAST_NACHRICHTEN := {
 	"cmd_ready": {},
 	"cmd_swap": {},
 	"cmd_pick": {"kind": "", "target": 0, "skill": 0, "item": ""},
+	"cmd_vorschau": {"skill": 0},
 }
 
 

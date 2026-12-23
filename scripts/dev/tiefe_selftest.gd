@@ -12,7 +12,7 @@ extends SceneTree
 ## Haupt-Dungeon ALLER Spieler geändert. War das Absicht (Kurve, Generator,
 ## WeltHash …): neuen Wert eintragen und Net.PROTOCOL_VERSION erhöhen, sonst
 ## stehen Host und Gast auf verschiedenen Ebenen.
-const PRUEFSUMME_SOLL := 2826514021
+const PRUEFSUMME_SOLL := 1295139454
 ## Dieselbe Frage gründlicher: alle Ebenen aus _test_begehbar samt Karte und
 ## Boss. Die Prüfsumme oben kennt nur 15 Ebenen, eine Regel für einzelne Ebenen
 ## (etwa die Schatzebenen) rutscht ihr durch.

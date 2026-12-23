@@ -69,6 +69,8 @@ var _net_ids := {}
 var _next_net_id := 0
 ## true, solange die Runde abläuft (keine Befehls-Menüs).
 var _resolving := false
+## Boss » zuletzt gezeigter Schadensfaktor im Taumeln (_taumel_faktor_jetzt).
+var _taumel_faktoren := {}
 
 ## Zeiger-Gedächtnis: Held » {"befehl", "skill", "gegner", "verbuendeter",
 ## "item"} seiner letzten Wahl. Bestimmt nur den Startfokus der Menüs; jeder
@@ -821,7 +823,7 @@ func _unit_data(combatant: Combatant, side: String) -> Dictionary:
 		"sh": int(combatant.get_status(Enums.Status.SHIELD).get("potency", 0)),
 		# Standfestigkeit (nur Bosse, sonst stand_max 0).
 		"stand": _stand_jetzt(combatant), "stand_max": combatant.stand_max,
-		"taumelt": _taumelt_jetzt(combatant),
+		"taumelt": _taumelt_jetzt(combatant), "taumel_faktor": _taumel_faktor_jetzt(combatant),
 		# Große Bosse: ID (auch am zweiten Körper), Gestalt und Regelzustand.
 		# Dazu Aufladen und Abwehr.
 		# Nur Kennungen und Zahlen: Den Text baut der Gast in seiner Sprache.
@@ -875,6 +877,13 @@ func _on_net_message(peer_id: int, type: String, data: Dictionary) -> void:
 			if _pending_local.is_empty() and _awaiting_remote.is_empty() \
 					and not _resolving and _active == null:
 				_show_next_local()
+		"cmd_vorschau":
+			# Der Gast wählt ein Ziel und fragt nach der Schadensvorschau.
+			var hero := Net.guest_hero(peer_id)
+			if hero != null and _awaiting_remote.has(hero):
+				var paket := _vorschau_paket(hero, int(data.get("skill", -2)))
+				if not paket.is_empty():
+					Net.send_to_guest(peer_id, "vorschau", paket)
 		"cmd_swap":
 			# Freie Aktion: Waffenset des Gast-Helden wechseln.
 			var hero := Net.guest_hero(peer_id)
@@ -1363,26 +1372,39 @@ func _show_target_previews() -> void:
 	for enemy in _enemy_buttons:
 		if not enemy.is_alive() or not _panels.has(enemy):
 			continue
-		var estimate := _estimate_action(_active, _pending_skill, enemy)
-		var label: Label = _panels[enemy]["preview"]
-		label.text = estimate["text"]
-		label.modulate = UiTheme.GUT if estimate["effective"] \
-			else UiTheme.BELOHNUNG
+		KampfUi.vorschau_zeigen(_panels[enemy], _estimate_action(_active, _pending_skill, enemy))
 
 
 func _clear_target_previews() -> void:
 	for combatant in _panels:
-		var panel: Dictionary = _panels[combatant]
-		if panel.has("preview"):
-			panel["preview"].text = ""
+		KampfUi.vorschau_zeigen(_panels[combatant], {})
+
+
+## Dieselbe Vorschau für die Zielwahl eines Gasts: alle lebenden Gegner für seinen
+## Angriff (-1) oder den Skill in diesem Slot. {} = den gibt es nicht.
+func _vorschau_paket(held: Combatant, index: int) -> Dictionary:
+	var skill: Skill = null
+	if index != -1:
+		if index < 0 or index >= mini(held.skills.size(), held.skill_slots()) or not held.skills[index].is_valid(held):
+			return {}
+		skill = held.skills[index]
+	var ziele: Array = []
+	for gegner in battle.enemies:
+		if gegner.is_alive():
+			var daten := _estimate_action(held, skill, gegner)
+			ziele.append({"id": int(_net_ids.get(gegner, -1)), "schaden": daten["schaden"],
+				"teile": daten["teile"], "effective": daten["effective"]})
+	return {"skill": index, "ziele": ziele}
 
 
 ## Schadensvorschau: dieselben Formeln wie der Kampf (via preview_mitigated),
 ## ohne Krit — daher "≈". effective = trifft eine Schwäche (Heilig vs. Untot,
 ## Zerschmettern von Eingefrorenen, Hinrichtung unter der HP-Schwelle).
+## Liefert "schaden", "teile", "effective" und den fertigen "text"
+## (KampfUi.vorschau_text).
 func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dictionary:
 	var total := 0
-	var stack_parts: Array[String] = []
+	var teile: Array = []
 	var effective := false
 
 	if skill == null:
@@ -1403,10 +1425,7 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 			power_mult *= 1.0 + actor.skill_bonus(skill, &"schaden") / 100.0
 		if battle.flaechen_schirm(actor, skill) != null:
 			power_mult *= GruppenRollen.SCHIRM_FAKTOR
-		# Treffer auf DIESES Ziel: bei Zufalls-/Wechselziel nur einer sicher.
-		var hits := skill.schaden_je_treffer()
-		if not (skill.hat(Enums.SkillModifier.ZIEL_ZUFALL) or skill.hat(Enums.SkillModifier.ZIEL_WECHSEL)):
-			hits *= skill.treffer()
+		var hits := battle.vorschau_treffer(actor, skill, target)
 		var pierce := 0.0
 		for mod in skill.get_modifier_blocks():
 			match mod.modifier:
@@ -1456,10 +1475,7 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 						var part := _estimate_element(actor, target,
 							riders[rider_element] * power_mult, rider_block, pierce, signatur, stack_bonus)
 						total += roundi(part["damage"] * hits)
-						if part["stacks"] > 0:
-							stack_parts.append("+%d %s" % [roundi(part["stacks"] * hits), part["kind"]])
-						if part["notiz"] != "":
-							stack_parts.append(part["notiz"])
+						teile.append_array(_vorschau_teile(part, hits))
 						effective = effective or part["effective"]
 				# Element-Baustein auf Waffennutzung ("Flammenklinge"): halber
 				# Rohschaden als Element obendrauf (gleiche Formel wie im Kampf).
@@ -1467,11 +1483,7 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 					var element_part := _estimate_element(actor, target,
 						raw * 0.5, element_block, pierce, signatur, stack_bonus)
 					total += roundi(element_part["damage"] * hits)
-					if element_part["stacks"] > 0:
-						stack_parts.append("+%d %s" % [roundi(element_part["stacks"] * hits),
-							element_part["kind"]])
-					if element_part["notiz"] != "":
-						stack_parts.append(element_part["notiz"])
+					teile.append_array(_vorschau_teile(element_part, hits))
 					effective = effective or element_part["effective"]
 			else:
 				var raw := (actor.spell_damage()
@@ -1481,30 +1493,33 @@ func _estimate_action(actor: Combatant, skill: Skill, target: Combatant) -> Dict
 				if element_block != null:
 					var part := _estimate_element(actor, target, raw, element_block, pierce, signatur, stack_bonus)
 					total += roundi(part["damage"] * hits)
-					if part["stacks"] > 0:
-						stack_parts.append("+%d %s" % [roundi(part["stacks"] * hits), part["kind"]])
-					if part["notiz"] != "":
-						stack_parts.append(part["notiz"])
+					teile.append_array(_vorschau_teile(part, hits))
 					effective = effective or part["effective"]
 				else:
 					total += roundi(battle.preview_mitigated(actor, target, raw,
 						Enums.DamageAxis.MAGICAL, [], pierce) * hits)
 
-	var parts: Array[String] = []
-	if total > 0:
-		parts.append(Loc.pick("≈%d Schaden", "≈%d damage") % total)
-	parts.append_array(stack_parts)
-	var text := "  ".join(parts)
-	if effective and not text.is_empty():
-		text += " !"
-	return {"text": text, "effective": effective}
+	var daten := {"schaden": total, "teile": teile, "effective": effective}
+	daten["text"] = KampfUi.vorschau_text(daten)
+	return daten
+
+
+## Nebenwirkungen eines Element-Anteils für KampfUi.vorschau_text: [Art, Zahl].
+func _vorschau_teile(anteil: Dictionary, treffer: float) -> Array:
+	var teile: Array = []
+	if anteil["stacks"] > 0:
+		teile.append([anteil["kind"], roundi(anteil["stacks"] * treffer)])
+	if anteil["notiz"] != "":
+		teile.append([anteil["notiz"], Battle.NASS_EIS_FAKTOR if anteil["notiz"] == "einfrieren" else 0])
+	return teile
 
 
 ## Element-Anteil der Vorschau: Feuer und Gift liefern Direktschaden und
 ## Stacks, der Rest Direktschaden. Erde rechnet gegen Rüstung als Stumpf.
 ## "notiz": was der Treffer sonst bewirkt — Wasser nennt „Durchnässt“, auf
 ## durchnässte Ziele steht der Bonus von Eis und Erde (Blitz zeigt ihn im
-## Schaden, Feuer in den halbierten Stacks).
+## Schaden, Feuer in den halbierten Stacks). "kind" und "notiz" sind
+## Kennungen, die Texte dazu stehen in KampfUi.vorschau_text.
 ## Gleiche Faktoren wie Battle._apply_elemental_hit: Resistenz, Schwäche des
 ## Grundtyps, Element-Buffs, Signatur, Eis-/Blitz-Faktor (Prüfung 2026-11-09).
 ## Stacks rechnen wie im Kampf OHNE Konzentration, Stärken/Schwächen, Fluch
@@ -1527,27 +1542,26 @@ func _estimate_element(actor: Combatant, target: Combatant, raw: float,
 			return {"damage": battle.preview_mitigated(actor, target,
 					Battle.element_treffer_roh(raw, element_block, signatur),
 					Enums.DamageAxis.MAGICAL, [], pierce),
-				"kind": Loc.pick("Brand", "burn") if element_block.element == Enums.Element.FIRE
-					else Loc.pick("Gift", "poison"),
+				"kind": "brand" if element_block.element == Enums.Element.FIRE else "gift",
 				"effective": schwaeche, "notiz": "",
 				"stacks": Battle.element_stack_zahl(raw, element_block, signatur, stack_bonus, nass)}
 		Enums.Element.ICE:
 			raw *= Battle.EIS_SCHADEN * Battle._signatur_schaden(signatur)
 			if nass:
-				notiz = Loc.pick("Einfrieren ×%s", "freeze ×%s") % Loc.zahl(Battle.NASS_EIS_FAKTOR, 0)
+				notiz = "einfrieren"
 		Enums.Element.LIGHTNING:
 			raw *= Battle.BLITZ_SCHADEN * Battle._signatur_schaden(signatur) \
 				* Battle.nass_faktor(Enums.Element.LIGHTNING, target)
 		Enums.Element.WATER:
 			raw *= Battle.WASSER_SCHADEN * Battle._signatur_schaden(signatur)
 			if not nass:
-				notiz = Battle.status_display_name(Enums.Status.DURCHNAESST)
+				notiz = "durchnaesst"
 			nass = false  # Wasser selbst hat keinen Bonus auf Durchnässte
 		Enums.Element.EARTH:
 			# Wie im Kampf: Rüstung gegen Stumpf statt Magieresistenz; ein
 			# eingefrorenes Ziel zerschmettert (preview_mitigated).
 			if nass:
-				notiz = Loc.pick("Schlamm", "mud")
+				notiz = "schlamm"
 			return {"damage": battle.preview_mitigated(actor, target, raw * Battle.ERDE_SCHADEN,
 				Enums.DamageAxis.PHYSICAL, [Enums.PhysicalSubtype.BLUNT], pierce),
 				"stacks": 0, "kind": "", "notiz": notiz,
@@ -2239,6 +2253,7 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	box.add_child(luft)
 	var schild := KampfUi.gegner_schild(enemy.display_name, enemy.is_boss, mit_regel)
 	box.add_child(schild["root"])
+	button.set_meta(&"werte", schild["werte"])  # KampfUi.gegnerreihe_einpassen
 	var hp_bar: ProgressBar = schild["hp"]
 	hp_bar.max_value = enemy.max_hp
 	hp_bar.value = enemy.hp
@@ -2264,24 +2279,8 @@ func _make_enemy_panel(enemy: Combatant) -> Control:
 	# Wird laufend aktualisiert (Haltungswechsel, Steinpanzer-Bruch!).
 	_abwehr_zeigen(enemy, schild)
 
-	# Schadensvorschau und Status stehen frei unter dem Schild: mit dunkler
-	# Kontur, damit sie auch auf hellem Hallenboden lesbar bleiben. Die Vorschau
-	# der Zielwahl ("≈24 Schaden !") steht direkt am Schild — die Tooltip-Tafel
-	# unter der Gegnerreihe verdeckt sie nicht.
-	var preview_label := Label.new()
-	preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	preview_label.add_theme_font_size_override("font_size", 13)
-	preview_label.add_theme_constant_override("outline_size", 5)
-	preview_label.add_theme_color_override("font_outline_color", Color(UiTheme.KERBE, 0.9))
-	if enemy.stand_max > 0:
-		# Die Standfestigkeit macht das Boss-Schild höher: Die Vorschau steht
-		# dafür in der Luft ÜBER dem Schild, die Spalte wächst insgesamt nicht.
-		preview_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-		preview_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-		preview_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
-		luft.add_child(preview_label)
-	else:
-		box.add_child(preview_label)
+	# Schadensvorschau der Zielwahl und Status stehen frei unter dem Schild.
+	var preview_label := KampfUi.vorschau_feld(luft, box, enemy.stand_max > 0)
 
 	var status_label := Label.new()
 	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2447,7 +2446,7 @@ func _refresh_all() -> void:
 		if panel.has("schild"):
 			_abwehr_zeigen(combatant, panel["schild"])
 			KampfUi.stand_zeigen(panel["schild"], _stand_jetzt(combatant), combatant.stand_max,
-				_taumelt_jetzt(combatant))
+				_taumelt_jetzt(combatant), _taumel_faktor_jetzt(combatant))
 		KampfUi.regel_zeigen(panel.get("schild", panel), _regel_jetzt(combatant))
 		var names: Array[String] = []
 		if combatant.charge_active:
@@ -2491,6 +2490,17 @@ func _regel_jetzt(c: Combatant) -> Dictionary:
 ## ist das die kommende.
 func _taumelt_jetzt(c: Combatant) -> bool:
 	return c.is_alive() and (battle.taumelt(c) if _resolving else battle.taumelt_geplant(c))
+
+
+## Schadensfaktor, den die Leiste eines taumelnden Bosses nennt. Nach dem letzten
+## Zug bleibt bis zur Befehlsphase der Wert der Runde stehen: Die Regel hat ihre
+## Schläge oder Hitze dann schon geleert.
+func _taumel_faktor_jetzt(c: Combatant) -> float:
+	if not _taumelt_jetzt(c):
+		return Battle.TAUMEL_SCHADEN
+	if not (_resolving and _active == null and _taumel_faktoren.has(c)):
+		_taumel_faktoren[c] = battle.taumel_faktor(c, not _resolving)
+	return _taumel_faktoren[c]
 
 
 ## Anzuzeigende Standfestigkeit: in genau dieser Befehlsphase schon die volle.

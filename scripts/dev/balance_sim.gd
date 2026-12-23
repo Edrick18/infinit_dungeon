@@ -33,13 +33,22 @@ var _letzte_aktion := ""  ## ZUGDIAG: was der Held zuletzt getan hat
 const SIM_ELIXIERE := 2
 var _elixiere := {}
 var _wiederbelebt := 0  ## GEFAHR: Wiederbelebungen (Zauber + Elixier)
-## Kennt die Party die Regel eines großen Bosses (BossRegel.sim_ziel,
-## sim_zurueckhalten)? GROSS=1 misst beides.
+## Kennt die Party die Regel eines großen Bosses (die Haken sim_* der BossRegel)?
+## GROSS=1 misst beides.
 var _kennt_regel := true
+## Nur in GROSS=1 an: Gegen große Bosse spielt die Party, wie gute Spieler gegen jeden
+## Boss mit Standfestigkeit spielen, mit und ohne Kenntnis der Regel (Abschnitt
+## „Spielweise gegen große Bosse“). So kommt der gemessene Vorsprung nur aus der
+## Regel. Alle anderen Messungen spielen wie bisher, ihre alten Werte bleiben
+## vergleichbar (Ausnahme: beim Laternenhirsch gilt sim_nicht_konzentrieren überall).
+var _boss_spielweise := false
 var _kampf_log := false  ## GROSS=1 LAGE=1 LOG=1: Log eines Kampfs ausgeben
 var _sofort := 0  ## LAGE: Helden, die eine einzige Gegner-Aktion aus voller HP (ab 90 %) fällt
 var _sofort_messen := false
 var _brueche := 0  ## GROSS: wie oft ein Boss gebrochen wurde
+var _tank_hoch := 0.0  ## LAGE: stärkster Treffer ohne Krit auf den Tank, Anteil seiner Max-HP
+var _tank_womit := ""  ## … und womit
+var _womit := ""  ## Skill des laufenden Gegnerzugs
 
 
 func _init() -> void:
@@ -207,18 +216,16 @@ func _run_battle(party: Array[Combatant], foes: Array[Combatant], seed_value: in
 		member.statuses.clear()
 	battle.start(party, foes)
 	battle.effekt.connect(_bruch_zaehlen)
+	_beobachten(battle)
 	var turns := 0
 	while not battle.is_over and turns < MAX_TURNS:
 		_runde_planen(battle, party)
 		var actor := battle.next_turn()
 		if actor == null:
 			break
-		# Gegenspiel wie echte Spieler: kündigt ein Boss seinen Spezialangriff
-		# an, geht die Party in Verteidigungshaltung.
-		if actor.is_player and not actor.is_summon and _boss_is_charging(battle):
-			_gegen_aufladung(battle, actor)
-		elif actor.is_player and not actor.is_summon:
-			_spieler_zug(battle, actor)
+		if actor.is_player and not actor.is_summon:
+			if not _vorrang_zug(battle, actor):
+				_spieler_zug(battle, actor)
 		else:
 			battle.ai_take_turn(actor)
 		turns += 1
@@ -323,6 +330,12 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 	if _alltag_sparsam and not boss:
 		helfen.clear()
 		schwaechen.clear()
+	# Im Taumeln zählt nur Schaden am großen Boss, mit und ohne Kenntnis der Regel.
+	var gross := _gegen_grossen(battle)
+	var taumelnder: Combatant = _taumelnder_boss(battle) if gross else null
+	if taumelnder != null:
+		helfen.clear()
+		schwaechen.clear()
 	for skill in helfen:
 		if skill.hat_effekt(Enums.Status.PROTECT):
 			continue  # Schutzwall wird für die Runde geplant (_runde_planen)
@@ -344,7 +357,7 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 		var entzaubert := false
 		for effekt in skill.get_effect_blocks():
 			entzaubert = entzaubert or effekt.status == Enums.Status.ENTZAUBERN
-		if not entzaubert or actor.mp < skill.get_mp_cost(actor):
+		if not entzaubert or actor.mp < skill.get_mp_cost(actor) or taumelnder != null:
 			continue
 		for foe in foes:
 			if Battle._stufen_summe(foe, Battle.HELDEN_BUFFS) >= 2:
@@ -362,6 +375,11 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 		haupt = wunsch
 	else:
 		wunsch = null
+	if wunsch == null and taumelnder != null:
+		wunsch = taumelnder
+		haupt = taumelnder
+	if gross and regel != null and regel.sim_schonen(actor):
+		schwaechen.clear()
 	for skill in schwaechen:
 		for effekt in skill.get_effect_blocks():
 			if effekt.status in Combatant.STUFEN_STATUS and not haupt.has_status(effekt.status):
@@ -372,11 +390,20 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 			if _ausbaufaehig(haupt, skill):
 				battle.use_skill(actor, skill, haupt)
 				return
+	if gross and battle.regel is Wurzelvater and _plan_ausfuehren(battle, actor):
+		return
 	# 3b. Brechen und entladen: wer zum Brechen nicht gebraucht wird, sammelt.
 	# Ebenso, wenn die Regel eines großen Bosses gerade zum Warten rät.
-	if _sammeln(battle, actor) or (regel != null and regel.sim_zurueckhalten(actor)):
+	# Rät sie davon ab, hilft der Held lieber beim Brechen. Ein dringendes Ziel
+	# geht vor beides.
+	var warten := _sammeln(battle, actor)
+	if warten and regel != null and haupt.stand > 0 and regel.sim_nicht_konzentrieren(actor):
+		warten = false
+	var dringend := gross and regel != null and regel.sim_dringend(actor)
+	if not dringend and (warten or (regel != null and regel.sim_zurueckhalten(actor))):
 		var fokus := actor.get_status(Enums.Status.FOCUS)
-		if fokus.is_empty() or int(fokus["potency"]) < Battle.FOCUS_MAX:
+		if (fokus.is_empty() or int(fokus["potency"]) < Battle.FOCUS_MAX) \
+				and not (regel != null and regel.sim_nicht_konzentrieren(actor)):
 			_letzte_aktion = "konzentrieren"
 			battle.concentrate(actor)
 		else:
@@ -385,6 +412,10 @@ func _spieler_zug(battle: Battle, actor: Combatant) -> void:
 		return
 	# 4. Angreifen: Skill, solange das Mana reicht (Waffen-Skills kosten seit
 	# der MP-Formel 1 MP + 3 % der Max-MP — Sparen lohnt sich nicht mehr).
+	if gross and regel != null and regel.sim_ohne_flaeche(actor):
+		var einzeln := angreifen.filter(func(skill: Skill) -> bool: return skill.get_form() != Enums.SkillForm.AOE)
+		if not einzeln.is_empty():
+			angreifen.assign(einzeln)
 	if not angreifen.is_empty():
 		# Wie ein Spieler mit Element-Wissen: Schwächen bevorzugen, Resistenzen meiden.
 		var passend: Array[Skill] = []
@@ -413,6 +444,18 @@ func _ausbaufaehig(ziel: Combatant, skill: Skill) -> bool:
 			if eintrag.is_empty() or int(eintrag.get("stufe", 0)) < Combatant.STUFEN_MAX:
 				return true
 	return false
+
+
+## Was vor dem normalen Zug kommt. Gegenspiel wie echte Spieler: Kündigt ein Boss
+## seinen Spezialangriff an, geht die Party in Verteidigungshaltung. Gegen große
+## Bosse in GROSS=1 siehe _grosser_boss_zug. true = der Zug ist gemacht.
+func _vorrang_zug(battle: Battle, actor: Combatant) -> bool:
+	if _gegen_grossen(battle):
+		return _grosser_boss_zug(battle, actor)
+	if not _boss_is_charging(battle):
+		return false
+	_gegen_aufladung(battle, actor)
+	return true
 
 
 ## Der Boss lädt auf: wer den Schutzwall für die Runde geplant hat, setzt
@@ -449,6 +492,8 @@ func _sammeln(battle: Battle, actor: Combatant) -> bool:
 			continue
 		if gegner.stand <= 0:
 			return true
+		if _gegen_grossen(battle):
+			continue  # siehe unten
 		var spaeter := 0
 		for wer in battle._queue:
 			if wer != actor and wer.is_player and not wer.is_summon and wer.is_alive():
@@ -458,7 +503,7 @@ func _sammeln(battle: Battle, actor: Combatant) -> bool:
 				if wunsch == null or wunsch == gegner:
 					spaeter += wer.weapon_hit_count()
 		return spaeter >= gegner.stand
-	return false
+	return _gegen_grossen(battle) and _spart(battle, actor)
 
 
 func _runde_planen(battle: Battle, party: Array[Combatant]) -> void:
@@ -483,6 +528,591 @@ func _boss_is_charging(battle: Battle) -> bool:
 		if enemy.is_alive() and enemy.charge_active:
 			return true
 	return false
+
+
+# --- Spielweise gegen große Bosse (nur GROSS=1) ----------------------------------
+
+# Was jeder gute Spieler gegen einen Boss mit Standfestigkeit tut, gilt für beide
+# gemessenen Seiten:
+# - Lädt er auf und gelingt der Bruch noch in dieser Runde, brechen die Helden ihn
+#   (das beendet die Aufladung), statt zu verteidigen.
+# - Leeren die übrigen Helden die Leiste allein, spart der starke Schläger seine
+#   Kraft für das Taumeln.
+# - Im Taumeln schlagen alle auf ihn.
+# Nur wer die Regel kennt, folgt dazu ihren Haken (BossRegel.sim_*).
+
+## Diese Helden der PARTY_BAU sparen ihre Kraft für das Taumeln. Tank und Heiler
+## brechen: Ihr Schlag ist im Taumeln am wenigsten wert.
+const STARKE_SCHLAEGER := ["Axt", "Magier"]
+
+## Was die Party an der Leiste eines Bosses abliest: Hat der letzte Treffer nichts
+## genommen, sitzt sie fest (Flut der Ahnin, Diener des Königs). Das sieht auch,
+## wer die Regel nicht kennt. Boss » {stand, getroffen, fest}.
+var _leiste := {}
+var _beobachtet: Battle = null  ## der Kampf, dessen Treffer _treffer_ansehen liest
+
+
+func _gegen_grossen(battle: Battle) -> bool:
+	return _boss_spielweise and battle.regel != null
+
+
+## Vor dem ersten Zug eines Kampfs. Tut nur in GROSS=1 etwas.
+func _beobachten(battle: Battle) -> void:
+	_leiste.clear()
+	_beobachtet = null
+	if _gegen_grossen(battle):
+		_beobachtet = battle
+		battle.effekt.connect(_treffer_ansehen)
+
+
+## Direkter Treffer (Ereignis „zahl“, der Schaden zählt auch über 0 HP hinaus): ein
+## Held trifft den Boss, oder ein Gegner den Tank (_tank_hoch). Für den Tank zählt
+## kein Krit und kein Treffer unter halben HP, sonst mischte sich Hinrichtung
+## hinein. Verteidigen ist herausgerechnet, er könnte auch ungeschützt stehen.
+func _treffer_ansehen(daten: Dictionary) -> void:
+	if daten["art"] == &"faehigkeit":
+		_womit = String(daten.get("skill", ""))
+	if daten["art"] != &"zahl" or int(daten["wert"]) <= 0:
+		return
+	var von: Combatant = daten["von"]
+	var an: Combatant = daten["an"]
+	if von.is_player:
+		if _leiste.has(an):
+			_leiste[an]["getroffen"] = true
+		return
+	if not _sofort_messen or an.display_name != "Tank" or _beobachtet.treffer_mult > 1.0:
+		return
+	var schaden := float(daten["wert"])
+	if an.hp + schaden - _beobachtet._ueberschuss < 0.5 * an.max_hp:
+		return
+	var schutz := an.get_status(Enums.Status.GUARD)
+	if not schutz.is_empty():
+		schaden /= 1.0 - minf(0.9, int(schutz["potency"]) / 100.0)
+	if schaden / an.max_hp > _tank_hoch:
+		_tank_hoch = schaden / an.max_hp
+		_tank_womit = "Aufladung" if _beobachtet.aufladung_bricht_los else _womit
+
+
+## Vor jedem Heldenzug, wenn der vorige ganz verrechnet ist.
+func _leiste_ablesen(battle: Battle) -> void:
+	for gegner in battle.enemies:
+		if gegner.stand_max <= 0:
+			continue
+		var blick: Dictionary = _leiste.get(gegner, {"stand": 0, "getroffen": false, "fest": false})
+		if blick["getroffen"] and gegner.stand > 0 and int(blick["stand"]) > 0:
+			blick["fest"] = gegner.stand == int(blick["stand"])
+		blick["stand"] = gegner.stand
+		blick["getroffen"] = false
+		_leiste[gegner] = blick
+
+
+func _sitzt_fest(battle: Battle, gegner: Combatant) -> bool:
+	if _kennt_regel:
+		return battle.regel.sim_leiste_fest()
+	return _leiste.has(gegner) and bool(_leiste[gegner]["fest"])
+
+
+func _taumelnder_boss(battle: Battle) -> Combatant:
+	for gegner in battle._living(battle.enemies):
+		if battle.taumelt(gegner):
+			return gegner
+	return null
+
+
+## Zug gegen einen großen Boss, der vor Heilen, Trinken und Stärken geht. false = der
+## Held spielt normal weiter (_spieler_zug).
+func _grosser_boss_zug(battle: Battle, actor: Combatant) -> bool:
+	_leiste_ablesen(battle)
+	var regel := battle.regel if _kennt_regel else null
+	if regel != null and regel.sim_zuschlagen(actor):
+		_zuschlagen(battle, actor, regel.boss)
+		return true
+	if regel != null and regel.sim_brechen(actor):
+		_bruch_zug(battle, actor)
+		return true
+	if not _boss_is_charging(battle):
+		return false
+	if battle.regel is Wurzelvater:
+		_plan_auffrischen(battle, actor)
+		if _plan_bricht:
+			_plan_zug(battle, actor)
+			return true
+	elif _entladen_geht(battle, actor):
+		_bruch_zug(battle, actor)
+		return true
+	# Die Regel weiß einen anderen Weg, oder die Aufladung erreicht ihn nicht.
+	if regel != null and (regel.sim_gegen_aufladung(actor) or not regel.angreifbar(actor)):
+		return false
+	_gegen_aufladung(battle, actor)
+	return true
+
+
+## Der Boss, dessen Leiste die Party angeht: wer auflädt, sonst das Ziel der Regel,
+## sonst der erste. null = keiner steht, oder Treffer nehmen ihm nichts.
+func _bruch_ziel(battle: Battle, actor: Combatant) -> Combatant:
+	var wunsch: Combatant = battle.regel.sim_ziel(actor) if _kennt_regel else null
+	var wahl: Combatant = null
+	for gegner in battle._living(battle.enemies):
+		if gegner.stand_max <= 0 or gegner.stand <= 0 or _sitzt_fest(battle, gegner):
+			continue
+		if gegner.charge_active:
+			return gegner
+		if wahl == null or gegner == wunsch:
+			wahl = gegner
+	return wahl
+
+
+## Standfestigkeit, die ein Schlag dieses Helden `ziel` nimmt, vorsichtig gezählt: ein
+## Treffer je Waffe, keine Schwäche. Wer die Regel kennt, rechnet ihren Faktor mit.
+func _stand_je_schlag(battle: Battle, held: Combatant, ziel: Combatant) -> int:
+	var treffer := held.weapon_hit_count()
+	return battle.regel.sim_stand(held, ziel, treffer) if _kennt_regel else treffer
+
+
+## So viel Standfestigkeit nehmen die Helden, die in dieser Runde noch kommen, `ziel`.
+## Wen die Regel zurückhält oder auf Arm, Kokon oder Diener schickt, der hilft nicht;
+## gegen eine Aufladung helfen auch die.
+func _treffer_danach(battle: Battle, actor: Combatant, ziel: Combatant) -> int:
+	var summe := 0
+	for wer in battle._queue:
+		if wer == actor or not wer.is_player or wer.is_summon or not wer.is_alive() or _setzt_aus(wer):
+			continue
+		if _kennt_regel:
+			var wunsch := battle.regel.sim_ziel(wer)
+			if battle.regel.sim_zurueckhalten(wer) \
+					or (wunsch != null and wunsch != ziel and not ziel.charge_active):
+				continue
+		summe += _stand_je_schlag(battle, wer, ziel)
+	return summe
+
+
+## Lädt der Boss auf und schaffen dieser und die folgenden Helden den Bruch?
+func _entladen_geht(battle: Battle, actor: Combatant) -> bool:
+	var ziel := _bruch_ziel(battle, actor)
+	if ziel == null or not ziel.charge_active or (_kennt_regel and battle.regel.sim_zurueckhalten(actor)):
+		return false
+	return _stand_je_schlag(battle, actor, ziel) + _treffer_danach(battle, actor, ziel) >= ziel.stand
+
+
+## Leeren die Helden danach die Leiste auch ohne ihn, spart ein starker Schläger.
+func _spart(battle: Battle, actor: Combatant) -> bool:
+	if actor.display_name not in STARKE_SCHLAEGER:
+		return false
+	var ziel := _bruch_ziel(battle, actor)
+	return ziel != null and _treffer_danach(battle, actor, ziel) >= ziel.stand
+
+
+## Den Bruch holen: mit dem Skill, der der Leiste am meisten nimmt.
+func _bruch_zug(battle: Battle, actor: Combatant) -> void:
+	var ziel := _bruch_ziel(battle, actor)
+	if ziel == null:
+		_spieler_zug(battle, actor)
+		return
+	if _spart(battle, actor):
+		_kraft_sammeln(battle, actor)
+		return
+	_letzte_aktion = "brechen"
+	var bester: Skill = null
+	for skill in actor.skills:
+		if skill.is_valid(actor) and skill.usable_with_weapon(actor) and actor.mp >= skill.get_mp_cost(actor) \
+				and Battle.ki_rolle(skill) == &"angreifen" and not skill.hat_effekt(Enums.Status.PROTECT) \
+				and (bester == null or _leisten_treffer(battle, actor, skill, ziel) > _leisten_treffer(battle, actor, bester, ziel)):
+			bester = skill
+	if bester != null:
+		battle.use_skill(actor, bester, ziel)
+	else:
+		battle.basic_attack(actor, ziel)
+
+
+## Sofort angreifen (BossRegel.sim_zuschlagen): ein Skill mit Element-Schwäche, sonst
+## irgendein Angriffs-Skill ohne Resistenz, sonst der Grundangriff.
+func _zuschlagen(battle: Battle, actor: Combatant, ziel: Combatant) -> void:
+	var passend: Array[Skill] = []
+	var andere: Array[Skill] = []
+	for skill in actor.skills:
+		if not (skill.is_valid(actor) and skill.usable_with_weapon(actor)) or actor.mp < skill.get_mp_cost(actor) \
+				or Battle.ki_rolle(skill) != &"angreifen":
+			continue
+		var element := skill.get_element()
+		if element == null and skill.has_source(Enums.SkillSource.SPELL):
+			continue  # Schwächungen und Bannzauber
+		var faktor := ziel.element_faktor(element.element) if element != null else 1.0
+		if faktor > 1.0:
+			passend.append(skill)
+		elif faktor >= 1.0:
+			andere.append(skill)
+	var wahl := passend if not passend.is_empty() else andere
+	_letzte_aktion = "zuschlagen"
+	if wahl.is_empty():
+		battle.basic_attack(actor, ziel)
+	else:
+		battle.use_skill(actor, wahl[battle.rng.randi_range(0, wahl.size() - 1)], ziel)
+
+
+func _kraft_sammeln(battle: Battle, actor: Combatant) -> void:
+	if _fokus(actor) < Battle.FOCUS_MAX:
+		_letzte_aktion = "konzentrieren"
+		battle.concentrate(actor)
+	else:
+		_letzte_aktion = "verteidigen"
+		battle.defend(actor)
+
+
+static func _fokus(held: Combatant) -> int:
+	return int(held.get_status(Enums.Status.FOCUS).get("potency", 0))
+
+
+## Erschöpft, betäubt, eingefroren: steht sichtbar am Helden.
+static func _setzt_aus(held: Combatant) -> bool:
+	return held.has_status(Enums.Status.EXHAUSTED) or held.has_status(Enums.Status.STUN) \
+		or held.has_status(Enums.Status.FROZEN)
+
+
+## So viel Standfestigkeit nimmt ein Angriff (null = Grundangriff), wenn alle Treffer
+## `ziel` treffen: 1 je Treffer, mit einer Element-Schwäche 2.
+static func _leisten_treffer(battle: Battle, held: Combatant, skill: Skill, ziel: Combatant) -> int:
+	var klingen := int(battle._waffen_hiebe(held, false)["anzahl"])
+	if skill == null:
+		return klingen
+	var element := skill.get_element()
+	var je_element := 0
+	if element != null:
+		je_element = 2 if ziel.element_faktor(element.element) > 1.0 else 1
+	var summe := 0
+	for quelle in skill.get_sources():
+		match quelle.source:
+			Enums.SkillSource.WEAPON:
+				summe += skill.treffer() * (klingen + je_element)
+			Enums.SkillSource.KOERPER:
+				summe += skill.treffer()
+			_:
+				summe += skill.treffer() * maxi(1, je_element)
+	return summe
+
+
+# --- Rundenplan gegen den Wurzelvater ----------------------------------------------
+
+# Seine Regel vergleicht jeden Angriff mit einer Grenze, die Spieler lesen beides ab:
+# Schadensvorschau und Grenze. Deshalb verteilt die Party die Befehle einer Runde
+# nach der Vorschau, wie in der Befehlsphase. Ohne Kenntnis der Regel gilt derselbe
+# Plan, nur ohne Grenze, Dornen und zusätzliche Standfestigkeit.
+# Werte in Prozent der Boss-HP.
+
+const Wurzelvater := preload("res://scripts/combat/bossregeln/wurzel.gd")
+const PLAN_BEGLEITER := 12.0   ## ein gefallener Begleiter
+const PLAN_AUSSETZEN := 5.0    ## ein ausgefallener Zug des Bosses durch den Bruch
+const PLAN_AUFLADUNG := 20.0   ## … und wenn der Bruch eine Aufladung beendet
+const PLAN_LEBEN := 12.0       ## Preis einer vollen Heldenleiste durch Dornen
+const PLAN_TOD := 30.0         ## … und dazu, wenn der Held daran stirbt
+const PLAN_SPAETER := 0.6      ## so sicher ist die Kraft, die jemand jetzt sammelt
+
+var _plan := {}                ## Held » Angriff samt „ziel“; ohne „ziel“ sammelt er
+var _plan_kampf: Battle = null
+var _plan_runde := -1
+var _plan_ladung := false      ## der Boss lud auf, als geplant wurde
+var _plan_bricht := false      ## der Plan bricht (oder fällt) ihn in dieser Runde
+
+
+## false = der Boss ist gebrochen oder tot, der Held spielt normal weiter.
+func _plan_ausfuehren(battle: Battle, actor: Combatant) -> bool:
+	var boss := battle.regel.boss
+	if boss.is_alive() and battle.taumelt(boss):
+		_angreifen(battle, actor, _staerkster(_angriffe_auf(battle, actor, boss)), boss)
+		return true
+	if not boss.is_alive() or boss.stand <= 0:
+		return false
+	_plan_auffrischen(battle, actor)
+	_plan_zug(battle, actor)
+	return true
+
+
+func _plan_zug(battle: Battle, actor: Combatant) -> void:
+	var wahl: Dictionary = _plan[actor]
+	_plan.erase(actor)
+	if not wahl.has("ziel"):
+		_kraft_sammeln(battle, actor)
+		return
+	var ziel: Combatant = wahl["ziel"]
+	_angreifen(battle, actor, wahl, ziel if ziel.is_alive() else battle.regel.boss)
+
+
+## Ein Plan je Runde. Neu nur, wenn er nicht mehr passt: Ein Held hat etwas anderes
+## getan (geheilt, getrunken, ausgesetzt), oder der Boss lädt seither auf.
+func _plan_auffrischen(battle: Battle, actor: Combatant) -> void:
+	var neu: bool = _plan_kampf != battle or _plan_runde != battle.round_number or not _plan.has(actor) \
+		or _plan_ladung != battle.regel.boss.charge_active
+	for held: Combatant in _plan:
+		neu = neu or (held != actor and not battle._queue.has(held))
+	if neu:
+		_plan_kampf = battle
+		_plan_runde = battle.round_number
+		_plan_ladung = battle.regel.boss.charge_active
+		_planen(battle, actor)
+
+
+## Probiert alle Verteilungen der Befehle durch und behält die beste.
+func _planen(battle: Battle, actor: Combatant) -> void:
+	_plan.clear()
+	var regel: Wurzelvater = battle.regel
+	var boss := regel.boss
+	var grenze := regel.grenze() if _kennt_regel else 1 << 60
+	var bonus := Wurzelvater.STAND_BONUS if _kennt_regel else 0
+	var prozent := boss.max_hp / 100.0
+	var hebel: float = Battle.TAUMEL_SCHADEN / maxf(0.1, battle.stand_faktor(boss))
+	var helden: Array[Combatant] = [actor]
+	for wer in battle._queue:
+		if wer != actor and wer.is_player and not wer.is_summon and wer.is_alive() and not _setzt_aus(wer):
+			helden.append(wer)
+	var begleiter: Combatant = null
+	for foe in battle._living(battle.enemies):
+		if foe != boss and (begleiter == null or foe.hp < begleiter.hp):
+			begleiter = foe
+	var angriffe := {}       # Held -> seine Angriffe auf den Boss
+	var schlag := {}         # Held -> bester davon ohne Konzentration, in Prozent
+	var schlag_summe := 0.0
+	for held in battle.regel_helden():
+		angriffe[held] = _angriffe_auf(battle, held, boss)
+		schlag[held] = int(_staerkster(angriffe[held])["schaden"]) / prozent / (1.0 + _fokus(held) / 100.0)
+		schlag_summe += schlag[held]
+	# Reicht es für den Sieg, zählt nichts anderes.
+	var summe := 0
+	for held in helden:
+		summe += int(_staerkster(angriffe[held])["schaden"])
+	if summe >= boss.hp:
+		_plan_bricht = true
+		for held in helden:
+			_plan[held] = _staerkster(angriffe[held]).merged({"ziel": boss})
+		return
+	# Je Held die Möglichkeiten: „stand“ nimmt er der Leiste, „wert“ bringt es sofort,
+	# „bruch“ im Taumeln der nächsten Runde, „sonst“ bei späterem Bruch.
+	var moeglich: Array = []
+	for held in helden:
+		var kraft: float = schlag[held] * hebel
+		var fokus := _fokus(held)
+		var voll := mini(Battle.FOCUS_MAX, fokus + Battle.FOCUS_STEP)
+		var liste: Array[Dictionary] = [{"stand": 0, "wert": 0.0, "bruch": kraft * (1.0 + voll / 100.0),
+			"sonst": kraft * (voll - fokus) / 100.0 * PLAN_SPAETER}]
+		for angriff: Dictionary in angriffe[held]:
+			var a := _plan_folgen(held, angriff, kraft, schlag[held])
+			a["ziel"] = boss
+			_plan_am_boss(a, held, angriff, prozent, grenze, bonus)
+			a["sonst"] = float(a["sonst"]) - kraft * fokus / 100.0 * PLAN_SPAETER
+			liste.append(a)
+		if begleiter != null and fokus == 0:
+			for angriff in _angriffe_auf(battle, held, begleiter):
+				var a := _plan_folgen(held, angriff, kraft, schlag[held])
+				a["ziel"] = begleiter
+				a["stand"] = 0
+				a["wert"] = minf(1.0, float(angriff["schaden"]) / begleiter.hp) * PLAN_BEGLEITER
+				# Ein Flächen-Skill trifft den Boss mit.
+				if a["skill"] != null and (a["skill"] as Skill).get_form() == Enums.SkillForm.AOE:
+					for auch: Dictionary in angriffe[held]:
+						if auch["skill"] == a["skill"]:
+							_plan_am_boss(a, held, auch, prozent, grenze, bonus)
+				liste.append(a)
+		moeglich.append(_ausduennen(liste))
+	var fest := PLAN_AUFLADUNG if boss.charge_active else PLAN_AUSSETZEN
+	for held in battle.regel_helden():
+		if held not in helden and not _setzt_aus(held):  # war schon dran, schlägt im Taumeln mit
+			fest += schlag[held] * hebel * (1.0 + _fokus(held) / 100.0)
+	var je_punkt := schlag_summe * hebel / mini(Battle.STAND_PUNKTE, maxi(1, boss.stand_max)) * 0.8
+	var bestes := -INF
+	var beste: Array[int] = []
+	var stellen: Array[int] = []
+	stellen.resize(helden.size())
+	stellen.fill(0)
+	while true:
+		var stand := 0
+		var wert := 0.0
+		var bruch := fest
+		var sonst := 0.0
+		for i in helden.size():
+			var a: Dictionary = moeglich[i][stellen[i]]
+			stand += int(a["stand"])
+			wert += float(a["wert"])
+			bruch += float(a["bruch"])
+			sonst += float(a["sonst"])
+		wert += bruch if stand >= boss.stand else sonst + stand * je_punkt
+		if wert > bestes:
+			bestes = wert
+			beste = stellen.duplicate()
+			_plan_bricht = stand >= boss.stand
+		# Weiterzählen wie ein Kilometerzähler.
+		var stelle := 0
+		while stelle < stellen.size():
+			stellen[stelle] += 1
+			if stellen[stelle] < (moeglich[stelle] as Array).size():
+				break
+			stellen[stelle] = 0
+			stelle += 1
+		if stelle == stellen.size():
+			break
+	for i in helden.size():
+		_plan[helden[i]] = moeglich[i][beste[i]]
+
+
+## Was ein Angriff für die nächste Runde heißt: Die Axt setzt nach ihm aus und fehlt
+## im Taumeln, außer der Skill macht nicht erschöpft.
+static func _plan_folgen(held: Combatant, angriff: Dictionary, kraft: float, schlag: float) -> Dictionary:
+	var a := angriff.duplicate()
+	var frei: bool = held.weapon_family() != &"axt" \
+		or (a["skill"] != null and (a["skill"] as Skill).hat(Enums.SkillModifier.KEIN_ERSCHOEPFT))
+	a["bruch"] = kraft if frei else 0.0
+	a["sonst"] = 0.0 if frei else -0.8 * schlag
+	return a
+
+
+## Der Teil eines Angriffs, der den Boss trifft: bis zur Grenze nimmt er mehr
+## Standfestigkeit, darüber kostet er durch die Dornen HP.
+static func _plan_am_boss(a: Dictionary, held: Combatant, angriff: Dictionary, prozent: float, grenze: int, bonus: int) -> void:
+	var ueber := int(angriff["schaden"]) - grenze
+	a["stand"] = int(angriff["stand"]) + (bonus if ueber <= 0 else 0)
+	a["wert"] = float(a.get("wert", 0.0)) + int(angriff["schaden"]) / prozent
+	if ueber > 0:
+		var hp := minf(ueber, held.max_hp * Wurzelvater.DORNEN_DECKEL)
+		a["wert"] = float(a["wert"]) - PLAN_LEBEN * hp / held.max_hp - (PLAN_TOD if hp >= held.hp else 0.0)
+
+
+## Lässt Möglichkeiten weg, die in allem schlechter sind als eine andere.
+static func _ausduennen(liste: Array[Dictionary]) -> Array[Dictionary]:
+	var felder := ["stand", "wert", "bruch", "sonst"]
+	var rest: Array[Dictionary] = []
+	for i in liste.size():
+		var schlechter := false
+		for j in liste.size():
+			if i == j or schlechter:
+				continue
+			var a := liste[i]
+			var b := liste[j]
+			schlechter = felder.all(func(f: String) -> bool: return b[f] >= a[f]) \
+				and (j < i or felder.any(func(f: String) -> bool: return b[f] > a[f]))
+		if not schlechter:
+			rest.append(liste[i])
+	return rest
+
+
+## Angriffe eines Helden, wie ein Spieler sie bei der Zielwahl liest: Schaden laut
+## Vorschau und die Standfestigkeit, die sie nehmen. Der Grundangriff ist skill null.
+func _angriffe_auf(battle: Battle, held: Combatant, ziel: Combatant) -> Array[Dictionary]:
+	var wahl: Array = [null]
+	for skill in held.skills:
+		if skill.is_valid(held) and skill.usable_with_weapon(held) and held.mp >= skill.get_mp_cost(held) \
+				and Battle.ki_rolle(skill) == &"angreifen" and not skill.get_effect_blocks().any(
+					func(effekt: EffectBlock) -> bool: return effekt.status in Combatant.STUFEN_STATUS):
+			wahl.append(skill)
+	var liste: Array[Dictionary] = []
+	for skill: Skill in wahl:
+		liste.append({"skill": skill, "schaden": _vorschau_schaden(battle, held, skill, ziel),
+			"stand": _leisten_treffer(battle, held, skill, ziel)})
+	return liste
+
+
+static func _staerkster(liste: Array) -> Dictionary:
+	var beste := {}
+	for a: Dictionary in liste:
+		if beste.is_empty() or int(a["schaden"]) > int(beste["schaden"]):
+			beste = a
+	return beste
+
+
+func _angreifen(battle: Battle, actor: Combatant, wahl: Dictionary, ziel: Combatant) -> void:
+	_letzte_aktion = "skill"
+	if wahl["skill"] == null:
+		battle.basic_attack(actor, ziel)
+	else:
+		battle.use_skill(actor, wahl["skill"], ziel)
+
+
+## Nachbau der Schadensvorschau (battle_scene._estimate_action und _estimate_element),
+## nur die Zahl: Die Szene lädt hier nicht, ihr fehlen die Autoloads. Ändert sich
+## dort eine Formel, gehört sie auch hierher. skill null = Grundangriff.
+static func _vorschau_schaden(battle: Battle, held: Combatant, skill: Skill, ziel: Combatant) -> int:
+	if skill == null:
+		var hieb := battle.vorschau_waffe(held)
+		var schlag := float(Battle.BASIC_ATTACK_BASE + held.stat(&"strength") + held.weapon_damage()) \
+			* held.training_weapon_mult()
+		return roundi(battle.preview_mitigated(held, ziel, schlag, Enums.DamageAxis.PHYSICAL,
+			held.weapon_subtypes(), clampf(hieb["pierce"], 0.0, 0.9)) * hieb["faktor"])
+	var form := skill.get_form_block()
+	var kraft := (form.power_multiplier if form != null else 1.0) * skill.schaden_faktor()
+	if not Battle._is_friendly_form(skill.get_form()):
+		kraft *= 1.0 + held.skill_bonus(skill, &"schaden") / 100.0
+	if battle.flaechen_schirm(held, skill) != null:
+		kraft *= GruppenRollen.SCHIRM_FAKTOR
+	var treffer := battle.vorschau_treffer(held, skill, ziel)
+	var durchschlag := 0.0
+	for mod in skill.get_modifier_blocks():
+		if mod.modifier == Enums.SkillModifier.OVERLOAD:
+			kraft *= 1.0 + mod.magnitude / 100.0
+		elif mod.modifier == Enums.SkillModifier.PIERCE_ARMOR:
+			durchschlag = maxf(durchschlag, mod.magnitude / 100.0)
+	var signatur := 1.0
+	if held.weapon_family() == &"offensivstab":
+		signatur += Combatant.STAB_SIGNATUR - 1.0
+	if held.meister(&"offensivstab"):
+		signatur += Combatant.STAB_SIGNATUR - 1.0
+	if skill.hat(Enums.SkillModifier.ELEMENT_FOKUS):
+		signatur += 1.0
+	var lage := battle.vorschau_situation(held, skill, ziel)
+	var element := skill.get_element()
+	var summe := 0
+	for quelle in skill.get_sources():
+		var roh := kraft * quelle.power_multiplier * lage
+		match quelle.source:
+			Enums.SkillSource.KOERPER:
+				roh *= Battle.BASIC_ATTACK_BASE + held.koerper_kraft() * quelle.scaling_per_point
+				summe += roundi(battle.preview_mitigated(held, ziel, roh, Enums.DamageAxis.PHYSICAL,
+					[Enums.PhysicalSubtype.BLUNT], durchschlag) * treffer)
+			Enums.SkillSource.WEAPON:
+				roh *= (Battle.BASIC_ATTACK_BASE + held.weapon_damage()
+					+ held.stat(&"strength") * quelle.scaling_per_point) * held.training_weapon_mult()
+				var hieb := battle.vorschau_waffe(held, skill.hat(Enums.SkillModifier.KEIN_ERSCHOEPFT))
+				summe += roundi(battle.preview_mitigated(held, ziel, roh, Enums.DamageAxis.PHYSICAL,
+					held.weapon_subtypes(), clampf(durchschlag + hieb["pierce"], 0.0, 0.9)) * hieb["faktor"] * treffer)
+				var zusatz := held.element_riders()
+				for art in zusatz:
+					var block := BlockLibrary.element_block(art)
+					if block != null:
+						summe += roundi(_vorschau_element(battle, held, ziel, zusatz[art] * kraft, block,
+							durchschlag, signatur) * treffer)
+				if element != null:
+					summe += roundi(_vorschau_element(battle, held, ziel, roh * 0.5, element,
+						durchschlag, signatur) * treffer)
+			_:
+				roh *= (held.spell_damage() + held.stat(&"intelligence") * quelle.scaling_per_point) \
+					* held.training_spell_mult()
+				if element != null:
+					summe += roundi(_vorschau_element(battle, held, ziel, roh, element, durchschlag, signatur) * treffer)
+				else:
+					summe += roundi(battle.preview_mitigated(held, ziel, roh, Enums.DamageAxis.MAGICAL, [],
+						durchschlag) * treffer)
+	return summe
+
+
+static func _vorschau_element(battle: Battle, held: Combatant, ziel: Combatant, roh: float,
+		block: ElementBlock, durchschlag: float, signatur: float) -> int:
+	var resist := ziel.element_resist(block.element)
+	if resist > 0:
+		roh = maxf(1.0, roh * (1.0 - resist / 100.0 * (1.0 - durchschlag)))
+	roh *= ziel.element_faktor(block.element) * ziel.element_status_faktor(block.element)
+	var stark := Battle._signatur_schaden(signatur)
+	match block.element:
+		Enums.Element.POISON when ziel.eigenheit == &"gesteinskoerper":
+			return 0
+		Enums.Element.FIRE, Enums.Element.POISON:
+			roh = Battle.element_treffer_roh(roh, block, signatur)
+		Enums.Element.ICE:
+			roh *= Battle.EIS_SCHADEN * stark
+		Enums.Element.LIGHTNING:
+			roh *= Battle.BLITZ_SCHADEN * stark * Battle.nass_faktor(Enums.Element.LIGHTNING, ziel)
+		Enums.Element.WATER:
+			roh *= Battle.WASSER_SCHADEN * stark
+		Enums.Element.EARTH:
+			return battle.preview_mitigated(held, ziel, roh * Battle.ERDE_SCHADEN, Enums.DamageAxis.PHYSICAL,
+				[Enums.PhysicalSubtype.BLUNT], durchschlag)
+		Enums.Element.HOLY when ziel.is_undead:
+			roh *= Battle.HOLY_UNDEAD_BONUS
+	return battle.preview_mitigated(held, ziel, roh, Enums.DamageAxis.MAGICAL, [], durchschlag)
 
 
 ## Typische 4er-Party (Skillbau 3.0, 2026-10-15): Tank, Axt-Kämpfer, Magier,
@@ -2679,11 +3309,13 @@ func _echo_sieg(ebenen: Array[int], n: int, vorsprung: int, kaempfe: int) -> flo
 ## Einzelner Kampf je Boss mit voller Party, ohne Tränke (_run_battle),
 ## Ausrüstung auf der Stufe der Ebene. LEVEL = Vorsprung der Party auf die
 ## Stufe des Bosses. „kennt“ = die Party spielt nach der Regel, „ohne“ = sie
-## beachtet sie nicht. HP und SCHADEN probieren Faktoren zusätzlich zu denen
+## beachtet sie nicht, spielt sonst aber gleich gut (Abschnitt „Spielweise gegen
+## große Bosse“). HP und SCHADEN probieren Faktoren zusätzlich zu denen
 ## der Tabelle (GrosseBosse.BOSSE) durch, ohne sie zu ändern.
 ##   GROSS=1 [EBENEN=15,30] [LEVEL=0,3,6] [KAEMPFE=40] [HELDEN=4] [HP=1.0,1.2] [SCHADEN=1.0] [OHNE=0]
 ## LAGE=1 misst dagegen den ersten Versuch wie bei PFAD: siehe _gross_lage.
 func _grosse_bosse() -> void:
+	_boss_spielweise = true
 	if OS.get_environment("LAGE") == "1":
 		_gross_lage()
 		return
@@ -2724,6 +3356,9 @@ const LAGE_FRUEH_MAX := 10.0  ## … und so viel Prozent Niederlagen vor Runde 4
 ## gemerkt und gegen verschiedene Faktoren gespielt.
 ## SUCHE=35 sucht je HP-Faktor den Schadensfaktor, bei dem die Party so oft
 ## gewinnt (Prozent); ohne SUCHE gelten die Werte aus SCHADEN.
+## Sofort-Tode: Helden je Kampf, die eine einzige Aktion aus (fast) vollen HP fällt.
+## Tank: stärkster Treffer ohne Krit auf den Tank in Prozent seiner Max-HP, aus den
+## Kämpfen beider Spielweisen, und womit. Ab 100 fällt ein Treffer einen vollen Tank.
 ##   GROSS=1 LAGE=1 [EBENEN=15,30] [KAEMPFE=20] [WUERFE=2] [MEHR=0,2] (Level
 ##       zusätzlich zum üblichen Vorsprung) [HP=1.0,1.5] [SCHADEN=1.0] [SUCHE=35] [OHNE=0]
 ##       [RUNDEN=10] (mit SUCHE: pendelt HP- und Schadensfaktor zugleich ein, [SCHRITTE=14])
@@ -2732,7 +3367,7 @@ func _gross_lage() -> void:
 	var kaempfe := maxi(1, _zahl("KAEMPFE", 20))
 	var ziel := _zahl("SUCHE", 0)
 	print("Große Bosse, erster Versuch mit Verschleiß: %d Läufe × %d Würfe" % [kaempfe, maxi(1, _zahl("WUERFE", 2))])
-	print("  Ebene | Stufe | Boss                 | Level | erreicht | HP/MP beim Boss | HP× | Schad× | Sieg | Runden | Gefallen | Brüche | Sofort-Tode | vor Runde 4 verloren | Sieg ohne Regel")
+	print("  Ebene | Stufe | Boss                 | Level | erreicht | HP/MP beim Boss | HP× | Schad× | Sieg | Runden | Gefallen | Brüche | Sofort-Tode | Tank | vor Runde 4 verloren | Sieg ohne Regel")
 	for ebene_ab_1: int in _zahlen("EBENEN", GrosseBosse.REIHE.map(func(id: StringName) -> int:
 			return int(GrosseBosse.BOSSE[id]["ebene"]) + 1)):
 		var ebene := ebene_ab_1 - 1
@@ -2795,9 +3430,10 @@ func _lage_einpendeln(kopf: String, ebene: int, staende: Array[Dictionary], ziel
 
 func _lage_zeile(kopf: String, ebene: int, staende: Array[Dictionary], hp: float, schaden: float) -> void:
 	var mit := _lage_messen(ebene, staende, hp, schaden, true)
-	var ohne := _lage_messen(ebene, staende, hp, schaden, false) if _zahl("OHNE", 1) == 1 else {"sieg": -1.0}
-	print(kopf + " %4.2f | %5.2f | %3.0f %% | %5.1f | %7.1f | %5.1f | %5.2f | %3.0f %% | %3.0f %%" % [hp, schaden, mit["sieg"], mit["runden"],
-		mit["gefallen"], mit["brueche"], mit["sofort"], mit["frueh"], ohne["sieg"]])
+	var ohne := _lage_messen(ebene, staende, hp, schaden, false) if _zahl("OHNE", 1) == 1 else {"sieg": -1.0, "tank": 0.0}
+	var tank := mit if float(mit["tank"]) >= float(ohne["tank"]) else ohne
+	print(kopf + " %4.2f | %5.2f | %3.0f %% | %5.1f | %7.1f | %5.1f | %5.2f | %3.0f %% %s | %3.0f %% | %3.0f %%" % [hp, schaden, mit["sieg"], mit["runden"],
+		mit["gefallen"], mit["brueche"], mit["sofort"], tank["tank"], tank["womit"], mit["frueh"], ohne["sieg"]])
 	if OS.get_environment("LOG") == "1":
 		_kampf_log = true
 		_lage_messen(ebene, [staende[0]] as Array[Dictionary], hp, schaden, true)
@@ -2852,6 +3488,7 @@ func _lage_messen(ebene: int, staende: Array[Dictionary], hp: float, schaden: fl
 	var frueh := 0
 	_brueche = 0
 	_sofort = 0
+	_tank_hoch = 0.0
 	_sofort_messen = true
 	_kennt_regel = kennt
 	for nr in staende.size():
@@ -2879,7 +3516,7 @@ func _lage_messen(ebene: int, staende: Array[Dictionary], hp: float, schaden: fl
 	_sofort_messen = false
 	var n := float(staende.size() * wuerfe)
 	return {"sieg": 100.0 * siege / n, "runden": runden / n, "gefallen": gefallen / n, "brueche": _brueche / n,
-		"sofort": _sofort / n, "frueh": 100.0 * frueh / n}
+		"sofort": _sofort / n, "tank": 100.0 * _tank_hoch, "womit": _tank_womit, "frueh": 100.0 * frueh / n}
 
 
 ## Kommazahlen aus einem Schalter, ohne ihn [1.0].
@@ -3509,6 +4146,7 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 		vorbereiten.call(battle)
 	battle.start(party, gegner)
 	battle.effekt.connect(_bruch_zaehlen)
+	_beobachten(battle)
 	_spur = {"r1": 0.0, "oneshot": 0, "flaeche": 0, "kontrolle": 0, "tote_r2": 0, "heiler_r2": 0, "aufbau": 0, "zuege": 0}
 	var geflohen := false
 	var zuege := 0
@@ -3518,8 +4156,8 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 		if actor == null:
 			break
 		if actor.is_player and not actor.is_summon:
-			if _boss_is_charging(battle):
-				_gegen_aufladung(battle, actor)
+			if _vorrang_zug(battle, actor):
+				pass
 			elif _mit_flucht and not battle.has_boss() and _lage_schlecht(party):
 				geflohen = battle.attempt_flee(actor)
 			elif not _trank_zug(battle, actor):
@@ -3542,6 +4180,7 @@ func _verschleiss_kampf(party: Array[Combatant], gegner: Array[Combatant], seed_
 			for held in party:
 				if held.hp >= 0.9 * held.max_hp:
 					volle.append(held)
+			_womit = "Angriff"
 			battle.ai_take_turn(actor)
 			for held in volle:
 				_sofort += 0 if held.is_alive() else 1

@@ -1,42 +1,48 @@
 extends BossRegel
 ## Kampfregel des Letzten Torwächters (GrosseBosse, Ebene 150), „Zwei Arme“:
 ## Schildarm und Schlagarm sind eigene Ziele neben dem Körper.
-## - Solange der Schildarm lebt, nimmt der Körper weniger direkten Schaden. Er
-##   greift nie an.
+## - Solange der Schildarm lebt, nimmt der Körper weniger direkten Schaden und
+##   verliert keine Standfestigkeit. Ohne ihn verliert er doppelt so viel.
+##   Der Schildarm greift nie an.
 ## - Der Schlagarm schlägt jede Runde einen Helden. Nur solange er lebt, lädt
 ##   der Körper seinen Flächenangriff auf.
-## - In Phase 2 und 3 wachsen gefallene Arme nach. Taumelt der Körper, setzen
-##   beide mit aus.
+## - Fällt ein Arm, wächst am Ende der Runde der andere nach, falls er fehlt.
+##   Die Party wählt also: Schildarm weg heißt brechen, Schlagarm weg heißt
+##   weniger Schaden. Beides zugleich geht nicht.
+## Taumelt der Körper, setzen beide Arme mit aus.
 ##
-## Die Arme zählen nicht für den Sieg und geben nichts (is_summon). Sie haben
-## keine Standfestigkeit: Treffer auf sie brechen den Körper nicht. Gefallene
+## Die Arme zählen nicht für den Sieg und geben nichts (is_summon). Gefallene
 ## Arme bleiben in der Gegnerliste stehen, damit sie nachwachsen können.
 
-const SCHILDARM_HP := 0.12      ## Anteil der Max-HP des Körpers
-const SCHLAGARM_HP := 0.12
+const SCHILDARM_HP := 0.05      ## Anteil der Max-HP des Körpers
+const SCHLAGARM_HP := 0.05
 const SCHUTZ_FAKTOR := 0.5      ## direkter Schaden am Körper, solange der Schildarm lebt
-const SCHLAGARM_SCHADEN := 1.2  ## Stärke und Waffe des Schlagarms, gemessen am Körper
-const NACHWACHSEN_HP := 0.7     ## mit so viel ihrer Max-HP wachsen Arme nach
+const OFFEN_STAND := 2          ## Faktor auf den Verlust an Standfestigkeit ohne Schildarm
+const SCHLAGARM_SCHADEN := 1.0  ## Stärke und Waffe des Schlagarms, gemessen am Körper
 const LADE_PAUSE := 3           ## Züge des Körpers bis zur Aufladung, wenn der Schlagarm nachwächst
+## Ohne Krit fällt kein Treffer einen vollen Tank, auch nicht in Phase 3 mit Fluch.
+const AUFLADUNG_SCHADEN := 0.75
+const SKILL_SCHADEN := {"Seelenfressen": 0.6, "Todesurteil": 0.6, "Dunkelheit": 0.85}
 const OHNE_ABLAUF := 9999       ## Züge, nach denen ein Arm sich auflöste (nie)
-const PHASEN_GRENZEN: Array[float] = [0.66, 0.33]  ## wie Battle._update_boss_phases
-const SIM_PHASE_NAH := 0.08     ## Sim: so knapp vor einer Phase lohnt der Schlagarm nicht mehr
+const SIM_OFFEN_HP := 0.6       ## Sim: ab so viel mittleren HP der Party fällt der Schildarm …
+const SIM_SICHER_HP := 0.3      ## … und darunter wieder der Schlagarm
+const SIM_SICHER := 1.1         ## Sim: Reserve auf den erwarteten Schaden
 
 var _schildarm: Combatant = null
 var _schlagarm: Combatant = null
+var _waechst: Combatant = null   ## wächst am Ende dieser Runde nach
+var _aktion := {}                ## Sim: Ziel -> Schaden der laufenden Aktion, ohne Schutz, Standfestigkeit und Konzentration
+var _schnitt := {}               ## Sim: Held -> [Summe, Angriffe, Züge]
+var _fokus := 1.0
 
 
-## Skills und Kombos des Grundtyps, aber ohne solche, die selbst aufladen
-## (Seelenernte): Ohne Schlagarm soll es keine Aufladung geben.
+## Skills des Grundtyps, aber ohne solche, die selbst aufladen (Seelenernte):
+## Ohne Schlagarm soll es keine Aufladung geben.
 func skills(stufe: int) -> Array[Skill]:
 	var eigene: Array[Skill] = []
-	var basis: StringName = GrosseBosse.BOSSE[&"torwaechter"]["basis"]
-	var archetyp := EnemyLibrary.get_archetype(basis)
-	if archetyp != null:
-		eigene.append_array(archetyp.skill_pool)
-	for kombo in EnemyLibrary.kombos_fuer(basis, stufe):
-		if not kombo.hat(Enums.SkillModifier.AUFLADEN):
-			eigene.append(kombo)
+	for skill in grund_skills(GrosseBosse.BOSSE[&"torwaechter"]["basis"], stufe, SKILL_SCHADEN):
+		if not skill.hat(Enums.SkillModifier.AUFLADEN):
+			eigene.append(skill)
 	return eigene
 
 
@@ -74,33 +80,62 @@ func gegner_zug(handelnder: Combatant) -> bool:
 	return false
 
 
-func schaden_faktor(_angreifer: Combatant, ziel: Combatant, _geplant: bool) -> float:
-	return SCHUTZ_FAKTOR if ziel == boss and _lebt(_schildarm) else 1.0
+func schaden_faktor(angreifer: Combatant, ziel: Combatant, _geplant: bool) -> float:
+	if ziel == boss:
+		return SCHUTZ_FAKTOR if _lebt(_schildarm) else 1.0
+	if angreifer == boss and kampf.aufladung_bricht_los:
+		return AUFLADUNG_SCHADEN
+	return 1.0
 
 
-func phase(wer: Combatant, _nummer: int) -> int:
-	if wer == boss:
-		_nachwachsen(_schildarm)
-		if _nachwachsen(_schlagarm):
-			boss.charge_cooldown = maxi(boss.charge_cooldown, LADE_PAUSE)
+func stand_verlust(_angreifer: Combatant, ziel: Combatant, menge: int) -> int:
+	if ziel != boss:
+		return menge
+	return 0 if _lebt(_schildarm) else menge * OFFEN_STAND
+
+
+func nach_treffer(angreifer: Combatant, ziel: Combatant, schaden: int) -> void:
+	if angreifer != null and angreifer.is_player and schaden > 0:
+		_sim_merken(ziel, schaden)
+
+
+## Keine Begleiter in den Phasen.
+func phase(_wer: Combatant, _nummer: int) -> int:
 	return 0
 
 
 func tod(wer: Combatant) -> bool:
-	if not boss.is_alive():
+	if not boss.is_alive() or (wer != _schildarm and wer != _schlagarm):
 		return false
+	var anderer := _schlagarm if wer == _schildarm else _schildarm
+	# Fallen beide in einer Runde, kommt der erste wieder, der letzte bleibt unten.
+	_waechst = anderer if not _lebt(anderer) else null
 	if wer == _schildarm:
-		kampf.log_line.emit(Loc.pick("Der Schildarm ist zerstört, der Körper nimmt vollen Schaden.",
-			"The shield arm is destroyed, the body takes full damage."))
-	elif wer == _schlagarm:
-		if boss.charge_active:
-			boss.charge_active = false
-			kampf.log_line.emit(Loc.pick("Der Schlagarm ist zerstört, die Aufladung verfällt.",
-				"The striking arm is destroyed, the charge-up fades."))
-		else:
-			kampf.log_line.emit(Loc.pick("Der Schlagarm ist zerstört, der Körper lädt nicht mehr auf.",
-				"The striking arm is destroyed, the body no longer charges up."))
+		kampf.log_line.emit(Loc.pick("Der Schildarm ist zerstört, der Körper nimmt vollen Schaden und verliert doppelt Standfestigkeit.",
+			"The shield arm is destroyed, the body takes full damage and loses double poise."))
+	elif boss.charge_active:
+		boss.charge_active = false
+		kampf.log_line.emit(Loc.pick("Der Schlagarm ist zerstört, die Aufladung verfällt.",
+			"The striking arm is destroyed, the charge-up fades."))
+	else:
+		kampf.log_line.emit(Loc.pick("Der Schlagarm ist zerstört, der Körper lädt nicht mehr auf.",
+			"The striking arm is destroyed, the body no longer charges up."))
 	return false
+
+
+## Erst am Rundenende: So steht vor den Befehlen fest, welcher Arm lebt.
+func rundenende() -> void:
+	var arm := _waechst
+	_waechst = null
+	if arm == null or arm.is_alive() or not boss.is_alive():
+		return
+	arm.statuses.clear()
+	arm.armor_shred = 0
+	arm.hp = arm.max_hp
+	if arm == _schlagarm:
+		boss.charge_cooldown = maxi(boss.charge_cooldown, LADE_PAUSE)
+	kampf._fx(&"beschwoerung", boss, arm)
+	kampf.log_line.emit(Loc.pick("%s wächst nach.", "%s grows back.") % arm.display_name)
 
 
 ## Am Körper: was die Arme gerade für ihn bedeuten. An den Armen selbst sagt
@@ -111,33 +146,122 @@ func anzeige(kaempfer: Combatant) -> Dictionary:
 	if _lebt(_schildarm):
 		return {"art": &"schildarm", "wert": roundi((1.0 - SCHUTZ_FAKTOR) * 100.0), "max": 100,
 			"runden": 0, "warnung": false}
-	if _schlagarm != null and not _schlagarm.is_alive():
-		return {"art": &"schlagarm", "wert": 0, "max": 100, "runden": 0, "warnung": false}
+	if boss.stand > 0 and not kampf.taumelt_geplant(boss):
+		return {"art": &"offen", "wert": OFFEN_STAND, "max": 0, "runden": 0, "warnung": false}
 	return {}
-
-
-## Schildarm, dann Schlagarm, dann Körper. Im Taumeln alle auf den Körper. Kurz
-## vor einer Phase bleibt der Schlagarm stehen, er wüchse gleich nach.
-func sim_ziel(_held: Combatant) -> Combatant:
-	if kampf.taumelt(boss):
-		return boss
-	if _lebt(_schildarm):
-		return _schildarm
-	if _lebt(_schlagarm) and not _phase_nah():
-		return _schlagarm
-	return boss
 
 
 func _lebt(arm: Combatant) -> bool:
 	return arm != null and arm.is_alive()
 
 
-func _phase_nah() -> bool:
-	var naechste := boss.boss_phase - 1
-	if naechste < 0 or naechste >= PHASEN_GRENZEN.size():
-		return false
-	return float(boss.hp) / boss.max_hp - PHASEN_GRENZEN[naechste] < SIM_PHASE_NAH
+# --- Balance-Sim --------------------------------------------------------------
+# Spielweise eines aufmerksamen Menschen: Geht es der Party gut oder ist der
+# Boss gebrochen, fällt der Schildarm, sonst der Schlagarm. Im Taumeln
+# schlagen alle auf den offenen Körper. Der Schlagarm fällt auch, wenn das in
+# dieser Runde noch eine Aufladung beendet.
 
+func sim_ziel(held: Combatant) -> Combatant:
+	var schild := _lebt(_schildarm)
+	if kampf.taumelt(boss):
+		# Der Schildarm zuerst, wenn der Rest danach mehr anrichtet als alle durch ihn hindurch.
+		if schild and _schildarm.hp < _sim_erwartet(held) * (1.0 - SCHUTZ_FAKTOR):
+			return _schildarm
+		return boss
+	if _sim_aufladung_brechbar(held):
+		return _schlagarm
+	if _sim_offen():
+		return _schildarm if schild else boss
+	return _schlagarm if _lebt(_schlagarm) else boss
+
+
+## Will die Party den Körper gerade offen haben?
+func _sim_offen() -> bool:
+	if boss.stand <= 0:
+		return true
+	var summe := 0.0
+	var anzahl := 0
+	for held in kampf.players:
+		if not held.is_summon:
+			summe += float(held.hp) / held.max_hp
+			anzahl += 1
+	return summe / maxi(1, anzahl) >= (SIM_OFFEN_HP if _lebt(_schildarm) else SIM_SICHER_HP)
+
+
+func sim_leiste_fest() -> bool:
+	return _lebt(_schildarm)
+
+
+## Der Boss ist gebrochen, und der Schildarm fällt noch in dieser Runde, oder
+## der Schlagarm und mit ihm die Aufladung.
+func sim_dringend(held: Combatant) -> bool:
+	if kampf.taumelt(boss):
+		return false
+	return _sim_aufladung_brechbar(held) \
+		or (boss.stand <= 0 and _lebt(_schildarm) and _sim_erwartet(held) >= _schildarm.hp)
+
+
+func sim_gegen_aufladung(held: Combatant) -> bool:
+	return _sim_aufladung_brechbar(held)
+
+
+## Flächenschaden soll nicht den Arm fällen, der gerade stehen bleiben soll.
+func sim_ohne_flaeche(held: Combatant) -> bool:
+	if kampf.taumelt(boss) or _lebt(_schildarm) == _lebt(_schlagarm):
+		return false
+	var steht := _schildarm if _lebt(_schildarm) else _schlagarm
+	return (steht == _schlagarm) == _sim_offen() and steht.hp <= 1.3 * _sim_schlag(held, true)
+
+
+func _sim_aufladung_brechbar(held: Combatant) -> bool:
+	return boss.charge_active and _lebt(_schlagarm) and _sim_erwartet(held) >= _schlagarm.hp * SIM_SICHER
+
+
+## Erwarteter Schaden gegen einen Arm von diesem Helden und allen, die in dieser
+## Runde nach ihm kommen. Der Mensch liest ihn aus der Schadensvorschau.
+func _sim_erwartet(held: Combatant) -> float:
+	var summe := _sim_schlag(held, true)
+	for wer in kampf._queue:
+		if wer != held and wer.is_player and not wer.is_summon and wer.is_alive():
+			summe += _sim_schlag(wer, false)
+	return summe
+
+
+func _sim_schlag(held: Combatant, greift_an: bool) -> float:
+	var eintrag: Array = _schnitt.get(held, [])
+	if eintrag.is_empty():
+		return 0.03 * boss.max_hp
+	if int(eintrag[1]) == 0:
+		return 0.0
+	var fokus := held.get_status(Enums.Status.FOCUS)
+	return float(eintrag[0]) / int(eintrag[1]) * (1.0 if fokus.is_empty() else 1.0 + int(fokus["potency"]) / 100.0) \
+		* (1.0 if greift_an else float(eintrag[1]) / int(eintrag[2]))
+
+
+func zug_beginn(kaempfer: Combatant) -> void:
+	var fokus := kaempfer.get_status(Enums.Status.FOCUS)
+	_fokus = 1.0 if fokus.is_empty() else 1.0 + int(fokus["potency"]) / 100.0
+	_aktion.clear()
+
+
+func _sim_merken(ziel: Combatant, schaden: int) -> void:
+	var faktor := schaden_faktor(null, ziel, false) * kampf.stand_faktor(ziel) * _fokus
+	_aktion[ziel] = float(_aktion.get(ziel, 0.0)) + schaden / faktor
+
+
+func nach_aktion(handelnder: Combatant) -> void:
+	if not handelnder.is_player or handelnder.is_summon:
+		return
+	var eintrag: Array = _schnitt.get(handelnder, [0.0, 0, 0])
+	eintrag[2] += 1
+	if not _aktion.is_empty():
+		eintrag[0] += float(_aktion.values().max())
+		eintrag[1] += 1
+	_schnitt[handelnder] = eintrag
+	_aktion.clear()
+
+
+# --- Arme ---------------------------------------------------------------------
 
 ## Panzerung, Schwächen und Grundtyp wie der Körper, keine Skills.
 func _arm_bauen(koerper: Combatant, gestalt: StringName, anteil: float) -> Combatant:
@@ -173,16 +297,3 @@ func _zuschlagen() -> void:
 			ziel = held
 			break
 	kampf.basic_attack(_schlagarm, ziel)
-
-
-## Holt einen gefallenen Arm zurück; er handelt ab der nächsten Runde.
-func _nachwachsen(arm: Combatant) -> bool:
-	if arm == null or arm.is_alive() or not kampf.enemies.has(arm):
-		return false
-	arm.statuses.clear()
-	arm.armor_shred = 0
-	arm.hp = maxi(1, roundi(arm.max_hp * NACHWACHSEN_HP))
-	kampf._queue.erase(arm)
-	kampf._fx(&"beschwoerung", boss, arm)
-	kampf.log_line.emit(Loc.pick("%s wächst nach.", "%s grows back.") % arm.display_name)
-	return true

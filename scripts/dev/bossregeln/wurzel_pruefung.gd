@@ -7,14 +7,19 @@ const Wurzel := preload("res://scripts/combat/bossregeln/wurzel.gd")
 
 func pruefe(t) -> void:
 	_test_grenze(t)
+	_test_level(t)
+	_test_standfestigkeit(t)
+	_test_mehrere_treffer(t)
 	_test_deckel(t)
 	_test_nur_direkte_treffer(t)
+	_test_krit(t)
 	_test_taumeln(t)
 	_test_anzeige(t)
-	_test_gefallene(t)
-	_test_tod_des_bosses(t)
-	_test_toedlich(t)
-	_test_sim(t)
+	_test_tod(t)
+	_test_vorschau(t)
+	_test_echo(t)
+	_test_prankenhieb(t)
+	_test_aufladung(t)
 	_test_ganze_kaempfe(t)
 
 
@@ -30,57 +35,61 @@ func _kampf(t, anzahl := 4) -> Battle:
 	boss.magic_resist = 0
 	boss.max_hp = 100000
 	boss.hp = boss.max_hp
+	for held in b.players:
+		held.level = boss.level
 	boss.boss_phase = 3
 	boss.add_status(Enums.Status.STUN, 99, 0)
 	return b
 
 
-## Ein direkter Treffer, der den Boss diesen Anteil seiner Max-HP kostet.
-func _treffen(b: Battle, held: Combatant, prozent: float) -> void:
+## Ein direkter Treffer, der den Boss genau so viele HP kostet.
+func _treffen(b: Battle, held: Combatant, schaden: int) -> void:
 	var boss := b.enemies[0]
-	b._deal_damage(held, boss, boss.max_hp * prozent / 100.0 / b.stand_faktor(boss), Enums.DamageAxis.MAGICAL)
+	b._deal_damage(held, boss, schaden / b.stand_faktor(boss), Enums.DamageAxis.MAGICAL)
 
 
-## Eine Runde, in der der erste Held den Boss so viel Prozent kostet. Liefert
-## den HP-Verlust jedes Helden.
-func _runde(t, b: Battle, prozent: float) -> Array[int]:
-	b.enemies[0].hp = b.enemies[0].max_hp
-	var vorher := _hp(b)
+## Eine Runde, in der der erste Held diese Treffer setzt und sonst niemand etwas
+## tut. Liefert [seinen HP-Verlust, die verlorene Standfestigkeit].
+func _runde(t, b: Battle, treffer: Array) -> Array[int]:
+	var boss := b.enemies[0]
+	boss.hp = boss.max_hp
+	var hp := b.players[0].hp
+	var stand := boss.stand
 	t.runde(b, func(wer: Combatant) -> void:
-		if wer == b.players[0] and prozent > 0.0:
-			_treffen(b, wer, prozent))
-	return _verlust(b, vorher)
+		if wer == b.players[0]:
+			for schaden: int in treffer:
+				_treffen(b, wer, schaden))
+	return [hp - b.players[0].hp, stand - boss.stand]
 
 
-func _hp(b: Battle) -> Array[int]:
-	var liste: Array[int] = []
-	for held in b.players:
-		liste.append(held.hp)
-	return liste
+## Die Grenze wächst mit dem höchsten Level der Party und steht im Kampf fest.
+func _test_level(t) -> void:
+	for fall: Array in [[0, 1.0], [5, 1.3], [20, 2.2], [-5, 0.7], [-40, Wurzel.GRENZE_MIN]]:
+		var b := _kampf(t, 2)
+		b.players[1].level = b.enemies[0].level + int(fall[0])
+		b.players[0].level = 1
+		var soll := roundi(100000 * Wurzel.GRENZE * float(fall[1]) / Wurzel.GRENZE_STUFE) * Wurzel.GRENZE_STUFE
+		t.pruefe(_grenze(b) == soll, "Level %+d: Grenze %d (soll %d)" % [fall[0], _grenze(b), soll])
+		b.players[1].hp = 0
+		t.pruefe(_grenze(b) == soll, "… auch wenn der stärkste Held gefallen ist")
 
 
-func _verlust(b: Battle, vorher: Array[int]) -> Array[int]:
-	var liste: Array[int] = []
-	for i in vorher.size():
-		liste.append(vorher[i] - b.players[i].hp)
-	return liste
+## Seine eigene Standfestigkeit, für jede Heldenzahl gleich.
+func _test_standfestigkeit(t) -> void:
+	for anzahl: int in [1, 2, 3, 4]:
+		var b := _kampf(t, anzahl)
+		var boss := b.enemies[0]
+		var voll := Wurzel.STAND
+		t.pruefe(boss.stand == voll and boss.stand_max == voll,
+			"%d Helden: Standfestigkeit %d/%d (soll %d)" % [anzahl, boss.stand, boss.stand_max, voll])
+		b.stand_senken(boss, boss.stand, b.players[0])
+		t.runde(b)
+		t.runde(b)
+		t.pruefe(boss.stand == voll and not b.taumelt(boss), "nach dem Taumeln wieder %d (%d)" % [voll, boss.stand])
 
 
-## Derselbe Verlust bei allen.
-func _alle(anzahl: int, menge: int) -> Array[int]:
-	var liste: Array[int] = []
-	for i in anzahl:
-		liste.append(menge)
-	return liste
-
-
-func _grenze(anzahl: int) -> int:
-	return Wurzel.GRENZE_PROZENT[anzahl - 1]
-
-
-## Dornen je Held, wenn der Boss so viele Prozentpunkte über der Grenze liegt.
-func _dornen(held: Combatant, anzahl: int, darueber: float) -> int:
-	return roundi(held.max_hp * darueber * Wurzel.ANTEIL * Wurzel.HELDEN_PROZENT / anzahl / 100.0)
+func _grenze(b: Battle) -> int:
+	return int(b.regel_anzeige(b.enemies[0]).get("max", -1))
 
 
 # --- Prüfungen -------------------------------------------------------------------
@@ -88,141 +97,189 @@ func _dornen(held: Combatant, anzahl: int, darueber: float) -> int:
 func _test_grenze(t) -> void:
 	for anzahl: int in [1, 2, 3, 4]:
 		var b := _kampf(t, anzahl)
-		var grenze := _grenze(anzahl)
-		t.pruefe(b.regel_anzeige(b.enemies[0]).get("max") == grenze, "%d Helden: Grenze %d %% steht vor der ersten Runde" % [anzahl, grenze])
-		t.pruefe(_runde(t, b, grenze) == _alle(anzahl, 0), "genau an der Grenze passiert nichts")
-		var je_held := _dornen(b.players[0], anzahl, 1.0)
-		var verlust := _runde(t, b, grenze + 1.0)
-		t.pruefe(je_held > 0 and verlust == _alle(anzahl, je_held),
-			"einen Punkt darüber verliert jeder %d HP (%s)" % [je_held, verlust])
-		t.pruefe(_runde(t, b, 0.0) == _alle(anzahl, 0), "in der nächsten Runde zählt das nicht mehr")
-	# Mehrere Treffer verschiedener Helden zählen zusammen und kommen als ein Schlag.
+		var g := _grenze(b)
+		t.pruefe(g == roundi(100000 * Wurzel.GRENZE), "%d Helden auf seinem Level: Grenze %d HP" % [anzahl, g])
+		var genau := _runde(t, b, [g])
+		t.pruefe(genau == [0, 1 + Wurzel.STAND_BONUS], "genau an der Grenze: keine Dornen, %d Standfestigkeit (%s)"
+			% [1 + Wurzel.STAND_BONUS, genau])
+		var darueber := _runde(t, b, [g + 300])
+		t.pruefe(darueber == [300, 1], "300 darüber: 300 HP Dornen, 1 Standfestigkeit (%s)" % [darueber])
+	var ruf := _kampf(t, 2)
+	ruf.players[0].is_summon = true   # handelt selbst und greift den einzigen Gegner an
+	ruf.players[0].summon_turns_left = 9
+	var gerufen := _runde(t, ruf, [])
+	t.pruefe(gerufen == [0, 1], "Beschwörungen nehmen keine Standfestigkeit zusätzlich (%s)" % [gerufen])
+	# Jeder Held hat seine eigene Grenze, die Treffer anderer zählen nicht mit.
 	var vier := _kampf(t)
+	var hp := vier.players.map(func(h: Combatant) -> int: return h.hp)
+	var g := _grenze(vier)
 	var zeilen: Array[String] = []
 	vier.log_line.connect(func(zeile: String) -> void: zeilen.append(zeile))
-	var vorher := _hp(vier)
-	var soll := _dornen(vier.players[0], 4, 2.0)
-	t.runde(vier, func(wer: Combatant) -> void: _treffen(vier, wer, (_grenze(4) + 2.0) / 4.0))
-	t.pruefe(_verlust(vier, vorher) == _alle(4, soll), "die Treffer aller Helden zählen zusammen")
-	var dornenzeilen := zeilen.filter(func(zeile: String) -> bool: return zeile.begins_with("Dornenrinde:"))
-	t.pruefe(dornenzeilen.size() == 1 and String(dornenzeilen[0]).contains("Held 4 %d" % soll),
-		"eine Logzeile mit Grund und Schaden")
+	t.runde(vier, func(wer: Combatant) -> void:
+		_treffen(vier, wer, g + 100 if wer == vier.players[2] else g - 1))
+	var verlust: Array = []
+	for i in 4:
+		verlust.append(hp[i] - vier.players[i].hp)
+	t.pruefe(verlust == [0, 0, 100, 0], "nur wer über der Grenze liegt, wird getroffen (%s)" % [verlust])
+	t.pruefe(zeilen.filter(func(zeile: String) -> bool: return zeile.begins_with("Dornenrinde:")).size() == 1,
+		"eine Logzeile je Angriff über der Grenze")
+
+
+func _test_mehrere_treffer(t) -> void:
+	var b := _kampf(t)
+	var g := _grenze(b)
+	@warning_ignore("integer_division")
+	var drittel := g / 3
+	var unter := _runde(t, b, [drittel, drittel, drittel])
+	t.pruefe(unter == [0, 3 + Wurzel.STAND_BONUS], "drei Treffer unter der Grenze: ein Bonus (%s)" % [unter])
+	var ueber := _runde(t, b, [drittel, drittel, drittel, 200])
+	t.pruefe(ueber == [3 * drittel + 200 - g, 4], "vier Treffer zählen zusammen (%s)" % [ueber])
 
 
 func _test_deckel(t) -> void:
-	for anzahl: int in [1, 2, 3, 4]:
-		var b := _kampf(t, anzahl)
-		var bis_deckel := Wurzel.DECKEL_PROZENT * anzahl / (Wurzel.ANTEIL * Wurzel.HELDEN_PROZENT)
-		var deckel := roundi(b.players[0].max_hp * Wurzel.DECKEL_PROZENT / 100.0)
-		t.pruefe(_runde(t, b, minf(90.0, _grenze(anzahl) + 2.0 * bis_deckel)) == _alle(anzahl, deckel),
-			"%d Helden: höchstens %d %% je Runde" % [anzahl, roundi(Wurzel.DECKEL_PROZENT)])
+	var b := _kampf(t)
+	var held := b.players[0]
+	held.max_hp = 1000
+	held.hp = 1000
+	var weit := _runde(t, b, [_grenze(b) + 5000])
+	t.pruefe(weit[0] == roundi(1000 * Wurzel.DORNEN_DECKEL), "höchstens %d %% der Max-HP (%s)"
+		% [roundi(100 * Wurzel.DORNEN_DECKEL), weit])
 
 
 func _test_nur_direkte_treffer(t) -> void:
 	var b := _kampf(t)
 	var boss := b.enemies[0]
-	boss.add_status(Enums.Status.BURN, 99, boss.max_hp)
-	t.pruefe(_runde(t, b, 0.0) == _alle(4, 0) and boss.hp < boss.max_hp * (100 - _grenze(4)) / 100.0,
-		"Brand über der Grenze löst keine Dornen aus")
+	boss.add_status(Enums.Status.BURN, 99, 20000)
+	var ohne := _runde(t, b, [])
+	t.pruefe(ohne == [0, 0] and boss.hp < boss.max_hp, "Brand löst keine Dornen aus und nimmt keine Standfestigkeit")
+	var hp := b.players[0].hp
+	var stand := boss.stand
+	t.runde(b)
+	t.pruefe(b.players[0].hp == hp and boss.stand == stand, "wer nicht angreift, bekommt nichts und nimmt nichts")
+
+
+## Die Vorschau kennt keine Krits, deshalb zählen sie an der Grenze einfach.
+func _test_krit(t) -> void:
+	var b := _kampf(t)
+	var g := _grenze(b)
+	b.crit_enabled = true
+	b._kontext = {"krit_bonus": 1000}
+	var boss := b.enemies[0]
+	var krit := _runde(t, b, [g])
+	t.pruefe(boss.max_hp - boss.hp > g and krit == [0, 1 + Wurzel.STAND_BONUS],
+		"Krit an der Grenze: mehr Schaden, keine Dornen (%s)" % [krit])
+
+
+## Ein Echo zündet am Zugbeginn: Es zählt nicht zum Angriff, den der Held danach
+## befiehlt, und gibt keinen zweiten Bonus.
+func _test_echo(t) -> void:
+	var b := _kampf(t)
+	var g := _grenze(b)
+	var boss := b.enemies[0]
+	var held := b.players[0]
+	var vorher := [held.hp, boss.stand]
+	_treffen(b, held, roundi(g * 0.7))
+	b.regel.zug_beginn(held)
+	var nach_echo := [vorher[0] - held.hp, vorher[1] - boss.stand]
+	_treffen(b, held, roundi(g * 0.7))
+	b.regel.nach_aktion(held)
+	var ganz := [vorher[0] - held.hp, vorher[1] - boss.stand]
+	t.pruefe(nach_echo == [0, 1] and ganz == [0, 2 + Wurzel.STAND_BONUS],
+		"Echo und Angriff, jeder unter der Grenze: keine Dornen, ein Bonus (%s, %s)" % [nach_echo, ganz])
 
 
 func _test_taumeln(t) -> void:
 	var b := _kampf(t)
 	var boss := b.enemies[0]
-	# Die Runde des Bruchs zählt noch, das Taumeln beginnt erst mit der nächsten.
+	var g := _grenze(b)
+	boss.stand = 1 + Wurzel.STAND_BONUS
+	t.pruefe(_runde(t, b, [g])[0] == 0 and boss.stand == 0 and b.taumelt_geplant(boss), "der Zuschlag bricht ihn")
+	t.pruefe(_runde(t, b, [g * 20]) == [0, 0], "im Taumeln keine Dornen")
+	t.pruefe(_runde(t, b, [g + 100])[0] == 100, "danach gelten sie wieder")
+	# Bricht ihn jemand mitten in der Runde, gilt die Rinde für die Nächsten nicht mehr.
 	boss.stand = 1
-	t.pruefe(_runde(t, b, _grenze(4) + 1.0) == _alle(4, _dornen(b.players[0], 4, 1.0)), "in der Runde des Bruchs gelten die Dornen")
-	t.pruefe(b.taumelt_geplant(boss), "in der nächsten Runde taumelt er")
-	t.pruefe(_runde(t, b, 80.0) == _alle(4, 0), "im Taumeln nicht, auch bei 80 %")
-	t.pruefe(_runde(t, b, _grenze(4) + 1.0) == _alle(4, _dornen(b.players[0], 4, 1.0)), "danach gelten sie wieder")
+	var hp := b.players[3].hp
+	t.runde(b, func(wer: Combatant) -> void:
+		if wer == b.players[0]:
+			_treffen(b, wer, 10)
+		elif boss.stand == 0:
+			_treffen(b, wer, g + 500))
+	t.pruefe(b.players[3].hp == hp, "gebrochen: keine Dornen mehr")
 
 
 func _test_anzeige(t) -> void:
 	var b := _kampf(t)
 	var boss := b.enemies[0]
-	var staende: Array[Dictionary] = []
-	staende.append(b.regel_anzeige(boss))
-	t.runde(b, func(wer: Combatant) -> void:
-		if wer != b.players[0]:
-			return
-		_treffen(b, wer, _grenze(4))
-		staende.append(b.regel_anzeige(boss))
-		_treffen(b, wer, 0.4)
-		staende.append(b.regel_anzeige(boss)))
-	staende.append(b.regel_anzeige(boss))
-	var soll := [[0, false], [_grenze(4), false], [_grenze(4) + 1, true], [0, false]]
-	for i in soll.size():
-		t.pruefe(i < staende.size() and staende[i].get("art") == &"dornen" and staende[i].get("wert") == soll[i][0]
-			and staende[i].get("max") == _grenze(4) and staende[i].get("warnung") == soll[i][1],
-			"Anzeige %s" % ["vor der Runde", "an der Grenze", "darüber, aufgerundet", "nach der Runde wieder 0"][i])
+	var text := GrosseBosse.anzeige_text(b.regel_anzeige(boss))
+	t.pruefe(b.regel_anzeige(boss).get("art") == &"dornen" and text.contains(str(_grenze(b))), "Anzeige „%s“" % text)
 	t.pruefe(b.regel_anzeige(b.players[0]).is_empty(), "keine Anzeige an den Helden")
-
-
-func _test_gefallene(t) -> void:
-	var b := _kampf(t)
-	var boss := b.enemies[0]
-	var vorher := _hp(b)
+	b.stand_senken(boss, boss.stand, b.players[0])
+	t.pruefe(b.regel_anzeige(boss).is_empty(), "keine Anzeige, solange die Rinde nicht gilt")
+	var im_taumeln := {"steht": false}
 	t.runde(b, func(wer: Combatant) -> void:
-		if wer == b.players[0]:
-			b.players[3].hp = 0
-			_treffen(b, wer, _grenze(4)))
-	var verlust := _verlust(b, vorher)
-	t.pruefe(verlust.slice(0, 3) == _alle(3, 0), "fällt jemand mitten in der Runde, bleibt die Grenze dieser Runde")
-	t.pruefe(b.regel_anzeige(boss).get("max") == _grenze(3), "ab der nächsten gilt die kleinere")
-	verlust = _runde(t, b, _grenze(3) + 1.0)
-	t.pruefe(verlust.slice(0, 3) == _alle(3, _dornen(b.players[0], 3, 1.0)) and verlust[3] == 0,
-		"die Dornen verteilen sich auf die drei Lebenden")
+		im_taumeln["steht"] = im_taumeln["steht"] or (wer != b.players[-1] and not b.regel_anzeige(boss).is_empty())
+		b.defend(wer))
+	t.pruefe(not im_taumeln["steht"], "auch nicht im Taumeln selbst")
+	t.pruefe(not b.regel_anzeige(boss).is_empty(), "für die Runde danach steht sie wieder da")
+	boss.hp = 0
+	t.pruefe(b.regel_anzeige(boss).is_empty(), "keine Anzeige am Gefallenen")
 
 
-## Fällt er mitten in der Runde, bleiben die Dornen aus, auch wenn ein
-## Begleiter den Kampf weiterführt.
-func _test_tod_des_bosses(t) -> void:
-	var b := _kampf(t)
-	var boss := b.enemies[0]
-	var begleiter := b._spawn_boss_add(boss)
-	t.pruefe(begleiter != null, "ein Begleiter steht bereit")
-	if begleiter == null:
-		return
-	b._queue.clear()  # er käme sonst vor der Runde dran
-	begleiter.add_status(Enums.Status.STUN, 99, 0)
-	var vorher := _hp(b)
-	t.runde(b, func(wer: Combatant) -> void:
-		if wer == b.players[0]:
-			_treffen(b, wer, 50.0)
-			boss.hp = 0)
-	t.pruefe(not b.is_over and _verlust(b, vorher) == _alle(4, 0), "mit seinem Tod entfallen die Dornen dieser Runde")
-	t.pruefe(b.regel.sim_ziel(b.players[0]) == null and not b.regel.sim_zurueckhalten(b.players[0]),
-		"Sim: danach freie Wahl")
-
-
-func _test_toedlich(t) -> void:
+func _test_tod(t) -> void:
 	var b := _kampf(t, 2)
-	b.players[1].hp = 1
-	_runde(t, b, _grenze(2) + 1.0)
-	t.pruefe(not b.players[1].is_alive() and not b.is_over, "die Dornen können töten, der andere kämpft weiter")
-	t.pruefe(b.regel_anzeige(b.enemies[0]).get("max") == _grenze(1), "danach gilt die Grenze für einen Helden")
+	var g := _grenze(b)
 	b.players[0].hp = 1
-	_runde(t, b, _grenze(1) + 1.0)
-	t.pruefe(b.is_over and not b.players[0].is_alive(), "fällt der letzte Held durch Dornen, ist der Kampf verloren")
+	_runde(t, b, [g + 100])
+	t.pruefe(not b.players[0].is_alive() and not b.is_over, "die Dornen können töten, der andere kämpft weiter")
+	var allein := _kampf(t, 1)
+	allein.players[0].hp = 1
+	_runde(t, allein, [g + 100])
+	t.pruefe(allein.is_over and not allein.players[0].is_alive(), "fällt der letzte Held durch Dornen, ist der Kampf verloren")
+	# Der tödliche Schlag auf ihn kommt nicht zurück.
+	var sieg := _kampf(t)
+	var hp := sieg.players[0].hp
+	sieg.enemies[0].hp = 10
+	t.runde(sieg, func(wer: Combatant) -> void:
+		if wer == sieg.players[0]:
+			_treffen(sieg, wer, g + 5000))
+	t.pruefe(sieg.is_over and sieg.players[0].hp == hp, "mit seinem Tod entfallen die Dornen")
 
 
-func _test_sim(t) -> void:
+## Was die Schadensvorschau nennt, entscheidet auch über die Dornen.
+func _test_vorschau(t) -> void:
+	var b := _kampf(t)
+	var held := b.players[0]
+	var boss := b.enemies[0]
+	var raw := 5000.0
+	var vorschau := roundi(b.preview_mitigated(held, boss, raw, Enums.DamageAxis.MAGICAL, [], 0.0))
+	var hp := boss.hp
+	t.runde(b, func(wer: Combatant) -> void:
+		if wer == held:
+			b._deal_damage(held, boss, raw, Enums.DamageAxis.MAGICAL))
+	t.pruefe(absi(hp - boss.hp - vorschau) <= 1, "Vorschau %d, Schaden %d" % [vorschau, hp - boss.hp])
+
+
+func _test_prankenhieb(t) -> void:
+	var b := _kampf(t)
+	var gefunden := 0
+	for skill in b.enemies[0].skills:
+		if skill.get_meta(&"fx_id", "") == "Zermalmender Prankenhieb":
+			gefunden += 1
+			t.pruefe(skill.schaden_faktor() < 1.5, "Prankenhieb abgeschwächt auf %.2f" % skill.schaden_faktor())
+	t.pruefe(gefunden == 1, "er behält den Prankenhieb")
+
+
+func _test_aufladung(t) -> void:
 	var b := _kampf(t)
 	var boss := b.enemies[0]
 	var held := b.players[0]
-	t.runde(b)
-	t.pruefe(b.regel.sim_ziel(held) == null and not b.regel.sim_zurueckhalten(held), "Sim: zu Rundenbeginn freie Wahl")
-	_treffen(b, held, _grenze(4) * Wurzel.SIM_VORSICHT + 0.1)
-	t.pruefe(b.regel.sim_ziel(held) == null and b.regel.sim_zurueckhalten(held), "Sim: kurz vor der Grenze hält sie sich zurück")
-	var begleiter := b._spawn_boss_add(boss)
-	t.pruefe(begleiter != null and b.regel.sim_ziel(held) == begleiter and not b.regel.sim_zurueckhalten(held),
-		"Sim: mit Begleiter schlägt sie auf ihn")
-	boss.taumel_bis = b.round_number
-	t.pruefe(b.regel.sim_ziel(held) == boss and not b.regel.sim_zurueckhalten(held), "Sim: im Taumeln alles auf den Boss")
+	t.pruefe(b.regel.schaden_faktor(boss, held, false) == 1.0, "gewöhnliche Treffer unverändert")
+	b.aufladung_bricht_los = true
+	t.pruefe(b.regel.schaden_faktor(boss, held, false) == Wurzel.AUFLADUNG_SCHADEN
+		and b.regel.schaden_faktor(held, boss, false) == 1.0, "nur seine Aufladung ist schwächer")
 
 
-## Der Wurzelvater mit voller Kraft gegen sterbliche Helden, bis zum Ende. Jeder
-## Held kostet ihn 5 % je Zug, jede Runde liegt also über der Grenze.
+## Der Wurzelvater mit voller Kraft gegen sterbliche Helden, bis zum Ende.
 func _test_ganze_kaempfe(t) -> void:
 	for anzahl: int in [1, 2, 3, 4]:
 		var party: Array[Combatant] = []
@@ -235,7 +292,8 @@ func _test_ganze_kaempfe(t) -> void:
 			runden += 1
 			t.runde(b, func(wer: Combatant) -> void:
 				if boss.is_alive():
-					_treffen(b, wer, 5.0))
+					@warning_ignore("integer_division")
+					_treffen(b, wer, boss.max_hp / 20))
 			for gegner in b.enemies.duplicate():
 				if not b.is_over and gegner != boss and gegner.is_alive():
 					@warning_ignore("integer_division")

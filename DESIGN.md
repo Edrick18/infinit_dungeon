@@ -640,8 +640,9 @@ zusätzlichen Merkmalen.
 
 - **Nichts Gewürfeltes:** kein Element, keine Merkmale, keine Signatur, keine Besonderheit, kein Boss-Aufstieg,
   und die Regel der Tiefe gilt auf ihrer Ebene nicht. Stattdessen gilt die Kampfregel (`BossRegel`, je Boss eine
-  Datei in `scripts/combat/bossregeln/`). Ihr Zustand steht mit Zahlen am Gegner („Hitze 9/20“); was der Boss
-  als Nächstes tut, bleibt verborgen. Der Grundtyp zählt weiter für Boss-Affixe, Werkstoffe, Bestiarium und
+  Datei in `scripts/combat/bossregeln/`). Ihr Zustand steht mit Zahlen am Gegner („Hitze 7/9“); was der Boss
+  als Nächstes tut, bleibt verborgen. Eine Ausnahme (Lutz 2026-12-23): Beim Laternenhirsch ist zu sehen, wen er
+  angreift, nicht womit. Der Grundtyp zählt weiter für Boss-Affixe, Werkstoffe, Bestiarium und
   Händler-Aufträge.
 - **Härte:** Ziel sind 30 bis 40 % Siege im ersten Versuch auf passendem Level. Stellschrauben sind `hp` und
   `schaden` je Boss in der Tabelle (`schaden` wirkt auch auf Waffen- und Zauberwerte), gemessen wird mit
@@ -650,14 +651,58 @@ zusätzlichen Merkmalen.
 - **Messstand 2026-12-22** (100 bis 140 Kämpfe je Boss, Schwankung rund ±10 Punkte): 33–42 % Siege, 10–13 Runden, 2,3–2,9 Gefallene
   je Kampf; mit drei Leveln mehr 45–83 %. Im ganzen Abstieg (`PFAD=1`, 4 Läufe, Ebene 1–150, mit Portalen) fielen
   16 von 38 im ersten Versuch, im Schnitt 1,05–1,75 Versuche je Abschnitt.
+- **Messstand 2026-12-23** (nach dem Umbau, 150 bis 308 Kämpfe je Boss und Spielweise, Schwankung ±6 bis ±8 Punkte; Sieg im
+  ersten Versuch, „ohne“ = Regel nicht beachtet, Tank = höchster Treffer ohne Krit in % der HP eines vollen Tanks). Er
+  ersetzt den vom 22. für diese acht:
+
+  | Boss | Sieg | ohne | Runden | Tank |
+  |---|---|---|---|---|
+  | Leerer König | 36 % | 11 % | 11,3 | 85 % |
+  | Kettenschmied | 34 % | 16 % | 13,0 | 89 % |
+  | Schlundwurm | 40 % | 30 % | 14,8 | 95 % |
+  | Glockenwächter | 35 % | 24 % | 13,1 | 58 % |
+  | Wurzelvater | 41 % | 0 % | 16,0 | 93 % |
+  | Laternenhirsch | 38 % | 22 % | 12,7 | 93 % |
+  | Weberin | 40 % | 16 % | 13,4 | 81 % |
+  | Letzter Torwächter | 37 % | 29 % | 12,7 | 74 % |
+
 - **Die Blinde Ahnin** ist der erste große Boss und lehrt das Lesen einer Regel (neu eingestellt 2026-12-22): zwei
   Runden Ebbe (direkte Treffer +30 % auf beiden Seiten, Treffer nehmen ihr doppelt Standfestigkeit), zwei Runden Flut
   (−25 %, kein Verlust an Standfestigkeit), ihre Aufladung ist ausgenommen. Vier Bedingungen gelten zusammen, wer an ihr
   dreht, misst sie neu: (a) kein Treffer ohne Krit fällt einen vollen Tank mit seltener Ausrüstung auf Level 9
   (höchster 98 %); (b) die Regel zu befolgen bringt mindestens 10 Punkte mehr Siege, als sie zu ignorieren (+14 auf
   Level 9, +12 auf Level 11); (c) Kenner gewinnen 30 bis 40 % im ersten Versuch (`ANFANG=1`: 41 % bei 200 Läufen, ±7);
-  (d) rund 13 Runden. Neulinge verlieren den ersten Versuch immer und brauchen im Schnitt 6. **Offen:** Bei Schmied, Glocke, Wurzelvater, Hirsch
-  und Torwächter bringt das Befolgen der Regel in der Simulation keinen messbaren Vorteil (eigenes Paket).
+  (d) rund 13 Runden. Neulinge verlieren den ersten Versuch immer und brauchen im Schnitt 6.
+- **Sechs Bosse mit neuer Entscheidung (Lutz 2026-12-23):** Ihre Regeln ließen sich übergehen, ohne schlechter dazustehen.
+  Seitdem stellt jede in jeder Runde eine Frage mit zwei brauchbaren Antworten, und alle Zahlen dafür stehen am Bildschirm:
+  - **Kettenschmied, heiß halten:** Am Rundenende +2 Hitze je Held, der ihn traf, −1 je anderem, Leiste 9. Je Hitze
+    erleidet er 10 % mehr direkten Schaden. Voll und stehend: Feuerausbruch auf alle (35 % der Max-HP, mit den Phasen bis
+    42 %, nie kritisch), seine Standfestigkeit füllt sich. Er hat 15 Standfestigkeit,
+    sein Lavastrom trifft alle hart. Frage: Wie viele greifen an?
+  - **Schlundwurm, oft verschlucken:** Ist sein Maul leer, verschluckt er zu Beginn seines Zugs einen Helden. Der verliert
+    je Zug 15, 25, 35 % HP und nimmt ihm doppelt Standfestigkeit. Bricht er ihn selbst, gilt im Taumeln ×5 statt ×3.
+    Frage: Wer bekommt den letzten Schlag?
+  - **Glockenwächter, Schläge abwarten:** Jeder eigene Zug ist ein Schlag, im Taumeln gilt ×3 je Schlag (bis ×12), danach
+    zählt er neu. Ab dem vierten Schlag handelt er zweimal je Runde. Er hat dafür keine Aufladung. Frage: jetzt brechen oder warten?
+  - **Wurzelvater, Dornenrinde:** Angriffe bis zur Grenze nehmen 2 Standfestigkeit zusätzlich, der Schaden darüber trifft
+    den Angreifer (höchstens 50 % seiner Max-HP). Krits und Schwachstellen zählen einfach, wie in der Schadensvorschau.
+    Ein Echo wird für sich gewertet, nicht zusammen mit dem nächsten Angriff, und gibt keinen eigenen Bonus. Die
+    Grenze ist 0,5 % seiner Max-HP und wächst um 6 % je Level über ihm: Sonst machte Leveln den Kampf schwerer. Er hat 22
+    Standfestigkeit: Vier Helden brauchen zwei volle Runden unter der Grenze.
+  - **Laternenhirsch, Irrlicht:** Er greift den Träger an, dessen Treffer je Stufe mehr anrichten. Wer sich konzentriert,
+    zieht es auf sich. Frage: Trägt es, wer viel aushält, oder wer hart zuschlägt? Er hat 14 Standfestigkeit und schlägt
+    in allen Phasen gleich hart zu.
+  - **Letzter Torwächter, Schildarm aufgewertet:** Mit Schildarm nimmt der Körper halben direkten Schaden und
+    verliert keine Standfestigkeit, ohne ihn die doppelte. Der Schlagarm greift jede Runde an, nur mit ihm lädt der
+    Körper auf. Fällt ein Arm, wächst der andere am Rundenende nach. Frage: brechen oder sicher stehen?
+- **Leerer König und Weberin entschärft und nachgestellt (Lutz 2026-12-23):** Ihre Zauber und ihre Aufladung sind
+  gedämpft (`ZAUBER_SCHADEN`, `AUFLADUNG_SCHADEN` in ihren Regeldateien), damit kein Treffer ohne Krit einen vollen
+  Tank fällt. Beim König kommt die Gefahr seitdem vor allem von den Dienern (`DIENER_SCHADEN` 9), das macht seine Regel
+  wichtiger. Die Weberin legt drei Kokons, und was daraus schlüpft, schlägt zehnmal so hart zu wie ein gewöhnlicher
+  Begleiter; sie hat 14 Standfestigkeit und genug Mana, um im ganzen Kampf zu zaubern (vorher reichte es für ein bis zwei
+  Zauber). Den Hexenschild wirkt sie nicht mehr. Ahnin und Zwillinge bleiben, wie sie waren.
+- **Vier Helden sind der Maßstab (Lutz 2026-12-23):** Große Bosse werden für kleinere Gruppen nicht leichter. Drei
+  Helden brauchen deutlich mehr Level, zwei schafften in der Messung auch mit 20 Leveln Vorsprung kaum einen.
 - **Bilanz:** Nach einer Niederlage gegen einen Boss nennt das Fenster Brüche, Aufladungen und verhinderte Aufladungen
   (`Battle.bilanz`), nur Zahlen, kein Tipp.
 - **Erster Sieg** (`GameState.boss_besiegt`, genau einmal je Boss, auch bei überlegener Party): Gold

@@ -28,28 +28,7 @@ const STRAHL_SCHADEN := 0.8
 
 ## Die Skills des Grundtyps, nur der Prismenstrahl ist schwächer.
 func skills(stufe: int) -> Array[Skill]:
-	var basis: StringName = GrosseBosse.BOSSE[&"ahnin"]["basis"]
-	var eigene: Array[Skill] = []
-	var archetyp := EnemyLibrary.get_archetype(basis)
-	if archetyp != null:
-		eigene.append_array(archetyp.skill_pool)
-	eigene.append_array(EnemyLibrary.kombos_fuer(basis, stufe))
-	for i in eigene.size():
-		if eigene[i].get_meta(&"fx_id", "") == "Prismenstrahl":
-			eigene[i] = _abgeschwaecht(eigene[i], STRAHL_SCHADEN)
-	return eigene
-
-
-## Eine eigene Kopie: Skill und Klötze der Vorlage teilen sich alle Kämpfe.
-static func _abgeschwaecht(vorlage: Skill, faktor: float) -> Skill:
-	var skill := Skill.new()
-	skill.display_name = vorlage.display_name
-	skill.set_meta(&"fx_id", vorlage.get_meta(&"fx_id", ""))
-	skill.blocks.assign(vorlage.blocks)
-	var quelle: SkillBlock = vorlage.blocks[0].duplicate()
-	quelle.schaden_faktor *= faktor
-	skill.blocks[0] = quelle
-	return skill
+	return grund_skills(GrosseBosse.BOSSE[&"ahnin"]["basis"], stufe, {"Prismenstrahl": STRAHL_SCHADEN})
 
 
 func kampfstart() -> void:
@@ -92,6 +71,10 @@ func sim_zurueckhalten(held: Combatant) -> bool:
 	if kampf.taumelt(boss) if am_zug else kampf.taumelt_geplant(boss):
 		return false
 	return not ist_ebbe(_runde(not am_zug))
+
+
+func sim_leiste_fest() -> bool:
+	return not ist_ebbe(kampf.round_number)
 
 
 static func ist_ebbe(runde: int) -> bool:

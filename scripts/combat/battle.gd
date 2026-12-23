@@ -204,6 +204,7 @@ var _wandel_opfer: Dictionary = {}
 var _zug_serial := 0  ## zählt die Züge; damit gilt „je Aktion“ statt je Treffer
 ## Kampfregel eines großen Bosses (GrosseBosse), sonst null.
 var regel: BossRegel = null
+var treffer_mult := 1.0  ## Krit- und Schwachstellen-Faktor des laufenden Treffers, für BossRegel.nach_treffer
 var aufladung_bricht_los := false  ## Läuft gerade _unleash_charge? Für BossRegel.schaden_faktor.
 ## Zählt je Kampf für das Niederlagen-Fenster: "brueche" (Boss gebrochen), "aufladungen"
 ## (begonnene Boss-Aufladungen) und "verhindert" (davon verfallen, bevor sie losbrachen).
@@ -743,6 +744,22 @@ func _serien_stufe(actor: Combatant, ziel: Combatant) -> float:
 	return stufe
 
 
+## Für die Vorschau: Stärke aller Treffer zusammen, die dieser Skill sicher auf
+## `ziel` bringt, wie in _offensiv_treffer, aber ohne die Serie weiterzuzählen.
+## Bei Zufalls- und Wechselziel ist nur einer sicher, außer es ist das einzige.
+func vorschau_treffer(actor: Combatant, skill: Skill, ziel: Combatant) -> float:
+	var alle := skill.get_form() == Enums.SkillForm.AOE or _treffbare(actor).size() <= 1 \
+		or not (skill.hat(Enums.SkillModifier.ZIEL_ZUFALL) or skill.hat(Enums.SkillModifier.ZIEL_WECHSEL))
+	if not skill.hat(Enums.SkillModifier.SERIE):
+		return skill.schaden_je_treffer() * (skill.treffer() if alle else 1)
+	var stufe: float = _serie.get(_serien_schluessel(actor, ziel), SERIE_START)
+	var summe := 0.0
+	for i in (skill.treffer() + skill.staerke(Enums.SkillModifier.SERIE) if alle else 1):
+		summe += stufe
+		stufe = minf(SERIE_MAX, stufe + SERIE_SCHRITT)
+	return summe
+
+
 static func _serien_schluessel(actor: Combatant, ziel: Combatant) -> String:
 	return "%d>%d" % [actor.get_instance_id(), ziel.get_instance_id()]
 
@@ -907,6 +924,8 @@ func concentrate(actor: Combatant) -> void:
 		potency = mini(FOCUS_MAX, int(focus["potency"]) + FOCUS_STEP)
 		actor.statuses.erase(focus)
 	actor.add_status(Enums.Status.FOCUS, 99, potency)
+	if regel != null:
+		regel.konzentriert(actor)
 	log_line.emit(Loc.pick("%s konzentriert sich — nächster Angriff +%d%%!",
 		"%s focuses — next attack +%d%%!") % [actor.display_name, potency])
 
@@ -1122,6 +1141,8 @@ func ai_take_turn(actor: Combatant) -> void:
 		if foe.has_status(Enums.Status.PROVOKATION):
 			provokateur = foe
 			break
+	if provokateur == null and regel != null:
+		provokateur = regel.bevorzugtes_ziel(actor, foes)
 	if not angreifen.is_empty() and rng.randf() < 0.6:
 		var skill: Skill = angreifen[rng.randi_range(0, angreifen.size() - 1)]
 		var ziel := _ki_angriffsziel(actor, skill, foes)
@@ -1320,6 +1341,15 @@ func stand_faktor(c: Combatant, geplant := false) -> float:
 	return lerpf(1.0, STAND_SCHADEN, clampf(float(c.level - STAND_AB) / (STAND_VOLL - STAND_AB), 0.0, 1.0))
 
 
+## Für die Anzeige: Faktor, den ein direkter Treffer der Helden am taumelnden
+## Boss samt Kampfregel bekommt. Gefragt wird mit einem unbeteiligten Helden:
+## Was am Angreifer hängt (Irrlicht), gehört nicht an den Boss.
+func taumel_faktor(c: Combatant, geplant := false) -> float:
+	if regel == null:
+		return TAUMEL_SCHADEN
+	return TAUMEL_SCHADEN * regel.schaden_faktor(Combatant.create("", StatBlock.new(), true), c, geplant)
+
+
 func _stand_schaden(target: Combatant, amount: int, geplant := false) -> int:
 	if target.stand_max <= 0 or amount <= 0:
 		return amount
@@ -1349,11 +1379,16 @@ func stand_senken(target: Combatant, menge: int, attacker: Combatant = null) -> 
 	bilanz["brueche"] += 1
 	_aufladung_verfaellt(target)
 	_fx(&"status", attacker, target, {"status": Enums.Status.STUN})
-	log_line.emit(Loc.pick("%s ist gebrochen: in der nächsten Runde taumelt er, setzt aus und nimmt %s-fachen Schaden!",
-		"%s is broken: next round it staggers, cannot act and takes %s times the damage!")
-		% [target.display_name, Loc.zahl(TAUMEL_SCHADEN, 1).trim_suffix(",0").trim_suffix(".0")])
-	if regel != null:
-		regel.gebrochen(target)
+	if regel == null:
+		log_line.emit(Loc.pick("%s ist gebrochen: in der nächsten Runde taumelt er, setzt aus und nimmt %s-fachen Schaden!",
+			"%s is broken: next round it staggers, cannot act and takes %s times the damage!")
+			% [target.display_name, Loc.zahl(TAUMEL_SCHADEN, 1).trim_suffix(",0").trim_suffix(".0")])
+		return
+	# Mit Kampfregel steht der Faktor oft erst am Rundenende fest (Hitze, Gezeiten,
+	# Bruch von innen): Ihn nennen die Regel und die Leiste (taumel_faktor).
+	log_line.emit(Loc.pick("%s ist gebrochen: in der nächsten Runde taumelt er, setzt aus und nimmt mehr Schaden!",
+		"%s is broken: next round it staggers, cannot act and takes more damage!") % target.display_name)
+	regel.gebrochen(target)
 
 
 ## Rundenbeginn: wer ausgetaumelt hat, steht wieder mit voller Leiste.
@@ -1842,24 +1877,46 @@ func vorschau_situation(actor: Combatant, skill: Skill, target: Combatant) -> fl
 
 
 ## Vorschau: Schadensfaktor und Durchschlag der Waffen-Besonderheit über alle
-## Klingen (Axt ×2, Dolch 2 × 60 %, Armbrust durchschlägt Rüstung).
+## Hiebe (_waffen_hiebe).
 func vorschau_waffe(actor: Combatant, ohne_erschoepfung := false) -> Dictionary:
-	var faktor := float(actor.weapon_hit_count())
+	var hiebe := _waffen_hiebe(actor, ohne_erschoepfung)
+	return {"faktor": hiebe["faktor"] * hiebe["anzahl"], "pierce": hiebe["pierce"]}
+
+
+## Waffen-Besonderheit für Treffer und Vorschau: "anzahl" der Hiebe, "faktor" je
+## Hieb und "pierce", der Durchschlag samt Waffe (Axt ×2, Dolch 2 × 60 %, Bogen
+## 2 Pfeile, Armbrust durchschlägt Rüstung), dazu die Meisterschaften
+## „Schattentänzer“ (ein Hieb mehr) und „Belagerer“ (mehr Durchschlag).
+func _waffen_hiebe(actor: Combatant, ohne_erschoepfung: bool) -> Dictionary:
+	var familie := actor.weapon_family()
+	var anzahl := actor.weapon_hit_count()
+	var faktor := 1.0
+	if familie == &"axt" and not ohne_erschoepfung:
+		faktor *= Combatant.AXT_WUCHT
+	if familie == &"dolch":
+		anzahl *= 2
+		faktor *= Combatant.DOLCH_TREFFER
 	if actor.weapon_hit_count() > 1:
 		faktor *= Combatant.BOGEN_PFEIL
-	match actor.weapon_family():
-		&"axt":
-			if not ohne_erschoepfung:
-				faktor *= Combatant.AXT_WUCHT
-		&"dolch":
-			faktor *= 2 * Combatant.DOLCH_TREFFER
-	var durchschlag := Combatant.ARMBRUST_DURCHSCHLAG if actor.weapon_family() == &"armbrust" else 0.0
-	return {"faktor": faktor, "pierce": actor.weapon_armor_pierce() + durchschlag}
+	if actor.meister(&"dolch"):
+		anzahl += 1
+	var durchschlag := Combatant.ARMBRUST_DURCHSCHLAG if familie == &"armbrust" else 0.0
+	if actor.meister(&"armbrust"):
+		durchschlag += Combatant.MEISTER_DURCHSCHLAG
+	return {"anzahl": anzahl, "faktor": faktor, "pierce": actor.weapon_armor_pierce() + durchschlag}
+
+
+## Meisterschaft „Schlächter“ (Axt), für Treffer und Vorschau: härter gegen
+## angeschlagene Ziele.
+func _schlaechter(attacker: Combatant, target: Combatant, amount: int) -> int:
+	if attacker.meister(&"axt") and target.hp < target.max_hp * 0.5:
+		return roundi(amount * Combatant.MEISTER_SCHLAECHTER)
+	return amount
 
 
 ## Erwarteter Schaden OHNE Anwendung (Vorschau bei der Zielwahl): dieselbe
-## Mitigation wie _deal_damage, aber ohne Krit, ohne Nebenwirkungen und
-## ohne das Eis zu brechen.
+## Mitigation wie _deal_damage samt Boss-Beute und „Schlächter“, aber ohne
+## Krit, ohne Nebenwirkungen und ohne das Eis zu brechen.
 func preview_mitigated(attacker: Combatant, target: Combatant, raw: float,
 		axis: Enums.DamageAxis,
 		subtypes: Array[Enums.PhysicalSubtype] = [], pierce := 0.0) -> int:
@@ -1911,7 +1968,8 @@ func preview_mitigated(attacker: Combatant, target: Combatant, raw: float,
 	var abwehr := target.get_status(Enums.Status.EISERNE_ABWEHR)
 	if not abwehr.is_empty() and axis == Enums.DamageAxis.PHYSICAL:
 		amount = roundi(amount * (1.0 - abwehr["potency"] / 100.0))
-	return _stand_schaden(target, maxi(1, amount), true)
+	amount = roundi(amount * BossBeute.schadens_faktor(attacker, target))
+	return _stand_schaden(target, _schlaechter(attacker, target, maxi(1, amount)), true)
 
 
 ## Gift und Blutung bleiben bis zur Kur und stapeln sich mit jedem Treffer —
@@ -2375,23 +2433,12 @@ func _waffen_treffer(actor: Combatant, target: Combatant, raw: float, pierce: fl
 	_treffer_element = -1
 	var familie := actor.weapon_family()
 	if familie == &"axt" and not ohne_erschoepfung:
-		raw *= Combatant.AXT_WUCHT
 		_erschoepfen[actor] = true
-	var klingen := 1
-	if familie == &"dolch":
-		klingen = 2
-		raw *= Combatant.DOLCH_TREFFER
-	if actor.weapon_hit_count() > 1:
-		raw *= Combatant.BOGEN_PFEIL
-	var durchschlag := Combatant.ARMBRUST_DURCHSCHLAG if familie == &"armbrust" else 0.0
-	if actor.meister(&"armbrust"):
-		durchschlag += Combatant.MEISTER_DURCHSCHLAG
-	var weapon_pierce := clampf(pierce + actor.weapon_armor_pierce() + durchschlag, 0.0, 0.9)
+	var hiebe := _waffen_hiebe(actor, ohne_erschoepfung)
+	raw *= hiebe["faktor"]
+	var weapon_pierce := clampf(pierce + float(hiebe["pierce"]), 0.0, 0.9)
 	var gesamt := 0
-	var schlaege := actor.weapon_hit_count() * klingen
-	if actor.meister(&"dolch"):
-		schlaege += 1  # Meisterschaft „Schattentänzer“: ein Hieb mehr
-	for hit in schlaege:
+	for hit in int(hiebe["anzahl"]):
 		if not target.is_alive() or not actor.is_alive():
 			break
 		_fx(&"waffe", actor, target, {"fern": actor.fernkampf()})
@@ -3138,9 +3185,8 @@ func _deal_damage(attacker: Combatant, target: Combatant, raw: float,
 		log_line.emit(Loc.pick("Schwachstelle getroffen!", "Weak spot hit!"))
 		_fx(&"krit", attacker, target, {"schwach": true})
 	amount = roundi(amount * mult)
-	# Meisterschaft „Schlächter“ (Axt): härter gegen angeschlagene Ziele.
-	if attacker.meister(&"axt") and target.hp < target.max_hp * 0.5:
-		amount = roundi(amount * Combatant.MEISTER_SCHLAECHTER)
+	treffer_mult = mult
+	amount = _schlaechter(attacker, target, amount)
 	# Erschütterung (Stumpf): jeder Treffer −5% Rüstung und Betäubungs-Chance.
 	var stumpf := treffer_achse == Enums.DamageAxis.PHYSICAL \
 		and (attacker.weapon_family() == &"stumpf" or attacker.meister(&"stumpf"))

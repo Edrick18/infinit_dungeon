@@ -7,10 +7,13 @@ const Wurm := preload("res://scripts/combat/bossregeln/wurm.gd")
 
 
 func pruefe(t) -> void:
+	t.pruefe_abschwaechung(&"wurm", {"Trollzorn": Wurm.ZORN_SCHADEN})
+	_test_aufladung(t)
 	_test_ablauf(t)
 	_test_unerreichbar(t)
 	_test_standfestigkeit(t)
-	_test_phasen(t)
+	_test_bruch_von_innen(t)
+	_test_wieder(t)
 	_test_letzter_held(t)
 	_test_tod(t)
 	_test_schutz(t)
@@ -64,8 +67,9 @@ func _hp_ohne(b: Battle, opfer: Combatant) -> int:
 	return summe
 
 
-func _verdauung(opfer: Combatant) -> int:
-	return roundi(opfer.max_hp * Wurm.SCHADEN_JE_ZUG)
+## HP-Verlust in der n-ten ganzen Runde im Rachen (ab 0).
+func _verdauung(opfer: Combatant, n := 0) -> int:
+	return roundi(opfer.max_hp * (Wurm.SCHADEN_ANFANG + Wurm.SCHADEN_MEHR * n))
 
 
 # --- Prüfungen -------------------------------------------------------------------
@@ -78,30 +82,33 @@ func _test_ablauf(t) -> void:
 	for i in Wurm.ERSTES_AB_RUNDE - 1:
 		t.runde(b)
 	t.pruefe(_im_rachen(b) == null and b.regel_anzeige(boss).is_empty(), "zu Beginn steckt niemand im Rachen")
-	var vorher := _hp_ohne(b, null)
+	var vorher := {}
+	for held in b.players:
+		vorher[held] = held.hp
 	t.runde(b)
 	var opfer := _im_rachen(b)
 	t.pruefe(opfer != null, "er verschluckt einen Helden in Runde %d" % Wurm.ERSTES_AB_RUNDE)
 	if opfer == null:
 		return
-	t.pruefe(_hp_ohne(b, null) == vorher, "das Verschlucken kostet ihn den Zug, niemand verliert HP")
+	t.pruefe(opfer.hp == vorher[opfer], "in der Runde des Verschluckens verliert er noch keine HP")
+	var getroffen := 0
+	for held in b.players:
+		getroffen += 1 if held != opfer and held.hp < int(vorher[held]) else 0
+	t.pruefe(getroffen > 0, "das Verschlucken kostet den Wurm keinen Zug: Er greift noch an")
 	var am_boss := b.regel_anzeige(boss)
 	var am_held := b.regel_anzeige(opfer)
 	t.pruefe(am_boss.get("art") == &"rachen_boss" and am_boss.get("runden") == Wurm.RUNDEN, "Anzeige am Wurm vor der Befehlsphase")
-	t.pruefe(am_held.get("art") == &"rachen_held" and am_held.get("runden") == Wurm.RUNDEN and am_held.get("warnung") == true,
-		"Anzeige mit Warnung am Verschluckten")
+	t.pruefe(am_held.get("art") == &"rachen_held" and am_held.get("runden") == Wurm.RUNDEN and am_held.get("warnung") == true
+		and am_held.get("wert") == roundi(Wurm.SCHADEN_ANFANG * 100.0), "Anzeige mit Warnung und nächstem HP-Verlust am Verschluckten")
 	t.pruefe(b.regel_anzeige(_anderer(b, opfer)).is_empty(), "keine Anzeige an den anderen Helden")
 	for i in Wurm.RUNDEN:
 		t.pruefe(_im_rachen(b) == opfer and b.regel_anzeige(opfer).get("runden") == Wurm.RUNDEN - i,
 			"noch %d Runden im Rachen" % (Wurm.RUNDEN - i))
 		var hp := opfer.hp
 		t.runde(b)
-		t.pruefe(hp - opfer.hp == _verdauung(opfer), "er verliert %d HP und sonst nichts" % (hp - opfer.hp))
+		t.pruefe(hp - opfer.hp == _verdauung(opfer, i), "Runde %d: er verliert %d HP und sonst nichts" % [i + 1, hp - opfer.hp])
 	t.pruefe(_im_rachen(b) == null and b.regel_anzeige(opfer).is_empty() and b.regel_anzeige(boss).is_empty(),
 		"nach %d ganzen Runden ist er frei" % Wurm.RUNDEN)
-	for i in 3:
-		t.runde(b)
-	t.pruefe(_im_rachen(b) == null, "in Phase 1 verschluckt er nur einmal")
 	var verschluckt := 0
 	var frei := 0
 	for zeile in zeilen:
@@ -158,40 +165,70 @@ func _test_standfestigkeit(t) -> void:
 	t.pruefe(stand - boss.stand == 1, "wieder draußen nimmt auch er nur 1")
 
 
-func _test_phasen(t) -> void:
-	# Sofort beim Phasenwechsel, ohne Begleiter.
+## Bricht der Verschluckte ihn selbst, nimmt er im Taumeln fünf- statt dreifachen Schaden.
+func _test_bruch_von_innen(t) -> void:
+	for von_innen in [true, false]:
+		var b := _kampf(t, 4)
+		var boss := b.enemies[0]
+		var opfer := _verschlucken_lassen(t, b)
+		if opfer == null:
+			return
+		var wort := "innen" if von_innen else "außen"
+		var schlag := _anderer(b, opfer)
+		boss.stand = 1
+		b.basic_attack(opfer if von_innen else schlag, boss)
+		t.pruefe(b.taumelt_geplant(boss) and _im_rachen(b) == null, "Bruch von %s befreit ihn" % wort)
+		var soll: float = Wurm.TAUMEL_FAKTOR if von_innen else 1.0
+		var am_boss := b.regel_anzeige(boss)
+		t.pruefe((am_boss.get("art") == &"rachen_bruch" and am_boss.get("wert") == 5) if von_innen else am_boss.is_empty(),
+			"Bruch von %s: Anzeige am Wurm vor der Taumel-Runde" % wort)
+		t.pruefe(is_equal_approx(b.regel.schaden_faktor(schlag, boss, true), soll), "Bruch von %s: Vorschau ×%.2f" % [wort, soll])
+		var faktoren: Array[float] = []
+		t.runde(b, func(wer: Combatant) -> void: faktoren.append(b.regel.schaden_faktor(wer, boss, false)))
+		t.pruefe(faktoren.size() == 4 and faktoren.all(func(f: float) -> bool: return is_equal_approx(f, soll)),
+			"Bruch von %s: im Taumeln ×%.2f für alle" % [wort, soll])
+		t.runde(b)
+		t.pruefe(is_equal_approx(b.regel.schaden_faktor(schlag, boss, false), 1.0), "Bruch von %s: danach wieder ×1" % wort)
+
+
+## Ist das Maul leer, verschluckt er den nächsten, nie denselben zweimal hintereinander.
+func _test_wieder(t) -> void:
 	var b := _kampf(t, 4)
 	var boss := b.enemies[0]
-	t.runde(b)
-	boss.hp = roundi(boss.max_hp * 0.6)
-	b._check_battle_end()
-	var opfer := _im_rachen(b)
-	t.pruefe(boss.boss_phase == 2 and opfer != null, "beim Wechsel in Phase 2 verschluckt er sofort")
-	t.pruefe(b.enemies.size() == 1, "er ruft keine Begleiter")
-	# Volles Maul: Phase 3 wartet.
-	t.runde(b)
-	boss.hp = roundi(boss.max_hp * 0.3)
-	b._check_battle_end()
-	t.pruefe(boss.boss_phase == 3 and _im_rachen(b) == opfer, "mit vollem Maul verschluckt er keinen zweiten")
-	var runden := 0
-	while _im_rachen(b) != null and runden < 10:
-		runden += 1
+	var erster := _verschlucken_lassen(t, b)
+	if erster == null:
+		return
+	for i in Wurm.RUNDEN:
+		boss.stand = boss.stand_max
 		t.runde(b)
-	t.pruefe(runden == Wurm.RUNDEN - 1, "der erste kommt nach seiner Zeit frei")
+	t.pruefe(_im_rachen(b) == null, "nach seiner Zeit ist das Maul leer")
 	t.runde(b)
-	t.pruefe(_im_rachen(b) != null, "Phase 3 holt er danach in seinem Zug nach")
-	# Gebrochen: erst wieder, wenn er steht.
-	b = _kampf(t, 4)
-	boss = b.enemies[0]
-	t.runde(b)
+	var zweiter := _im_rachen(b)
+	t.pruefe(zweiter != null and zweiter != erster, "in der Runde darauf verschluckt er einen anderen")
+	# Gebrochen und im Taumeln nicht.
 	b.stand_senken(boss, 99)
+	t.pruefe(_im_rachen(b) == null, "Brechen leert das Maul")
+	t.runde(b)
+	t.pruefe(_im_rachen(b) == null, "im Taumeln verschluckt er niemanden")
+	t.runde(b)
+	t.pruefe(_im_rachen(b) != null and _im_rachen(b) != zweiter, "sobald er wieder steht, den nächsten")
+	# Phasenwechsel: kein zweiter, keine Begleiter.
+	var drin := _im_rachen(b)
 	boss.hp = roundi(boss.max_hp * 0.6)
 	b._check_battle_end()
-	t.pruefe(boss.boss_phase == 2 and _im_rachen(b) == null, "gebrochen verschluckt er beim Phasenwechsel niemanden")
-	t.runde(b)
-	t.pruefe(_im_rachen(b) == null, "im Taumeln auch nicht")
-	t.runde(b)
-	t.pruefe(_im_rachen(b) != null, "sobald er wieder steht, holt er es nach")
+	t.pruefe(boss.boss_phase == 2 and _im_rachen(b) == drin and b.enemies.size() == 1,
+		"der Phasenwechsel ändert daran nichts und ruft keine Begleiter")
+	# Zu zweit wechseln sie sich ab.
+	b = _kampf(t, 2)
+	var folge: Array[Combatant] = []
+	for i in 20:
+		t.runde(b)
+		var opfer := _im_rachen(b)
+		if opfer != null and (folge.is_empty() or folge[-1] != opfer):
+			folge.append(opfer)
+		for held in b.players:
+			held.hp = held.max_hp
+	t.pruefe(folge.size() == 5, "zu zweit trifft es beide abwechselnd (%d-mal)" % folge.size())
 
 
 func _test_letzter_held(t) -> void:
@@ -237,8 +274,7 @@ func _test_tod(t) -> void:
 	t.pruefe(_im_rachen(b) == null and b.regel_anzeige(boss).is_empty(), "ein Gefallener steckt nicht mehr im Rachen")
 	opfer.hp = 1000
 	b._frisch_belebt(opfer)
-	t.runde(b)
-	t.pruefe(opfer.is_alive() and b.regel_anzeige(opfer).is_empty(), "wiederbelebt steht er draußen und wird nicht weiter verdaut")
+	t.pruefe(b.regel_anzeige(opfer).is_empty() and b.regel.angreifbar(opfer), "wiederbelebt steht er draußen")
 	b = _kampf(t, 4)
 	boss = b.enemies[0]
 	opfer = _verschlucken_lassen(t, b)
@@ -289,3 +325,11 @@ func _test_ganze_kaempfe(t) -> void:
 				@warning_ignore("integer_division")
 				boss.take_damage(maxi(1, boss.max_hp / 20))
 		t.pruefe(b.is_over and _im_rachen(b) == null, "%d Helden: Kampf endet nach %d Runden, niemand bleibt im Rachen" % [anzahl, runden])
+
+
+func _test_aufladung(t) -> void:
+	var b: Battle = t.kampf(&"wurm", t.helden(1))
+	t.pruefe(b.regel.schaden_faktor(b.enemies[0], b.players[0], false) == 1.0, "seine Angriffe sonst wie immer")
+	b.aufladung_bricht_los = true
+	t.pruefe(b.regel.schaden_faktor(b.enemies[0], b.players[0], false) == Wurm.AUFLADUNG_SCHADEN
+		and b.regel.schaden_faktor(b.players[0], b.enemies[0], false) == 1.0, "nur die Aufladung ist schwächer")

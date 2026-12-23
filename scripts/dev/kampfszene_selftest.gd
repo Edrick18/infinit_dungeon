@@ -59,7 +59,16 @@ func _initialize() -> void:
 	await _test_auftritt_passt()
 	_test_lexikon_erstsieg(gs)
 	await _test_gast_grosser_boss()
+	await _test_vorschau_trifft(gs)
+	await _test_vorschau_serie(gs)
+	await _test_vorschau_letztes_ziel(gs)
+	await _test_gast_vorschau(gs)
+	await _test_taumel_faktor(gs)
+	await _test_anzeigen_passen(gs)
+	await _test_tooltip_passt(gs)
 	await _test_boss_platz(gs)
+	await _test_weberin_voll(gs)
+	await _test_stand_leiste(gs)
 	await _test_boss_im_bild(gs)
 	await _test_boss_meldungen(gs)
 	await _test_zweiter_zug(gs)
@@ -1571,6 +1580,12 @@ func _grosser_kampf(gs: Node, id: StringName, gestalten: Array[StringName]) -> N
 	return szene
 
 
+## Höchstwert der Hitze-Leiste des Kettenschmieds.
+func _hitze_max() -> int:
+	var regel: Variant = GrosseBosse.regel_fuer(&"schmied")
+	return regel.LEISTE
+
+
 func _label_texte(knoten: Node) -> Array[String]:
 	var texte: Array[String] = []
 	for label in knoten.find_children("*", "Label", true, false):
@@ -1601,8 +1616,8 @@ func _test_regelzeile(gs: Node) -> void:
 	var vorher: Array = masse.call()
 	_check(zeile.visible and zeile.text == "" and zeile.size.y > 0.0 and not held_zeile.visible,
 		"ohne Zustand: am Boss eine leere Zeile mit eigenem Platz, am Helden keine")
-	var hitze := {"art": &"hitze", "wert": 9, "max": 20, "runden": 0, "warnung": false}
-	var rachen := {"art": &"rachen_held", "wert": 0, "max": 0, "runden": 2, "warnung": true}
+	var hitze := {"art": &"hitze", "wert": 7, "max": _hitze_max(), "runden": 0, "warnung": false}
+	var rachen := {"art": &"rachen_held", "wert": 15, "max": 0, "runden": 2, "warnung": true}
 	regel.zustaende = {boss: hitze, held: rachen}
 	szene._refresh_all()
 	await _bilder(3)
@@ -1884,8 +1899,8 @@ func _test_gast_grosser_boss() -> void:
 	root.add_child(szene)
 	await _bilder(3)
 	szene._my_name = "Gastheld"
-	var rachen := {"art": "rachen_held", "wert": 0.0, "max": 0.0, "runden": 2.0, "warnung": true}
-	var hitze := {"art": "hitze", "wert": 9.0, "max": 20.0, "runden": 0.0, "warnung": false}
+	var rachen := {"art": "rachen_held", "wert": 15.0, "max": 0.0, "runden": 2.0, "warnung": true}
+	var hitze := {"art": "hitze", "wert": 7.0, "max": float(_hitze_max()), "runden": 0.0, "warnung": false}
 	var held := {"id": 0.0, "side": "p", "name": "Gastheld", "hp": 50.0, "maxhp": 50.0, "mp": 9.0, "maxmp": 9.0,
 		"alive": true, "regel": rachen}
 	# Name in der anderen Sprache, wie von einem fremdsprachigen Host.
@@ -1945,6 +1960,435 @@ func _test_gast_grosser_boss() -> void:
 	szene._apply_state(paket.call(false, false))
 	_check(szene._buehne.stirbt_als_boss(2), "liegt auch er, folgt der Boss-Tod")
 	szene.queue_free()
+	await _bilder(2)
+
+
+# --- Schadensvorschau und Taumeln -------------------------------------------------
+
+## Vorschau gegen echten Treffer ohne Krit: Boss-Beute und die Meisterschaften,
+## die am Schaden drehen. Ohne die Meisterschaft (bzw. den Affix) nennt die
+## Vorschau etwas anderes, der Fall prüft also wirklich seinen Faktor.
+func _test_vorschau_trifft(gs: Node) -> void:
+	print("Kampfszene: Schadensvorschau = echter Treffer (ohne Krit):")
+	for fall: Array in [["Boss-Beute (Jäger)", &"schwert", &""], ["Schlächter", &"axt", &"axt"],
+			["Schattentänzer", &"dolch", &"dolch"], ["Belagerer", &"armbrust", &"armbrust"]]:
+		var party: Array[Combatant] = TestContent.make_party()
+		var held: Combatant = party[0]
+		held.stats.strength = 800
+		var waffe := ItemLibrary.make_item(fall[1])
+		if fall[2] == &"":
+			waffe.affixes.append(ItemLibrary.get_affix(&"boss_schattenbestie_jagd"))
+		held.equipment[Enums.EquipSlot.WEAPON] = waffe
+		held.weapon_invest[fall[1]] = 100
+		held.meisterschaft = fall[2]
+		var szene := _menue_kampf(gs, party)
+		await _bilder(2)
+		var battle: Battle = szene.battle
+		battle.crit_enabled = false
+		var ziel: Combatant = battle.enemies[0]
+		ziel.eigenheit = &""
+		ziel.armor = 60
+		ziel.max_hp = 1000000
+		var fehler: Array[String] = []
+		var gesehen: Array[String] = []
+		for hieb: Skill in [null, _test_skill("Testhieb", [&"src_weapon"])]:
+			ziel.hp = 400000  # unter der Hälfte
+			held.mp = held.max_mp
+			held.statuses.clear()
+			var vorschau := int(szene._estimate_action(held, hieb, ziel)["schaden"])
+			if fall[2] == &"":
+				waffe.affixes.clear()
+			held.meisterschaft = &""
+			var ohne := int(szene._estimate_action(held, hieb, ziel)["schaden"])
+			if fall[2] == &"":
+				waffe.affixes.append(ItemLibrary.get_affix(&"boss_schattenbestie_jagd"))
+			held.meisterschaft = fall[2]
+			if hieb == null:
+				battle.basic_attack(held, ziel)
+			else:
+				battle.use_skill(held, hieb, ziel)
+			var echt := 400000 - ziel.hp
+			gesehen.append("%d (ohne den Faktor %d)" % [vorschau, ohne])
+			# Je Hieb rundet der Kampf für sich.
+			if absi(vorschau - echt) > 2 or vorschau < ohne * 1.05:
+				fehler.append("Vorschau %d, Treffer %d, ohne den Faktor %d" % [vorschau, echt, ohne])
+		_check(fehler.is_empty(), "%s: Angriff und Skill %s %s" % [fall[0], gesehen, fehler])
+		szene.queue_free()
+		await _bilder(2)
+	gs.pending_battle = {}
+
+
+## Serienschlag: Jeder Treffer auf dasselbe Ziel ist stärker, auch über die Züge.
+## Die Vorschau rechnet die Reihe mit, ohne sie weiterzuzählen.
+func _test_vorschau_serie(gs: Node) -> void:
+	print("Kampfszene: Schadensvorschau beim Serienschlag:")
+	var party: Array[Combatant] = TestContent.make_party()
+	var held: Combatant = party[0]
+	held.stats.strength = 800
+	held.max_mp = 9999
+	held.equipment[Enums.EquipSlot.WEAPON] = ItemLibrary.make_item(&"dolch")
+	var szene := _menue_kampf(gs, party)
+	await _bilder(2)
+	var battle: Battle = szene.battle
+	battle.crit_enabled = false
+	var ziel: Combatant = battle.enemies[0]
+	ziel.eigenheit = &""
+	ziel.armor = 60
+	ziel.max_hp = 1000000
+	var serie := _test_skill("Serie", [&"src_weapon", &"tech_serienschlag"])
+	var werte: Array[int] = []
+	var fehler: Array[String] = []
+	for zug in 7:
+		ziel.hp = 400000
+		held.mp = held.max_mp
+		held.statuses.clear()
+		szene._estimate_action(held, serie, ziel)  # zweimal fragen ändert nichts
+		var vorschau := int(szene._estimate_action(held, serie, ziel)["schaden"])
+		battle.use_skill(held, serie, ziel)
+		werte.append(vorschau)
+		if absi(vorschau - (400000 - ziel.hp)) > 5:  # je Hieb rundet der Kampf für sich
+			fehler.append("Zug %d: Vorschau %d, Treffer %d" % [zug + 1, vorschau, 400000 - ziel.hp])
+	_check(fehler.is_empty() and werte[1] > werte[0] * 1.8 and werte[6] == werte[5],
+		"Serienschlag: Vorschau = Treffer in sieben Zügen %s %s" % [werte, fehler])
+	szene.queue_free()
+	await _bilder(2)
+	gs.pending_battle = {}
+
+
+## Zufalls- und Wechselziel: Steht nur noch ein Gegner, gehen alle Treffer auf
+## ihn, und die Vorschau zählt sie alle. Bei mehreren ist nur einer sicher.
+func _test_vorschau_letztes_ziel(gs: Node) -> void:
+	print("Kampfszene: Schadensvorschau bei Zufalls- und Wechselziel:")
+	var party: Array[Combatant] = TestContent.make_party()
+	var held: Combatant = party[0]
+	held.innate_spell_damage = 900
+	var szene := _menue_kampf(gs, party)
+	await _bilder(3)
+	var battle: Battle = szene.battle
+	battle.crit_enabled = false
+	var gegner: Array[Combatant] = battle.enemies
+	held.peak_level = 60
+	held.max_mp = 9999
+	var fest := _test_skill("Fest", [&"src_spell", &"mod_treffer"])
+	var fest_viele := int(szene._estimate_action(held, fest, gegner[2])["schaden"])
+	for klotz: StringName in [&"mod_ziel_zufall", &"mod_ziel_wechsel"]:
+		var streu := _test_skill("Streu", [&"src_spell", klotz, &"mod_treffer"])
+		for wolf in gegner:
+			wolf.hp = wolf.max_hp
+		var viele := int(szene._estimate_action(held, streu, gegner[2])["schaden"])
+		for i in 2:
+			gegner[i].hp = 0
+		var allein := int(szene._estimate_action(held, streu, gegner[2])["schaden"])
+		var hp := gegner[2].hp
+		held.mp = held.max_mp
+		_check(streu.treffer() > 1 and absi(allein - viele * streu.treffer()) <= 3, "%s: gegen drei %d, gegen den letzten %d (%d Treffer)"
+			% [klotz, viele, allein, streu.treffer()])
+		_check(battle.use_skill(held, streu, gegner[2]) and absi(hp - gegner[2].hp - allein) <= 3,
+			"%s: der Kampf macht am letzten Gegner %d %s" % [klotz, hp - gegner[2].hp, streu.fehler(held)])
+	_check(fest_viele > 0 and int(szene._estimate_action(held, fest, gegner[2])["schaden"]) == fest_viele,
+		"festes Ziel: immer alle Treffer (%d)" % fest_viele)
+	szene.queue_free()
+	gs.pending_battle = {}
+	await _bilder(2)
+
+
+## Ein verbundener Gast im Autoload Net, ohne Leitung: nur sein Held.
+func _gast_melden(szene: Node, held: Combatant, peer := 77) -> void:
+	root.get_node(^"Net")._guests[peer] = {"name": held.display_name, "hero": held, "peer": null}
+	szene._coop_fighters = [peer]
+	szene._awaiting_remote = {held: peer}
+
+
+## Co-op: Der Gast sieht in seiner Zielwahl dieselbe Schadensvorschau wie der
+## Host. Der rechnet sie, der Gast baut nur den Text.
+func _test_gast_vorschau(gs: Node) -> void:
+	print("Co-op-Kampfansicht: Schadensvorschau des Gasts:")
+	var netz: Node = root.get_node(^"Net")
+	for id: StringName in [&"", &"torwaechter"]:
+		var party: Array[Combatant] = TestContent.make_party()
+		var szene: Node = _menue_kampf(gs, party) if id == &"" else _boss_kampf(gs, id)
+		await _bilder(4)
+		var battle: Battle = szene.battle
+		var held: Combatant = battle.players[0]
+		held.peak_level = 20
+		held.innate_spell_damage = 500
+		held.skills = [_test_skill("Testhieb", [&"src_weapon"]), _test_skill("Testfeuer", [&"src_spell", &"elem_fire"]),
+			_test_skill("Testwasser", [&"src_spell", &"elem_water"])]
+		held.mp = held.max_mp
+		var gast = await _gast_dazu(szene)
+		await _bilder(8)
+		_gast_melden(szene, held)
+		var masse := func() -> Array:
+			return gast._panels.values().map(func(p: Dictionary) -> Rect2: return (p["root"] as Control).get_global_rect())
+		var verrutscht: Array[String] = []
+		for index in [-1, 1, 2]:
+			var skill: Skill = null if index < 0 else held.skills[index]
+			for sprache in ["de", "en"]:
+				Loc.set_language(sprache)
+				szene._active = held
+				szene._begin_target_selection(skill)
+				gast._show_enemy_targets({"kind": "attack"} if index < 0 else {"kind": "skill", "skill": index})
+				var paket: Dictionary = JSON.parse_string(JSON.stringify(szene._vorschau_paket(held, index)))
+				await _bilder(4)
+				var vorher: Array = masse.call()
+				gast._on_net_message(0, "vorschau", paket)
+				await _bilder(4)
+				if masse.call() != vorher:
+					verrutscht.append("%s statt %s" % [masse.call(), vorher])
+				var fehler: Array[String] = []
+				var texte: Array[String] = []
+				for gegner in battle.enemies:
+					var beim_host: Label = szene._panels[gegner]["preview"]
+					var beim_gast: Label = gast._panels[int(szene._net_ids[gegner])]["preview"]
+					texte.append(beim_gast.text)
+					if beim_gast.text.is_empty() or beim_gast.text != beim_host.text or beim_gast.modulate != beim_host.modulate:
+						fehler.append("%s statt %s" % [beim_gast.text, beim_host.text])
+					elif not root.get_visible_rect().encloses(beim_gast.get_global_rect()):
+						fehler.append("%s nicht im Bild" % beim_gast.text)
+				_check(fehler.is_empty(), "%s, %s: wie beim Host %s %s" % [
+					"Angriff" if skill == null else skill.display_name, sprache, texte, fehler])
+			Loc.set_language("de")
+		_check(verrutscht.is_empty(), "die Antwort des Hosts verschiebt kein Feld %s" % [verrutscht])
+		# Schluss der Zielwahl: weg. Danach kommt eine verspätete Antwort an.
+		var leer := func() -> bool:
+			return gast._panels.values().all(func(p: Dictionary) -> bool:
+				return not p.has("preview") or (p["preview"] as Label).text.is_empty())
+		(load("res://scripts/ui/kampf_ui.gd").zurueck_knopf(gast._action_box) as Button).pressed.emit()
+		await _bilder(2)
+		_check(leer.call(), "Zurück: keine Vorschau mehr")
+		var spaet: Dictionary = JSON.parse_string(JSON.stringify(szene._vorschau_paket(held, -1)))
+		gast._on_net_message(0, "vorschau", spaet)
+		_check(leer.call(), "eine verspätete Antwort zeigt nichts")
+		gast._show_enemy_targets({"kind": "skill", "skill": 1})
+		gast._on_net_message(0, "vorschau", spaet)
+		_check(leer.call(), "die Antwort zu einer anderen Wahl auch nicht")
+		# Unsinn aus dem Netz.
+		var ziel_id := int(szene._net_ids[battle.enemies[0]])
+		for unsinn: Variant in [null, 5.0, "x", [], [null, 1.0, "x", {}, {"id": "a"}, {"id": 999.0}, {"id": null, "schaden": 5.0}]]:
+			gast._on_net_message(0, "vorschau", {"skill": 1.0, "ziele": unsinn})
+			gast._on_net_message(0, "vorschau", {"skill": unsinn, "ziele": [{"id": ziel_id, "schaden": 5.0}]})
+			gast._on_net_message(0, "vorschau", {"ziele": unsinn})
+		_check(leer.call(), "kaputte Nachrichten: keine Vorschau, kein Absturz")
+		for unsinn: Variant in [null, "x", [], {"a": 1.0}, [null, [], ["brand"], ["brand", "x", 1.0], {"brand": 3.0}, ["unbekannt", 4.0]]]:
+			gast._on_net_message(0, "vorschau", {"skill": 1.0, "ziele": [{"id": float(ziel_id), "schaden": 12.0,
+				"teile": unsinn, "effective": unsinn}]})
+		_check((gast._panels[ziel_id]["preview"] as Label).text == Loc.pick("≈%d Schaden", "≈%d damage") % 12,
+			"unlesbare Teile fallen weg, der Schaden bleibt („%s“)" % (gast._panels[ziel_id]["preview"] as Label).text)
+		# Anfragen an den Host: was es nicht gibt, bekommt keine Antwort.
+		held.skills.append(Skill.new())
+		_check([-2, -9, 99, 3].all(func(i: int) -> bool: return (szene._vorschau_paket(held, i) as Dictionary).is_empty()),
+			"Host: keine Antwort zu Skills, die es nicht gibt oder die ungültig sind")
+		for daten: Dictionary in [{}, {"skill": -1}, {"skill": 99}]:
+			szene._on_net_message(77, "cmd_vorschau", daten)
+			szene._on_net_message(78, "cmd_vorschau", daten)
+		_check(szene._awaiting_remote == {held: 77} and szene._plans.is_empty(), "eine Anfrage ist noch keine Wahl")
+		netz._guests.erase(77)
+		gast.queue_free()
+		szene._coop_fighters = []
+		szene._awaiting_remote = {}
+		szene.queue_free()
+		await _bilder(2)
+	gs.pending_battle = {}
+
+
+## Text der Standfestigkeits-Leiste eines Boss-Schilds.
+func _leiste(schild: Dictionary) -> String:
+	return ((schild["stand"] as Control).get_child(0) as Label).text
+
+
+## Die Leiste nennt den Faktor, der im Taumeln wirklich gilt, samt Kampfregel,
+## beim Host wie beim Gast; was am Angreifer hängt, gehört nicht dazu.
+func _test_taumel_faktor(gs: Node) -> void:
+	print("Kampfszene: Schadensfaktor in der Leiste eines taumelnden Bosses:")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	var soll := {&"glocke": "12", &"wurm": "5", &"schmied": "5,4", &"hirsch": "3", &"koenig": "3", &"wurzel": "3",
+		&"zwillinge": "3", &"weberin": "3"}
+	for id in GrosseBosse.REIHE:
+		var szene := _boss_kampf(gs, id)
+		await _bilder(3)
+		var battle: Battle = szene.battle
+		var boss := battle.enemies[0]
+		var zeilen: Array[String] = []
+		battle.log_line.connect(func(zeile: String) -> void: zeilen.append(zeile))
+		battle.stand_senken(boss, boss.stand)
+		_check(zeilen.any(func(z: String) -> bool: return z.contains("ist gebrochen"))
+			and not zeilen.any(func(z: String) -> bool: return z.contains("ist gebrochen") and z.contains("-fachen")),
+			"%s: der Bruch nennt keinen Faktor, der erst später feststeht" % id)
+		var regel: Variant = battle.regel
+		match id:
+			&"glocke":
+				regel._schlaege = 4
+			&"wurm":
+				regel._bonus_runde = boss.taumel_bis
+			&"schmied":
+				regel._hitze = 8
+			&"hirsch":
+				regel._traeger = battle.players[0]
+				regel._stufe = 5
+		szene._refresh_all()
+		var gast = await _gast_dazu(szene)
+		await _bilder(2)
+		# Der Faktor, mit dem die Schadensvorschau eines unbeteiligten Helden rechnet.
+		var gilt: float = battle.stand_faktor(boss, true) * battle.regel.schaden_faktor(battle.players[1], boss, true)
+		var text := _leiste(szene._panels[boss]["schild"])
+		var gast_text := _leiste(gast._panels[int(szene._net_ids[boss])]["schild"])
+		var zahl := text.get_slice("×", 1)
+		_check(text.begins_with("TAUMELT") and is_equal_approx(zahl.replace(",", ".").to_float(), snappedf(gilt, 0.01))
+			and (not soll.has(id) or soll[id] == zahl) and gast_text == text, "%s: „%s“, beim Gast „%s“" % [id, text, gast_text])
+		if id == &"glocke":
+			# In der Taumel-Runde, danach am Rundenende: Die Regel zählt schon neu,
+			# die Leiste bleibt bis zur Befehlsphase stehen.
+			szene._resolving = true
+			battle.round_number = boss.taumel_bis
+			szene._active = battle.players[0]
+			szene._refresh_all()
+			var im_zug := _leiste(szene._panels[boss]["schild"])
+			regel._schlaege = 0
+			szene._active = null
+			szene._refresh_all()
+			_check(im_zug == text and _leiste(szene._panels[boss]["schild"]) == text,
+				"in der Runde und bis zur Befehlsphase dieselbe Zahl")
+			# Felder, die ein Gast nicht lesen kann.
+			var paket := _paket(szene)
+			var falsch: Array[String] = []
+			for unsinn: Variant in [null, "x", {}, -4.0, 0.0, INF, NAN]:
+				for einheit: Dictionary in paket["units"]:
+					einheit["taumel_faktor"] = unsinn
+				gast._apply_state(paket)
+				falsch.append(_leiste(gast._panels[int(szene._net_ids[boss])]["schild"]).get_slice("×", 1))
+			_check(falsch.all(func(z: String) -> bool: return z == "3"), "Gast: ohne lesbaren Faktor der übliche %s" % [falsch])
+			szene._resolving = false
+		gast.queue_free()
+		szene.queue_free()
+		await _bilder(2)
+	# Gewöhnlicher Boss: Hier steht der Faktor beim Bruch fest.
+	var szene := _grosser_kampf(gs, &"", [&""])
+	await _bilder(3)
+	var kampf: Battle = szene.battle
+	kampf.regel = null
+	var wolf := kampf.enemies[0]
+	wolf.stand_max = 12
+	wolf.stand = 12
+	var log_zeilen: Array[String] = []
+	kampf.log_line.connect(func(zeile: String) -> void: log_zeilen.append(zeile))
+	kampf.stand_senken(wolf, 12)
+	szene._refresh_all()
+	_check(log_zeilen.size() == 1 and log_zeilen[0].contains("3-fachen Schaden")
+		and _leiste(szene._panels[wolf]["schild"]) == "TAUMELT · Schaden ×3", "gewöhnlicher Boss: „%s“" % [log_zeilen])
+	_check(is_equal_approx(kampf_ui.taumel_faktor_lesen(2), 2.0), "auch ganze Zahlen aus dem Netz gelten")
+	szene.queue_free()
+	gs.pending_battle = {}
+	await _bilder(2)
+
+
+## Breite des Texts gegen den Platz seines Felds ("" = passt).
+func _zu_breit(feld: Label) -> String:
+	var breite := feld.get_theme_font(&"font").get_string_size(feld.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		feld.get_theme_font_size(&"font_size")).x
+	return "" if breite <= feld.size.x + 0.5 else "„%s“ %d von %d px" % [feld.text, ceili(breite), int(feld.size.x)]
+
+
+## Jeder Regelzustand und die Leiste passen ungekürzt in ihre Felder: bei
+## vier Gegnern, allen Fenstergrößen, in beiden Sprachen, bei Host und Gast.
+func _test_anzeigen_passen(gs: Node) -> void:
+	print("Kampfszene: Zustände der Boss-Regeln passen in ihre Felder:")
+	var kampf_ui = load("res://scripts/ui/kampf_ui.gd")
+	# Wer welchen Zustand trägt; ohne Eintrag der Boss. Höchste Werte.
+	var traeger := {&"rachen_held": "held", &"irrlicht": "held", &"kokon": "klein"}
+	var werte := {&"ebbe": [0, 0], &"flut": [0, 0], &"hofstaat": [3, 3], &"hitze": [_hitze_max(), _hitze_max()], &"rachen_held": [35, 0],
+		&"rachen_bruch": [5, 0], &"schlag": [4, 4], &"dornen": [0, 1234550], &"irrlicht": [5, 5], &"schildarm": [50, 100],
+		&"offen": [2, 0]}
+	for f: Array in FENSTER:
+		_fenster(f[1], f[2])
+		var fehler: Array[String] = []
+		var enge: Array[String] = []
+		for id: StringName in [&"wurzel", &"weberin"]:
+			var szene := _boss_kampf(gs, id)
+			await _bilder(3)
+			var battle: Battle = szene.battle
+			var regel: Variant = battle.regel
+			while battle.enemies.size() < 4:
+				var dazu: Combatant = regel._kokon_bauen() if id == &"weberin" \
+					else EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), 5, battle.rng)
+				if not battle.regel_gegner_dazu(dazu):
+					break
+			var gast = await _gast_dazu(szene)
+			await _bilder(6)
+			var boss := battle.enemies[0]
+			for sprache in ["de", "en"]:
+				Loc.set_language(sprache)
+				for ansicht: Array in [["Host", szene, boss, battle.enemies[1], battle.players[0]], ["Gast", gast,
+						int(szene._net_ids[boss]), int(szene._net_ids[battle.enemies[1]]), int(szene._net_ids[battle.players[0]])]]:
+					var panels: Dictionary = ansicht[1]._panels
+					for art: StringName in GrosseBosse.ANZEIGEN:
+						var wo: String = traeger.get(art, "boss")
+						if wo == "klein" and id != &"weberin":
+							continue
+						var ziel: Dictionary = panels[ansicht[4]] if wo == "held" \
+							else panels[ansicht[2 if wo == "boss" else 3]]["schild"]
+						var zahlen: Array = werte.get(art, [0, 0])
+						kampf_ui.regel_zeigen(ziel, {"art": art, "wert": zahlen[0], "max": zahlen[1], "runden": 3, "warnung": true})
+						await _bilder(1)
+						var passt := _zu_breit(ziel["regel"])
+						if passt.is_empty() and not root.get_visible_rect().encloses((ziel["regel"] as Label).get_global_rect()):
+							passt = "„%s“ nicht im Bild" % (ziel["regel"] as Label).text
+						if not passt.is_empty():
+							fehler.append("%s %s: %s" % [ansicht[0], sprache, passt])
+					var schild: Dictionary = panels[ansicht[2]]["schild"]
+					for faktor: float in [12.0, 2.25, 10.5]:
+						kampf_ui.stand_zeigen(schild, 0, 12, true, faktor)
+						await _bilder(1)
+						var passt := _zu_breit((schild["stand"] as Control).get_child(0))
+						if not passt.is_empty():
+							fehler.append("%s %s: %s" % [ansicht[0], sprache, passt])
+					enge.append("%s %d px" % [ansicht[0], int((schild["regel"] as Label).size.x)])
+			Loc.set_language("de")
+			gast.queue_free()
+			szene.queue_free()
+			await _bilder(2)
+		_check(fehler.is_empty(), "%s: ungekürzt %s %s" % [f[0], enge, fehler])
+	_fenster(FENSTER[0][1])
+	gs.pending_battle = {}
+	await _bilder(2)
+
+
+## Tooltip jedes großen Bosses samt Kampfregel: Er passt ins Bild, auch bei
+## großer Oberfläche und in beiden Sprachen.
+func _test_tooltip_passt(gs: Node) -> void:
+	print("Kampfszene: Tooltip jedes großen Bosses passt ins Bild:")
+	var ui_theme = load("res://scripts/ui/ui_theme.gd")
+	var tafel := PanelContainer.new()
+	tafel.theme = ui_theme.get_theme()
+	tafel.add_theme_stylebox_override("panel", ui_theme.get_theme().get_stylebox("panel", "TooltipPanel"))
+	root.add_child(tafel)
+	for f: Array in [FENSTER[0], FENSTER[6]]:
+		_fenster(f[1], f[2])
+		var fehler: Array[String] = []
+		var hoechster := 0.0
+		for id in GrosseBosse.REIHE:
+			var szene := _boss_kampf(gs, id)
+			await _bilder(2)
+			for sprache in ["de", "en"]:
+				Loc.set_language(sprache)
+				var label := Label.new()
+				label.theme_type_variation = &"TooltipLabel"
+				label.text = szene._enemy_tooltip(szene.battle.enemies[0])
+				tafel.add_child(label)
+				tafel.reset_size()
+				await _bilder(1)
+				hoechster = maxf(hoechster, tafel.size.y)
+				if tafel.size.y > root.get_visible_rect().size.y or tafel.size.x > root.get_visible_rect().size.x:
+					fehler.append("%s %s: %s" % [id, sprache, tafel.size])
+				tafel.remove_child(label)
+				label.free()
+			Loc.set_language("de")
+			szene.queue_free()
+			await _bilder(2)
+		_check(fehler.is_empty(), "%s: höchstens %d von %d px hoch %s" % [f[0], int(hoechster),
+			int(root.get_visible_rect().size.y), fehler])
+	tafel.queue_free()
+	_fenster(FENSTER[0][1])
+	gs.pending_battle = {}
 	await _bilder(2)
 
 
@@ -2012,7 +2456,8 @@ func _von_links(szene: Node) -> Array[Combatant]:
 ## Verstöße gegen die Sitzordnung eines großen Bosses (leer = alles richtig):
 ## Boss in der Bildmitte und vorn in battle.enemies, jede Figur über ihrem
 ## Feld, Zielreihenfolge wie im Bild, Begleiter-Gestalten gut halb so hoch.
-func _platz_fehler(szene: Node, links: int, rechts: int) -> Array[String]:
+## grenzen: Anteil am Boss, Höhe von/bis und Breite bis.
+func _platz_fehler(szene: Node, links: int, rechts: int, grenzen := Vector3(0.2, 0.55, 0.6)) -> Array[String]:
 	var fehler: Array[String] = []
 	var gegner: Array[Combatant] = szene.battle.enemies
 	var boss := gegner[0]
@@ -2036,8 +2481,8 @@ func _platz_fehler(szene: Node, links: int, rechts: int) -> Array[String]:
 		if float(lage["fuss"]) < rand.position.x or float(lage["fuss"]) > rand.end.x:
 			fehler.append("%s: Figur steht nicht über ihrem Feld" % c.display_name)
 		var r: Rect2 = lage["r"]
-		if c != boss and (r.size.y < boss_r.size.y * 0.2 or r.size.y > boss_r.size.y * 0.55
-				or r.size.x > boss_r.size.x * 0.6):
+		if c != boss and (r.size.y < boss_r.size.y * grenzen.x or r.size.y > boss_r.size.y * grenzen.y
+				or r.size.x > boss_r.size.x * grenzen.z):
 			fehler.append("%s: %.0f × %.0f px neben %.0f × %.0f px" % [c.display_name, r.size.x, r.size.y,
 				boss_r.size.x, boss_r.size.y])
 	return fehler
@@ -2121,24 +2566,26 @@ func _test_boss_platz(gs: Node) -> void:
 	szene.queue_free()
 	await _bilder(2)
 
-	# Kokons schlüpfen: Der Schlüpfling nimmt die frei gewordene Seite.
+	# Kokons schlüpfen: Die Begleiter verteilen sich, die Weberin bleibt in der
+	# Mitte (volle Besetzung: _test_weberin_voll).
 	szene = _boss_kampf(gs, &"weberin")
 	await _bilder(8)
 	kampf = szene.battle
 	fehler = _platz_fehler(szene, 0, 0)
 	_check(fehler.is_empty(), "Weberin allein in der Mitte %s" % [fehler])
-	var kokons: Array[Combatant] = []
-	for i in 2:
-		var kokon: Combatant = kampf.regel._kokon_bauen()
-		kokons.append(kokon)
-		kampf.regel_gegner_dazu(kokon)
+	var weberin: Variant = kampf.regel
+	var je_gelege: int = weberin.KOKONS_JE_GELEGE
+	kampf.round_number = weberin.ERSTES_GELEGE
+	_check(weberin._legen() and kampf.enemies.size() == 1 + je_gelege, "ein Gelege: %d Kokons" % je_gelege)
 	await _bilder(6)
-	fehler = _platz_fehler(szene, 1, 1)
-	_check(fehler.is_empty(), "zwei Kokons: einer links, einer rechts %s" % [fehler])
-	kampf.regel._schluepfen(kokons[0])
+	# Der zweite Kokon einer Seite steht außen, dort streckt ihn der Blickwinkel.
+	var aussen := Vector3(0.2, 0.55, 0.66)
+	fehler = _platz_fehler(szene, ceili(je_gelege / 2.0), floori(je_gelege / 2.0), aussen)
+	_check(fehler.is_empty(), "%d Kokons: abwechselnd links und rechts %s" % [je_gelege, fehler])
+	weberin._schluepfen(kampf.enemies[1])
 	await _bilder(6)
-	fehler = _platz_fehler(szene, 1, 1)
-	_check(fehler.is_empty() and _von_links(szene)[0] == kampf.enemies[-1], "der Schlüpfling steht links %s" % [fehler])
+	fehler = _platz_fehler(szene, ceili(je_gelege / 2.0), floori(je_gelege / 2.0), aussen)
+	_check(fehler.is_empty() and _von_links(szene)[0] == kampf.enemies[-1], "der Schlüpfling steht links außen %s" % [fehler])
 	szene.queue_free()
 	await _bilder(2)
 
@@ -2149,6 +2596,209 @@ func _test_boss_platz(gs: Node) -> void:
 	_check(_von_links(szene) == szene.battle.enemies and szene._enemy_row.custom_minimum_size == Vector2.ZERO
 		and felder.all(func(f: Node) -> bool: return not f.has_meta(&"seite")), "gewöhnlicher Boss: Reihe unverändert")
 	szene.queue_free()
+	await _bilder(2)
+
+
+## Verstöße in einer Gegnerreihe, `reihe` von links nach rechts (Kämpfer beim
+## Host, Netz-ID beim Gast): jede Tafel samt Schadensvorschau im Bild, keine auf
+## ihrem Nachbarn, auf einer Heldenkarte, ihren Kugeln oder unter dem
+## Befehlsfenster, jeder Regeltext ungekürzt, jede Figur ganz im Bild und
+## höchstens geringfügig vor ihrem Nachbarn, der Boss die größte.
+func _reihe_fehler(ansicht: Node, reihe: Array) -> Array[String]:
+	var fehler: Array[String] = []
+	var bild := root.get_visible_rect().grow(1.0)
+	var unten: Array[Rect2] = [(ansicht._action_box.get_meta(&"fenster") as Control).get_global_rect()]
+	for schluessel in ansicht._panels:
+		if not schluessel in reihe:
+			unten.append((ansicht._panels[schluessel]["root"] as Control).get_global_rect())
+			unten.append((ansicht._panels[schluessel]["hp"] as Control).get_global_rect())
+			unten.append((ansicht._panels[schluessel]["mp"] as Control).get_global_rect())
+	var toleranz := 0.06 if bool(ansicht._buehne.reihe_messung()["eng"]) else float(ansicht._buehne.UEBERLAPP_TOLERANZ)
+	var vorher := Rect2()
+	var figur_vorher := Rect2()
+	var boss_figur := Rect2()
+	for k: Variant in reihe:
+		var umriss: Rect2 = ansicht._buehne.bild_umriss(k)
+		if (ansicht._panels[k]["schild"]["stand"] as Control).visible:
+			boss_figur = umriss
+	for i in reihe.size():
+		var schild: Dictionary = ansicht._panels[reihe[i]]["schild"]
+		var r := (schild["root"] as Control).get_global_rect()
+		if not bild.encloses(r):
+			fehler.append("Tafel %d ragt hinaus %s" % [i + 1, r])
+		if i > 0 and r.position.x < vorher.end.x:
+			fehler.append("Tafel %d liegt %.0f px auf der vorigen" % [i + 1, vorher.end.x - r.position.x])
+		if unten.any(func(u: Rect2) -> bool: return u.intersects(r)):
+			fehler.append("Tafel %d liegt auf Karten oder Befehlen %s" % [i + 1, r])
+		var vorschau: Label = ansicht._panels[reihe[i]]["preview"]
+		var v := vorschau.get_global_rect()
+		if not vorschau.text.is_empty() and (not bild.encloses(v) or unten.any(func(u: Rect2) -> bool: return u.intersects(v))):
+			fehler.append("Vorschau %d verdeckt oder außerhalb %s" % [i + 1, v])
+		if (schild["regel"] as Label).is_visible_in_tree() and not _zu_breit(schild["regel"]).is_empty():
+			fehler.append(_zu_breit(schild["regel"]))
+		var figur: Rect2 = ansicht._buehne.bild_umriss(reihe[i])
+		if not bild.encloses(figur):
+			fehler.append("Figur %d ragt hinaus %s" % [i + 1, figur])
+		var ueber := (figur_vorher.end.x - figur.position.x) / minf(figur.size.x, figur_vorher.size.x) if i > 0 else 0.0
+		if ueber > toleranz:
+			fehler.append("Figur %d verdeckt %.0f %% der vorigen" % [i + 1, ueber * 100.0])
+		# Wie im Layout-Selbsttest: in Höhe und Fläche die größte Figur.
+		if figur != boss_figur and (boss_figur.size.y <= figur.size.y * 1.08 or boss_figur.get_area() <= figur.get_area() * 1.15):
+			fehler.append("Figur %d (%s) neben dem Boss (%s) zu groß" % [i + 1, figur.size.round(), boss_figur.size.round()])
+		vorher = r
+		figur_vorher = figur
+	return fehler
+
+
+## Die Weberin mit einem geschlüpften und einem neuen Gelege (7 Gegner) und mit
+## der vollen Bühne (BOSS_RUF_MAX_GEGNER: aus dem zweiten Gelege ist ein vierter
+## Schlüpfling dazugekommen, dann folgt das dritte).
+func _test_weberin_voll(gs: Node) -> void:
+	print("Kampfszene: Weberin mit Schlüpflingen und Kokons:")
+	for f: Array in [FENSTER[0], FENSTER[1], FENSTER[4]]:
+		await _weberin_lage(gs, f, 7)
+	for f: Array in FENSTER:
+		await _weberin_lage(gs, f, EnemyFactory.BOSS_RUF_MAX_GEGNER)
+	_fenster(FENSTER[0][1])
+	gs.pending_battle = {}
+	await _bilder(2)
+
+
+## Kampf gegen die Weberin mit so vielen Gegnern im Fenster f, zur Ruhe gekommen.
+func _weberin_aufbauen(gs: Node, f: Array, anzahl: int) -> Node:
+	_fenster(f[1], f[2])
+	var szene := _boss_kampf(gs, &"weberin")
+	await _bilder(4)
+	var kampf: Battle = szene.battle
+	var regel: Variant = kampf.regel
+	var je: int = regel.KOKONS_JE_GELEGE
+	kampf.round_number = regel.ERSTES_GELEGE
+	regel._legen()
+	await _bilder(3)
+	for kokon in kampf.enemies.slice(1):
+		regel._schluepfen(kokon)
+		await _bilder(2)
+	while kampf.enemies.size() + je < anzahl:
+		# Ein weiteres Gelege, aus dem nur einer schlüpft.
+		kampf.round_number += regel.GELEGE_ABSTAND
+		regel._legen()
+		await _bilder(2)
+		var gelege := kampf.enemies.slice(-je)
+		regel._schluepfen(gelege[0])
+		for i in range(1, je):
+			gelege[i].hp = 0
+		regel.rundenbeginn()  # räumt die zerstörten ab
+		await _bilder(2)
+	kampf.round_number += regel.GELEGE_ABSTAND
+	regel._legen()
+	szene._refresh_all()
+	await create_timer(2.0).timeout  # Auftritt und Breiten kommen zur Ruhe
+	return szene
+
+
+## Alles frei und im Bild, sie in der Mitte, jeder Gegner mit den Tasten
+## wählbar, auch mit langer Schadensvorschau. Beim Gast ebenso.
+func _weberin_lage(gs: Node, f: Array, anzahl: int) -> void:
+	var szene: Node = await _weberin_aufbauen(gs, f, anzahl)
+	var kampf: Battle = szene.battle
+	var je: int = (kampf.regel as Variant).KOKONS_JE_GELEGE
+	var name := "%s, %d Gegner" % [f[0], anzahl]
+	var reihe := _von_links(szene)
+	var links := reihe.find(kampf.enemies[0])
+	var rechts := reihe.size() - 1 - links
+	_check(reihe.size() == anzahl and reihe.filter(func(c: Combatant) -> bool: return c.boss_figur == &"kokon").size() == je
+		and absi(links - rechts) <= 1, "%s: %d Kokons, %d Begleiter links, %d rechts" % [name, je, links, rechts])
+	# Ganz außen streckt der Blickwinkel einen Kokon in die Breite (0,64), und im
+	# 4:3-Fenster wächst die Weberin mit der Bildhöhe, er nicht (0,17 so hoch).
+	var fehler := _platz_fehler(szene, links, rechts, Vector3(0.16, 0.55, 0.66)) + _reihe_fehler(szene, reihe)
+	_check(fehler.is_empty(), "%s: Weberin in der Mitte, Tafeln und Figuren frei %s" % [name, fehler])
+	# Zielwahl mit einem Skill, der viel zu sagen hat.
+	var held: Combatant = szene._active
+	held.peak_level = 20
+	held.innate_spell_damage = 90000
+	held.skills = [_test_skill("Testfeuer", [&"src_spell", &"elem_fire"])]
+	szene._begin_target_selection(held.skills[0])
+	await create_timer(1.0).timeout  # die Breiten gleiten (KampfBuehne3D.GLEIT_ZEIT)
+	fehler = _reihe_fehler(szene, reihe)
+	var folge: Array = []
+	var knopf := root.gui_get_focus_owner()
+	for i in reihe.size():
+		folge.append(szene._enemy_buttons.find_key(knopf))
+		if knopf != null:
+			knopf = knopf.find_valid_focus_neighbor(SIDE_RIGHT)
+	_check(folge == reihe and fehler.is_empty(), "%s: jeder Gegner mit „rechts“ erreichbar, Vorschau „%s“ passt %s" % [
+		name, (szene._panels[reihe[0]]["preview"] as Label).text, fehler])
+
+	var gast = await _gast_dazu(szene)
+	await create_timer(2.0).timeout
+	var ids := reihe.map(func(c: Combatant) -> int: return int(szene._net_ids[c]))
+	fehler = _reihe_fehler(gast, ids)
+	var mitte := (gast._panels[ids[links]]["root"] as Control).get_global_rect().get_center().x
+	if absf(mitte - root.get_visible_rect().get_center().x) > 2.0:
+		fehler.append("Boss-Feld bei %.0f px" % mitte)
+	_check(gast._ziel_reihenfolge("e") == ids and fehler.is_empty(),
+		"%s, Gast: dieselbe Reihe, Weberin in der Mitte %s" % [name, fehler])
+	gast._show_enemy_targets({"kind": "skill", "skill": 0})
+	gast._on_net_message(0, "vorschau", JSON.parse_string(JSON.stringify(szene._vorschau_paket(held, 0))))
+	await create_timer(1.0).timeout
+	fehler = _reihe_fehler(gast, ids)
+	var fenster := (gast._action_box.get_meta(&"fenster") as Control).get_global_rect().grow(1.0)
+	var texte: Array = []
+	knopf = root.gui_get_focus_owner()
+	for i in reihe.size():
+		if not knopf is Button or not fenster.encloses(knopf.get_global_rect()):
+			fehler.append("Ziel %d nicht im Befehlsfenster" % (i + 1))
+			break
+		texte.append((knopf as Button).text.get_slice(" (", 0))
+		knopf = knopf.find_valid_focus_neighbor(SIDE_BOTTOM)
+		if knopf != null:
+			knopf.grab_focus()
+			await _bilder(2)
+	_check(texte == reihe.map(func(c: Combatant) -> String: return c.display_name) and fehler.is_empty(),
+		"%s, Gast: jeder Gegner mit „unten“ erreichbar, Vorschau passt %s" % [name, fehler])
+	gast.queue_free()
+	szene.queue_free()
+	await _bilder(2)
+
+
+## Bosse mit eigener Standfestigkeit: Beschriftung ungekürzt, Kästchen als
+## einzelne Felder zu erkennen, die Leiste in ihrem Schild; Host und Gast.
+func _test_stand_leiste(gs: Node) -> void:
+	print("Kampfszene: Standfestigkeits-Leiste langer Leisten:")
+	for f: Array in FENSTER:
+		_fenster(f[1], f[2])
+		var fehler: Array[String] = []
+		var gesehen: Array[String] = []
+		for id in GrosseBosse.REIHE:
+			var szene := _boss_kampf(gs, id)
+			await _bilder(3)
+			var boss: Combatant = szene.battle.enemies[0]
+			if boss.stand_max == Battle.STAND_PUNKTE:
+				szene.queue_free()
+				await _bilder(2)
+				continue
+			var gast = await _gast_dazu(szene)
+			for sprache in ["de", "en"]:
+				Loc.set_language(sprache)
+				szene._refresh_all()
+				gast._apply_state(_paket(szene))
+				await _bilder(3)
+				for schild: Dictionary in [szene._panels[boss]["schild"], gast._panels[int(szene._net_ids[boss])]["schild"]]:
+					var leiste := schild["stand"] as Control
+					var feld := (leiste.size.x + 2.0) / boss.stand_max - 2.0
+					var soll := Loc.pick("Standfestigkeit %d/%d", "Poise %d/%d") % [boss.stand_max, boss.stand_max]
+					if _leiste(schild) != soll or not _zu_breit(leiste.get_child(0)).is_empty() or feld < 4.0 \
+							or not (schild["root"] as Control).get_global_rect().encloses(leiste.get_global_rect()):
+						fehler.append("%s %s: „%s“, %.1f px je Kästchen" % [id, sprache, _leiste(schild), feld])
+					elif sprache == "de":
+						gesehen.append("%d Kästchen zu %.1f px" % [boss.stand_max, feld])
+			Loc.set_language("de")
+			gast.queue_free()
+			szene.queue_free()
+			await _bilder(2)
+		_check(fehler.is_empty() and not gesehen.is_empty(), "%s: %s %s" % [f[0], gesehen, fehler])
+	_fenster(FENSTER[0][1])
+	gs.pending_battle = {}
 	await _bilder(2)
 
 
@@ -2282,6 +2932,11 @@ func _bis_verschwunden(buehne: Variant, schluessel: Variant) -> bool:
 ## obwohl seine Figur noch unsichtbar ist. Gefallene bekommen weiter keine.
 func _test_effekt_beim_aufstehen(gs: Node) -> void:
 	print("Kampfszene: Effekt beim Aufstehen (Zwilling, Arm):")
+	# Ohne Kamerabeben: Der Auftritt des Bosses schüttelt sie zufällig und nach
+	# Uhrzeit, das verschöbe die gemessenen Orte (nicht gespeichert).
+	var einstellungen: Node = root.get_node(^"Settings")
+	var wackeln: bool = einstellungen.bildschirm_wackeln
+	einstellungen.bildschirm_wackeln = false
 	for fall: Array in [[&"zwillinge", 1], [&"torwaechter", 1]]:
 		var szene := _boss_kampf(gs, fall[0])
 		await _bilder(8)
@@ -2310,6 +2965,7 @@ func _test_effekt_beim_aufstehen(gs: Node) -> void:
 		gast.queue_free()
 		szene.queue_free()
 		await _bilder(2)
+	einstellungen.bildschirm_wackeln = wackeln
 
 
 ## Gegnerfiguren stehen beim Gast so groß wie beim Host: gewöhnliche Bosse mit

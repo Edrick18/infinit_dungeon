@@ -13,12 +13,25 @@ const DIENER := 3             ## zu Kampfbeginn, und so viele Tode brechen ihn
 const DIENER_ART := &"skelett"
 const DIENER_GESTALT := &"diener"
 const DIENER_STUFE := -2      ## Stufe gegenüber dem König
-const DIENER_HP := 3.0        ## Faktor auf die HP eines normalen Begleiters
-const DIENER_SCHADEN := 2.5   ## Faktor auf seinen Schaden
+const DIENER_HP := 3.5        ## Faktor auf die HP eines normalen Begleiters
+const DIENER_SCHADEN := 9.0   ## Faktor auf seinen Schaden: Von ihnen kommt mehr als die Hälfte des Schadens
 const STAND_JE_DIENER := 4
+## Seine Zauber und die Aufladung, gedämpft: Kein Treffer ohne Krit fällt einen vollen Tank.
+## Mit `schaden` aus der Tabelle steigen auch seine MP-Kosten: Ab 7 reicht sein Mana
+## für Lebensentzug nicht mehr, ab 8 zaubert er gar nicht.
+const ZAUBER_SCHADEN := {"Schattenlanze": 0.38, "Lebensentzug": 0.38}
+const AUFLADUNG_SCHADEN := 0.38
 
 var _gefallen := 0
 var _grund_gemeldet := false
+
+
+func skills(stufe: int) -> Array[Skill]:
+	return grund_skills(GrosseBosse.BOSSE[&"koenig"]["basis"], stufe, ZAUBER_SCHADEN)
+
+
+func schaden_faktor(angreifer: Combatant, _ziel: Combatant, _geplant: bool) -> float:
+	return AUFLADUNG_SCHADEN if angreifer == boss and kampf.aufladung_bricht_los else 1.0
 
 
 func mitkaempfer(_boss: Combatant, stufe: int, rng: RandomNumberGenerator) -> Array[Combatant]:
@@ -81,6 +94,14 @@ func sim_ziel(_held: Combatant) -> Combatant:
 		if ziel == null or diener.hp < ziel.hp:
 			ziel = diener
 	return ziel
+
+
+func sim_stand(_angreifer: Combatant, ziel: Combatant, menge: int) -> int:
+	return 0 if ziel == boss and sim_leiste_fest() else menge
+
+
+func sim_leiste_fest() -> bool:
+	return not _lebende_diener().is_empty()
 
 
 func _lebende_diener() -> Array[Combatant]:

@@ -13,7 +13,8 @@ func pruefe(t) -> void:
 	_test_schlagarm(t)
 	_test_provokation(t)
 	_test_aufladung(t)
-	_test_nachwachsen(t)
+	_test_wechsel(t)
+	_test_beide_zugleich(t)
 	_test_taumeln(t)
 	_test_kampfende(t)
 	_test_ein_held(t)
@@ -76,6 +77,7 @@ func _test_aufbau(t) -> void:
 	t.pruefe(boss.skills.size() >= 3, "der Körper hat seine Skills (%d)" % boss.skills.size())
 	for skill in boss.skills:
 		t.pruefe(not skill.hat(Enums.SkillModifier.AUFLADEN), "%s lädt nicht auf" % skill.display_name)
+	t.pruefe_abschwaechung(ID, Regel.SKILL_SCHADEN)
 
 
 func _test_schutz(t) -> void:
@@ -102,29 +104,42 @@ func _test_schutz(t) -> void:
 	t.pruefe(b.regel.schaden_faktor(held, schild, false) == 1.0
 		and b.regel.schaden_faktor(boss, held, false) == 1.0, "der Schutz gilt nur dem Körper")
 	# Anzeige: am Körper, nicht an den Armen.
-	boss.hp = boss.max_hp  # sonst wüchse der Arm beim Phasenwechsel nach
+	boss.hp = boss.max_hp
 	var stand := b.regel_anzeige(boss)
 	t.pruefe(stand.get("art") == &"schildarm" and stand.get("wert") == roundi((1.0 - Regel.SCHUTZ_FAKTOR) * 100.0),
 		"Anzeige am Körper: Schutz")
 	t.pruefe(b.regel_anzeige(schild).is_empty(), "an den Armen steht nichts")
 	_faellen(b, schild)
-	t.pruefe(b.regel_anzeige(boss).is_empty(), "ohne Schildarm steht kein Schutz mehr da")
-	_faellen(b, _arm(b, &"schlagarm"))
-	t.pruefe(b.regel_anzeige(boss).get("art") == &"schlagarm", "Anzeige am Körper: Schlagarm fehlt")
+	stand = b.regel_anzeige(boss)
+	t.pruefe(stand.get("art") == &"offen" and stand.get("wert") == Regel.OFFEN_STAND,
+		"ohne Schildarm steht dort, dass er doppelt Standfestigkeit verliert")
+	b.stand_senken(boss, boss.stand, b.players[0])
+	t.pruefe(b.regel_anzeige(boss).is_empty(), "gebrochen steht nichts mehr da")
 
 
 func _test_standfestigkeit(t) -> void:
 	var b: Battle = t.kampf(ID, t.helden(1))
 	var boss := b.enemies[0]
 	var held := b.players[0]
-	for gestalt in [&"schildarm", &"schlagarm"]:
-		var arm := _arm(b, gestalt)
-		var hp := arm.hp
+	var schild := _arm(b, &"schildarm")
+	b.basic_attack(held, boss)
+	t.pruefe(boss.stand == boss.stand_max, "mit Schildarm verliert der Körper keine Standfestigkeit")
+	for arm in [_arm(b, &"schlagarm"), schild]:
+		var hp: int = arm.hp
 		b.basic_attack(held, arm)
 		t.pruefe(arm.hp < hp and boss.stand == boss.stand_max and arm.stand_max == 0,
-			"Treffer auf %s nehmen keine Standfestigkeit" % arm.display_name)
+			"ein Treffer auf %s nimmt dem Körper keine" % arm.display_name)
+	schild.hp = 1
+	b.basic_attack(held, schild)
+	t.pruefe(not schild.is_alive() and boss.stand == boss.stand_max, "auch nicht der Treffer, der den Schildarm fällt")
 	b.basic_attack(held, boss)
-	t.pruefe(boss.stand == boss.stand_max - 1, "Treffer auf den Körper schon")
+	t.pruefe(boss.stand == boss.stand_max - Regel.OFFEN_STAND, "ohne Schildarm verliert er je Treffer %d" % Regel.OFFEN_STAND)
+	t.pruefe(b.regel.stand_verlust(held, boss, 2) == 2 * Regel.OFFEN_STAND, "mit einer Schwäche ebenso das Doppelte davon")
+	boss.stand = 1
+	b.basic_attack(held, boss)
+	t.pruefe(boss.stand == 0 and boss.taumel_bis == b.round_number + 1, "bei 0 ist er gebrochen")
+	b.basic_attack(b.enemies[2], held)
+	t.pruefe(boss.stand == 0, "Treffer der Gegner nehmen nichts")
 
 
 func _test_schlagarm(t) -> void:
@@ -172,48 +187,62 @@ func _test_aufladung(t) -> void:
 	for i in 2 * Battle.BOSS_CHARGE_COOLDOWN + 1:
 		t.runde(b)
 	t.pruefe(geladen.is_empty() and not schlag.is_alive(), "ohne Schlagarm lädt er nie auf")
-	# Phase 2: Der Arm wächst nach, damit kommt die Aufladung wieder.
-	boss.hp = roundi(boss.max_hp * 0.6)
-	b._check_battle_end()
+	# Fällt der Schildarm, wächst der Schlagarm nach und mit ihm kommt die Aufladung wieder.
+	_faellen(b, _arm(b, &"schildarm"))
+	t.runde(b)
 	t.pruefe(schlag.is_alive() and boss.charge_cooldown >= Regel.LADE_PAUSE, "nachgewachsen: erst nach einer Pause wieder")
 	runden = 0
 	while not boss.charge_active and runden < 10:
 		runden += 1
 		t.runde(b)
 	t.pruefe(boss.charge_active and runden >= Regel.LADE_PAUSE, "die Aufladung kommt nach %d Runden wieder" % runden)
+	var schaden: Array[float] = []
+	for faktor in [false, true]:
+		b.aufladung_bricht_los = faktor
+		schaden.append(b.regel.schaden_faktor(boss, b.players[0], false))
+	b.aufladung_bricht_los = false
+	t.pruefe(schaden[0] == 1.0 and schaden[1] == Regel.AUFLADUNG_SCHADEN, "nur die Aufladung ist abgeschwächt")
 
 
-func _test_nachwachsen(t) -> void:
+func _test_wechsel(t) -> void:
 	var b: Battle = t.kampf(ID, t.helden(4))
 	var boss := b.enemies[0]
 	var schild := _arm(b, &"schildarm")
 	var schlag := _arm(b, &"schlagarm")
 	t.runde(b)
+	_faellen(b, schlag)
+	for i in 3:
+		t.runde(b)
+	t.pruefe(not schlag.is_alive() and schild.is_alive(), "steht der andere noch, wächst ein gefallener Arm nicht nach")
+	schlag.armor_shred = 30
+	schlag.add_status(Enums.Status.BURN, -1, 500)
 	_faellen(b, schild)
+	t.pruefe(not schlag.is_alive(), "der andere wächst nicht sofort nach")
+	t.runde(b)
+	t.pruefe(schlag.hp == schlag.max_hp and not schild.is_alive(), "sondern am Rundenende, mit vollen HP")
+	t.pruefe(schlag.statuses.is_empty() and schlag.armor_shred == 0, "ohne die Leiden von vorher")
 	_faellen(b, schlag)
-	t.pruefe(not b.is_over and b.enemies.size() == 3, "ohne Arme geht der Kampf weiter")
 	t.runde(b)
-	t.runde(b)
-	t.pruefe(not schild.is_alive() and not schlag.is_alive(), "in derselben Phase wächst nichts nach")
-	schild.armor_shred = 30
-	schild.add_status(Enums.Status.BURN, -1, 500)
-	b._queue.append(schlag)  # in dieser Runde vor seinem Zug gefallen
-	boss.hp = roundi(boss.max_hp * 0.6)
-	b._check_battle_end()
-	t.pruefe(boss.boss_phase == 2 and schild.hp == roundi(schild.max_hp * Regel.NACHWACHSEN_HP)
-		and schlag.hp == roundi(schlag.max_hp * Regel.NACHWACHSEN_HP), "Phase 2: beide wachsen nach")
-	t.pruefe(schild.statuses.is_empty() and schild.armor_shred == 0, "ohne die Leiden von vorher")
-	t.pruefe(not b._queue.has(schlag), "nachgewachsen handelt er erst in der nächsten Runde")
-	t.pruefe(b.enemies.size() == 3, "Phase 2 ruft keine Begleiter")
-	# Phase 3 bei lebendem Schildarm: der bleibt, wie er ist.
-	t.runde(b)
-	schild.hp = roundi(schild.max_hp * 0.4)
-	var schild_hp := schild.hp
-	_faellen(b, schlag)
-	boss.hp = roundi(boss.max_hp * 0.3)
-	b._check_battle_end()
-	t.pruefe(boss.boss_phase == 3 and schild.hp == schild_hp, "ein lebender Arm bleibt beim Phasenwechsel unverändert")
-	t.pruefe(schlag.is_alive() and b.enemies.size() == 3, "Phase 3: der gefallene wächst nach")
+	t.pruefe(schild.hp == schild.max_hp and not schlag.is_alive(), "zurück geht es genauso")
+	# Phasen ändern an den Armen nichts und rufen niemanden.
+	for anteil in [0.6, 0.3]:
+		boss.hp = roundi(boss.max_hp * anteil)
+		b._check_battle_end()
+		t.runde(b)
+	t.pruefe(boss.boss_phase == 3 and b.enemies.size() == 3 and not schlag.is_alive(), "Phase 2 und 3: kein Begleiter, kein neuer Arm")
+
+
+func _test_beide_zugleich(t) -> void:
+	for zuerst in [&"schildarm", &"schlagarm"]:
+		var b: Battle = t.kampf(ID, t.helden(4))
+		var erster := _arm(b, zuerst)
+		var zweiter := _arm(b, &"schlagarm" if zuerst == &"schildarm" else &"schildarm")
+		t.runde(b)
+		_faellen(b, erster)
+		_faellen(b, zweiter)
+		t.pruefe(not b.is_over and b.enemies.size() == 3, "ohne Arme geht der Kampf weiter")
+		t.runde(b)
+		t.pruefe(erster.is_alive() and not zweiter.is_alive(), "fallen beide in einer Runde, kommt der erste wieder (%s)" % erster.display_name)
 
 
 func _test_taumeln(t) -> void:
@@ -251,20 +280,27 @@ func _test_sim(t) -> void:
 	var held := b.players[0]
 	var schild := _arm(b, &"schildarm")
 	var schlag := _arm(b, &"schlagarm")
-	t.pruefe(b.regel.sim_ziel(held) == schild, "Sim: zuerst der Schildarm")
+	t.pruefe(b.regel.sim_ziel(held) == schild and b.regel.sim_leiste_fest(), "Sim: mit vollen HP zuerst der Schildarm")
 	_faellen(b, schild)
-	t.pruefe(b.regel.sim_ziel(held) == schlag, "Sim: dann der Schlagarm")
-	boss.hp = roundi(boss.max_hp * (Regel.PHASEN_GRENZEN[0] + 0.5 * Regel.SIM_PHASE_NAH))
-	t.pruefe(b.regel.sim_ziel(held) == boss, "Sim: kurz vor der Phase der Körper")
-	boss.hp = boss.max_hp
+	t.pruefe(b.regel.sim_ziel(held) == boss and not b.regel.sim_leiste_fest(), "Sim: dann der offene Körper")
+	for wer in b.players:
+		wer.hp = maxi(1, roundi(wer.max_hp * (Regel.SIM_SICHER_HP - 0.1)))
+	t.pruefe(b.regel.sim_ziel(held) == schlag, "Sim: mit wenig HP der Schlagarm")
 	_faellen(b, schlag)
-	t.pruefe(b.regel.sim_ziel(held) == boss, "Sim: ohne Arme der Körper")
+	t.runde(b, func(wer: Combatant) -> void: b.defend(wer))
+	t.pruefe(schild.is_alive() and not schlag.is_alive(), "der Schildarm ist wieder da")
+	for wer in b.players:
+		wer.hp = maxi(1, roundi(wer.max_hp * (Regel.SIM_SICHER_HP - 0.1)))
+	t.pruefe(b.regel.sim_ziel(held) == boss, "Sim: ohne Schlagarm der Körper, bis die HP wieder reichen")
+	boss.stand = 0
+	t.pruefe(b.regel.sim_ziel(held) == schild, "Sim: nach dem Bruch der Schildarm")
 	t.pruefe(not b.regel.sim_zurueckhalten(held), "Sim: niemand hält sich zurück")
 
 	var c: Battle = t.kampf(ID, t.helden(4))
 	c.stand_senken(c.enemies[0], c.enemies[0].stand, c.players[0])
+	_faellen(c, _arm(c, &"schildarm"))
 	var ziele: Array[Combatant] = []
 	t.runde(c, func(wer: Combatant) -> void:
 		ziele.append(c.regel.sim_ziel(wer))
 		c.defend(wer))
-	t.pruefe(ziele.size() == 4 and ziele.count(c.enemies[0]) == 4, "Sim: im Taumeln alle auf den Körper")
+	t.pruefe(ziele.size() == 4 and ziele.count(c.enemies[0]) == 4, "Sim: im Taumeln alle auf den offenen Körper")

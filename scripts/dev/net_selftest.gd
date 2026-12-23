@@ -1536,6 +1536,7 @@ func _test_kaputte_nachrichten() -> void:
 		"guest_contact": {"enemy": 1, "floor": 3},
 		"guest_mimic": {"id": 1, "floor": 3},
 		"cmd_pick": {"kind": "attack", "target": 1, "skill": 0, "item": ""},
+		"cmd_vorschau": {"skill": 0},
 	}
 	var anzahl := 0
 	for art: String in an_host:

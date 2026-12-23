@@ -78,6 +78,27 @@ func kampf(id: StringName, party: Array[Combatant] = helden()) -> Battle:
 	return b
 
 
+## Genau diese Skills des Bosses sind schwächer als im Grundtyp, um diesen Faktor.
+## Ein Schreibfehler im Namen fiele sonst nicht auf.
+func pruefe_abschwaechung(id: StringName, schwaecher: Dictionary) -> void:
+	var basis: StringName = GrosseBosse.BOSSE[id]["basis"]
+	var stufe := HauptDungeon.stufe(int(GrosseBosse.BOSSE[id]["ebene"]))
+	var normal := {}
+	for skill: Skill in EnemyLibrary.get_archetype(basis).skill_pool + EnemyLibrary.kombos_fuer(basis, stufe):
+		normal[String(skill.get_meta(&"fx_id", ""))] = skill.schaden_faktor()
+	var gefunden: Array[String] = []
+	var falsch: Array[String] = []
+	for skill in GrosseBosse.regel_fuer(id).skills(stufe):
+		var name := String(skill.get_meta(&"fx_id", ""))
+		var soll: float = normal[name] * float(schwaecher.get(name, 1.0))
+		if schwaecher.has(name):
+			gefunden.append(name)
+		if absf(skill.schaden_faktor() - soll) > 0.001:
+			falsch.append(name)
+	pruefe(gefunden.size() == schwaecher.size() and falsch.is_empty(),
+		"%s: abgeschwächt sind genau %s (falsch: %s)" % [id, gefunden, falsch])
+
+
 ## Spielt eine Runde: Helden rufen befehl(held) auf (ohne: verteidigen),
 ## Gegner handeln selbst. Danach steht die nächste Befehlsphase an.
 func runde(b: Battle, befehl := Callable()) -> void:
@@ -205,7 +226,8 @@ func _test_haken() -> void:
 
 
 ## Ganzer Kampf bis zum Ende, ohne Laufzeitfehler: Helden greifen das erste
-## lebende Ziel an, der Boss verliert dazu je Runde ein Zwölftel seiner HP.
+## lebende Ziel an und folgen dabei der Regel wie im Balance-Sim. Der Boss
+## verliert dazu je Runde ein Zwölftel seiner HP.
 func _test_voller_kampf(id: StringName) -> void:
 	for anzahl in [1, 4]:
 		var b := kampf(id, helden(anzahl))
@@ -217,13 +239,16 @@ func _test_voller_kampf(id: StringName) -> void:
 				var ziele := b._living(b.enemies)
 				if ziele.is_empty():
 					return
-				b.basic_attack(wer, ziele[0]))
+				if b.regel.sim_zurueckhalten(wer):
+					b.defend(wer)
+					return
+				var ziel := b.regel.sim_ziel(wer)
+				b.basic_attack(wer, ziel if ziel != null else ziele[0]))
 			for g in b.enemies.duplicate():
 				if not b.is_over and g.is_alive():
 					@warning_ignore("integer_division")
 					g.take_damage(maxi(1, g.max_hp / 12))
-		# Allein darf man verlieren (das Irrlicht springt dann nicht weiter), der
-		# Kampf muss aber zu einem Ende kommen.
+		# Allein darf man verlieren, der Kampf muss aber zu einem Ende kommen.
 		pruefe(b.is_over and (anzahl == 1 or not boss.is_alive()),
 			"%s: Kampf mit %d Helden endet (Runde %d, %s)" % [id, anzahl, runden,
 			"Niederlage" if boss.is_alive() else "Sieg"])

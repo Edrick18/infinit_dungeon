@@ -6,6 +6,9 @@ const Koenig := preload("res://scripts/combat/bossregeln/koenig.gd")
 
 
 func pruefe(t) -> void:
+	t.pruefe_abschwaechung(&"koenig", Koenig.ZAUBER_SCHADEN)
+	_test_aufladung(t)
+	_test_mana(t)
 	_test_aufbau(t)
 	_test_treffer(t)
 	_test_diener_fallen(t)
@@ -242,3 +245,21 @@ func _test_sim(t) -> void:
 		var ziele: Array[Combatant] = []
 		t.runde(b, func(wer: Combatant) -> void: ziele.append(b.regel.sim_ziel(wer)))
 		t.pruefe(ziele.size() == anzahl and ziele.count(boss) == anzahl, "im Taumeln schlagen alle auf den König")
+
+
+func _test_aufladung(t) -> void:
+	var b: Battle = t.kampf(&"koenig", t.helden(1))
+	t.pruefe(b.regel.schaden_faktor(b.enemies[0], b.players[0], false) == 1.0, "seine Angriffe sonst wie immer")
+	b.aufladung_bricht_los = true
+	t.pruefe(b.regel.schaden_faktor(b.enemies[0], b.players[0], false) == Koenig.AUFLADUNG_SCHADEN
+		and b.regel.schaden_faktor(b.players[0], b.enemies[0], false) == 1.0, "nur die Aufladung ist schwächer")
+
+
+## Seine MP-Kosten wachsen mit dem Schaden aus der Tabelle, sein Mana nicht.
+func _test_mana(t) -> void:
+	var b: Battle = t.kampf(&"koenig", t.helden(1))
+	var boss := b.enemies[0]
+	for skill in boss.skills:
+		if Koenig.ZAUBER_SCHADEN.has(String(skill.get_meta(&"fx_id", ""))):
+			var kosten := skill.get_mp_cost(boss)
+			t.pruefe(kosten <= boss.max_mp, "%s: das Mana reicht (%d von %d)" % [skill.display_name, kosten, boss.max_mp])

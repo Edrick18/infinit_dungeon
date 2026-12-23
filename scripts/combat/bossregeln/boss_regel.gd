@@ -104,6 +104,17 @@ func rundenende() -> void:
 	pass
 
 
+## Ein Kämpfer hat sich gerade konzentriert.
+func konzentriert(_wer: Combatant) -> void:
+	pass
+
+
+## Auf wen dieser Gegner mit Einzelangriffen losgeht, null = wie üblich.
+## Provozieren geht vor, Flächen treffen weiter alle.
+func bevorzugtes_ziel(_angreifer: Combatant, _ziele: Array[Combatant]) -> Combatant:
+	return null
+
+
 ## Darf der Gegner diesen Helden angreifen (verschluckt)?
 func angreifbar(_held: Combatant) -> bool:
 	return true
@@ -125,3 +136,80 @@ func sim_ziel(_held: Combatant) -> Combatant:
 ## (heilen, konzentrieren, verteidigen)?
 func sim_zurueckhalten(_held: Combatant) -> bool:
 	return false
+
+
+## Für den Balance-Sim: Soll dieser Held sich gerade nicht konzentrieren, auch
+## wenn die Party sonst für das Taumeln sammelt?
+func sim_nicht_konzentrieren(_held: Combatant) -> bool:
+	return false
+
+
+## Für den Balance-Sim: Soll dieser Held jetzt angreifen, auch wenn er sonst
+## heilen, stärken, trinken oder verteidigen würde?
+func sim_zuschlagen(_held: Combatant) -> bool:
+	return false
+
+
+## Für den Balance-Sim: Soll dieser Held auch keine Schwächung auf den Boss
+## legen, weil ihr Treffer Standfestigkeit nimmt?
+func sim_schonen(_held: Combatant) -> bool:
+	return false
+
+
+## Für den Balance-Sim: Jetzt alles auf den Bruch, statt zu stärken?
+func sim_brechen(_held: Combatant) -> bool:
+	return false
+
+
+## Für den Balance-Sim: Was stand_verlust ergäbe, nur gezählt. Eine Regel, die dort
+## etwas mitschreibt oder meldet, braucht hier eine eigene Fassung ohne das.
+func sim_stand(angreifer: Combatant, ziel: Combatant, menge: int) -> int:
+	return stand_verlust(angreifer, ziel, menge)
+
+
+## Für den Balance-Sim: Nehmen Treffer dem Boss gerade keine Standfestigkeit?
+func sim_leiste_fest() -> bool:
+	return false
+
+
+## Für den Balance-Sim: Der Boss lädt auf. true = dieser Held handelt normal
+## weiter (die Regel weiß einen Weg, die Aufladung zu beenden), false = verteidigen.
+func sim_gegen_aufladung(_held: Combatant) -> bool:
+	return false
+
+
+## Für den Balance-Sim: sim_ziel geht jetzt vor Konzentrieren.
+func sim_dringend(_held: Combatant) -> bool:
+	return false
+
+
+## Für den Balance-Sim: Soll dieser Held jetzt keinen Flächen-Skill nehmen?
+func sim_ohne_flaeche(_held: Combatant) -> bool:
+	return false
+
+
+## Skills eines Grundtyps wie im Gegner-Lexikon, einzelne davon schwächer:
+## {Name (fx_id): Faktor auf den Schaden}. Immer eigene Kopien, die Vorlagen
+## teilen sich alle Kämpfe.
+static func grund_skills(basis: StringName, stufe: int, schwaecher: Dictionary) -> Array[Skill]:
+	var eigene: Array[Skill] = []
+	var archetyp := EnemyLibrary.get_archetype(basis)
+	if archetyp != null:
+		eigene.append_array(archetyp.skill_pool)
+	eigene.append_array(EnemyLibrary.kombos_fuer(basis, stufe))
+	for i in eigene.size():
+		var name := String(eigene[i].get_meta(&"fx_id", ""))
+		if schwaecher.has(name):
+			eigene[i] = _abgeschwaecht(eigene[i], float(schwaecher[name]))
+	return eigene
+
+
+static func _abgeschwaecht(vorlage: Skill, faktor: float) -> Skill:
+	var skill := Skill.new()
+	skill.display_name = vorlage.display_name
+	skill.set_meta(&"fx_id", vorlage.get_meta(&"fx_id", ""))
+	skill.blocks.assign(vorlage.blocks)
+	var quelle: SkillBlock = vorlage.blocks[0].duplicate()
+	quelle.schaden_faktor *= faktor
+	skill.blocks[0] = quelle
+	return skill
