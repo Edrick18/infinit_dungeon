@@ -330,7 +330,7 @@ func _ready() -> void:
 		_show_completion()
 	# Nach dem Abschlussfenster und dessen Start-Fokus: sonst sperrte es die
 	# Knöpfe des Taschen-Fensters bzw. griffe nach einem gesperrten Knopf.
-	_taschen_pruefen.call_deferred()
+	_boss_wahl_pruefen.call_deferred()
 
 
 func _process(delta: float) -> void:
@@ -579,9 +579,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			# Im Rastlager steht die Rückkehr in die Stadt schon als Knopf da
 			# (der letzte), nach einer Portal-Karte die auf die Haupt-Ebene: Esc
 			# wählt ihn vor, E bestätigt.
-			var knoepfe := _abschluss.find_children("*", "Button", true, false)
-			if not knoepfe.is_empty():
-				(knoepfe.back() as Button).grab_focus()
+			_abschluss_zurueck_vorwaehlen()
 		elif not _entering_battle and not is_instance_valid(_taschen_fenster) and Net.abstimmung.is_empty():
 			# Verlassen beendet den Lauf (in einer Portal-Karte nur diese): erst
 			# nachfragen. Taschen-Fenster und eine laufende Abstimmung wollen
@@ -624,6 +622,7 @@ func _abwesend_melden(grund: String) -> void:
 
 func _fenster_vor_der_welt() -> bool:
 	return (is_instance_valid(_taschen_fenster) and not _taschen_fenster.is_queued_for_deletion()) \
+		or BossWahlFenster.offenes(self) != null \
 		or HaendlerFenster.ist_offen(_haendler_fenster) or RaststaetteFenster.ist_offen(_raststaette_fenster) \
 		or FeldFenster.ist_offen(_feld_fenster) \
 		or hinweis_offen() or verlassen_offen() or treppe_offen() or brunnen_offen() or portal_offen()
@@ -1420,7 +1419,8 @@ func _haendler_schluessel(event: Dictionary) -> String:
 	return str(_floor_id(event["id"]))
 
 
-## Fahrender Händler: Fenster mit seinen Angeboten (je eines einmal).
+## Fahrender Händler: Fenster mit seinen Angeboten (je eines einmal) und seinen
+## Waren gegen Gold (höchstens eine). Er zieht weiter, wenn nichts mehr zu holen ist.
 func _haendler_oeffnen(event: Dictionary) -> void:
 	if HaendlerFenster.ist_offen(_haendler_fenster):
 		return
@@ -1430,14 +1430,19 @@ func _haendler_oeffnen(event: Dictionary) -> void:
 	var schluessel := _haendler_schluessel(event)
 	if not alle.has(schluessel):
 		alle[schluessel] = []
-	var angebote := DungeonEreignisse.angebote(card, floor_index, int(event["id"]))
-	_haendler_fenster = HaendlerFenster.oeffnen(self, angebote, alle[schluessel], func(alles_getauscht: bool) -> void:
+	var genutzt: Array = alle[schluessel]
+	var gekauft_vorher := DungeonEreignisse.gekauft(genutzt)
+	var waren := DungeonEreignisse.waren(card, floor_index, int(event["id"]), int(GameState.current_run.get("run_seed", 0)))
+	_haendler_fenster = HaendlerFenster.oeffnen(self, DungeonEreignisse.angebote(card, floor_index, int(event["id"])),
+			waren, genutzt, func(ausverkauft: bool) -> void:
 		_haendler_fenster = null
-		if alles_getauscht and event in _events:
+		if ausverkauft and event in _events:
 			_consume_event(event)
 			_ereignis_nah = {}
 			_show_message(Loc.pick("Der Händler zieht weiter.", "The merchant moves on."))
-		GameState.save_game())
+		GameState.save_game()
+		if DungeonEreignisse.gekauft(genutzt) != gekauft_vorher:
+			_taschen_pruefen())  # passte das Teil nicht hinein, wartet es
 
 
 ## Raststätte: Fenster mit ihren Funktionen (Brauen, Umpacken). Sie bleibt
@@ -2745,6 +2750,13 @@ func _taschen_pruefen() -> void:
 		TaschenVoll.inventar_oeffnen(get_tree(), DUNGEON_SCENE_PATH))
 
 
+## Offene Wahl nach einem ersten Sieg (BossWahlFenster), danach die Taschen: Das
+## gewählte Teil kann sie füllen. Eine laufende Abstimmung geht vor.
+func _boss_wahl_pruefen() -> void:
+	if not Net.abstimmung.is_empty() or BossWahlFenster.pruefen(self, _taschen_pruefen) == null:
+		_taschen_pruefen()
+
+
 # --- Co-op: Bereit-Abstimmung ----------------------------------------------------
 
 const ABSTIMMUNGS_TITEL := {
@@ -2778,6 +2790,7 @@ func _abstimmung_anzeigen(daten: Dictionary) -> void:
 	if daten.is_empty() or ich not in daten.get("teilnehmer", []):
 		return
 	FeldFenster.schliessen(_feld_fenster)  # die Abstimmung braucht die Tastatur
+	BossWahlFenster.schliessen(self)
 	_portal_schliessen()
 	var titel: Array = ABSTIMMUNGS_TITEL.get(String(daten.get("art", "")), ["?", "?"])
 	var tafel := PanelContainer.new()
@@ -2844,10 +2857,23 @@ func _abstimmung_grund(grund: String) -> String:
 	return ""
 
 
+## Fokus auf die Rückkehr, den letzten Knopf von Rastlager oder Portal-Abschluss.
+func _abschluss_zurueck_vorwaehlen() -> void:
+	var knoepfe := _abschluss.find_children("*", "Button", true, false)
+	if not knoepfe.is_empty():
+		(knoepfe.back() as Button).grab_focus()
+
+
 func _abstimmung_ende(daten: Dictionary) -> void:
 	_abstimmung_anzeigen({})
 	var ich := Net.my_hero_name()
-	if ich not in daten.get("teilnehmer", []):
+	var dabei: bool = ich in daten.get("teilnehmer", [])
+	if not bool(daten.get("ok", false)):
+		# Den Fokus hatte die Abstimmung nur bei ihren Teilnehmern.
+		if is_instance_valid(_abschluss) and (dabei or get_viewport().gui_get_focus_owner() == null):
+			_abschluss_zurueck_vorwaehlen()
+		BossWahlFenster.pruefen(self, _taschen_pruefen)  # sonst folgt eine Szene, die selbst prüft
+	if not dabei:
 		return
 	if not bool(daten.get("ok", false)):
 		var grund := _abstimmung_grund(String(daten.get("grund", "")))

@@ -24,7 +24,7 @@ extends BossRegel
 ## Gewertet wird erst nach dem ganzen Zug: Vorher steht nicht fest, ob ein
 ## Angriff mit mehreren Treffern unter der Grenze bleibt. Nur ein Echo zählt für sich.
 
-const GRENZE := 0.005        ## Anteil seiner Max-HP je Angriff, wenn die Party auf seinem Level ist
+const GRENZE := 0.0035       ## Anteil seiner Max-HP je Angriff, wenn die Party auf seinem Level ist
 const GRENZE_JE_LEVEL := 0.06  ## … und so viel mehr (Anteil davon) je Level darüber: Leveln soll helfen
 const GRENZE_MIN := 0.5      ## unter seinem Level sinkt sie höchstens auf diesen Anteil
 const GRENZE_STUFE := 50     ## gerundet auf diese Schrittweite, damit sie sich leicht vergleicht

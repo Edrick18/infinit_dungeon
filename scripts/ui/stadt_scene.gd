@@ -106,6 +106,17 @@ func _ready() -> void:
 		UiTheme.show_hint(self, Loc.pick("Willkommen in Mapbound Depths!",
 			"Welcome to Mapbound Depths!"), willkommen_text())
 	_lade_hinweis_zeigen()
+	_boss_wahl_pruefen()
+
+
+## Offene Wahl nach einem ersten Sieg (BossWahlFenster), hinter einem Hinweis
+## erst, wenn der geschlossen ist.
+func _boss_wahl_pruefen() -> void:
+	var hinweis := _hinweis()
+	if hinweis != null:
+		hinweis.tree_exited.connect(_boss_wahl_pruefen, CONNECT_DEFERRED)
+	else:
+		BossWahlFenster.pruefen(self)
 
 
 static func willkommen_text() -> String:
@@ -692,10 +703,11 @@ func _wechseln(pfad: String, von: StringName) -> void:
 
 # --- Fenster: Wahl und Stadt-Menü ------------------------------------------------
 
-## Hält den Helden an: eigenes Fenster (Wahl, Stadt-Menü) oder ein Hinweis
-## (Willkommen, Laden — UiTheme.show_hint), solange er offen ist.
+## Hält den Helden an: eigenes Fenster (Wahl, Stadt-Menü), ein Hinweis
+## (Willkommen, Laden — UiTheme.show_hint) oder die Wahl nach einem ersten Sieg,
+## solange es offen ist.
 func fenster_offen() -> bool:
-	return eigenes_fenster_offen() or hinweis_offen()
+	return eigenes_fenster_offen() or hinweis_offen() or BossWahlFenster.offenes(self) != null
 
 
 ## Nur das eigene Fenster (Wahl, Stadt-Menü), ohne Hinweise.
@@ -705,11 +717,15 @@ func eigenes_fenster_offen() -> bool:
 
 ## Offener Hinweis (UiTheme.show_hint hängt eine eigene Ebene an die Szene).
 func hinweis_offen() -> bool:
+	return _hinweis() != null
+
+
+func _hinweis() -> CanvasLayer:
 	for kind in get_children():
 		if kind is CanvasLayer and kind != _fenster_lage and not kind.is_queued_for_deletion() \
 				and (kind as CanvasLayer).layer == UiTheme.HINWEIS_EBENE:
-			return true
-	return false
+			return kind
+	return null
 
 
 func _esc() -> void:

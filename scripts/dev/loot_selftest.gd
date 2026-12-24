@@ -19,8 +19,10 @@ func _init() -> void:
 	_test_boss_beute()
 	_test_funde_deckel()
 	_test_boss_mindestbeute()
+	_test_boss_gold()
 	_test_boss_lohn()
 	_test_wandel_teil()
+	_test_boss_wahl()
 	_test_lexikon_funde()
 	failures += waechter.fehler_melden()
 	if failures == 0:
@@ -515,6 +517,96 @@ func _lohn(ebene: int, id: int, boss: bool, wuerfe: int) -> Array[float]:
 	return [gold / wuerfe, float(LootGenerator.xp_fuer(gegner, boss, []))]
 
 
+## Mittleres Gold eines Boss-Körpers allein, ohne Glück und Serie.
+func _boss_koerper_gold(boss: Combatant, stufe: int, gross: bool, serie := 1.0) -> float:
+	var wurf := _rng(99)
+	var gold := 0.0
+	for i in 400:
+		gold += int(LootGenerator.roll_battle_loot([boss] as Array[Combatant], stufe, true, wurf, 0, false, serie, gross)["gold"])
+	return gold / 400.0
+
+
+## Boss-Gold vor der Regel „2 bzw. 3 Kämpfe“ (bis Stufe 7 der Ausgleich der Gruppen,
+## darüber auslaufend auf 1; das Doppelte jedes Bosskampfs), Mittelwert.
+func _boss_gold_frueher(boss: Combatant, stufe: int) -> float:
+	var betrag := LootGenerator._gold_grundwert(stufe)
+	var voll := DungeonGenerator.beute_faktor(mini(stufe, 7)) * LootGenerator._gold_grundwert(mini(stufe, 7))
+	return 2.0 * boss.loot_mult * maxf(betrag, voll)
+
+
+## Gold in normalen Kämpfen bemessen: 2 je Boss, 3 je großer Boss, auf jeder Tiefe.
+## Der eigene Beutefaktor zählt darin nicht noch einmal, Echo und Serie schon.
+func _test_boss_gold() -> void:
+	print("Boss-Gold in normalen Kämpfen:")
+	var daneben: Array[String] = []
+	var weniger: Array[String] = []
+	var grund_verschieden := {}
+	for ebene in range(2, 300, 3):
+		var karte := HauptDungeon.karte_fuer(ebene)
+		var stufe := DungeonGenerator.gegner_stufe(karte, ebene)
+		var gross := DungeonGenerator.ist_grosser_boss(ebene)
+		var boss := EnemyFactory.make_encounter(karte, _rng(EnemyFactory.encounter_seed(karte, ebene, -1)), true, ebene)[0]
+		grund_verschieden[snappedf(boss.beute_grund, 0.01)] = true
+		var rest := boss.loot_mult / boss.beute_grund  # Sonderregel, Rarität, „Gefährlich“ der Ebene
+		var kaempfe := _boss_koerper_gold(boss, stufe, gross) / LootGenerator.kampf_gold(stufe) / rest
+		if absf(kaempfe - (3.0 if gross else 2.0)) > 0.1:
+			daneben.append("Ebene %d: %.2f" % [ebene + 1, kaempfe])
+		if ebene < 15 and _boss_koerper_gold(boss, stufe, gross) < _boss_gold_frueher(boss, stufe):
+			weniger.append("Ebene %d" % (ebene + 1))
+	_check(daneben.is_empty(), "Ebene 3 bis 300: 2 Kämpfe je Boss, 3 je großer Boss%s" % ("" if daneben.is_empty() else " — " + ", ".join(daneben)))
+	_check(grund_verschieden.size() >= 5, "bei verschiedenen eigenen Beutefaktoren (%d)" % grund_verschieden.size())
+	# Portal-Karten der Ebenen 4 bis 15: Ihre Bosse tragen Merkmale der Karte.
+	var portale := 0
+	for lauf in 60:
+		for ebene in [3, 6, 9, 12, 13]:
+			var karte := PortalKarte.fuer_portal(lauf * 71 + 5, ebene)
+			var stufe := DungeonGenerator.gegner_stufe(karte, karte.portal_ebenen)
+			var boss := EnemyFactory.make_encounter(karte, _rng(lauf), true, karte.portal_ebenen)[0]
+			var jetzt := LootGenerator._gold_grundwert(stufe) * boss.loot_mult / boss.beute_grund \
+				* LootGenerator.boss_gold_faktor(stufe, false, boss.beute_grund)
+			portale += 1
+			if jetzt < _boss_gold_frueher(boss, stufe) - 0.01:
+				weniger.append("Portal %d/%d" % [lauf, ebene + 1])
+	_check(weniger.is_empty(), "Ebene 1 bis 15 und %d ihrer Portal-Bosse: keiner zahlt weniger als vorher%s"
+		% [portale, "" if weniger.is_empty() else " — " + ", ".join(weniger)])
+	# Echo und Serie wirken auf das ganze Boss-Gold, der eigene Faktor nicht.
+	var karte := HauptDungeon.karte_fuer(29)
+	var stufe := DungeonGenerator.gegner_stufe(karte, 29)
+	var ohne := EnemyFactory.make_encounter(karte, _rng(3), true, 29)[0]
+	karte.legendary = true
+	karte.times_completed = DungeonCard.LEGACY_BELOHNUNG_DECKEL
+	var mit := EnemyFactory.make_encounter(karte, _rng(3), true, 29)[0]
+	var basis := _boss_koerper_gold(ohne, stufe, true)
+	_check(is_equal_approx(ohne.beute_grund, mit.beute_grund)
+		and absf(_boss_koerper_gold(mit, stufe, true) / basis - karte.legacy_beute_faktor()) < 0.02,
+		"Echo mit %d Siegen: Gold ×%.2f" % [karte.times_completed, _boss_koerper_gold(mit, stufe, true) / basis])
+	_check(absf(_boss_koerper_gold(ohne, stufe, true, 1.5) / basis - 1.5) < 0.02, "Serie ×1,5 wirkt auch auf den Boss")
+	var schwach := _feind(20)
+	schwach.ist_bossgegner = true
+	schwach.loot_mult = 1.5
+	schwach.beute_grund = 1.5
+	var stark := _feind(20)
+	stark.ist_bossgegner = true
+	stark.loot_mult = 6.0
+	stark.beute_grund = 6.0
+	_check(absf(_boss_koerper_gold(schwach, 20, false) / _boss_koerper_gold(stark, 20, false) - 1.0) < 0.03,
+		"Merkmale und „großer Boss“ (loot_mult 1,5 oder 6) ändern das Gold nicht")
+	var material := [0, 0]
+	for i in 60:
+		material[0] += (LootGenerator.roll_battle_loot([schwach] as Array[Combatant], 20, true, _rng(i))["materials"] as Array).size()
+		material[1] += (LootGenerator.roll_battle_loot([stark] as Array[Combatant], 20, true, _rng(i))["materials"] as Array).size()
+	_check(material[1] > material[0] + 60, "die Chance auf Material und Funde hängt weiter daran (%d gegen %d)" % [material[0], material[1]])
+	# Begleiter zahlen wie immer: doppeltes Gold des Bosskampfs, kein Ausgleich.
+	var begleiter := _feind(20)
+	var allein := _boss_koerper_gold(schwach, 20, false)
+	var wurf := _rng(99)
+	var summe := 0.0
+	for i in 400:
+		summe += int(LootGenerator.roll_battle_loot([schwach, begleiter] as Array[Combatant], 20, true, wurf)["gold"])
+	_check(absf((summe / 400.0 - allein) / (2.0 * LootGenerator._gold_grundwert(20)) - 1.0) < 0.1,
+		"Begleiter zahlen ×2 ohne Ausgleich wie bisher (%d)" % roundi(summe / 400.0 - allein))
+
+
 ## Der Boss zahlt mehr als die normalen Gruppen der zwei Ebenen vor ihm.
 func _test_boss_lohn() -> void:
 	print("Boss-Lohn:")
@@ -523,11 +615,13 @@ func _test_boss_lohn() -> void:
 	for stufe in range(1, 121):
 		var jetzt := [LootGenerator._gold_grundwert(stufe) * LootGenerator.boss_gold_faktor(stufe),
 			LootGenerator._xp_grundwert(stufe) * LootGenerator.boss_xp_faktor(stufe)]
-		steigt = steigt and jetzt[0] >= davor[0] - 0.01 and jetzt[1] >= davor[1] - 0.01
+		# Das Gold folgt dem normalen Kampf: Eine Größenstufe mehr (Stufe 10) gibt je
+		# Gruppe rund 1 % weniger, dafür zwei Gruppen mehr.
+		steigt = steigt and jetzt[0] >= davor[0] * 0.98 and jetzt[1] >= davor[1] - 0.01
 		davor = jetzt
-	_check(steigt, "Gold und XP fallen auf keiner höheren Stufe, auch nicht mit Echo")
-	_check(is_equal_approx(LootGenerator.boss_gold_faktor(40), 1.0) and is_equal_approx(LootGenerator.boss_xp_faktor(40), 1.0),
-		"weit unten kein Zuschlag mehr")
+	_check(steigt, "je Stufe fällt das Gold höchstens um 2 %, die XP nie, auch nicht mit Echo")
+	_check(is_equal_approx(LootGenerator.boss_xp_faktor(7), DungeonGenerator.beute_faktor(7))
+		and is_equal_approx(LootGenerator.boss_xp_faktor(40), 1.0), "XP: bis Stufe 7 der Ausgleich der Gruppen, weit unten kein Zuschlag")
 	var e12: Array[float] = []
 	for ebene in [2, 5, 8, 11, 14, 17]:
 		var boss := _lohn(ebene, -1, true, 300)
@@ -603,6 +697,76 @@ func _test_wandel_teil() -> void:
 	for i in 1500:
 		normal = normal or LootGenerator.roll_item(7, _rng(i)).affixes.any(func(a: Affix) -> bool: return a.ist_wandel())
 	_check(not normal, "gewöhnliche Funde auf Stufe 7 tragen weiter keinen Wandel")
+
+
+## Die drei Angebote nach einem ersten Sieg (BossWahl): seltenes Teil mit Boss-Affix
+## dieses Bosses, Rune, Bündel der passenden Stufe.
+func _test_boss_wahl() -> void:
+	print("Wahl beim ersten Sieg:")
+	var party := TestContent.make_party()
+	# Teil: jeder Boss-Grundtyp, jede Basis, die herauskommen kann.
+	var form_ok := true
+	var brauchbar := true
+	var bosse := {}
+	for eintrag in ItemLibrary.BOSS_AFFIXE:
+		bosse[eintrag[1]] = true
+	var basen := {}
+	for boss: StringName in bosse:
+		for i in 60:
+			var teil := LootGenerator.boss_teil(23, boss, party, _rng(i))
+			var eigene := teil.affixes.filter(func(a: Affix) -> bool: return a.boss_id != &"")
+			form_ok = form_ok and teil.rarity == Enums.Rarity.RARE and teil.item_level == 23 and not teil.gemacht \
+				and eigene.size() == 1 and (eigene[0] as Affix).boss_id == boss \
+				and ((eigene[0] as Affix).allowed_slots.is_empty() or teil.base.slot in (eigene[0] as Affix).allowed_slots) \
+				and teil.affixes.size() == LootGenerator.AFFIX_COUNT[Enums.Rarity.RARE] + 1 \
+				and teil.affix_rolls.size() == teil.affixes.size()
+			basen[teil.base.id] = true
+			brauchbar = brauchbar and (teil.base.slot in [Enums.EquipSlot.RING_1, Enums.EquipSlot.AMULET]
+				or party.any(func(held: Combatant) -> bool: return held.equipment.values().any(
+					func(t: ItemInstance) -> bool: return t != null and t.base.id == teil.base.id)))
+	_check(bosse.size() >= 10 and form_ok, "Teil: selten, Stufe des Bosses, zwei Affixe und genau einer aus dem Pool von %d Bossen" % bosse.size())
+	_check(brauchbar and basen.size() > 4, "Teil: Schmuck oder etwas, das ein Held der Party trägt (%d Arten)" % basen.size())
+	_check(LootGenerator.boss_teil(5, &"baer", [] as Array[Combatant], _rng(1)).base.slot in [Enums.EquipSlot.RING_1, Enums.EquipSlot.AMULET],
+		"ohne Helden: Schmuck")
+	# Angebote der ersten 60 Boss-Ebenen.
+	var angebote_ok := true
+	var stufen_ok := true
+	for nummer in range(1, 61):
+		var ebene := nummer * DungeonGenerator.BOSS_ALLE - 1
+		var karte := HauptDungeon.karte_fuer(ebene)
+		var stufe := DungeonGenerator.gegner_stufe(karte, ebene)
+		var wahl := BossWahl.angebote(ebene, party, _rng(nummer))
+		var teil: ItemInstance = wahl["teil"]
+		angebote_ok = angebote_ok and BossWahl.ANGEBOTE.all(func(was: StringName) -> bool: return BossWahl.hat(wahl, was)) \
+			and int(wahl["ebene"]) == ebene and wahl["boss"] == HauptDungeon.boss_figur_id(ebene) and teil.item_level == stufe \
+			and teil.affixes.any(func(a: Affix) -> bool: return a.boss_id == BossBeute.pool_boss(wahl["boss"]))
+		var tief := ebene + 1 >= 45
+		var buendel: Dictionary = wahl["buendel"]
+		stufen_ok = stufen_ok and wahl["rune"] == (&"rune_episch" if tief else &"rune_selten") and buendel.size() == 4 \
+			and int(buendel.get(Smith.splitter_id(Smith.splitter_stufe(stufe)), 0)) == int(Smith.SPLITTER_KOSTEN[
+				Enums.Rarity.EPIC if tief else Enums.Rarity.RARE])
+		for art: StringName in [&"erz", &"leder", &"kristall"]:
+			stufen_ok = stufen_ok and int(buendel.get(MaterialLibrary.werkstoff(art, MaterialLibrary.stufe_fuer_karte(stufe)), 0)) == (6 if tief else 4)
+	_check(angebote_ok, "Ebene 3 bis 180: alle drei Angebote, das Teil vom Boss dieser Ebene")
+	_check(stufen_ok, "Rune der Seltenheit, ab Ebene 45 der Pracht; das Bündel hat die Splitter eines gewählten Affixes und Werkstoffe der Stufe")
+	# Spielstand: hin und zurück gleich, Unlesbares fällt weg.
+	var offen: Array[Dictionary] = [BossWahl.angebote(2, party, _rng(1)), BossWahl.angebote(47, party, _rng(2))]
+	offen[1]["nur_einstieg"] = true
+	var roh: Array = JSON.parse_string(JSON.stringify(BossWahl.liste_schreiben(offen)))
+	var zurueck := BossWahl.liste_lesen(roh)
+	(roh[1] as Dictionary).erase("nur_einstieg")
+	_check(not zurueck[0]["nur_einstieg"] and zurueck[1]["nur_einstieg"] and not BossWahl.liste_lesen(roh)[1]["nur_einstieg"],
+		"„nur Einstieg“ übersteht ihn, ein Stand ohne das Feld heißt: Boss besiegt")
+	roh = JSON.parse_string(JSON.stringify(BossWahl.liste_schreiben(offen)))
+	_check(JSON.stringify(BossWahl.liste_schreiben(BossWahl.liste_lesen(roh))) == JSON.stringify(BossWahl.liste_schreiben(offen)),
+		"zwei offene Wahlen überstehen den JSON-Rundweg")
+	(roh[0]["teil"] as Dictionary)["base_id"] = "gibt_es_nicht"
+	roh[1] = {"ebene": "neun", "teil": 3, "rune": "kraut", "buendel": {"gold": 5.0, "splitter_1": -3.0}}
+	roh.append(7)
+	var gelesen := BossWahl.liste_lesen(roh)
+	_check(gelesen.size() == 1 and not BossWahl.hat(gelesen[0], BossWahl.TEIL) and BossWahl.hat(gelesen[0], BossWahl.RUNE)
+		and BossWahl.hat(gelesen[0], BossWahl.BUENDEL), "unbekanntes Teil: die beiden anderen Angebote bleiben, eine Wahl ohne Angebot fällt weg")
+	_check(BossWahl.liste_lesen(null).is_empty() and BossWahl.liste_lesen({"a": 1}).is_empty(), "ohne Feld oder falsche Form: keine")
 
 
 ## Das Lexikon nennt die Ausnahmen vom Deckel in beiden Sprachen.

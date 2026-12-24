@@ -402,6 +402,11 @@ func _test_grind() -> void:
 ## die Tränke (Stufe 10 und 100) und die Level-Ups auf Stufe 10. Die Ziele von
 ## Lutz und alle Toleranzen sind geblieben.
 ## Die große Tabelle mit allen Ausstattungen druckt das Messwerkzeug.
+## Seit 2026-12-24 zählt „Boss-Sieg“ nur gewöhnliche Bosse. Die großen (jeder fünfte
+## Boss) haben ihr eigenes Ziel, 30 bis 40 % im ersten Versuch mit den Belohnungen
+## früherer Bosse (Lutz). Die Party hier trägt diese nicht und spielt ihre Kampfregel
+## nicht; wie oft sie siegt, steht nur als Zeile da. Geprüft werden die großen Bosse
+## mit GROSS=1 LAGE=1 im Simulator (DESIGN.md Abschnitt 5).
 const WAECHTER_LAEUFE := 30
 ## [Stufe, Ausstattung, Boss erreicht %, HP beim Boss %, MP beim Boss %,
 ##  Boss-Sieg %, Tränke, Level-Ups je Held, Gefallene]
@@ -438,6 +443,11 @@ func _test_verschleiss() -> void:
 		var stufe: int = zeile[0]
 		var m := _verschleiss_messen(stufe, zeile[1], 1.0, WAECHTER_LAEUFE, 1)
 		var beim_boss := roundi(float(m["boss_erreicht"]) * WAECHTER_LAEUFE / 100.0)
+		var siege := roundi(float(m["boss_sieg"]) * beim_boss / 100.0)
+		var gewoehnlich := beim_boss - int(m["gross"])
+		m["boss_sieg"] = 100.0 * (siege - int(m["gross_sieg"])) / maxi(1, gewoehnlich)
+		print("  Stufe %d: %d Läufe bei einem gewöhnlichen Boss, %d bei einem großen (davon %d Siege, ohne Prüfung)"
+			% [stufe, gewoehnlich, m["gross"], m["gross_sieg"]])
 		var manatraenke := float(m["grosser_manatrank"]) + float(m["manatrank"])
 		_check(float(m["manabluete"]) >= 2.0 and manatraenke > 0.0 and manatraenke * 2.0 <= float(m["manabluete"]),
 			"Stufe %d: die Raststätte ist Teil der Messung (%.1f Manablüten gefallen, %.1f Manatränke gebraut)"
@@ -454,8 +464,9 @@ func _test_verschleiss() -> void:
 				toleranz = ziel[1]
 				art = "Ziel"
 			var label := "Stufe %d: %s %.1f (%s %.1f ± %.1f)" % [stufe, VERSCHLEISS_NAMEN[i], wert, art, soll, toleranz]
-			if kennzahl in ["hp", "mp", "boss_sieg"] and beim_boss < VERSCHLEISS_MIN_LAEUFE:
-				print("  ohne Prüfung (nur %d Läufe beim Boss): %s" % [beim_boss, label])
+			var laeufe_dafuer := gewoehnlich if kennzahl == "boss_sieg" else beim_boss
+			if kennzahl in ["hp", "mp", "boss_sieg"] and laeufe_dafuer < VERSCHLEISS_MIN_LAEUFE:
+				print("  ohne Prüfung (nur %d Läufe beim Boss): %s" % [laeufe_dafuer, label])
 			else:
 				_check(absf(wert - soll) <= toleranz, label)
 			var offen: Dictionary = VERSCHLEISS_OFFEN.get(stufe, {})

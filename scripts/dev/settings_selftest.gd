@@ -7,9 +7,13 @@ extends SceneTree
 const TEST_SETTINGS_PATH := "user://selftest_settings.json"
 
 var failures := 0
+## Zählt Laufzeitfehler vom ersten bis zum letzten Test: Sie brechen nur die laufende
+## Testfunktion ab, ohne ihn bliebe der Test danach trotzdem grün.
+var _waechter: FehlerWaechter
 
 
 func _init() -> void:
+	_waechter = FehlerWaechter.anmelden()
 	_test_settings_roundtrip()
 	_test_neue_einstellungen()
 	_test_keybinds()
@@ -24,6 +28,7 @@ func _initialize() -> void:
 	await process_frame
 	await _test_stick_wiederholt_nicht()
 	await _test_optionen_zeiger_merken()
+	failures += _waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Einstellungs-/Feld-Tests bestanden")
 		quit(0)

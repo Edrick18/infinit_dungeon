@@ -621,7 +621,7 @@ Bewusst weggelassen: Sofort-Tod und Blenden/Treffsicherheit (passen nicht zu den
   55–63 %; 7–15 Runden. Rückstand: Stufe 50 mit Lv 45 ~42 %, Stufe 100 mit Lv 95 ~62 %.
 
 ### Große Bosse (Lutz 2026-12-22, `scripts/data/grosse_bosse.gd`)
-Jeder fünfte Boss des Haupt-Dungeons ist ein großer Boss mit doppelter Beute. Auf Ebene 15 bis 150 sind es
+Jeder fünfte Boss des Haupt-Dungeons ist ein großer Boss mit doppelten Fundchancen. Auf Ebene 15 bis 150 sind es
 zehn feste Bosse mit Namen, eigener Gestalt, Arena und Kampfregel; ab Ebene 165 wieder gewürfelte mit zwei
 zusätzlichen Merkmalen.
 
@@ -647,24 +647,31 @@ zusätzlichen Merkmalen.
 - **Härte:** Ziel sind 30 bis 40 % Siege im ersten Versuch auf passendem Level. Stellschrauben sind `hp` und
   `schaden` je Boss in der Tabelle (`schaden` wirkt auch auf Waffen- und Zauberwerte), gemessen wird mit
   `balance_sim.gd` und `GROSS=1 LAGE=1`: vier Helden, beide Ebenen davor gespielt, übliche Tränke und üblicher
-  Vorsprung von +2 (Ebene 15 und 30), +3 (45) oder +5 Leveln.
+  Vorsprung von +2 (Ebene 15 und 30), +3 (45) oder +5 Leveln. Ab Ebene 30 ist der Maßstab seit 2026-12-24 (Lutz) eine
+  Party, die die Belohnungen der früheren Bosse trägt: Wahl-Teile, geprägte Boss-Affixe und nachgeschmiedete Teile, so
+  viele wie im ganzen Abstieg gemessen. Diese Party kennt `balance_sim.gd` nicht, ohne sie fallen die Siege dort niedriger aus.
 - **Messstand 2026-12-22** (100 bis 140 Kämpfe je Boss, Schwankung rund ±10 Punkte): 33–42 % Siege, 10–13 Runden, 2,3–2,9 Gefallene
   je Kampf; mit drei Leveln mehr 45–83 %. Im ganzen Abstieg (`PFAD=1`, 4 Läufe, Ebene 1–150, mit Portalen) fielen
   16 von 38 im ersten Versuch, im Schnitt 1,05–1,75 Versuche je Abschnitt.
-- **Messstand 2026-12-23** (nach dem Umbau, 150 bis 308 Kämpfe je Boss und Spielweise, Schwankung ±6 bis ±8 Punkte; Sieg im
-  ersten Versuch, „ohne“ = Regel nicht beachtet, Tank = höchster Treffer ohne Krit in % der HP eines vollen Tanks). Er
-  ersetzt den vom 22. für diese acht:
+- **Messstand 2026-12-24** (Party mit den Belohnungen früherer Bosse, rund 300 Kämpfe mit und 160 ohne Regel je Boss,
+  Schwankung ±6 und ±8 Punkte; Sieg im ersten Versuch, „vorher“ = dieselbe Party gegen die Werte vom 23., „ohne“ = Regel
+  nicht beachtet, „voll“ = alles auf Party-Level geschmiedet und alle Wahl-Teile, Tank = höchster Treffer ohne Krit in %
+  der HP eines vollen Tanks). Er ersetzt die Stände vom 22. und 23. ab Ebene 30:
 
-  | Boss | Sieg | ohne | Runden | Tank |
-  |---|---|---|---|---|
-  | Leerer König | 36 % | 11 % | 11,3 | 85 % |
-  | Kettenschmied | 34 % | 16 % | 13,0 | 89 % |
-  | Schlundwurm | 40 % | 30 % | 14,8 | 95 % |
-  | Glockenwächter | 35 % | 24 % | 13,1 | 58 % |
-  | Wurzelvater | 41 % | 0 % | 16,0 | 93 % |
-  | Laternenhirsch | 38 % | 22 % | 12,7 | 93 % |
-  | Weberin | 40 % | 16 % | 13,4 | 81 % |
-  | Letzter Torwächter | 37 % | 29 % | 12,7 | 74 % |
+  | Boss | vorher | Sieg | ohne | voll | Runden | Tank |
+  |---|---|---|---|---|---|---|
+  | Leerer König | 58 % | 42 % | 14 % | 81 % | 16,3 | 93 % |
+  | Kettenschmied | 50 % | 40 % | 20 % | 69 % | 14,9 | 73 % |
+  | Schlundwurm | 67 % | 48 % | 41 % | 81 % | 16,3 | 90 % |
+  | Glockenwächter | 48 % | 35 % | 30 % | 83 % | 14,7 | 55 % |
+  | Wurzelvater | 74 % | 43 % | 33 % | 68 % | 15,9 | 88 % |
+  | Zwillingsglut | 73 % | 53 % | 34 % | 96 % | 15,5 | 60 % |
+  | Laternenhirsch | 58 % | 51 % | 33 % | 84 % | 15,1 | 96 % |
+  | Weberin | 64 % | 37 % | 13 % | 84 % | 15,2 | 65 % |
+  | Letzter Torwächter | 61 % | 44 % | 25 % | 91 % | 15,6 | 59 % |
+
+  Schlundwurm und Laternenhirsch liegen über dem Ziel: Mehr Leben ändert bei ihnen wenig, mehr Schaden brächte mehr
+  nicht angesagte Sofort-Tode. Die Zwillingsglut bleibt wie zuvor bei rund 50 %. Gegen die Blinde Ahnin gewinnt dieselbe Party 55 % der Kämpfe.
 
 - **Die Blinde Ahnin** ist der erste große Boss und lehrt das Lesen einer Regel (neu eingestellt 2026-12-22): zwei
   Runden Ebbe (direkte Treffer +30 % auf beiden Seiten, Treffer nehmen ihr doppelt Standfestigkeit), zwei Runden Flut
@@ -687,7 +694,8 @@ zusätzlichen Merkmalen.
   - **Wurzelvater, Dornenrinde:** Angriffe bis zur Grenze nehmen 2 Standfestigkeit zusätzlich, der Schaden darüber trifft
     den Angreifer (höchstens 50 % seiner Max-HP). Krits und Schwachstellen zählen einfach, wie in der Schadensvorschau.
     Ein Echo wird für sich gewertet, nicht zusammen mit dem nächsten Angriff, und gibt keinen eigenen Bonus. Die
-    Grenze ist 0,5 % seiner Max-HP und wächst um 6 % je Level über ihm: Sonst machte Leveln den Kampf schwerer. Er hat 22
+    Grenze ist 0,35 % seiner Max-HP und wächst um 6 % je Level über ihm: Sonst machte Leveln den Kampf schwerer. Wer sein
+    Leben ändert, passt die Grenze an, sonst wird er mit mehr Leben leichter. Er hat 22
     Standfestigkeit: Vier Helden brauchen zwei volle Runden unter der Grenze.
   - **Laternenhirsch, Irrlicht:** Er greift den Träger an, dessen Treffer je Stufe mehr anrichten. Wer sich konzentriert,
     zieht es auf sich. Frage: Trägt es, wer viel aushält, oder wer hart zuschlägt? Er hat 14 Standfestigkeit und schlägt
@@ -709,7 +717,8 @@ zusätzlichen Merkmalen.
   `Scaling.gold_preis(600, Boss-Stufe)` (Ebene 15 rund 1 900, Ebene 150 rund 66 000), auf Ebene 75 und 150 dazu
   eine Rune, und die Trophäe in der Stadt. Die Ahnin gibt zusätzlich einmalig ein seltenes Teil mit sicherem
   Wandel-Affix, passend zu einem Helden der Party (sonst erst ab Itemstufe 10). Gebucht wird sofort im Kampf, nicht erst im Rastlager. Bosse in
-  Portal-Karten sind nie dabei.
+  Portal-Karten sind nie dabei. Dazu kommt die Wahl beim ersten Sieg (unten), wenn der Boss tiefer liegt als der
+  bisherige Einstieg; wer in einem alten Stand schon tiefer war, bekommt nur die Belohnung hier.
 - **Alte Spielstände:** Auch bei tiefem Einstieg gilt keiner der zehn als besiegt. Ein schon vorhandenes Echo
   bleibt gespeichert, wirkt aber erst nach dem ersten Sieg (`GameState.echo_wirksam`).
 - **Anzeige:** Das Dungeon-Tor nennt den nächsten (den flachsten offenen hinter dem tiefsten Einstieg, sonst den
@@ -718,6 +727,26 @@ zusätzlichen Merkmalen.
   Boss einen Eintrag mit Ebene und Kampfregel.
 - **Koop:** Ein mitkämpfender Gast bekommt den ersten Sieg samt Belohnung im eigenen Stand, wenn der Boss nach
   der Gutschrift in seinem Einstieg liegt (`erstsieg_als_gast`), sonst bleibt er offen.
+
+### Wahl beim ersten Sieg (Lutz 2026-12-23, `scripts/loot/boss_wahl.gd`)
+Wer den Boss einer Haupt-Ebene besiegt und damit tiefer kommt als je zuvor (`tiefste_ebene` wächst), wählt eines
+von drei offen gezeigten Dingen, zusätzlich zur übrigen Beute, bei normalen wie großen Bossen:
+- **Teil:** Selten, Item-Level der Boss-Beute, ein sicherer Boss-Affix aus dem Pool des Bosses, möglichst für
+  einen Helden der Party tragbar (`LootGenerator.boss_teil`).
+- **Rune** der Seltenheit, ab Ebene 45 der Pracht.
+- **Bündel:** Splitter für einen selbst gewählten Affix (10, ab Ebene 45: 16) und je 4 (6) Erz, Leder und Kristall
+  der Stufe, also ungefähr die Werkstoffe, die Selten (Episch) beim Schmieden ohne Rune im Mittel kostet.
+- **Fest ab dem Sieg:** Die Angebote werden in `GameState.boss_besiegt` gewürfelt und liegen in `boss_wahlen` im
+  Spielstand, bis gewählt ist. Der Kampf speichert sie vor dem Schließen des Sieg-Fensters; gewählt wird im
+  Dungeon über dem Rastlager, nach Abbruch oder Laden auch in der Stadt (`BossWahlFenster`). Ohne Wahl geht das
+  Fenster nicht zu; nur eine Koop-Abstimmung verdeckt es, danach steht es wieder da.
+- **Nie dabei:** Portal-Bosse und Bosse, über die der Einstieg schon hinaus ist, auch in alten Ständen.
+- **Koop:** Wächst der Einstieg eines mitkämpfenden Gasts, wählt er für sich, und zwar zum Boss, über den er
+  gewachsen ist (`boss_wahl_als_gast`): Hilft er mit Einstieg ab Ebene 1 auf Ebene 18, sind es die Angebote der
+  Ebene 3, und das Fenster nennt „Einstieg erreicht: Ebene 4“. So gibt es je Boss-Ebene genau eine Wahl. Die
+  Angebote würfelt er selbst, über die Leitung geht dafür nichts.
+- **Doppelter Druck:** Nach dem Öffnen und nach jeder Wahl zählen Bestätigen, [E] und Klick 0,4 s nicht
+  (`DruckSperre`), damit ein zweiter Druck nicht den Knopf dahinter auslöst. Ebenso nach dem Taschen-Fenster.
 
 ---
 
@@ -811,8 +840,13 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
   Gold und Drop-Chancen normaler Gegner steigen dafür so (`DungeonGenerator.beute_faktor`), dass eine
   Ebene so viel abwirft wie früher mit 6 + Stufe + 2 je Größenstufe Gruppen, mindestens wie mit 8 + 2
   je Größenstufe (Faktor ×2 auf Stufe 1, ×2,9 auf 10, ×7,6 ab 54). Drop-Chancen über 100 % geben
-  mehrere Drops. Bosse bekommen bei Gold und XP bis Stufe 7 denselben Zuschlag, danach läuft er aus (Gold ab Stufe 19,
-  XP ab Stufe 22 keiner mehr); ihre Funde bleiben unverändert. Die normalen Kämpfe sind dafür zäher (Abschnitt 5).
+  mehrere Drops. Bosse bekommen bei den XP bis Stufe 7 denselben Zuschlag, danach läuft er aus (ab Stufe 22
+  keiner mehr); ihre Funde bleiben unverändert. Die normalen Kämpfe sind dafür zäher (Abschnitt 5).
+- **Gold der Bosse (Lutz 2026-12-23, `LootGenerator.boss_gold_faktor`):** auf jeder Stufe rund so viel wie 2 normale
+  Kämpfe (`kampf_gold`), bei großen Bossen 3 (`BOSS_KAEMPFE`, `BOSS_KAEMPFE_GROSS`), Begleiter zahlen dazu wie bisher.
+  Der eigene `loot_mult` des Bosses zählt dabei nicht (`Combatant.beute_grund`), Echo, Serie und Glück schon
+  (Blitzsieg gilt nie bei Bossen). Gemessen auf Ebene 3 bis 150: normale im Mittel 2,1, große 3,1 Kämpfe samt Begleitern, vorher tief unten
+  0,1 bis 0,5. Das Erstsieg-Gold der großen bleibt.
 - **Erste Stufen:** Auf Stufe 1–2 gibt es weder Eliten noch Boss-Merkmale noch Mimics.
 - **Tiefe:** Alle 10 Ebenen beginnt eine neue Tiefe: dunkleres Licht und ab Tiefe 1 eine Kampfregel aus
   Seed und Tiefe (`Sonderregeln.tiefen_regel_fuer`), nur Regeln mit erreichter Mindeststufe — im
@@ -839,7 +873,15 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
 - **Seltene Ereignisse (2026-11-02, `scripts/dungeon/dungeon_ereignisse.gd`):** eigener Würfel je Ebene.
   Fahrender Händler (ab Gegnerstufe 3, 18 % je Ebene): 3–4 Tauschangebote nach Biom und Gegnerstufe
   (Werkstoff 3:2, Veredeln 4:1, Kräuter gegen Tränke, ab 10 manchmal Belebungselixier), je eines
-  einmal; Tränke gehen in freie Plätze der Helden-Inventare, sonst ist das Angebot gesperrt. Gefangener
+  einmal; Tränke gehen in freie Plätze der Helden-Inventare, sonst ist das Angebot gesperrt. Seit
+  2026-12-23 verkauft er daneben Ausrüstung gegen Gold auf der Gegnerstufe der Ebene, höchstens ein Teil je
+  Händler: ein offen gezeigtes episches für 3 normale Kämpfe (`LootGenerator.kampf_preis`) oder ein
+  verdecktes für 1 (50 % Magisch, 35 % Selten, 13 % Episch, 2 % Legendär; Basis, Seltenheit und Affixe
+  erst nach dem Kauf). Gekauftes ist `gemacht` (keine Splitter), Verkaufen bringt immer weniger als den Preis.
+  Die Ware hat eigene Würfel aus Karte, Ebene und Ereignis. Das offene Teil steht wie der Tausch in jedem
+  Lauf gleich da; beim verdeckten zählt der `run_seed` mit: im selben Lauf fest, im nächsten ein anderes,
+  sonst wäre es nach einem Kauf bekannt. Der Kauf steht mit in `haendler_genutzt`. Er zieht weiter, wenn
+  alles getauscht und ein Teil gekauft ist. Gefangener
   Held (ab Stufe 5, 6 % je Ebene): Wächter-Kampf (Gruppe der Ebene), danach prozeduraler Held (Name,
   Werte nach Loadout, Ausrüstung Magisch–Episch) auf der Bank, Level = Gegnerstufe ≤ höchstes
   Party-Level; nicht bei 10 Helden. Dazu bewachte Truhe und Wunschbrunnen. Alle nur im eigenen Spielstand.
@@ -958,8 +1000,38 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
   Stufe nach Gegnerstufe (ab 1/8/18/32/50); Kräuter; Runen (Boss, 25 %) garantieren beim Schmieden
   Selten/Episch/Legendär.
 - **Schmiede:** Werkstoff + Item-Level + optionale Rune; Basis, Rarität, Affixe sind Zufall.
-  Affixe neu würfeln (der gezielt gesetzte Affix bleibt, Boss-Affixe auch). Neun Reiter (Arten, Neu würfeln,
-  Zerlegen, Affix setzen); die Leiste bricht um.
+  Affixe neu würfeln (der gezielt gesetzte Affix bleibt, Boss-Affixe auch): Gold nach Item-Level und ein
+  Kristall, dessen Stufe sich nach dem höheren von Item-Level und Party-Level richtet (`Smith.reroll_stufe`,
+  Party-Level = `hebe_ziel` wie beim Nachschmieden). Bessere Kristalle zählen auch, die passende Stufe zuerst,
+  dann die nächsthöhere (beides Lutz 2026-12-24; `Smith.verbrauch_ab`, dieselbe Funktion wie beim Setzen mit
+  Splittern). Schmieden, Nachschmieden, Aufträge und Händler-Tausch nehmen weiter genau
+  ihre Stufe. Elf Reiter (Arten, Neu würfeln,
+  Zerlegen, Affix setzen, Nachschmieden, Prägen); die Leiste bricht um.
+- **Nachschmieden (2026-12-23, `Smith.heben`):** hebt ein Teil (angelegt, Bank oder Taschen) auf das
+  durchschnittliche Party-Level, nie darüber und nie nach unten; Koop-Gäste können das Ziel nicht über den
+  Schnitt der eigenen Helden heben. Es steigt nur `item_level`, alles andere bleibt. Je angefangene 10 Level
+  zählt eine Hebung (`Smith.hebe_zahl`), alle auf einmal bezahlt zum Preis des Ziel-Levels, sonst wäre ein auf
+  Level 1 perfekt gewürfeltes Teil für zwei Kämpfe auf vollem Level. Preis: 2 Kämpfe × 1,5 je früherer Hebung,
+  aufsummiert (`kampf_preis`; frisches Teil: +10 Level 2 Kämpfe, +35 Level 4 Hebungen = 16,25), plus 1 Werkstoff
+  der neuen Stufe je Hebung. Umweg über ein Teil mit mehr als 20 Level Abstand gegen direktes Neuwürfeln und
+  Setzen: `splitter_selftest`, `_test_umweg` (in Gold nie billiger). Beide Wege brauchen dieselben Kristalle, weil
+  deren Stufe mindestens dem Party-Level folgt; in Sammelzeit spart der Umweg nichts mehr (gerechnet 2026-12-24 mit
+  gemessenen Funden, 20 und 50 Würfe, bestes Start-Level; vorher Party 20 5 gegen 35 Kämpfe). Rest: Bei 50 Würfen
+  spart ein niedriges Teil auf einigen Party-Leveln Gold, höchstens 3,6 Kämpfe (Party 8). Offen: Eine Party aus
+  einem Helden auf niedrigem Level senkt die Stufe für alle Teile (die übrigen warten auf der Bank). Stufe = übliche
+  Gegnerstufe einer Party dieses Levels (`Smith.stufe_fuer_party`, bis zu 5 darunter), sonst wären es auf
+  Party-Level rund 3 Kämpfe. Am Teil stehen `hebungen` und `herkunft` (Ursprungs-Level, nur wenn gehoben
+  gespeichert): Zerlegen gibt Splitter der Ursprungsstufe. Der Verkaufspreis wächst immer weniger, als die
+  Hebung kostet.
+- **Boss-Essenz und Prägen (2026-12-23, `Smith.praegen`):** je großem Boss mit Namen höchstens vier Essenzen:
+  erster Sieg, dann beim zweiten, dritten und fünften gezählten Sieg, also Echo 2, 3 und 5 (Lutz 2026-12-24,
+  vorher 5, 10, 20). Der erste Sieg zählt mit und setzt das Echo auf 1, außer die Party war überlegen: Dann gibt
+  er seine Essenz, das Echo bleibt stehen. Verdiente folgen aus `grosse_bosse` und
+  `echo` (auch für alte Stände), gespeichert wird nur der Verbrauch (`essenzen_verbraucht`). Eine Essenz und
+  `kampf_preis(10, höhere Stufe aus Teil und Boss)` setzen einen der zwei Boss-Affixe seines Grundtyps auf ein
+  Teil, Güte gewürfelt; ein vorhandener Boss-Affix wird nach Rückfrage ersetzt. Wie bei Boss-Beute zählt nur der
+  Platz, es gibt keine Konfliktprüfung mit den übrigen Affixen („+x Rüstung“ neben „+x % Rüstung“ geht). Der Name nennt dann
+  den großen Boss (`ItemInstance.essenz`, `GrosseBosse.wessen`). Koop: Essenzen gehören zum eigenen Stand.
 - **Affix-Splitter (2026-12-21):** Funde werden in der Schmiede zu Splittern zerlegt, mit denen sie gezielt
   einen Affix setzt, damit kein Fund tot ist. Material `splitter_1..5` (Eisen bis Sternen, Stufe wie die
   Werkstoffe nach Item-Level des zerlegten Teils: bis 12/26/42/62/darüber) in `materials`, nie Beute, nie in
@@ -974,8 +1046,8 @@ Alles Weitere in diesem Abschnitt mit dem Zusatz *(Annahme)* ist ein Standardwer
   des Ertrags: Zerlegen und neu Setzen behält höchstens ein Drittel. Messung Lv 20: 3,2 Splitter je Fund mit
   Affix, ein epischer Affix = 5 Funde. Beute-Deckel, Überschuss-Gold und Auto-Verkauf sind unverändert; der
   Filter verkauft weiterhin vor dem Zerlegen. Fenster `AffixWahlFenster` (WASD + E, Esc, zweiter Druck setzt; ein Druck unter 0,4 s nach der
-  Rückfrage zählt nicht, ebenso beim Zerlegen). Zerlegen: Episch, besondere (Boss-Affix, Regelbrecher, Wandel)
-  und gezielt gesetzte Teile erst nach Rückfrage; die Sammelknöpfe (magisch, selten) lassen diese Teile und die
+  Rückfrage zählt nicht, ebenso beim Zerlegen). Zerlegen: Episch, besondere (Boss-Affix, Regelbrecher, Wandel),
+  gezielt gesetzte und nachgeschmiedete Teile erst nach Rückfrage; die Sammelknöpfe (magisch, selten) lassen diese Teile und die
   Behalten-Liste des Auto-Verkaufs aus, auch bei ausgeschaltetem Auto-Verkauf. Neu würfeln lässt den gezielten
   Affix stehen (`Smith.reroll_wuerfelt`); gibt es nichts zu würfeln, ist der Knopf gesperrt.
   Spielstand: kein Versionssprung; ältere Spiele verlören nur die beiden Markierungen. Co-op: lokal je Spieler.

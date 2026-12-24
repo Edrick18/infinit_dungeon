@@ -24,6 +24,20 @@ var gezielt_id: StringName = &""
 ## Selbst Geschmiedetes, Gekauftes und Medaillen-Tausch: kein Fund, es gibt
 ## beim Zerlegen keine Splitter. Gespeichert nur bei true.
 var gemacht := false
+## Nachschmieden (Smith.heben): Zahl der gezählten Hebungen dieses Teils (macht die nächste
+## teurer; ein weiter Sprung zählt mehrere) und sein Item-Level davor (0 = nie gehoben, siehe ursprungs_level).
+## Gespeichert nur, wenn gehoben.
+var hebungen := 0
+var herkunft_level := 0
+## Großer Boss (GrosseBosse), aus dessen Essenz der Boss-Affix geprägt wurde
+## (Smith.praegen): Er steht dann im Namen statt des Grundtyps. &"" = kein geprägter
+## Affix. Gespeichert nur, wenn gesetzt.
+var essenz: StringName = &""
+
+
+## Item-Level, auf dem das Teil gefunden oder gemacht wurde (Stufe seiner Splitter).
+func ursprungs_level() -> int:
+	return herkunft_level if herkunft_level > 0 else item_level
 
 
 ## Qualitäts-Roll eines Affixes (1,0 wenn keiner gespeichert — alte Saves).
@@ -116,6 +130,12 @@ static func affix_name(affix: Affix) -> String:
 	return aktuell.name_part if aktuell != null else affix.name_part
 
 
+## Namensteil des Boss-Affixes dieses Teils: aus einer Essenz der große Boss („der
+## Blinden Ahnin“), sonst der Grundtyp aus der Bibliothek („der Kristallkönigin“).
+func boss_affix_name(affix: Affix) -> String:
+	return GrosseBosse.wessen(essenz) if GrosseBosse.gibt_es(essenz) else affix_name(affix)
+
+
 ## "Flammendes Kurzschwert des Sturms" — Prefix + Basisname + Suffix.
 func get_display_name() -> String:
 	var prefix := ""
@@ -124,7 +144,7 @@ func get_display_name() -> String:
 	# ein normaler Suffix davor steht.
 	for affix in affixes:
 		if affix.boss_id != &"":
-			suffix = " " + affix_name(affix)
+			suffix = " " + boss_affix_name(affix)
 			break
 	for affix in affixes:
 		if affix.is_prefix and prefix.is_empty():
@@ -251,39 +271,75 @@ func to_dict() -> Dictionary:
 		daten["gezielt"] = String(gezielt_id)
 	if gemacht:
 		daten["gemacht"] = true
+	if hebungen > 0:
+		daten["hebungen"] = hebungen
+		daten["herkunft"] = ursprungs_level()
+	if essenz != &"":
+		daten["essenz"] = String(essenz)
 	return daten
 
 
 ## Kennt dieses Spiel das Basis-Item eines gespeicherten Gegenstands?
 static func ist_bekannt(data: Dictionary) -> bool:
-	return ItemLibrary.get_base(StringName(data.get("base_id", ""))) != null
+	return ItemLibrary.get_base(_id_lesen(data.get("base_id"))) != null
+
+
+## Eine ID aus einem Spielstand oder dem Netz; was kein Text ist: &"".
+static func _id_lesen(wert: Variant) -> StringName:
+	return StringName(wert) if wert is String or wert is StringName else &""
+
+
+## Eine Zahl aus einem Spielstand oder dem Netz; was keine ist: `sonst`.
+static func _zahl_lesen(wert: Variant, sonst: float) -> float:
+	return float(wert) if (wert is int or wert is float) and is_finite(float(wert)) else sonst
 
 
 ## null, falls das Basis-Item nicht (mehr) existiert (Stand aus einer anderen
 ## Version). GameState führt solche Rohdaten als unbekannte_items weiter.
+## Felder mit falschem Typ brechen das Laden nicht ab: Affixe ohne lesbare ID fehlen,
+## Güte wird zum Basiswert, das Level 1, die Seltenheit Gewöhnlich.
 static func from_dict(data: Dictionary) -> ItemInstance:
-	var base := ItemLibrary.get_base(StringName(data.get("base_id", "")))
+	var base := ItemLibrary.get_base(_id_lesen(data.get("base_id")))
 	if base == null:
 		return null
 	var item := ItemInstance.new()
 	item.base = base
-	var rolls: Array = data.get("affix_rolls", [])
-	var index := 0
-	for id_str in data.get("affix_ids", []):
-		var affix := ItemLibrary.get_affix(StringName(id_str))
+	var rolls_roh: Variant = data.get("affix_rolls")
+	var rolls: Array = rolls_roh if rolls_roh is Array else []
+	var ids_roh: Variant = data.get("affix_ids")
+	var ids: Array = ids_roh if ids_roh is Array else []
+	for index in ids.size():
+		var id := _id_lesen(ids[index])
+		if id == &"":
+			continue
+		var affix := ItemLibrary.get_affix(id)
 		# Roll gehört zum Affix gleicher Position; alte Saves: Basiswert.
-		var roll := float(rolls[index]) if index < rolls.size() else 1.0
+		var roll := _zahl_lesen(rolls[index], 1.0) if index < rolls.size() else 1.0
 		if affix != null:
 			item.affixes.append(affix)
 			item.affix_rolls.append(roll)
 			item._affix_ids_geladen.append(String(affix.id))
 		else:
-			item.unbekannte_affixe.append({"stelle": index, "id": id_str, "roll": roll})
-		index += 1
-	item.rarity = int(data.get("rarity", Enums.Rarity.COMMON))
-	item.item_level = int(data.get("item_level", 1))
+			item.unbekannte_affixe.append({"stelle": index, "id": String(id), "roll": roll})
+	item.rarity = clampi(int(_zahl_lesen(data.get("rarity"), Enums.Rarity.COMMON)),
+		Enums.Rarity.COMMON, Enums.Rarity.LEGENDARY) as Enums.Rarity
+	item.item_level = maxi(1, int(_zahl_lesen(data.get("item_level"), 1.0)))
 	var gezielt: Variant = data.get("gezielt", "")
 	item.gezielt_id = StringName(gezielt) if gezielt is String else &""
 	var gemacht: Variant = data.get("gemacht", false)
 	item.gemacht = gemacht is bool and gemacht
+	var hebungen: Variant = data.get("hebungen", 0)
+	if (hebungen is int or hebungen is float) and int(hebungen) > 0:
+		item.hebungen = int(hebungen)
+		# Unlesbares Ursprungs-Level: das niedrigste, nie das gehobene.
+		var herkunft: Variant = data.get("herkunft", 1)
+		item.herkunft_level = clampi(int(herkunft) if herkunft is int or herkunft is float else 1,
+			1, maxi(1, item.item_level))
+	# Die Essenz gilt nur, solange das Teil den Boss-Affix dieses Bosses trägt.
+	var essenz: Variant = data.get("essenz", "")
+	if essenz is String and GrosseBosse.gibt_es(StringName(essenz)):
+		var grundtyp := GrosseBosse.grundtyp(StringName(essenz))
+		for affix in item.affixes:
+			if affix.boss_id == grundtyp:
+				item.essenz = StringName(essenz)
 	return item

@@ -3245,6 +3245,8 @@ func _test_ahnin_teil(gs: Node) -> void:
 	for als_gast in [false, true]:
 		var wer := "Gast" if als_gast else "Einzelspiel"
 		gs.grosse_bosse.clear()
+		gs.echo.clear()
+		gs.boss_wahlen.clear()
 		gs.inventory.clear()
 		gs.tiefste_ebene = EBENE - 2
 		var party: Array[Combatant] = TestContent.make_party()
@@ -3293,6 +3295,12 @@ func _test_ahnin_teil(gs: Node) -> void:
 			_check(eigene.size() == 1, "%s: es liegt einmal in den Taschen" % wer)
 		_check(Loc.pick("Erster Sieg: %s", "First victory: %s") % GrosseBosse.anzeige_name(&"ahnin") in _label_texte(fenster),
 			"%s: das Fenster nennt den ersten Sieg" % wer)
+		_check(_label_texte(fenster).count(Loc.pick("Essenz: %s", "Essence: %s") % GrosseBosse.anzeige_name(&"ahnin")) == 1
+			and gs.essenzen_frei(&"ahnin") == 1, "%s: und seine Boss-Essenz" % wer)
+		_check(gs.boss_wahlen.size() == 1 and int(gs.boss_wahlen[0]["ebene"]) == EBENE, "%s: danach liegt die eigene Wahl bereit" % wer)
+		gs.boss_wahlen.clear()
+		if not als_gast:
+			await _test_essenz_zeile(gs, EBENE)
 		szene.queue_free()
 		gs.pending_battle = {}
 		gs.kampf_abschluss = Callable()
@@ -3305,6 +3313,38 @@ func _test_ahnin_teil(gs: Node) -> void:
 	gs.grosse_bosse = grosse_vorher
 	gs.echo.clear()
 	gs.echo.merge(echo_vorher)
+
+
+## Weitere Siege über denselben großen Boss: Die Zeile „Essenz“ steht genau dann da,
+## wenn der Zählstand eine neue bringt (beim zweiten, dritten und fünften gezählten Sieg);
+## eine Wahl gibt es nicht mehr.
+func _test_essenz_zeile(gs: Node, ebene: int) -> void:
+	var nummer := DungeonGenerator.boss_nummer(ebene)
+	for vorher: int in 6:
+		var bringt_eine := vorher + 1 in [2, 3, 5]
+		gs.echo[nummer] = vorher
+		for held: Combatant in gs.party:
+			held.level = 1
+		gs.current_run["boss_defeated"] = false
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 42
+		var boss := EnemyFactory.build(EnemyLibrary.get_archetype(&"wolf"), HauptDungeon.stufe(ebene), rng)
+		boss.is_boss = true
+		gs.pending_battle = {"enemy_id": -1, "is_boss": true, "enemies": [boss] as Array[Combatant], "ueberraschung": 0}
+		var szene: Node = load("res://scenes/battle/battle_scene.tscn").instantiate()
+		root.add_child(szene)
+		await _bilder(8)
+		boss.hp = 0
+		szene.battle.is_over = true
+		szene.battle.battle_ended.emit(true)
+		var fenster: Node = szene.get_children().filter(func(k: Node) -> bool: return k is CenterContainer).back()
+		var da := _label_texte(fenster).any(func(t: String) -> bool: return t.begins_with(Loc.pick("Essenz:", "Essence:")))
+		_check(gs.echo_siege(nummer) == vorher + 1 and da == bringt_eine and gs.boss_wahlen.is_empty(),
+			"Sieg Nummer %d: %s Essenz, keine weitere Wahl" % [vorher + 1, "eine" if bringt_eine else "keine"])
+		szene.queue_free()
+		gs.pending_battle = {}
+		gs.kampf_abschluss = Callable()
+		await _bilder(2)
 
 
 ## Vier Helden mit langen Namen steigen auf und bekommen einen Skill-Slot: Die

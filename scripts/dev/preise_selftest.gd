@@ -13,6 +13,7 @@ func _init() -> void:
 	_test_traenke()
 	_test_sonstiges()
 	_test_auftraege()
+	_test_fahrender_haendler()
 	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Preis-Tests bestanden")
@@ -132,3 +133,31 @@ func _test_auftraege() -> void:
 			if gold < unten or gold > oben:
 				im_rahmen = false
 		_check(gesehen > 20 and im_rahmen, "Stufe %d: Gold-Aufträge zahlen mit der Welt (%d gesehen, kleinster %d G)" % [stufe, gesehen, niedrigster])
+
+
+## Waren des fahrenden Händlers: Sie kosten auf jeder Tiefe gleich viele normale
+## Kämpfe, und kein Teil bringt beim Verkauf seinen Preis zurück.
+func _test_fahrender_haendler() -> void:
+	print("Fahrender Händler:")
+	for stufe: int in [1, 4, 7, 14, 29, 63]:
+		print("  Stufe %d: offen %d G, verdeckt %d G" % [stufe,
+			LootGenerator.kampf_preis(DungeonEreignisse.OFFEN_KAEMPFE, stufe),
+			LootGenerator.kampf_preis(DungeonEreignisse.VERDECKT_KAEMPFE, stufe)])
+	var gewinn: Array[int] = []
+	var daneben: Array[int] = []
+	var probe := ItemLibrary.make_item(&"ring", 1)
+	for stufe in range(DungeonEreignisse.HAENDLER_AB_STUFE, 251):
+		var karte := TestContent.karte(stufe, stufe)
+		karte.stufe_fest = true
+		var waren := DungeonEreignisse.waren(karte, 0, 1, 1)
+		var kampf := LootGenerator.kampf_gold(stufe)
+		if absf(int(waren[0]["preis"]) / kampf - 3.0) > 0.01 or absf(int(waren[1]["preis"]) / kampf - 1.0) > 0.01:
+			daneben.append(stufe)
+		probe.item_level = stufe
+		probe.rarity = Enums.Rarity.EPIC
+		var episch := LootGenerator.sell_price(probe)
+		probe.rarity = Enums.Rarity.LEGENDARY
+		if episch >= int(waren[0]["preis"]) or LootGenerator.sell_price(probe) >= int(waren[1]["preis"]):
+			gewinn.append(stufe)
+	_check(daneben.is_empty(), "auf jeder Stufe 3 normale Kämpfe (offen) und 1 (verdeckt) %s" % [daneben])
+	_check(gewinn.is_empty(), "selbst ein legendäres verdecktes Teil bringt im Verkauf weniger als seinen Preis %s" % [gewinn])

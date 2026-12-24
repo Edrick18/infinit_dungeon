@@ -101,16 +101,25 @@ static func hat_boss_affix(item: ItemInstance) -> bool:
 	return false
 
 
+## Woher der Boss-Affix kommt: „Boss-Beute (Schleimgott)“, aus einer Essenz
+## (Smith.praegen) „Geprägt (Die Blinde Ahnin)“.
+static func herkunft_text(item: ItemInstance, index: int) -> String:
+	if GrosseBosse.gibt_es(item.essenz):
+		return Loc.pick("Geprägt (%s)", "Imprinted (%s)") % GrosseBosse.anzeige_name(item.essenz)
+	var boss_id := item.affixes[index].boss_id
+	var boss := EnemyLibrary.get_archetype(boss_id)
+	return Loc.pick("Boss-Beute (%s)", "Boss loot (%s)") \
+		% (boss.display_name if boss != null else String(boss_id))
+
+
 ## Zeile für die Item-Karte: „Boss-Beute (Schleimgott): heilt 5 % …“; bei
 ## Boss-Affixen über normale Mechaniken nur der Boss (der Wert steht oben).
 static func eigenschaft_text(item: ItemInstance, index: int) -> String:
 	var affix := item.affixes[index]
-	var boss := EnemyLibrary.get_archetype(affix.boss_id)
-	var boss_name := boss.display_name if boss != null else String(affix.boss_id)
 	if affix.boss_effekt == &"" or not TEXTE.has(affix.boss_effekt):
-		return Loc.pick("Boss-Beute (%s)", "Boss loot (%s)") % boss_name
+		return herkunft_text(item, index)
 	var t: Array = TEXTE[affix.boss_effekt]
-	return Loc.pick("Boss-Beute (%s): ", "Boss loot (%s): ") % boss_name \
+	return herkunft_text(item, index) + ": " \
 		+ Loc.pick(t[0], t[1]) % item.affix_value(index, affix.boss_wert)
 
 

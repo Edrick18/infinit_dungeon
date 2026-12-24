@@ -19,6 +19,8 @@ func _init() -> void:
 	_test_card_affix_generation()
 	_test_events()
 	_test_seltene_ereignisse()
+	_test_haendler_waren()
+	_test_haendler_je_lauf()
 	_test_zusatzereignisse()
 	_test_ebenen_arten()
 	_test_raststaette()
@@ -1265,3 +1267,252 @@ func _test_seltene_ereignisse() -> void:
 	var ohne: Dictionary = gs._run_from_dict(JSON.parse_string(JSON.stringify(gs._run_to_dict(TestContent.lauf_dict(1)))))
 	_check(not ohne.is_empty() and not ohne.has("haendler_genutzt"), "Lauf ohne Händler lädt")
 	gs.free()
+
+
+# --- Fahrender Händler: Ausrüstung gegen Gold -----------------------------------------
+
+## Lauf-Seed der Proben, bei denen es auf den Lauf nicht ankommt.
+const LAUF := 4711
+
+
+## Alles, was eine Ware ausmacht (zum Vergleichen).
+func _ware_text(ware: Dictionary) -> String:
+	return "%d %d %s" % [int(ware["art"]), int(ware["preis"]), JSON.stringify((ware["teil"] as ItemInstance).to_dict())]
+
+
+func _waren_text(liste: Array) -> String:
+	return "\n".join(liste.map(_ware_text))
+
+
+## Wert einer Seltenheit in normalen Kämpfen: Maßstab ist das offene Teil (episch
+## zum Preis OFFEN_KAEMPFE), jede Seltenheit dreimal so viel wert wie die darunter.
+const WERT_JE_STUFE := 3.0
+
+
+func _wert_kaempfe(seltenheit: Enums.Rarity) -> float:
+	return DungeonEreignisse.OFFEN_KAEMPFE * pow(WERT_JE_STUFE, int(seltenheit) - int(Enums.Rarity.EPIC))
+
+
+func _test_haendler_waren() -> void:
+	print("Fahrender Händler: Ausrüstung gegen Gold:")
+	var offen := DungeonEreignisse.KAUF_OFFEN
+	var verdeckt := DungeonEreignisse.KAUF_VERDECKT
+	var karte := _card(9001, 14)
+	var w := DungeonEreignisse.waren(karte, 0, 4, LAUF)
+	_check(w.size() == 2 and int(w[0]["art"]) == offen and int(w[1]["art"]) == verdeckt, "zwei Waren: offen und verdeckt")
+	# Fest je Karte, Ebene und Ereignis, unabhängig vom globalen Zufall.
+	randomize()
+	randi()
+	_check(_waren_text(DungeonEreignisse.waren(karte, 0, 4, LAUF)) == _waren_text(w), "jeder weitere Aufruf bringt dieselbe Ware")
+	var verschieden := {}
+	for lage: Array in [[karte, 0, 4], [karte, 1, 4], [karte, 0, 5], [_card(9002, 14), 0, 4]]:
+		verschieden[_waren_text(DungeonEreignisse.waren(lage[0], lage[1], lage[2], LAUF))] = true
+	_check(verschieden.size() == 4, "andere Ebene, anderes Ereignis oder andere Karte: andere Ware")
+
+	# Stufe, Preis und Eigenschaften, Seltenheiten des verdeckten Teils.
+	var gezaehlt := {}
+	var falsch: Array[String] = []
+	var gesamt := 0
+	var tabelle: Array[String] = []
+	for stufe: int in [3, 4, 7, 14, 29, 63, 150]:
+		var erloes := 0.0
+		var erloes_max := 0
+		var erloes_offen_max := 0
+		const WUERFE := 1500
+		for i in WUERFE:
+			var probe := _card(500000 + stufe * 10000 + i, stufe)
+			var ware := DungeonEreignisse.waren(probe, i % 2, i % 9, LAUF)
+			var a: ItemInstance = ware[0]["teil"]
+			var b: ItemInstance = ware[1]["teil"]
+			gesamt += 1
+			gezaehlt[b.rarity] = int(gezaehlt.get(b.rarity, 0)) + 1
+			erloes += LootGenerator.sell_price(b)
+			erloes_max = maxi(erloes_max, LootGenerator.sell_price(b))
+			erloes_offen_max = maxi(erloes_offen_max, LootGenerator.sell_price(a))
+			if a.rarity != Enums.Rarity.EPIC or a.affixes.size() != LootGenerator.AFFIX_COUNT[Enums.Rarity.EPIC]:
+				falsch.append("offenes Teil nicht episch")
+			if b.rarity < Enums.Rarity.MAGIC or b.affixes.is_empty():
+				falsch.append("verdecktes Teil unter Magisch")
+			for teil: ItemInstance in [a, b]:
+				if teil.item_level != stufe or teil.base.min_tier > stufe:
+					falsch.append("Stufe %d statt %d" % [teil.item_level, stufe])
+				if not teil.gemacht or Smith.zerlege_ertrag(teil) != 0:
+					falsch.append("gibt Splitter")
+				if teil.affixes.any(func(x: Affix) -> bool: return x.boss_id != &""):
+					falsch.append("Boss-Affix")
+		var preis_offen: int = DungeonEreignisse.waren(_card(1, stufe), 0, 0, LAUF)[0]["preis"]
+		var preis_verdeckt: int = DungeonEreignisse.waren(_card(1, stufe), 0, 0, LAUF)[1]["preis"]
+		_check(preis_offen == LootGenerator.kampf_preis(3.0, stufe) and preis_verdeckt == LootGenerator.kampf_preis(1.0, stufe),
+			"Stufe %d: offen 3 normale Kämpfe (%d Gold), verdeckt 1 (%d Gold)" % [stufe, preis_offen, preis_verdeckt])
+		var mittel := erloes / WUERFE
+		tabelle.append("Stufe %d: verdeckt %d, Verkauf im Mittel %.0f (%.0f %%), höchstens %d; offen %d, Verkauf höchstens %d"
+			% [stufe, preis_verdeckt, mittel, mittel / preis_verdeckt * 100.0, erloes_max, preis_offen, erloes_offen_max])
+		_check(mittel < preis_verdeckt * 0.5 and erloes_max < preis_verdeckt and erloes_offen_max < preis_offen,
+			"Stufe %d: Kaufen und Verkaufen bringt nie Gewinn" % stufe)
+	print("  " + "\n  ".join(tabelle))
+	_check(falsch.is_empty(), "%d Waren: offen episch, verdeckt ab Magisch, auf Gegnerstufe der Ebene, ohne Splitter und Boss-Affix %s"
+		% [gesamt, falsch.slice(0, 3)])
+	# Gegenprobe zum Splitter-Fall: ohne die Markierung gäbe dasselbe Teil welche.
+	var fund: ItemInstance = DungeonEreignisse.waren(karte, 0, 4, LAUF)[0]["teil"]
+	fund.gemacht = false
+	_check(Smith.zerlege_ertrag(fund) > 0, "dasselbe Teil als Fund gäbe Splitter")
+
+	# Chancen: Summe 100, die Würfe treffen sie, der Wert deckt den Preis.
+	var summe := 0
+	var wert := 0.0
+	var daneben: Array[String] = []
+	for seltenheit: Enums.Rarity in DungeonEreignisse.VERDECKT_CHANCEN:
+		var chance := int(DungeonEreignisse.VERDECKT_CHANCEN[seltenheit])
+		summe += chance
+		wert += chance / 100.0 * _wert_kaempfe(seltenheit)
+		var anteil := 100.0 * int(gezaehlt.get(seltenheit, 0)) / gesamt
+		if absf(anteil - chance) > 1.5:
+			daneben.append("%s %.1f statt %d %%" % [LootGenerator.rarity_name(seltenheit), anteil, chance])
+	_check(summe == 100 and daneben.is_empty() and gezaehlt.size() == DungeonEreignisse.VERDECKT_CHANCEN.size(),
+		"verdecktes Teil: %d Würfe treffen die genannten Chancen %s" % [gesamt, daneben])
+	var gemessen := 0.0
+	for seltenheit: Enums.Rarity in gezaehlt:
+		gemessen += float(gezaehlt[seltenheit]) / gesamt * _wert_kaempfe(seltenheit)
+	print("  Wert des verdeckten Teils: %.2f Kämpfe (gemessen %.2f), Preis %.1f" % [wert, gemessen, DungeonEreignisse.VERDECKT_KAEMPFE])
+	_check(wert >= DungeonEreignisse.VERDECKT_KAEMPFE and wert < DungeonEreignisse.VERDECKT_KAEMPFE * 1.25
+		and absf(gemessen - wert) < 0.12, "verdecktes Teil: im Mittel seinen Preis wert, nicht viel mehr")
+
+	# Auf echten Ebenen: Stufe wie die übrigen Funde, auch auf einer dunklen Ebene.
+	var dunkel := 3
+	while DungeonGenerator.ebenen_art(HauptDungeon.karte_fuer(dunkel), dunkel) != DungeonGenerator.EbenenArt.DUNKEL:
+		dunkel += 1
+	var dunkle := HauptDungeon.karte_fuer(dunkel)
+	var im_dunkeln := DungeonEreignisse.waren(dunkle, dunkel, 7, LAUF)
+	_check((im_dunkeln[0]["teil"] as ItemInstance).item_level == dunkle.tier + 1
+		and int(im_dunkeln[0]["preis"]) == LootGenerator.kampf_preis(3.0, dunkle.tier + 1),
+		"dunkle Ebene %d: Ware und Preis eine Stufe höher wie jeder Fund dort" % (dunkel + 1))
+
+	# Kaufen: Gold, Taschen, höchstens eine Ware je Händler.
+	var state: Node = load("res://autoload/game_state.gd").new()
+	var genutzt: Array = [0]
+	var preis := int(w[1]["preis"])
+	state.gold = preis - 1
+	_check(not DungeonEreignisse.kaufen(w[1], genutzt, state) and state.gold == preis - 1 and genutzt == [0]
+		and state.inventory.is_empty(), "ein Gold zu wenig: kein Kauf, nichts verändert")
+	state.gold = preis + int(w[0]["preis"]) + 5
+	_check(DungeonEreignisse.kaufen(w[1], genutzt, state) and state.gold == int(w[0]["preis"]) + 5
+		and state.inventory == ([w[1]["teil"]] as Array[ItemInstance]) and DungeonEreignisse.gekauft(genutzt) == verdeckt,
+		"Kauf: genau der Preis geht ab, das Teil liegt in den Taschen")
+	_check(not DungeonEreignisse.kaufen(w[0], genutzt, state) and not DungeonEreignisse.kaufen(w[1], genutzt, state)
+		and state.gold == int(w[0]["preis"]) + 5 and state.inventory.size() == 1,
+		"danach verkauft er nichts mehr, weder das andere noch dasselbe Teil")
+	# Volle Taschen: Das Teil wartet wie jeder Fund.
+	state.inventory.clear()
+	while state.inventory.size() < state.TASCHEN_LIMIT:
+		state.inventory.append(ItemLibrary.make_item(&"ring", 1))
+	var voll: Array = []
+	state.gold = int(w[0]["preis"])
+	_check(DungeonEreignisse.kaufen(w[0], voll, state) and state.gold == 0 and state.inventory.size() == state.TASCHEN_LIMIT
+		and state.beute_warteliste == ([w[0]["teil"]] as Array[ItemInstance]), "volle Taschen: das gekaufte Teil wartet, es geht nicht verloren")
+	state.free()
+
+	# Der Kauf übersteht Speichern und Laden; eine neue Ebene fängt neu an.
+	var gs: Node = load("res://autoload/game_state.gd").new()
+	var lauf := TestContent.lauf_dict(1)
+	lauf["haendler_genutzt"] = {"1004": genutzt}
+	var zurueck: Dictionary = gs._run_from_dict(JSON.parse_string(JSON.stringify(gs._run_to_dict(lauf))))
+	var geladen: Array = zurueck["haendler_genutzt"]["1004"]
+	gs.gold = 1 << 40
+	_check(DungeonEreignisse.gekauft(geladen) == verdeckt and 0 in geladen
+		and not DungeonEreignisse.kaufen(w[0], geladen, gs) and not DungeonEreignisse.kaufen(w[1], geladen, gs),
+		"nach Speichern und Laden kein zweiter Kauf, der Tausch bleibt vermerkt")
+	gs._ebene_frisch(zurueck)
+	_check(not zurueck.has("haendler_genutzt"), "neue Ebene: Tausch und Kauf fangen von vorn an")
+	gs.free()
+
+	# Er zieht erst weiter, wenn nichts mehr zu holen ist.
+	var tausch := DungeonEreignisse.angebote(karte, 0, 4)
+	var alle: Array = range(tausch.size())
+	_check(not DungeonEreignisse.ausverkauft(tausch, alle) and not DungeonEreignisse.ausverkauft(tausch, [offen])
+		and not DungeonEreignisse.ausverkauft(tausch, [verdeckt] + alle.slice(1))
+		and DungeonEreignisse.ausverkauft(tausch, alle + [offen]) and DungeonEreignisse.ausverkauft(tausch, [verdeckt] + alle),
+		"ausverkauft erst nach allen Angeboten und einem Kauf")
+
+	# Texte DE/EN: Hinweis und Lexikon nennen die Ausrüstung, das Lexikon die Chancen.
+	var sprache := Loc.language
+	for code in ["de", "en"]:
+		Loc.set_language(code)
+		var hinweis := DungeonGenerator.ereignis_hinweis(DungeonGenerator.EventType.HAENDLER, "E")
+		var lexikon := ""
+		for entry in LexiconLibrary.entries(&"dungeon"):
+			if entry["title"] == Loc.pick("Dungeon-Events", "Dungeon events"):
+				lexikon = String(entry["body"])
+		var fehlt: Array[String] = []
+		for seltenheit: Enums.Rarity in DungeonEreignisse.VERDECKT_CHANCEN:
+			if not lexikon.contains(DungeonEreignisse.chance_text(seltenheit)):
+				fehlt.append(DungeonEreignisse.chance_text(seltenheit))
+		_check(hinweis.contains(Loc.pick("Ausrüstung gegen Gold", "equipment for gold")) and fehlt.is_empty()
+			and not lexikon.contains("{haendler"), "Hinweis und Lexikon (%s) nennen Ware und Chancen %s" % [code, fehlt])
+	Loc.set_language(sprache)
+
+
+## Das verdeckte Teil hängt am Lauf-Seed: im selben Lauf immer dasselbe, im nächsten
+## ein anderes. Das offene bleibt wie der Tausch in jedem Lauf gleich.
+func _test_haendler_je_lauf() -> void:
+	print("Fahrender Händler: das verdeckte Teil je Lauf:")
+	var offen_anders: Array[int] = []
+	var verdeckt_gleich: Array[int] = []
+	var unstet: Array[int] = []
+	var preis_anders: Array[int] = []
+	var ebenen := 0
+	# Mehrere Läufe auf jeder Ebene, darunter Nachbar-Seeds und der größte (32 Bit).
+	var laeufe := [1, 2, 3, 4711, 0xFFFFFFFF]
+	for ebene in range(6, 156, 5):
+		ebenen += 1
+		var karte := HauptDungeon.karte_fuer(ebene)
+		var offene := {}
+		var verdeckte := {}
+		var preise := {}
+		for lauf: int in laeufe:
+			var w := DungeonEreignisse.waren(karte, ebene, 3, lauf)
+			# Die Karte entsteht beim Laden und nach jeder Szene neu.
+			if _waren_text(w) != _waren_text(DungeonEreignisse.waren(HauptDungeon.karte_fuer(ebene), ebene, 3, lauf)):
+				unstet.append(ebene)
+			offene[_ware_text(w[0])] = true
+			verdeckte[_ware_text(w[1])] = true
+			preise[int(w[1]["preis"])] = true
+		if offene.size() != 1:
+			offen_anders.append(ebene)
+		if verdeckte.size() != laeufe.size():
+			verdeckt_gleich.append(ebene)
+		if preise.size() != 1:
+			preis_anders.append(ebene)
+	_check(verdeckt_gleich.is_empty(), "%d Ebenen, je %d Läufe: jeder Lauf hat ein anderes verdecktes Teil %s" % [ebenen, laeufe.size(), verdeckt_gleich])
+	_check(offen_anders.is_empty(), "das offene Teil ist in jedem Lauf dasselbe %s" % [offen_anders])
+	_check(unstet.is_empty(), "gleicher Lauf-Seed: beide Waren gleich %s" % [unstet])
+	_check(preis_anders.is_empty(), "der Preis des verdeckten Teils hängt nicht am Lauf %s" % [preis_anders])
+
+	# Auch auf einer einzigen Ebene gelten über viele Läufe die genannten Chancen.
+	var feste := HauptDungeon.karte_fuer(20)
+	var gezaehlt := {}
+	const LAEUFE := 4000
+	for lauf in range(1, LAEUFE + 1):
+		var seltenheit: int = (DungeonEreignisse.waren(feste, 20, 3, lauf)[1]["teil"] as ItemInstance).rarity
+		gezaehlt[seltenheit] = int(gezaehlt.get(seltenheit, 0)) + 1
+	var daneben: Array[String] = []
+	for seltenheit: Enums.Rarity in DungeonEreignisse.VERDECKT_CHANCEN:
+		var anteil := 100.0 * int(gezaehlt.get(seltenheit, 0)) / LAEUFE
+		if absf(anteil - int(DungeonEreignisse.VERDECKT_CHANCEN[seltenheit])) > 2.5:
+			daneben.append("%s %.1f %%" % [LootGenerator.rarity_name(seltenheit), anteil])
+	_check(daneben.is_empty(), "%d Läufe auf derselben Ebene treffen die Chancen %s" % [LAEUFE, daneben])
+
+	# Portal-Karten: Stufe und Preis nach ihrer eigenen Ebene, je Lauf neue Ware, nach
+	# dem Speichern (Karte als Dictionary, Lauf-Seed vom Haupt-Lauf) dieselbe.
+	var falsch: Array[String] = []
+	var portal_teile := {}
+	for lauf in range(1, 41):
+		var karte := PortalKarte.fuer_portal(lauf, 30)
+		var stufe := DungeonGenerator.gegner_stufe(karte, 0)
+		var w := DungeonEreignisse.waren(karte, 0, 3, lauf)
+		if (w[1]["teil"] as ItemInstance).item_level != stufe or int(w[1]["preis"]) != LootGenerator.kampf_preis(1.0, stufe):
+			falsch.append("Lauf %d: Stufe" % lauf)
+		var geladen := DungeonCard.from_dict(JSON.parse_string(JSON.stringify(karte.to_dict())))
+		if _waren_text(DungeonEreignisse.waren(geladen, 0, 3, lauf)) != _waren_text(w):
+			falsch.append("Lauf %d: nach dem Laden anders" % lauf)
+		portal_teile[_ware_text(w[1])] = true
+	_check(falsch.is_empty() and portal_teile.size() == 40, "40 Portal-Karten: Stufe, Preis und Ware stimmen, auch nach dem Laden %s" % [falsch.slice(0, 3)])

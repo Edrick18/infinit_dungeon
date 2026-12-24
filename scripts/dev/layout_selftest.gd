@@ -60,6 +60,9 @@ func _initialize() -> void:
 	_stress(gs)
 	await _test_taschen_voll(gs)
 	await _test_haendler_fenster(gs)
+	await _test_boss_wahl(gs)
+	await _test_haendler_waren(gs)
+	await _test_haendler_doppeldruck(gs)
 	await _test_gefangener_szene(gs)
 	await _test_raststaette(gs)
 	await _test_kampf_und_sieg(gs)
@@ -354,6 +357,64 @@ func _test_taschen_voll(gs: Node) -> void:
 	await _bilder(2)
 
 
+## Wahl beim ersten Sieg: in jeder Fenstergröße und Sprache drei Angebote im Bild,
+## mit langen Namen, und die Item-Karte ganz daneben.
+func _test_boss_wahl(gs: Node) -> void:
+	print("Wahl beim ersten Sieg: Fenster und Item-Karte passen ins Bild:")
+	var skript = load("res://scripts/ui/boss_wahl_fenster.gd")
+	var sprache_vorher := Loc.language
+	var aspekt_vorher := root.content_scale_aspect
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND  # wie im Spiel
+	for lage: Array in HAENDLER_FENSTER:
+		root.size = lage[0]
+		root.content_scale_factor = lage[1]
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			var wer := "%s, %d×%d, %d %%" % [sprache, lage[0].x, lage[0].y, roundi(float(lage[1]) * 100.0)]
+			var wahl := BossWahl.angebote(149, gs.party, _rng)
+			var teil: ItemInstance = _lange_items(1, 99)[0]
+			BossBeute.boss_affix_hinzufuegen(teil, &"todesmeister", _rng)
+			wahl["teil"] = teil
+			gs.boss_wahlen.assign([wahl])
+			var szene := Control.new()
+			szene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			root.add_child(szene)
+			var fenster = skript.pruefen(szene)
+			await _bilder(6)
+			var zeile = fenster.find_children("*", "BeuteZeile", true, false)[0]
+			var karte: Control = zeile._karte
+			var tafel: Control = fenster._mitte.get_child(0)
+			var bild := root.get_visible_rect().grow(1.0)
+			_check(karte != null and karte.is_visible_in_tree() and bild.encloses(Rect2(karte.global_position, karte.size * karte.scale))
+				and not Rect2(karte.global_position, karte.size * karte.scale).intersects(tafel.get_global_rect().grow(-1.0)),
+				"%s: die Item-Karte steht neben dem Fenster, ganz im Bild" % wer)
+			await _fokus_weiter(SIDE_BOTTOM)
+			var fehler := _fenster_fehler(fenster._mitte)
+			_check(fehler.is_empty() and not zeile.karte_offen(), "%s: Fenster im Bild, ein Angebot weiter unten schließt die Karte %s" % [wer, fehler.slice(0, 4)])
+			var knoepfe := _texte(fenster, "Button")
+			_check(knoepfe.size() == 3 and knoepfe[0].contains(teil.get_display_name())
+				and knoepfe[1] == "1 × " + MaterialLibrary.display_name(&"rune_episch")
+				and _texte(fenster).any(func(t: String) -> bool: return t.contains(GrosseBosse.anzeige_name(&"torwaechter"))),
+				"%s: drei Knöpfe, der Boss steht darüber %s" % [wer, knoepfe])
+			skript.schliessen(szene)
+			szene.queue_free()
+			await _bilder(2)
+	gs.boss_wahlen.clear()
+	Loc.set_language(sprache_vorher)
+	root.content_scale_factor = 1.0
+	root.size = Vector2i(1280, 720)
+	root.content_scale_aspect = aspekt_vorher
+	await _bilder(2)
+
+
+func _fokus_weiter(seite: Side) -> void:
+	var hier := root.gui_get_focus_owner()
+	var ziel := hier.find_valid_focus_neighbor(seite) if hier != null else null
+	if ziel != null:
+		ziel.grab_focus()
+	await _bilder(2)
+
+
 ## Fahrender Händler (DungeonEreignisse): Fenster mit den meisten Angeboten
 ## (Stufe 60, Belebungselixier dabei) passt ins Bild, Fokus auf einem Knopf,
 ## W/S wandern durch die Knöpfe, Schließen ruft „fertig“.
@@ -366,6 +427,7 @@ func _test_haendler_fenster(gs: Node) -> void:
 		var liste := DungeonEreignisse.angebote(karte, 0, 3)
 		if liste.size() > angebote.size():
 			angebote = liste
+	var waren := DungeonEreignisse.waren(TestContent.karte(1, 60), 0, 3, 1)
 	for id in MaterialLibrary.MATERIALS:
 		gs.add_material(id, 20)
 	var szene := Control.new()
@@ -374,7 +436,7 @@ func _test_haendler_fenster(gs: Node) -> void:
 	var fenster = load("res://scripts/ui/haendler_fenster.gd")
 	var ergebnis := {"fertig": false}
 	var genutzt: Array = []
-	var layer: CanvasLayer = fenster.oeffnen(szene, angebote, genutzt, func(alle: bool) -> void:
+	var layer: CanvasLayer = fenster.oeffnen(szene, angebote, waren, genutzt, func(_ausverkauft: bool) -> void:
 		ergebnis["fertig"] = true)
 	await _bilder(5)
 	var raus := _ausserhalb(layer)
@@ -390,6 +452,9 @@ func _test_haendler_fenster(gs: Node) -> void:
 	_check(fokus is Button and not (fokus as Button).disabled and layer.is_ancestor_of(fokus), "Fokus auf dem ersten Angebot")
 	var naechster: Control = fokus.find_valid_focus_neighbor(SIDE_BOTTOM) if fokus != null else null
 	_check(naechster is Button and layer.is_ancestor_of(naechster), "S führt zum nächsten Knopf im Fenster")
+	var reiter: Control = fokus.find_valid_focus_neighbor(SIDE_TOP) if fokus != null else null
+	_check(reiter is Button and String(reiter.get_meta(fenster.KNOPF, "")).begins_with("reiter:"), "W führt vom ersten Angebot zu den Reitern")
+	await _haendler_bereit(layer)
 	(fokus as Button).pressed.emit()
 	await _bilder(2)
 	_check(genutzt == [0], "Tausch über den Knopf: Angebot 1 ist getauscht")
@@ -400,9 +465,414 @@ func _test_haendler_fenster(gs: Node) -> void:
 	await _bilder(2)
 
 
+## Wartet die Sperre des Händler-Fensters ab (400 ms nach jedem Aufbau).
+func _haendler_bereit(layer: CanvasLayer) -> void:
+	var hf = load("res://scripts/ui/haendler_fenster.gd")
+	for i in 60:
+		if hf.bereit(layer):
+			return
+		await create_timer(0.02, true, false, true).timeout
+
+
+## Knopf des Händler-Fensters mit dieser Kennung (null = keiner).
+func _haendler_knopf(layer: Node, kennung: String) -> Button:
+	for knoten in layer.find_children("*", "Button", true, false):
+		if String(knoten.get_meta(&"haendler_knopf", "")) == kennung and not knoten.is_queued_for_deletion() \
+				and (knoten as Button).is_visible_in_tree():
+			return knoten
+	return null
+
+
+## Sichtbare Item-Karten eines Fensters.
+func _item_karten(layer: Node) -> Array[Node]:
+	return layer.find_children("*", "PanelContainer", true, false).filter(func(k: Node) -> bool:
+		return k.has_meta(&"item_karte") and (k as Control).is_visible_in_tree())
+
+
+## Alles, was der Fokus von hier aus mit den vier Richtungen erreicht.
+func _per_tasten_erreichbar(start: Control) -> Dictionary:
+	var erreicht := {}
+	var offen: Array[Control] = []
+	if start != null:
+		offen.append(start)
+	while not offen.is_empty():
+		var c: Control = offen.pop_back()
+		if erreicht.has(c):
+			continue
+		erreicht[c] = true
+		for seite: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			var weiter := c.find_valid_focus_neighbor(seite)
+			if weiter != null and not erreicht.has(weiter):
+				offen.append(weiter)
+	return erreicht
+
+
+## Fenstergrößen (Bildpunkte) und Oberfläche, in die der Reiter „Ausrüstung“ passen muss.
+const HAENDLER_FENSTER := [[Vector2i(1280, 720), 1.0], [Vector2i(1280, 720), 1.3],
+	[Vector2i(1024, 768), 1.0], [Vector2i(1024, 768), 1.3]]
+
+
+## Reiter „Ausrüstung“ des fahrenden Händlers: das offene Teil mit Karte, Vergleich
+## und Marken, das verdeckte nur mit Stufe und Chancen; Kauf mit Rückfrage und Sperre,
+## höchstens einer, alles per WASD + E. Danach der Weg durch die Dungeon-Szene:
+## Schließen, neue Szene, Speichern und Laden ändern die Ware nicht.
+func _test_haendler_waren(gs: Node) -> void:
+	print("Fahrender Händler: Ausrüstung gegen Gold:")
+	var hf = load("res://scripts/ui/haendler_fenster.gd")
+	var einstellungen: Node = root.get_node(^"Settings")
+	var gold_vorher: int = gs.gold
+	var taschen_vorher: Array[ItemInstance] = gs.inventory.duplicate()
+	var filter_vorher: Dictionary = einstellungen.beute_filter
+	# Der Auto-Verkauf nähme jedes Teil: Gekauftes nicht.
+	var filter := BeuteFilter.standard()
+	filter["an"] = true
+	filter["seltenheit"] = [0, 1, 2, 3, 4]
+	einstellungen.beute_filter = filter
+	# Die Ware mit den meisten Zeilen auf der Karte (lange Namen und Affixe).
+	var karte: DungeonCard = null
+	var laenge := -1
+	for s in 400:
+		var probe := TestContent.karte(s, 63)
+		var w := DungeonEreignisse.waren(probe, 0, 3, 1)
+		var teil: ItemInstance = w[0]["teil"]
+		var text := teil.get_display_name() + (w[1]["teil"] as ItemInstance).get_display_name()
+		for i in teil.affixes.size():
+			text += ItemInfo.affix_zeile(teil, i)
+		if text.length() > laenge and teil.base.id != (w[1]["teil"] as ItemInstance).base.id:
+			laenge = text.length()
+			karte = probe
+	var angebote := DungeonEreignisse.angebote(karte, 0, 3)
+	var sprache_vorher := Loc.language
+	var aspekt_vorher := root.content_scale_aspect
+	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND  # wie im Spiel
+	for lage: Array in HAENDLER_FENSTER:
+		root.size = lage[0]
+		root.content_scale_factor = lage[1]
+		for sprache in ["de", "en"]:
+			Loc.set_language(sprache)
+			var wer := "%s, %d×%d, %d %%" % [sprache, lage[0].x, lage[0].y, roundi(float(lage[1]) * 100.0)]
+			var waren := DungeonEreignisse.waren(karte, 0, 3, 1)
+			var offen: ItemInstance = waren[0]["teil"]
+			var verdeckt: ItemInstance = waren[1]["teil"]
+			var preis := int(waren[1]["preis"])
+			gs.gold = int(waren[0]["preis"]) + preis
+			var szene := Control.new()
+			szene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			root.add_child(szene)
+			var genutzt: Array = []
+			var layer: CanvasLayer = hf.oeffnen(szene, angebote, waren, genutzt, Callable())
+			await _bilder(4)
+			var raus := _ausserhalb(layer)
+			_check(raus.is_empty(), "%s: Reiter „Tausch“ im Bild %s" % [wer, raus.slice(0, 3)])
+			_haendler_knopf(layer, "reiter:ausruestung").pressed.emit()
+			await _bilder(6)
+			raus = _ausserhalb(layer)
+			var tafel: Control = (layer.get_meta(&"box") as Control).get_parent()
+			var karten := _item_karten(layer)
+			_check(raus.is_empty() and root.get_visible_rect().grow(1.0).encloses(tafel.get_global_rect())
+				and karten.size() == 1, "%s: Reiter „Ausrüstung“ im Bild, eine Item-Karte %s" % [wer, raus.slice(0, 3)])
+			var karten_texte := _texte(karten[0]) if not karten.is_empty() else ([] as Array[String])
+			_check(offen.get_display_name() in karten_texte
+				and (_zeile_mit(karten_texte, Loc.pick("Vergleich mit", "Compared to"), ": ")
+				or _zeile_mit(karten_texte, Loc.pick("Nichts ausgerüstet", "Nothing equipped"), Loc.pick("Vergleich", "compare"))),
+				"%s: Karte des offenen Teils mit Vergleich" % wer)
+			# Vom verdeckten Teil verrät das Fenster nur Stufe und Chancen.
+			var texte := _texte(layer)
+			var verraten: Array[String] = []
+			for text in texte + _texte(layer, "Button"):
+				if text.contains(verdeckt.base.display_name) or text.contains(verdeckt.get_display_name()):
+					verraten.append(text)
+			for knoten in layer.find_children("*", "Control", true, false):
+				if (knoten as Control).tooltip_text.contains(verdeckt.get_display_name()):
+					verraten.append((knoten as Control).tooltip_text)
+			var erwartet: Array[String] = []
+			for seltenheit: Enums.Rarity in DungeonEreignisse.VERDECKT_CHANCEN:
+				erwartet.append(DungeonEreignisse.chance_text(seltenheit))
+			_check(verraten.is_empty() and _fehlende(erwartet, texte).is_empty()
+				and _zeile_mit(texte, Loc.pick("Stufe 63.", "Level 63."), Loc.pick("nach dem Kauf", "after buying")),
+				"%s: verdecktes Teil nennt Stufe und Chancen, sonst nichts %s" % [wer, verraten])
+			var fokus := root.gui_get_focus_owner()
+			var kauf := _haendler_knopf(layer, "kauf:%d" % DungeonEreignisse.KAUF_VERDECKT)
+			var kauf_offen := _haendler_knopf(layer, "kauf:%d" % DungeonEreignisse.KAUF_OFFEN)
+			_check(fokus == _haendler_knopf(layer, "reiter:ausruestung") and fokus.find_valid_focus_neighbor(SIDE_BOTTOM) == kauf_offen
+				and kauf_offen.find_valid_focus_neighbor(SIDE_BOTTOM) == kauf, "%s: Fokus bleibt auf dem Reiter, S führt zum offenen, dann zum verdeckten Teil" % wer)
+			# Alles mit WASD: Knöpfe und, wenn die Karte nicht ganz ins Bild passt, die
+			# Liste, die im Fokus mit W/S scrollt.
+			var erreicht := _per_tasten_erreichbar(fokus)
+			var unerreicht: Array[String] = []
+			for knoten in layer.find_children("*", "Button", true, false):
+				var b := knoten as Button
+				if b.is_visible_in_tree() and not b.disabled and not erreicht.has(b):
+					unerreicht.append(b.text)
+			for knoten in layer.find_children("*", "ScrollContainer", true, false):
+				if knoten.has_method(&"laeuft_ueber") and knoten.laeuft_ueber() and not erreicht.has(knoten):
+					unerreicht.append("Liste")
+			_check(unerreicht.is_empty(), "%s: alles mit WASD erreichbar %s" % [wer, unerreicht])
+			# Rückfrage: erster Druck fragt, ein zweiter in der Sperre zählt nicht.
+			var beschriftung := kauf.text
+			kauf.grab_focus()
+			await _haendler_bereit(layer)
+			kauf.pressed.emit()
+			var frage := kauf.text
+			kauf.pressed.emit()
+			_check(frage != beschriftung and frage.contains(str(preis)) and genutzt.is_empty()
+				and gs.gold == int(waren[0]["preis"]) + preis, "%s: erster Druck fragt nach („%s“), ein Doppelklick kauft nicht" % [wer, frage])
+			# Eine Frage auf dem anderen Knopf nimmt diese zurück.
+			await _haendler_bereit(layer)
+			kauf_offen.pressed.emit()
+			_check(kauf.text == beschriftung and genutzt.is_empty(), "%s: höchstens eine offene Rückfrage" % wer)
+			await _haendler_bereit(layer)
+			kauf.pressed.emit()
+			await create_timer(0.45, true, false, true).timeout
+			_check(kauf.has_focus() and _ausserhalb(layer).is_empty(), "%s: Rückfrage im Bild, der Fokus bleibt" % wer)
+			kauf.pressed.emit()
+			await _bilder(5)
+			_check(genutzt == [DungeonEreignisse.KAUF_VERDECKT] and gs.gold == int(waren[0]["preis"])
+				and gs.inventory.back() == verdeckt, "%s: zweiter Druck kauft das verdeckte Teil, der Filter verkauft es nicht" % wer)
+			karten = _item_karten(layer)
+			var anderer := _haendler_knopf(layer, "kauf:%d" % DungeonEreignisse.KAUF_OFFEN)
+			fokus = root.gui_get_focus_owner()
+			_check(karten.size() == 1 and verdeckt.get_display_name() in _texte(karten[0]) and anderer.disabled
+				and _haendler_knopf(layer, "kauf:%d" % DungeonEreignisse.KAUF_VERDECKT).disabled
+				and not _zeile_mit(_texte(layer), Loc.pick("Eines der beiden", "One of the two"), "Gold")
+				and _ausserhalb(layer).is_empty() and fokus is Button and layer.is_ancestor_of(fokus)
+				and not (fokus as Button).disabled, "%s: danach steht das gekaufte Teil auf der Karte, beide Knöpfe gesperrt" % wer)
+			anderer.pressed.emit()
+			await create_timer(0.45, true, false, true).timeout
+			anderer.pressed.emit()
+			_check(gs.gold == int(waren[0]["preis"]) and genutzt.size() == 1, "%s: kein zweiter Kauf" % wer)
+			_haendler_knopf(layer, "reiter:tausch").pressed.emit()
+			await _bilder(4)
+			_check(not _haendler_knopf(layer, "angebot:0").disabled, "%s: der Tausch bleibt nach dem Kauf offen" % wer)
+			hf.schliessen(layer)
+			szene.queue_free()
+			await _bilder(2)
+	Loc.set_language(sprache_vorher)
+	root.content_scale_factor = 1.0
+	root.size = Vector2i(1280, 720)
+	root.content_scale_aspect = aspekt_vorher
+	await _bilder(2)
+
+	# Zu wenig Gold sperrt den Knopf; volle Taschen: Das Teil wartet.
+	var arm := Control.new()
+	root.add_child(arm)
+	var ware := DungeonEreignisse.waren(karte, 0, 3, 1)
+	gs.gold = int(ware[1]["preis"])
+	var liste: Array = []
+	var fenster: CanvasLayer = hf.oeffnen(arm, angebote, ware, liste, Callable())
+	hf.reiter_waehlen(fenster, hf.REITER_AUSRUESTUNG)
+	await _bilder(4)
+	_check(_haendler_knopf(fenster, "kauf:%d" % DungeonEreignisse.KAUF_OFFEN).disabled
+		and not _haendler_knopf(fenster, "kauf:%d" % DungeonEreignisse.KAUF_VERDECKT).disabled
+		and _per_tasten_erreichbar(root.gui_get_focus_owner()).has(_haendler_knopf(fenster, "kauf:%d" % DungeonEreignisse.KAUF_VERDECKT)),
+		"Gold reicht nur für das verdeckte Teil: das offene ist gesperrt, das andere mit WASD erreichbar")
+	while gs.inventory.size() < gs.TASCHEN_LIMIT:
+		gs.inventory.append(ItemLibrary.make_item(&"ring", 1))
+	hf._kaufen(fenster, ware[1])
+	await _bilder(3)
+	_check(gs.beute_warteliste == ([ware[1]["teil"]] as Array[ItemInstance])
+		and _zeile_mit(_texte(fenster), Loc.pick("Gekauft", "Bought"), Loc.pick("Taschen voll", "bags full")),
+		"volle Taschen: das Teil wartet, das Fenster sagt es")
+	hf.schliessen(fenster)
+	arm.queue_free()
+	gs.beute_warteliste.clear()
+	gs.inventory.assign(taschen_vorher)
+	await _bilder(2)
+	await _test_haendler_szene(gs, hf)
+	einstellungen.beute_filter = filter_vorher
+	gs.gold = gold_vorher
+	gs.inventory.assign(taschen_vorher)
+
+
+## Echter Tastendruck: drücken und loslassen.
+func _taste_druecken(code: Key) -> void:
+	for unten in [true, false]:
+		var ereignis := InputEventKey.new()
+		ereignis.keycode = code
+		ereignis.physical_keycode = code
+		ereignis.pressed = unten
+		root.push_input(ereignis)
+	await _bilder(2)
+
+
+## Ein zweites E tauscht nichts, was man nicht gesehen hat: nicht nach dem Öffnen,
+## nicht nach einem Tausch und nicht nach dem Reiterwechsel, auch langsam gedrückt.
+## Alles mit echten Tasten.
+func _test_haendler_doppeldruck(gs: Node) -> void:
+	print("Fahrender Händler: doppeltes E:")
+	var hf = load("res://scripts/ui/haendler_fenster.gd")
+	var gold_vorher: int = gs.gold
+	var material_vorher: Dictionary = gs.materials.duplicate()
+	for id in MaterialLibrary.MATERIALS:
+		gs.add_material(id, 50)
+	# Reine Materialtausche: Tränke wären bei vollen Inventaren gesperrt.
+	var angebote: Array = []
+	for s in 200:
+		for angebot: Dictionary in DungeonEreignisse.angebote(TestContent.karte(s, 30), 0, 3):
+			if not bool(angebot["trank"]) and angebote.size() < 3:
+				angebote.append(angebot)
+	var waren := DungeonEreignisse.waren(TestContent.karte(1, 30), 0, 3, 1)
+	gs.gold = 1 << 40
+	var gold: int = gs.gold
+	var szene := Control.new()
+	szene.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(szene)
+	var genutzt: Array = []
+	var layer: CanvasLayer = hf.oeffnen(szene, angebote, waren, genutzt, Callable())
+	await _bilder(4)
+	var fokus := root.gui_get_focus_owner()
+	_check(fokus == _haendler_knopf(layer, "angebot:0") and not hf.bereit(layer), "geöffnet: Fokus auf dem ersten Angebot, noch gesperrt")
+	await _taste_druecken(KEY_E)
+	_check(genutzt.is_empty(), "zweites E gleich nach dem Öffnen: kein Tausch")
+	await _haendler_bereit(layer)
+	await _taste_druecken(KEY_E)
+	var einmal := genutzt.duplicate()
+	await _taste_druecken(KEY_E)
+	_check(einmal == [0] and genutzt == [0], "nach der Sperre tauscht E, ein Doppeldruck nicht auch das nächste Angebot %s" % [genutzt])
+	# Reiter: W hinauf, D hinüber, E öffnet; ob schnell oder langsam doppelt gedrückt,
+	# der Reiter bleibt gewählt.
+	await _haendler_bereit(layer)
+	await _taste_druecken(KEY_W)
+	var auf_reiter := String(root.gui_get_focus_owner().get_meta(hf.KNOPF, "")) if root.gui_get_focus_owner() != null else ""
+	if auf_reiter == "reiter:tausch":
+		await _taste_druecken(KEY_D)
+	_check(root.gui_get_focus_owner() == _haendler_knopf(layer, "reiter:ausruestung"), "W und D führen auf den Reiter „Ausrüstung“ (%s)" % auf_reiter)
+	for reiter: String in ["ausruestung", "tausch"]:
+		if reiter == "tausch":
+			await _taste_druecken(KEY_A)
+		for druck in 4:
+			await _taste_druecken(KEY_E)
+			if druck >= 1:
+				await _haendler_bereit(layer)
+		_check(StringName(layer.get_meta(&"reiter")) == StringName(reiter) and genutzt == [0] and gs.gold == gold
+			and (layer.get_meta(&"fragt") as Dictionary).is_empty()
+			and root.gui_get_focus_owner() == _haendler_knopf(layer, "reiter:" + reiter),
+			"viermal E auf „%s“: kein Tausch, keine Rückfrage, der Fokus bleibt auf dem Reiter %s" % [reiter, genutzt])
+	await _taste_druecken(KEY_S)
+	await _taste_druecken(KEY_E)
+	_check(genutzt.size() == 2, "S führt zur Ware, dort tauscht E %s" % [genutzt])
+	hf.schliessen(layer)
+	szene.queue_free()
+	gs.gold = gold_vorher
+	gs.materials = material_vorher
+	await _bilder(2)
+
+
+## Ein Händler auf einer echten Haupt-Ebene: Kauf in der Szene, dann Esc, Szene neu
+## (wie nach einem Kampf) und Lauf aus dem Spielstand.
+func _test_haendler_szene(gs: Node, hf: Variant) -> void:
+	var run_vorher: Dictionary = gs.current_run
+	var tiefste_vorher: int = gs.tiefste_ebene
+	var ebene := 3
+	var event := {}
+	while event.is_empty():
+		ebene += 1
+		for e in DungeonGenerator.generate(HauptDungeon.karte_fuer(ebene), ebene).events:
+			if e["type"] == DungeonGenerator.EventType.HAENDLER:
+				event = e
+	_lauf_auf(gs, ebene, 4711)
+	var ist_haendler := func(e: Dictionary) -> bool: return e["type"] == DungeonGenerator.EventType.HAENDLER
+	var szene := await _dungeon_laden()
+	var hier: Array = szene._events.filter(ist_haendler)
+	_check(hier.size() == 1, "Ebene %d: ein Händler steht dort" % (ebene + 1))
+	if hier.size() != 1:
+		szene.queue_free()
+		await _bilder(2)
+		return
+	gs.gold = 1 << 40
+	var ware_texte := func(fenster: CanvasLayer) -> Array:
+		return (fenster.get_meta(&"waren") as Array).map(func(w: Dictionary) -> String:
+			return "%d %s" % [int(w["preis"]), JSON.stringify((w["teil"] as ItemInstance).to_dict())])
+	szene._haendler_oeffnen(hier[0])
+	await _bilder(3)
+	var zuerst: Array = ware_texte.call(szene._haendler_fenster)
+	var stufe: int = szene._stufe()
+	var erste: Dictionary = (szene._haendler_fenster.get_meta(&"waren") as Array)[0]
+	_check((erste["teil"] as ItemInstance).item_level == stufe and int(erste["preis"]) == LootGenerator.kampf_preis(3.0, stufe),
+		"Ware auf der Stufe der Ebene (%d), %d Gold" % [stufe, int(erste["preis"])])
+	# Schließen und wieder öffnen, ohne zu kaufen: dieselbe Ware.
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	szene._unhandled_input(esc)
+	await _bilder(3)
+	_check(not hf.ist_offen(szene._haendler_fenster) and not szene.verlassen_offen(), "Esc schließt das Fenster")
+	szene._haendler_oeffnen(hier[0])
+	_check(ware_texte.call(szene._haendler_fenster) == zuerst, "wieder geöffnet: dieselbe Ware")
+	# Volle Taschen: Nach dem Schließen fragt das Taschen-Fenster wie bei jedem Fund.
+	while gs.inventory.size() < gs.TASCHEN_LIMIT:
+		gs.inventory.append(ItemLibrary.make_item(&"ring", 1))
+	hf._kaufen(szene._haendler_fenster, (szene._haendler_fenster.get_meta(&"waren") as Array)[0])
+	var gold: int = gs.gold
+	_check(gold == (1 << 40) - int(erste["preis"]), "Kauf in der Szene kostet genau den Preis")
+	hf.schliessen(szene._haendler_fenster)
+	await _bilder(3)
+	_check(is_instance_valid(szene._taschen_fenster) and hier[0] in szene._events,
+		"volle Taschen: danach das Taschen-Fenster; der Händler bleibt, solange er noch tauscht")
+	szene.queue_free()
+	gs.inventory.clear()
+	gs.beute_warteliste.clear()
+	await _bilder(2)
+	# Neue Szene nach einem Kampf, dann derselbe Lauf aus dem Spielstand.
+	for weg in ["Kampf dazwischen", "Portal betreten und verlassen", "Speichern und Laden"]:
+		if weg == "Portal betreten und verlassen":
+			var drin: bool = gs.portal_betreten(PortalKarte.fuer_portal(4711, ebene), 999999)
+			gs.portal_verlassen(false)
+			_check(drin and not gs.im_portal() and int(gs.current_run["floor"]) == ebene, "im Portal gewesen, zurück auf der Ebene")
+		if weg == "Speichern und Laden":
+			gs.current_run = gs._run_from_dict(JSON.parse_string(JSON.stringify(gs._run_to_dict(gs.current_run))))
+		szene = await _dungeon_laden()
+		hier = szene._events.filter(ist_haendler)
+		szene._haendler_oeffnen(hier[0])
+		hf.reiter_waehlen(szene._haendler_fenster, hf.REITER_AUSRUESTUNG)
+		await _bilder(3)
+		var fenster: CanvasLayer = szene._haendler_fenster
+		var knopf := _haendler_knopf(fenster, "kauf:%d" % DungeonEreignisse.KAUF_VERDECKT)
+		hf._kaufen(fenster, (fenster.get_meta(&"waren") as Array)[1])
+		_check(ware_texte.call(fenster) == zuerst and knopf.disabled and gs.gold == gold and gs.inventory.is_empty(),
+			"%s: dieselbe Ware, kein zweiter Kauf" % weg)
+		if weg == "Speichern und Laden":
+			# Alles getauscht und gekauft: Er zieht weiter.
+			var genutzt: Array = fenster.get_meta(&"genutzt")
+			for i in (fenster.get_meta(&"angebote") as Array).size():
+				genutzt.append(i)
+		hf.schliessen(fenster)
+		await _bilder(2)
+		if weg == "Speichern und Laden":
+			_check(not hier[0] in szene._events, "alle Angebote getauscht und ein Teil gekauft: der Händler zieht weiter")
+		szene.queue_free()
+		await _bilder(2)
+	# Ein neuer Lauf auf derselben Ebene: Das offene Teil ist dasselbe, das verdeckte
+	# ein anderes, und gekauft ist noch nichts.
+	_lauf_auf(gs, ebene, 4712)
+	szene = await _dungeon_laden()
+	hier = szene._events.filter(ist_haendler)
+	szene._haendler_oeffnen(hier[0])
+	await _bilder(3)
+	var neu: Array = ware_texte.call(szene._haendler_fenster)
+	_check(neu[0] == zuerst[0] and neu[1] != zuerst[1]
+		and DungeonEreignisse.gekauft(szene._haendler_fenster.get_meta(&"genutzt")) < 0,
+		"neuer Lauf: offenes Teil wie zuvor, ein anderes verdecktes, wieder ein Kauf frei")
+	hf.schliessen(szene._haendler_fenster)
+	szene.queue_free()
+	await _bilder(2)
+	# Koop-Gast: kein Händler (die Szene steht nur für diesen Blick).
+	_lauf_auf(gs, ebene)
+	gs.coop_guest_run = true
+	var koop: Node = load("res://scenes/dungeon/dungeon_scene.tscn").instantiate()
+	root.add_child(koop)
+	var im_koop: int = koop._events.filter(ist_haendler).size()
+	koop.free()
+	gs.coop_guest_run = false
+	_check(im_koop == 0, "Koop-Gast: kein fahrender Händler")
+	await _bilder(2)
+	gs.current_run = run_vorher
+	gs.tiefste_ebene = tiefste_vorher
+
+
 ## Gefangener Held in der Dungeon-Szene: nach dem Sieg über die Wächter wird
 ## er befreit und wartet auf der Bank; bei vollem Heldenbestand bleibt er.
-## Der Händler zieht weiter, wenn alle Angebote getauscht sind.
+## Der Händler zieht weiter, wenn alle Angebote getauscht sind und ein Teil gekauft ist.
 func _test_gefangener_szene(gs: Node) -> void:
 	print("Dungeon-Szene: Gefangener befreien, Händler zieht weiter:")
 	var karte := TestContent.karte(77, 20)
@@ -432,7 +902,7 @@ func _test_gefangener_szene(gs: Node) -> void:
 	var neu: Combatant = gs.reserve.back()
 	_check(neu.level == clampi(karte.tier, 1, gs.highest_party_level()) and gs.party.size() <= HeroLibrary.MAX_PARTY_SIZE,
 		"Level nach Gegnerstufe (%s Lv %d), Party bleibt höchstens 4" % [neu.display_name, neu.level])
-	# Händler: alle Angebote getauscht » Ereignis verbraucht.
+	# Händler: alle Angebote getauscht und ein Teil gekauft » Ereignis verbraucht.
 	var haendler := {"id": 992, "type": DungeonGenerator.EventType.HAENDLER, "pos": szene.player_pos}
 	szene._events.append(haendler)
 	for id in MaterialLibrary.MATERIALS:
@@ -449,8 +919,13 @@ func _test_gefangener_szene(gs: Node) -> void:
 		genutzt.append(i)
 	hf.schliessen(fenster)
 	await _bilder(2)
+	_check(haendler in szene._events, "alle Angebote getauscht, nichts gekauft: der Händler bleibt mit seiner Ware")
+	szene._haendler_oeffnen(haendler)
+	genutzt.append(DungeonEreignisse.KAUF_OFFEN)
+	hf.schliessen(szene._haendler_fenster)
+	await _bilder(2)
 	_check(not haendler in szene._events and szene._floor_id(992) in gs.current_run["events_used"],
-		"alle Angebote getauscht: der Händler zieht weiter")
+		"alles getauscht und ein Teil gekauft: der Händler zieht weiter")
 	szene.queue_free()
 	await _bilder(2)
 	gs.current_run = run_vorher
@@ -1342,6 +1817,7 @@ func _test_rastlager(gs: Node) -> void:
 			gs.current_run["bilanz"] = _grosse_bilanz()
 			gs.current_run["boss_defeated"] = true
 			gs.boss_besiegt(ebene)  # wie der Kampf: der Einstieg ist gesichert
+			gs.boss_wahlen.clear()  # nur das Rastlager, die Wahl hat ihre eigene Prüfung
 			# Die längsten Zeilen zur Serie: Der Boss zählt nicht, und die
 			# Rückkehr nennt das Ende einer dreistelligen Serie.
 			gs.current_run["serie"] = 112

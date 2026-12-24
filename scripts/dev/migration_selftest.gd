@@ -22,6 +22,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_slot1()
 	_test_slot3()
 	_test_lauf()
@@ -35,6 +38,7 @@ func _init() -> void:
 	_test_gamestate()
 	_test_slot_uebersicht()
 	_test_sicherungskopie()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Migrations-Tests bestanden")
 		quit(0)

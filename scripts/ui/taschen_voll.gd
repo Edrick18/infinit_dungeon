@@ -36,6 +36,9 @@ static func pruefen(parent: Node, aufraeumen: Callable) -> CanvasLayer:
 	var layer := CanvasLayer.new()
 	layer.layer = 88
 	layer.set_meta(META, true)
+	var fokus := parent.get_viewport().gui_get_focus_owner()
+	if fokus != null:
+		layer.set_meta(&"fokus_vorher", fokus)
 	parent.add_child(layer)
 	# Rendert die Item-Icons der Zeilen (fertige liegen im geteilten Speicher).
 	var studio := PortraitStudio.new()
@@ -177,12 +180,21 @@ static func _fuellen(layer: CanvasLayer, ergebnis: String) -> void:
 	(verkaufen if not verkaufen.disabled else aufraeumen).grab_focus.call_deferred()
 
 
+## Der Fokus geht dorthin zurück, wo er vor dem Fenster lag (Rastlager, Händler,
+## Schmiede; beim Laufen im Dungeon lag er nirgends).
 static func _schliessen(layer: CanvasLayer) -> void:
 	var freigeben: Variant = layer.get_meta(&"freigeben", null)
 	if freigeben is Callable and (freigeben as Callable).is_valid():
 		(freigeben as Callable).call()
 	layer.remove_meta(&"freigeben")
 	Bewegung.zu(layer)
+	DruckSperre.starten(layer.get_parent())
+	if not layer.has_meta(&"fokus_vorher"):
+		return
+	var vorher: Variant = layer.get_meta(&"fokus_vorher")
+	if is_instance_valid(vorher) and (vorher as Control).is_visible_in_tree() \
+			and (vorher as Control).focus_mode != Control.FOCUS_NONE:
+		(vorher as Control).grab_focus()
 
 
 static func _zeile(text: String, farbe: Color) -> Label:

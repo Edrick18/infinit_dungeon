@@ -980,8 +980,8 @@ static func ereignis_hinweis(typ: int, taste: String) -> String:
 				"Risk chest [%s]: %d%% about triple chest gold, an item and materials, %d%% a fight against a mimic.") \
 				% [taste, _prozent(1.0 - RISIKO_MIMIC), _prozent(RISIKO_MIMIC)]
 		EventType.HAENDLER:
-			return Loc.pick("Fahrender Händler [%s]: tauscht Materialien gegen andere Materialien und Tränke.",
-				"Travelling merchant [%s]: trades materials for other materials and potions.") % taste
+			return Loc.pick("Fahrender Händler [%s]: tauscht Materialien gegen andere Materialien und Tränke, verkauft Ausrüstung gegen Gold.",
+				"Travelling merchant [%s]: trades materials for other materials and potions, sells equipment for gold.") % taste
 		EventType.GEFANGENER:
 			return Loc.pick("Gefangener Held [%s]: Wächter bewachen ihn. Nach dem Sieg über sie wartet er in der Taverne auf der Bank.",
 				"Captive hero [%s]: guards watch over him. Once they are defeated he waits on the tavern bench.") % taste

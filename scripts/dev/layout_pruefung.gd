@@ -9,6 +9,7 @@ extends Node
 ##     [--ebenenart=arena|labyrinth|schatz|dunkel [--arena-welle=N] (Dungeon: die erste solche Ebene des
 ##       Haupt-Dungeons ab --ebene; --arena-welle=N: N Wellen schon besiegt)]
 ##     [--serie=N] [--rastlager (Dungeon: mit --ebene=3, 6, 9 …: Rastlager nach dem Boss)]
+##     [--bosswahl=N[,M] (Dungeon, Stadt: offene Wahl nach dem ersten Sieg auf Ebene N, danach M)]
 ##     [--tiefste=N (tiefster Einstieg, Ebenen-Index 0, 3, 6 …; z. B. fürs Einstiegsfenster der Stadt:
 ##       --szene=res://scenes/hub/stadt.tscn --tiefste=27 --tasten=E)]
 ##     [--wiedergeburten=9,1 (Taverne: die ersten Bank-Helden auf Level 1 mit so vielen Wiedergeburten)]
@@ -24,13 +25,18 @@ extends Node
 ##     [--auftraege-neu [--auftraege-neu-eigenheit=id] (Händler: Aufträge der neuen Arten)]
 ##     [--ereignis=haendler|gefangener|raststaette|truhe|risiko|brunnen|portal (Dungeon: Ereignis neben dem Helden,
 ##       --nur-figur: Brunnen und Portal ohne Rückfrage; bei der
-##       Raststätte öffnet --rast=brauen|umpacken ihr Fenster auf diesem Reiter, Kräuter liegen bereit)]
+##       Raststätte öffnet --rast=brauen|umpacken ihr Fenster auf diesem Reiter, Kräuter liegen bereit;
+##       beim Händler zeigt --haendler=ausruestung|offen|verdeckt|frage den Reiter „Ausrüstung“, offen
+##       und verdeckt nach dem Kauf dieses Teils, frage mit offener Rückfrage)]
 ##     [--im-lauf (Inventar wie aus dem Dungeon geöffnet: laufender Lauf, kein Vorrat)]
 ##     [--trank-wahl (Inventar: Reiter Tränke, zweiter Held verwundet und Ziel, erster Trank gewählt)]
 ##     [--inventare=voll|gemischt (Helden-Inventare: alle voll, z. B. für den fahrenden Händler,
 ##       oder 7, 3, 0 und 10 Tränke)]
 ##     [--item-menue (Kampf: Item-Menü des Helden, der dran ist)]
 ##     [--gold=N (Goldstand fürs Bild, Mini-Medaillen 7)]
+##     [--schmiede-probe=N (Schmiede, Nachschmieden und Prägen: Teile in den Taschen und angelegt N Level
+##       unter den Helden, jedes dritte schon einmal gehoben, dazu Essenzen aller großen Bosse)]
+##     [--kristalle=0,1,2,0,0 (Schmiede: genau so viele Kristalle je Stufe im Vorrat)]
 ##     [--follow (Gegenprobe: alle Scroll-Listen folgen dem Fokus)]
 ##     [--zeit (Szenenaufbau, Sieg-Fenster-Aufbau und längstes Bild danach)]
 ##     [--fuehrung=N (Werkstatt, mit --hinweise: geführter Einstieg bis Schritt N, 2 = Slot gewählt,
@@ -132,6 +138,7 @@ func _ready() -> void:
 		if _hat("rastlager"):
 			GameState.current_run["boss_defeated"] = true
 			GameState.boss_besiegt(int(GameState.current_run["floor"]))
+			GameState.boss_wahlen.clear()  # nur das Rastlager, die Wahl zeigt --bosswahl
 		if _wert("regel") != "":
 			GameState.current_run["card"].sonderregel = StringName(_wert("regel"))
 			GameState.current_run["card"].sonder_element = Enums.Element.FIRE
@@ -158,6 +165,13 @@ func _ready() -> void:
 		GameState.beute_warteliste.append_array(lange_items(lang_n, stufe, rng))
 	if _hat("inventar-lang"):
 		GameState.inventory = lange_items(GameState.inventory.size(), stufe, rng)
+	if _wert("schmiede-probe") != "":
+		_schmiede_probe(int(_wert("schmiede-probe")))
+	var kristalle := _wert("kristalle").split(",", false)
+	for i in kristalle.size():
+		GameState.materials[MaterialLibrary.werkstoff(&"kristall", i + 1)] = int(kristalle[i])
+	for nummer in _wert("bosswahl").split(",", false):
+		GameState.boss_wahlen.append(BossWahl.angebote(int(nummer) - 1, GameState.party, rng))
 	if "battle" in szenen_pfad:
 		_kampf_vorbereiten(rng)
 	var szene: Node = load(szenen_pfad).instantiate()
@@ -321,6 +335,20 @@ func _stress(rng: RandomNumberGenerator) -> void:
 		GameState.add_material(id, 9999)
 
 
+func _schmiede_probe(abstand: int) -> void:
+	var ziel := GameState.average_party_level()
+	var teile := Smith.eigene_teile(GameState)
+	for i in teile.size():
+		teile[i].item_level = maxi(1, ziel - abstand)
+		if i % 3 == 0 and ziel > 2 * abstand:
+			teile[i].hebungen = ceili(abstand / float(Smith.HEBEN_SPRUNG))
+			teile[i].herkunft_level = ziel - 2 * abstand
+	for i in GrosseBosse.REIHE.size():
+		var id := GrosseBosse.REIHE[i]
+		GameState.grosse_bosse[id] = {"zeit": 1700000000, "level": ziel}
+		GameState.echo[DungeonGenerator.boss_nummer(int(GrosseBosse.BOSSE[id]["ebene"]))] = [1, 2, 3, 5][i % 4]
+
+
 ## Lauf im Haupt-Dungeon, der auf dieser Ebene (Index) steht; alle Einstiege
 ## bis dorthin gelten als frei.
 static func haupt_lauf(ebene: int, run_seed := 1) -> void:
@@ -386,6 +414,17 @@ func _ereignis_zeigen(szene: Node) -> void:
 		await get_tree().process_frame
 	if typ == DungeonGenerator.EventType.HAENDLER:
 		szene._haendler_oeffnen(event)
+		if _wert("haendler") != "":
+			var fenster: CanvasLayer = szene._haendler_fenster
+			HaendlerFenster.reiter_waehlen(fenster, HaendlerFenster.REITER_AUSRUESTUNG)
+			var waren: Array = fenster.get_meta(&"waren")
+			if _wert("haendler") in ["offen", "verdeckt"]:
+				HaendlerFenster._kaufen(fenster, waren[0 if _wert("haendler") == "offen" else 1])
+			elif _wert("haendler") == "frage":
+				await get_tree().create_timer(HaendlerFenster.DOPPELKLICK_MS / 1000.0 + 0.05).timeout
+				for knoten in fenster.find_children("*", "Button", true, false):
+					if String(knoten.get_meta(HaendlerFenster.KNOPF, "")) == "kauf:%d" % DungeonEreignisse.KAUF_OFFEN:
+						(knoten as Button).pressed.emit()
 	elif typ == DungeonGenerator.EventType.BRUNNEN and not _hat("nur-figur"):
 		GameState.gold = maxi(GameState.gold, 99999)
 		szene._brunnen_fragen(event)

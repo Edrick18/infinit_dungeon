@@ -218,6 +218,9 @@ func _test_taschen_fenster(gs: Node) -> void:
 		aufraeumen.pressed.emit()
 		await _bilder(2)
 		_check(aufgeraeumt[0] and gs.beute_warteliste.size() == 1, "Aufräumen: Inventar öffnen, Warteliste bleibt")
+	var dahinter := Button.new()
+	buehne.add_child(dahinter)
+	dahinter.grab_focus()
 	fenster = taschen_voll.pruefen(buehne, Callable())
 	await _bilder(2)
 	var liegen := _knopf_mit(fenster, ["Liegen lassen", "Leave behind"])
@@ -229,6 +232,7 @@ func _test_taschen_fenster(gs: Node) -> void:
 		liegen.pressed.emit()
 		await _bilder(2)
 	_check(liegen_da and gs.beute_warteliste.is_empty(), "Liegen lassen: die Wartenden verfallen")
+	_check(root.gui_get_focus_owner() == dahinter, "nach dem Schließen hat wieder den Fokus, wer ihn davor hatte")
 	_check(taschen_voll.pruefen(buehne, Callable()) == null, "ohne Warteliste kein Fenster")
 	# Platz frei geworden (z. B. im Inventar angelegt): erst nachrücken —
 	# passt alles, kommt kein Fenster.

@@ -246,6 +246,12 @@ func _bereit() -> bool:
 	var szene: Variant = get_tree().current_scene
 	if szene == null or Time.get_ticks_msec() - _szene_seit_ms < SZENE_RUHE_MS:
 		return false
+	var fenster := _fenster_vorn(szene)
+	if fenster != null:
+		# Solange das Fenster seine Eingabe sperrt, täte ein Druck dort nichts.
+		if fenster is BossWahlFenster:
+			return (fenster as BossWahlFenster).bereit()
+		return HaendlerFenster.bereit(fenster)
 	match _szenen_art(szene):
 		"kampf":
 			var kampf: Variant = szene
@@ -257,6 +263,18 @@ func _bereit() -> bool:
 				return true  # Abschlussfenster wartet auf den Knopf
 			return _ziel.is_empty() and not szene.get("_entering_battle")
 	return true
+
+
+## Offenes Fenster, das alles dahinter verdeckt: die Wahl nach einem ersten Boss-Sieg
+## (Dungeon und Stadt) oder der fahrende Händler. null = keins von beiden.
+func _fenster_vorn(szene: Variant) -> CanvasLayer:
+	if szene == null:
+		return null
+	var wahl := BossWahlFenster.offenes(szene)
+	if wahl != null:
+		return wahl
+	var haendler: Variant = szene.get("_haendler_fenster")
+	return haendler if is_instance_valid(haendler) and HaendlerFenster.ist_offen(haendler) else null
 
 
 func _kampf_wartet_auf_befehl(kampf: Variant) -> bool:
@@ -291,7 +309,7 @@ func zustand(seit_log := 0) -> Dictionary:
 	# Knöpfe überall (Menüs, Hub, Kampfende, Hinweise); Texte nur, wo es
 	# keinen eigenen Zustand gibt bzw. nach dem Kampf (Beute, Level-ups).
 	daten["knoepfe"] = _knoepfe_listen(szene)
-	if art == "menue" or art == "laedt" or (art == "kampf" and szene.battle.is_over):
+	if art == "menue" or art == "laedt" or (art == "kampf" and szene.battle.is_over) or _fenster_vorn(szene) != null:
 		daten["texte"] = _texte(szene)
 	elif art == "dungeon" and szene.get("_abschluss") != null:
 		var abschluss_texte: Array[String] = []
@@ -577,15 +595,40 @@ func _auswahl_waehlen(knopf: Button, wahl: int) -> String:
 	return "ok: %s" % eintraege[wahl - 1]
 
 
+## Was Knopfliste und Bildschirmtext lesen: Szene und Overlays. Vor einem Fenster, das
+## alles verdeckt (_fenster_vorn), nur dieses und was noch darüber liegt (Netz-Fragen).
+func _sichtbare_wurzeln(szene: Node) -> Array[Node]:
+	var out: Array[Node] = []
+	var fenster := _fenster_vorn(szene)
+	if fenster != null:
+		out.append(fenster)
+	for kind in get_tree().root.get_children():
+		if kind == self:
+			continue
+		if fenster == null:
+			out.append(kind)
+		else:
+			_ebenen_darueber(kind, fenster, out)
+	return out
+
+
+func _ebenen_darueber(knoten: Node, fenster: CanvasLayer, out: Array[Node]) -> void:
+	if knoten == fenster:
+		return
+	if knoten is CanvasLayer and (knoten as CanvasLayer).layer > fenster.layer:
+		out.append(knoten)
+		return
+	for kind in knoten.get_children():
+		_ebenen_darueber(kind, fenster, out)
+
+
 ## Sichtbare, nutzbare Knöpfe der Szene UND der Overlays (Hinweise, Koop) —
 ## dazu Kacheln/Klötze, die sich mit Meta `ki_klick` (Callable) und `ki_text`
 ## (String oder Callable → String, "" = gerade nicht nutzbar) als Knopf melden.
 func _sichtbare_knoepfe(szene: Node) -> Array[Control]:
 	var out: Array[Control] = []
-	for kind in get_tree().root.get_children():
-		if kind == self:
-			continue
-		_knoepfe_sammeln(kind, out)
+	for wurzel in _sichtbare_wurzeln(szene):
+		_knoepfe_sammeln(wurzel, out)
 	return out
 
 
@@ -620,9 +663,8 @@ func _texte(szene: Node) -> String:
 			if szene.get_child(i) is CenterContainer:
 				_texte_sammeln(szene.get_child(i), teile)
 				return _gekuerzt("\n".join(teile), TEXT_MAX)
-	for kind in get_tree().root.get_children():
-		if kind != self:
-			_texte_sammeln(kind, teile)
+	for wurzel in _sichtbare_wurzeln(szene):
+		_texte_sammeln(wurzel, teile)
 	return _gekuerzt("\n".join(teile), TEXT_MAX_DETAILS if _details else TEXT_MAX)
 
 

@@ -9,6 +9,9 @@ var failures := 0
 
 
 func _init() -> void:
+	# Ein Laufzeitfehler bricht nur die laufende Testfunktion ab; ohne den
+	# Wächter bliebe der Test danach trotzdem grün.
+	var waechter := FehlerWaechter.anmelden()
 	_test_stat_block_roundtrip()
 	_test_skill_roundtrip()
 	_test_item_instance_roundtrip()
@@ -33,9 +36,11 @@ func _init() -> void:
 	_test_fortschritt_rundweg()
 	_test_rastlager_im_spielstand()
 	_test_grosse_bosse_im_spielstand()
+	_test_boss_wahl_im_spielstand()
 	_test_unbrauchbarer_lauf()
 	_test_serie_im_spielstand()
 	_test_lauf_laedt_in_den_dungeon()
+	failures += waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Speichersystem-Tests bestanden")
 		quit(0)
@@ -120,6 +125,38 @@ func _test_item_instance_roundtrip() -> void:
 		and ruestung_zurueck.get_element_resist(Enums.Element.EARTH) > 0
 		and ruestung_zurueck.get_element_resist(Enums.Element.FIRE) == 0,
 		"Rüstung mit Wasser-/Erd-Resistenz und den Skill-Affixen übersteht den Rundweg")
+
+	# Spuren der Schmiede: Hebungen mit Ursprungs-Level und die Essenz des Boss-Affixes.
+	_check(item.to_dict().size() == 5, "ohne Spuren der Schmiede bleibt das Format wie bisher (5 Felder)")
+	var ring := ItemLibrary.make_item(&"ring", 34)
+	ring.affixes = [ItemLibrary.get_affix(&"boss_kristall_splitter")] as Array[Affix]
+	ring.affix_rolls = [1.4] as Array[float]
+	ring.hebungen = 2
+	ring.herkunft_level = 8
+	ring.essenz = &"ahnin"
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(ring.to_dict()))
+	var ring_zurueck := ItemInstance.from_dict(daten)
+	_check(ring_zurueck.hebungen == 2 and ring_zurueck.ursprungs_level() == 8 and ring_zurueck.item_level == 34
+		and ring_zurueck.essenz == &"ahnin" and ring_zurueck.to_dict() == ring.to_dict()
+		and ring_zurueck.get_display_name() == ring.get_display_name(), "Hebungen, Ursprungs-Level und Essenz überstehen den JSON-Rundweg")
+	for feld in ["hebungen", "herkunft", "essenz"]:
+		daten.erase(feld)
+	ring_zurueck = ItemInstance.from_dict(daten)
+	_check(ring_zurueck.hebungen == 0 and ring_zurueck.ursprungs_level() == 34 and ring_zurueck.essenz == &"" and ring_zurueck.to_dict().size() == 5,
+		"ein Teil aus einem älteren Stand: nie gehoben, Boss-Affix ohne Essenz bleibt")
+	var krumm := []
+	for unsinn in [null, true, "x", [], {}, -3, 1.0e300]:
+		var teil := daten.duplicate(true)
+		teil.merge({"hebungen": unsinn, "herkunft": unsinn, "essenz": unsinn}, true)
+		var gelesen := ItemInstance.from_dict(teil)
+		if gelesen == null or gelesen.hebungen < 0 or gelesen.essenz != &"" or gelesen.ursprungs_level() < 1 or gelesen.ursprungs_level() > 34:
+			krumm.append(unsinn)
+		teil["hebungen"] = 1
+		if ItemInstance.from_dict(teil).ursprungs_level() > 34:
+			krumm.append(unsinn)
+	_check(krumm.is_empty(), "falsche Typen in den neuen Feldern: brauchbare Werte, kein Absturz %s" % [krumm])
+	daten["essenz"] = "koenig"
+	_check(ItemInstance.from_dict(daten).essenz == &"", "eine Essenz, die nicht zum Boss-Affix passt, zählt nicht")
 
 	var broken := ItemInstance.from_dict({"base_id": "nicht_vorhanden"})
 	_check(broken == null, "unbekannte Basis-ID liefert null statt Absturz")
@@ -222,7 +259,11 @@ func _test_gamestate_roundtrip() -> void:
 	original.current_run["hinweise"] = [0, 1]
 	original.current_run["schluessel"] = [7]
 	original.current_run["gegner_by_floor"] = {"7": [[2, 5, 6]]}
+	# Zwei Angebote getauscht, dazu das verdeckte Teil gekauft.
 	original.current_run["haendler_genutzt"] = {"7003": [0, 2]}
+	var ware: Dictionary = DungeonEreignisse.waren(original.current_run["card"], 7, 3, 4711)[1]
+	original.gold = 777 + int(ware["preis"])
+	var gekauft := DungeonEreignisse.kaufen(ware, original.current_run["haendler_genutzt"]["7003"], original)
 
 	# Über JSON, wie aus der Datei (Zahlen kommen als float an).
 	var daten: Dictionary = JSON.parse_string(JSON.stringify(original.to_save_dict()))
@@ -237,7 +278,9 @@ func _test_gamestate_roundtrip() -> void:
 		"Party-Ausrüstung übersteht den Rundweg")
 	_check(restored.reserve.size() == 1 and restored.reserve[0].display_name == "Edda"
 		and restored.reserve[0].level == 7, "Taverne-Bank übersteht den Rundweg")
-	_check(restored.inventory.size() == 1, "Inventar übersteht den Rundweg")
+	_check(gekauft and restored.inventory.size() == 2 and restored.inventory[1].gemacht
+		and restored.inventory[1].to_dict() == original.inventory[1].to_dict(),
+		"Inventar übersteht den Rundweg, samt dem beim fahrenden Händler gekauften Teil")
 	_check(restored.consumable_count(&"heiltrank") == 5 and restored.consumables.size() == 1,
 		"Tränke im Vorrat überstehen den Rundweg")
 	_check(restored.party[1].items == [&"manatrank", &"belebungselixier"] and restored.party[0].items.is_empty()
@@ -259,6 +302,13 @@ func _test_gamestate_roundtrip() -> void:
 		"gespeichert ist nur die Ebene, die Karte wird daraus neu gebaut")
 	_check(int(restored.current_run["run_seed"]) == 4711 and int(restored.current_run["einstieg"]) == 6,
 		"Lauf-Seed und Einstieg überstehen den Rundweg")
+	var ware_danach: Dictionary = DungeonEreignisse.waren(restored_card, 7, 3, int(restored.current_run["run_seed"]))[1]
+	_check((ware_danach["teil"] as ItemInstance).to_dict() == (ware["teil"] as ItemInstance).to_dict(),
+		"fahrender Händler: nach dem Laden dasselbe verdeckte Teil")
+	# Der Wächter steht hier außen: So fällt auch ein Abbruch mitten in der Prüfung auf.
+	var waechter := FehlerWaechter.anmelden()
+	_test_haendler_alter_lauf(daten)
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
 	var pos: Vector2 = restored.current_run["player_pos"]
 	_check(pos.is_equal_approx(Vector2(123.0, 456.0)), "Spielerposition übersteht den Rundweg")
 	_check(restored.current_run["defeated"] == [1001, 1002],
@@ -275,8 +325,8 @@ func _test_gamestate_roundtrip() -> void:
 	_check(restored.current_run.get("hinweise", []) == [0, 1],
 		"gezeigte Ebenen-Hinweise überstehen den Rundweg")
 	_check(restored.current_run["schluessel"] == [7] and restored.current_run["gegner_by_floor"] == {"7": [[2, 5, 6]]}
-		and restored.current_run["haendler_genutzt"] == {"7003": [0, 2]},
-		"Schlüssel, Gegner-Bestand und Händler-Tausch überstehen den Rundweg")
+		and restored.current_run["haendler_genutzt"] == {"7003": [0, 2, DungeonEreignisse.KAUF_VERDECKT]},
+		"Schlüssel, Gegner-Bestand, Händler-Tausch und Händler-Kauf überstehen den Rundweg")
 	# start_run füllt die freien Auftrags-Slots auf; der begonnene bleibt vorn.
 	var auftraege_gleich: bool = restored.merchant_orders.size() == MerchantOrders.ORDER_SLOTS
 	for i in mini(restored.merchant_orders.size(), original.merchant_orders.size()):
@@ -601,6 +651,7 @@ func _test_formpruefung() -> void:
 		["tiefste_ebene keine Zahl", "tiefste_ebene", "neun"],
 		["echo kein Dictionary", "echo", [1, 2]],
 		["grosse_bosse kein Dictionary", "grosse_bosse", ["ahnin"]],
+		["Eintrag in boss_wahlen kein Dictionary", "boss_wahlen", ["rune"]],
 		["Eintrag in karten_alt kein Dictionary", "karten_alt", [3]],
 	]
 	for fall in faelle:
@@ -968,6 +1019,54 @@ func _test_rastlager_im_spielstand() -> void:
 	neu.free()
 
 
+## Offene Wahl nach einem ersten Sieg: optionales Feld „boss_wahlen“ ohne neue
+## Dateiversion. Speichern und Laden ändert kein Angebot und gibt nichts zweimal.
+func _test_boss_wahl_im_spielstand() -> void:
+	print("Wahl beim ersten Sieg im Spielstand:")
+	var waechter := FehlerWaechter.anmelden()
+	var gs = load("res://autoload/game_state.gd").new()
+	gs.party = TestContent.make_party()
+	# Ein Stand von vorher: Bosse längst besiegt, das Feld fehlt.
+	gs.tiefste_ebene = 15
+	gs.echo = {1: 2, 5: 1}
+	gs.start_run(15, 3)
+	var alt: Dictionary = JSON.parse_string(JSON.stringify(gs.to_save_dict()))
+	alt.erase("boss_wahlen")
+	_check(int(alt["version"]) == 3 and SaveManager.form_fehler(alt).is_empty(), "Version 3 bleibt, ein Stand ohne das Feld besteht die Formprüfung")
+	gs.apply_save_dict(alt)
+	_check(gs.boss_wahlen.is_empty(), "alter Stand: nichts für längst besiegte Bosse")
+	for ziel in [2, 5, 14]:
+		gs.boss_besiegt(ziel)
+	_check(gs.boss_wahlen.is_empty(), "auch nicht, wenn sie noch einmal fallen")
+	# Sieg, dann über die Datei: dieselben Angebote, mehrmals hintereinander.
+	gs.start_run(15, 3)
+	gs.ebene_wechseln(16)
+	gs.ebene_wechseln(17)
+	gs.current_run["boss_defeated"] = true
+	gs.boss_besiegt(17)
+	var angebote := JSON.stringify(gs.to_save_dict()["boss_wahlen"])
+	var pfad := "user://selftest_boss_wahl.json"
+	SaveManager.delete_save(pfad)
+	var geladen = load("res://autoload/game_state.gd").new()
+	var gleich: bool = gs.save_game(pfad)
+	for i in 3:
+		gleich = gleich and geladen.load_game(pfad) and JSON.stringify(geladen.to_save_dict()["boss_wahlen"]) == angebote and geladen.save_game(pfad)
+	_check(gleich and geladen.boss_wahlen.size() == 1 and angebote.contains("rune_selten"), "dreimal geladen: dieselben drei Angebote")
+	geladen.boss_besiegt(17)
+	_check(geladen.boss_wahlen.size() == 1, "derselbe Boss gibt nach dem Laden keine zweite Wahl")
+	var teil: Dictionary = (geladen.boss_wahlen[0]["teil"] as ItemInstance).to_dict()
+	_check(geladen.boss_wahl_nehmen(0, BossWahl.TEIL) and (geladen.inventory.back() as ItemInstance).to_dict() == teil, "genommen: genau das gezeigte Teil")
+	geladen.save_game(pfad)
+	var danach = load("res://autoload/game_state.gd").new()
+	_check(danach.load_game(pfad) and danach.boss_wahlen.is_empty() and not danach.boss_wahl_nehmen(0, BossWahl.RUNE)
+		and danach.inventory.size() == geladen.inventory.size(), "danach geladen: keine offene Wahl mehr, das Teil liegt in den Taschen")
+	SaveManager.delete_save(pfad)
+	gs.free()
+	geladen.free()
+	danach.free()
+	_check(waechter.fehler_melden() == 0, "kein Skriptfehler dabei")
+
+
 ## Erste Siege über die großen Bosse mit Namen: optionales Feld „grosse_bosse“
 ## ohne neue Dateiversion, einmal gezählt auch über Speichern und Laden hinweg.
 func _test_grosse_bosse_im_spielstand() -> void:
@@ -1015,8 +1114,26 @@ func _test_grosse_bosse_im_spielstand() -> void:
 	alt["grosse_bosse"] = [1]
 	geladen.apply_save_dict(alt)
 	_check(geladen.grosse_bosse.is_empty(), "falsche Form im Feld: leer, kein Absturz")
+	# Boss-Essenzen: aus Sieg und Echo gerechnet (auch für Stände ohne das Feld),
+	# gespeichert wird nur der Verbrauch.
+	alt["grosse_bosse"] = {"ahnin": {"zeit": 1700000000.0, "level": 9.0}}
+	alt["echo"] = {"5": 7.0}
+	alt.erase("essenzen_verbraucht")
+	_check(SaveManager.form_fehler(alt).is_empty(), "ein Stand ohne das Essenz-Feld besteht die Formprüfung")
+	geladen.apply_save_dict(alt)
+	_check(geladen.essenzen_verdient(&"ahnin") == 4 and geladen.essenzen_frei(&"ahnin") == 4, "alter Stand mit Sieg und Echo 7: vier Essenzen nachträglich")
+	geladen.essenz_verbrauchen(&"ahnin")
+	var nochmal = load("res://autoload/game_state.gd").new()
+	nochmal.apply_save_dict(JSON.parse_string(JSON.stringify(geladen.to_save_dict())))
+	_check(nochmal.essenzen_verbraucht == {&"ahnin": 1} and nochmal.essenzen_frei(&"ahnin") == 3, "der Verbrauch übersteht den Rundweg, keine kommt zurück")
+	alt["essenzen_verbraucht"] = {"ahnin": 99.0, "drache": 1.0, "koenig": "zwei", "wurm": -2.0}
+	nochmal.apply_save_dict(alt)
+	_check(nochmal.essenzen_frei(&"ahnin") == 0 and nochmal.essenzen_verbraucht == {&"ahnin": GrosseBosse.essenzen_max()},
+		"Unsinn im Feld fällt weg oder wird begrenzt %s" % [nochmal.essenzen_verbraucht])
+	nochmal.free()
+	neu.essenzen_verbraucht = {&"ahnin": 1}
 	neu.reset_to_new_game()
-	_check(neu.grosse_bosse.is_empty(), "ein neues Spiel beginnt ohne besiegte große Bosse")
+	_check(neu.grosse_bosse.is_empty() and neu.essenzen_verbraucht.is_empty(), "ein neues Spiel beginnt ohne besiegte große Bosse und verbrauchte Essenzen")
 	gs.free()
 	neu.free()
 	geladen.free()
@@ -1193,3 +1310,37 @@ func _test_weapon() -> ItemInstance:
 	item.base = ItemLibrary.bases_for_tier(1)[0]
 	item.item_level = 1
 	return item
+
+
+## Laufender Lauf aus einem Stand ohne brauchbaren Lauf-Seed oder ohne Händler-Feld:
+## lädt ohne Fehler, der Händler hat Ware, und ab dem nächsten Speichern steht sie fest.
+func _test_haendler_alter_lauf(daten: Dictionary) -> void:
+	var krumm := []
+	for wert: Variant in ["fehlt", null, 0, "x", -7, 4711.0]:
+		var stand: Dictionary = daten.duplicate(true)
+		var lauf: Dictionary = stand["current_run"]
+		lauf.erase("haendler_genutzt")
+		if wert is String and wert == "fehlt":
+			lauf.erase("run_seed")
+		else:
+			lauf["run_seed"] = wert
+		var gs: Node = load("res://autoload/game_state.gd").new()
+		gs.apply_save_dict(stand)
+		var ok: bool = not gs.current_run.is_empty() and int(gs.current_run.get("run_seed", 0)) > 0
+		if ok:
+			var teil := _verdecktes(gs)
+			var noch_einmal: Node = load("res://autoload/game_state.gd").new()
+			noch_einmal.apply_save_dict(JSON.parse_string(JSON.stringify(gs.to_save_dict())))
+			ok = (teil["affix_ids"] as Array).size() > 0 and _verdecktes(noch_einmal) == teil
+			noch_einmal.free()
+		if not ok:
+			krumm.append(wert)
+		gs.free()
+	_check(krumm.is_empty(),
+		"laufender Lauf aus einem alten Stand (Lauf-Seed fehlt oder Unsinn): lädt, danach steht das verdeckte Teil fest %s" % [krumm])
+
+
+## Das verdeckte Teil des Händlers 3 auf der Ebene des laufenden Laufs.
+func _verdecktes(gs: Node) -> Dictionary:
+	var lauf: Dictionary = gs.current_run
+	return (DungeonEreignisse.waren(lauf["card"], int(lauf["floor"]), 3, int(lauf["run_seed"]))[1]["teil"] as ItemInstance).to_dict()

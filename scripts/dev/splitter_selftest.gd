@@ -4,7 +4,9 @@ extends SceneTree
 ## Setzen (höchstens ein gezielter Affix je Item, Boss-Affixe und Regelbrecher
 ## bleiben), Neuwürfeln, Speichern, die Rechnung zum Gold-Gleichgewicht, dazu die
 ## Reiter „Zerlegen“ und „Affix setzen“ und das Auswahlfenster (WASD + E, Esc,
-## Fokus nach dem Neuaufbau, alles im Bild bei 100 % und 130 %).
+## Fokus nach dem Neuaufbau, alles im Bild bei 100 % und 130 %). Dazu das
+## Nachschmieden (Ziel-Level, Preis, keine Gewinne, Splitter der Ursprungsstufe) und
+## das Prägen mit Boss-Essenzen samt ihren beiden Reitern.
 ##   godot\Godot_v4.7-stable_win64_console.exe --headless --path . -s scripts/dev/splitter_selftest.gd
 ##
 ## Szenen greifen auf Autoloads zu: sie werden erst nach dem ersten Bild per
@@ -30,8 +32,16 @@ func _initialize() -> void:
 	_test_vorrat_und_kosten()
 	_test_pool_und_setzen()
 	_test_reroll()
+	_test_neuwurf_kristalle()
 	_test_speichern()
 	_test_wirtschaft()
+	_test_heben()
+	_test_heben_preise()
+	_test_umweg()
+	_test_unlesbare_teile()
+	_test_heben_kein_gewinn()
+	_test_essenzen()
+	_test_praegen()
 	var gs: Node = root.get_node_or_null(^"GameState")
 	_check(gs != null, "GameState-Autoload vorhanden")
 	if gs != null:
@@ -45,6 +55,8 @@ func _initialize() -> void:
 			await _test_reiter(gs, sprache)
 			await _test_ein_ziel(gs, sprache)
 			await _test_neu_wuerfeln(gs, sprache)
+			await _test_reiter_heben(gs, sprache)
+			await _test_reiter_praegen(gs, sprache)
 		root.content_scale_factor = 1.3
 		await _test_layout(gs)
 		root.content_scale_factor = 1.0
@@ -221,7 +233,7 @@ func _test_vorrat_und_kosten() -> void:
 	var ok_ertrag := true
 	var ok_kosten := true
 	var ok_gold := true
-	var neuwurf_gold: int = Smith.reroll_cost(ziel)["gold"]
+	var neuwurf_gold: int = Smith.reroll_gold(ziel)
 	for r in RAENGE:
 		var probe := Affix.new()
 		probe.rarity = r
@@ -281,7 +293,7 @@ func _test_pool_und_setzen() -> void:
 	var neu := ItemLibrary.get_affix(&"brutal")
 	var kosten := Smith.setzen_kosten(ziel, neu)
 	_check(int(kosten["splitter"]) == 10 and int(kosten["stufe"]) == 3
-		and int(kosten["gold"]) == int(Smith.reroll_cost(ziel)["gold"]) * 3, "selten: 10 Splitter ab Stufe 3, Neuwurf-Gold × 3")
+		and int(kosten["gold"]) == int(Smith.reroll_gold(ziel)) * 3, "selten: 10 Splitter ab Stufe 3, Neuwurf-Gold × 3")
 	var gold_vorher: int = state.gold
 	var grund := Smith.affix_setzen(state, ziel, 0, neu, _rng(3))
 	_check(grund == &"" and ziel.affixes[0] == neu and ziel.affixes[1].id == &"robust" and ziel.affixes.size() == 2,
@@ -575,10 +587,734 @@ func _test_wirtschaft() -> void:
 	var epic_gold: int = Smith.setzen_kosten(probe_item, epic_affix)["gold"]
 	probe_item.rarity = Enums.Rarity.EPIC
 	print("    Gold für einen epischen Affix auf Lv %d: %d (Neuwurf %d, Schmieden %d, Verkauf eines epischen Teils %d)"
-		% [stufe, epic_gold, Smith.reroll_cost(probe_item)["gold"], Smith.kosten(&"nahkampf", 1, stufe)["gold"],
+		% [stufe, epic_gold, Smith.reroll_gold(probe_item), Smith.kosten(&"nahkampf", 1, stufe)["gold"],
 		LootGenerator.sell_price(probe_item)])
-	_check(epic_gold > LootGenerator.sell_price(probe_item) and epic_gold > int(Smith.reroll_cost(probe_item)["gold"]),
+	_check(epic_gold > LootGenerator.sell_price(probe_item) and epic_gold > int(Smith.reroll_gold(probe_item)),
 		"Setzen kostet mehr Gold als ein Neuwurf und als der Verkauf eines Teils derselben Seltenheit")
+
+
+# --- Nachschmieden ------------------------------------------------------------------------------
+
+## Spielstand mit einer Party auf diesen Leveln, viel Gold und je 50 Werkstoffen.
+func _schmiede_stand(level: Array) -> Node:
+	var state := _zustand()
+	var party: Array[Combatant] = []
+	for i in level.size():
+		var held := HeroLibrary.create_hero("Held %d" % i, &"krieger")
+		held.level = level[i]
+		party.append(held)
+	state.party = party
+	state.gold = 1000000000
+	for id in MaterialLibrary.MATERIALS:
+		state.add_material(id, 50)
+	return state
+
+
+## Alles, was eine Hebung nicht ändern darf, als Text.
+func _bleibendes(item: ItemInstance) -> String:
+	var daten := item.to_dict()
+	for feld in ["item_level", "hebungen", "herkunft"]:
+		daten.erase(feld)
+	return JSON.stringify(daten)
+
+
+func _test_heben() -> void:
+	print("Nachschmieden: Ziel-Level, was bleibt und was wächst, Grenzen:")
+	var state := _schmiede_stand([30, 35, 36])
+	_check(Smith.hebe_ziel(state) == 34 and Smith.hebe_ziel(state) == state.average_party_level(),
+		"Ziel ist das durchschnittliche Party-Level (30, 35, 36: 34)")
+	# Ein Teil mit allem, was es gibt.
+	var teil := _item(&"ruestung_schwer", 10, [&"robust", &"wandel_bedacht", &"baumeister", &"boss_golem_haut"],
+		Enums.Rarity.LEGENDARY)
+	teil.affix_rolls.assign([1.33, 1.17, 1.0, 1.6])
+	teil.gezielt_id = &"robust"
+	teil.gemacht = true
+	state.inventory.assign([teil])
+	var vorher := _bleibendes(teil)
+	var name_vorher := teil.get_display_name()
+	var ruestung_vorher := teil.get_total_armor()
+	var vorschau := Smith.gehoben(teil, 34)
+	_check(teil.item_level == 10 and teil.hebungen == 0, "die Vorschau ändert das Teil nicht")
+	_check(Smith.heben(state, teil) == &"" and teil.item_level == 34, "gehoben auf Level 34")
+	_check(_bleibendes(teil) == vorher and teil.get_display_name() == name_vorher,
+		"Basis, Seltenheit, Affixe samt Güte, Boss-Affix, Regelbrecher, Wandel, gezielter Affix und Name bleiben")
+	_check(vorschau.to_dict() == teil.to_dict(), "die Vorschau zeigt genau das Ergebnis")
+	var frisch := ItemInstance.from_dict(teil.to_dict().merged({"item_level": 34}, true))
+	frisch.hebungen = 0
+	frisch.herkunft_level = 0
+	_check(teil.get_total_armor() == frisch.get_total_armor() and teil.get_total_armor() > ruestung_vorher
+		and teil.affix_wert(0) == frisch.affix_wert(0) and ItemInfo.werte(teil) == ItemInfo.werte(frisch),
+		"Werte wie bei einem gleich guten Teil auf Level 34 (Rüstung %d » %d)" % [ruestung_vorher, teil.get_total_armor()])
+	_check(teil.hebungen == 3 and teil.herkunft_level == 10 and teil.ursprungs_level() == 10, "24 Level: Zähler 3, Ursprung Level 10")
+	# Um 0 Level und nach unten: gesperrt, nichts wird bezahlt.
+	var gold: int = state.gold
+	var hoch := _item(&"schwert", 40, [&"flammend"])
+	state.inventory.append(hoch)
+	_check(Smith.heben(state, teil) == Smith.GRUND_LEVEL and teil.hebungen == 3 and state.gold == gold,
+		"ein Teil auf dem Party-Level lässt sich nicht heben (0 Level), nichts wird bezahlt")
+	_check(Smith.heben(state, hoch) == Smith.GRUND_LEVEL and hoch.item_level == 40 and hoch.hebungen == 0,
+		"ein Teil über dem Party-Level wird nicht gesenkt")
+	# Zweite Hebung: der Ursprung bleibt das erste Level.
+	for held: Combatant in state.party:
+		held.level = 50
+	_check(Smith.heben(state, teil) == &"" and teil.item_level == 50 and teil.hebungen == 5 and teil.ursprungs_level() == 10,
+		"weiter auf Level 50 (16 Level): Zähler 5, der Ursprung bleibt Level 10")
+	state.free()
+
+	# Angelegte Teile: eigene Helden, zweiter Waffensatz, Bank. HP und MP folgen.
+	state = _schmiede_stand([30, 30])
+	var held: Combatant = state.party[0]
+	var bank := HeroLibrary.create_hero("Bank", &"krieger")
+	state.reserve = [bank] as Array[Combatant]
+	var amulett := _item(&"amulett", 5, [])
+	held.equipment[Enums.EquipSlot.AMULET] = amulett
+	held.recompute_derived()
+	held.hp = held.max_hp
+	var hp_vorher := held.max_hp
+	var mp_vorher := held.max_mp
+	var zweitwaffe := _item(&"axt", 5, [])
+	held.weapon_set_b[Enums.EquipSlot.WEAPON] = zweitwaffe
+	var bankteil := _item(&"axt", 5, [])
+	bank.equipment[Enums.EquipSlot.WEAPON] = bankteil
+	_check(Smith.heben(state, amulett) == &"" and held.max_hp > hp_vorher and held.max_mp > mp_vorher and held.hp == hp_vorher
+		and Smith.traeger(state, amulett) == held, "angelegtes Amulett: Max-HP %d » %d folgen sofort" % [hp_vorher, held.max_hp])
+	_check(Smith.heben(state, zweitwaffe) == &"" and Smith.heben(state, bankteil) == &"", "zweiter Waffensatz und Bank zählen")
+	var fremd := _item(&"axt", 5, [])
+	var wartend := _item(&"axt", 5, [])
+	state.beute_warteliste.assign([wartend])
+	_check(Smith.heben(state, fremd) == Smith.GRUND_BESITZ and Smith.heben(state, wartend) == Smith.GRUND_BESITZ
+		and Smith.heben(state, null) == Smith.GRUND_BESITZ, "Fremdes, Wartendes und nichts lassen sich nicht heben")
+	# Koop: Ein Gast mit hohem Level hebt das Ziel nicht, seine Teile gehören nicht dazu.
+	var gast := HeroLibrary.create_hero("Gast", &"krieger")
+	gast.level = 90
+	gast.set_meta(&"guest_peer", 7)
+	var gastteil := _item(&"axt", 5, [])
+	gast.equipment[Enums.EquipSlot.WEAPON] = gastteil
+	state.party.append(gast)
+	_check(state.average_party_level() == 50 and Smith.hebe_ziel(state) == 30, "Gast mit Level 90: das Ziel bleibt Level 30")
+	_check(Smith.heben(state, gastteil) == Smith.GRUND_BESITZ and not Smith.eigene_teile(state).has(gastteil),
+		"die Ausrüstung eines Gasts lässt sich nicht heben")
+	gast.level = 3
+	_check(Smith.hebe_ziel(state) == state.average_party_level() and Smith.hebe_ziel(state) == 21,
+		"nie über das durchschnittliche Party-Level (30, 30, 3: 21)")
+	state.free()
+
+
+func _test_heben_preise() -> void:
+	print("Nachschmieden: Preis:")
+	# Party-Level und Gegnerstufe der Ebenen, auf denen es gemessen wurde.
+	var daneben := []
+	for paar in [[1, 1], [3, 3], [9, 7], [16, 14], [25, 22], [34, 29], [47, 42], [58, 53], [68, 63]]:
+		if absi(Smith.stufe_fuer_party(paar[0]) - int(paar[1])) > 1:
+			daneben.append(paar)
+	_check(daneben.is_empty(), "übliche Gegnerstufe einer Party: wie gemessen, höchstens eine Stufe daneben %s" % [daneben])
+	var teil := _item(&"schwert", 26, [&"flammend"])
+	var stufe := Smith.stufe_fuer_party(34)
+	var preise := []
+	for n in 4:
+		teil.hebungen = n
+		preise.append(int(Smith.heben_kosten(teil, 34)["gold"]))
+	_check(preise[0] == LootGenerator.kampf_preis(2.0, stufe) and preise[1] == LootGenerator.kampf_preis(3.0, stufe)
+		and preise[2] == LootGenerator.kampf_preis(4.5, stufe) and preise[3] == LootGenerator.kampf_preis(6.75, stufe),
+		"2 Kämpfe, jede weitere Hebung desselben Teils × 1,5: %s" % [preise])
+	teil.hebungen = 0
+	_check(Smith.heben_kosten(teil, 34)["materials"] == {&"mithrilerz": 1} and Smith.heben_kosten(_auf_level(teil, 4), 12)["materials"] == {&"eisenerz": 1}
+		and Smith.heben_kosten(_auf_level(teil, 55), 63)["materials"] == {&"sternenmetall": 1}, "ein Werkstoff der Stufe des neuen Levels")
+	# Je angefangene 10 Level zählt eine Hebung, alle zusammen zum Preis des Ziel-Levels.
+	var spruenge := []
+	for level in [33, 26, 24, 23, 14, 13, 4, 1]:
+		spruenge.append(Smith.hebe_zahl(_auf_level(teil, level), 34))
+	_check(spruenge == [1, 1, 1, 2, 2, 3, 3, 4] and Smith.hebe_zahl(teil, 26) == 0 and Smith.hebe_zahl(teil, 10) == 0,
+		"Sprung um 1, 8, 10, 11, 20, 21, 30, 33 Level zählt %s Hebungen, um 0 und nach unten keine" % [spruenge])
+	var weit := _auf_level(teil, 1)
+	var ab_36 := Smith.stufe_fuer_party(36)
+	_check(Smith.heben_kosten(weit, 36) == {"gold": LootGenerator.kampf_preis(16.25, ab_36), "materials": {&"mithrilerz": 4}},
+		"+35 Level: 4 Hebungen, 16,25 Kämpfe (%d G) und 4 Werkstoffe" % Smith.heben_kosten(weit, 36)["gold"])
+	_check(Smith.heben_kosten(_auf_level(_gehoben_oft(teil, 1), 20), 34)["gold"] == LootGenerator.kampf_preis(7.5, stufe),
+		"schon einmal gehoben, +14 Level: die zweite und dritte Hebung (3 + 4,5 Kämpfe)")
+	_check(Smith.gehoben(weit, 36).hebungen == 4 and Smith.gehoben(_auf_level(_gehoben_oft(teil, 1), 20), 34).hebungen == 3,
+		"der Zähler steigt um die gezählten Hebungen (4, 1 + 2)")
+	# Auf Stufe 10 gibt ein Kampf 1 % weniger Gold als auf 9 (LootGenerator.kampf_gold).
+	var letzter := 0
+	var faellt := []
+	for level in range(2, 200):
+		var gold: int = Smith.heben_kosten(_auf_level(teil, level - 1), level)["gold"]
+		if gold < letzter * 0.98:
+			faellt.append(level)
+		letzter = gold
+	_check(faellt.is_empty(), "der Preis steigt mit dem Level (höchstens 2 %% Rückgang) %s" % [faellt.slice(0, 3)])
+	var ohne := []
+	for k in Smith.KATEGORIEN:
+		for base_id in k["bases"]:
+			for level in [2, 13, 27, 43, 63]:
+				var mats: Dictionary = Smith.heben_kosten(_item(base_id, 1, []), level)["materials"]
+				if mats.size() != 1 or not MaterialLibrary.MATERIALS.has(mats.keys()[0]):
+					ohne.append([base_id, level])
+	_check(ohne.is_empty(), "jede Basis hat auf jeder Stufe ihren Werkstoff %s" % [ohne.slice(0, 3)])
+	_check(int(Smith.heben_kosten(_gehoben_oft(teil, 5000), 34)["gold"]) == Smith.PREIS_MAX, "sehr viele Hebungen: der Preis läuft nicht über")
+	for level in [2, 4, 8, 16, 34, 68]:
+		print("    Auf Level %d (Stufe %d): +1 Level %s, ab Level 1 %s" % [level, Smith.stufe_fuer_party(level),
+			Smith.heben_kosten(_auf_level(teil, level - 1), level), Smith.heben_kosten(weit, level)])
+
+	# Fehlt Gold oder Werkstoff, bleibt alles unberührt.
+	var state := _schmiede_stand([34])
+	state.inventory.assign([teil])
+	state.gold = int(preise[0]) - 1
+	_check(Smith.heben(state, teil) == Smith.GRUND_GOLD and teil.item_level == 26 and state.gold == int(preise[0]) - 1
+		and state.material_count(&"mithrilerz") == 50, "ein Gold zu wenig: nichts geschieht")
+	state.gold += 1
+	state.materials.erase(&"mithrilerz")
+	_check(Smith.heben(state, teil) == Smith.GRUND_WERKSTOFF and teil.hebungen == 0 and state.gold == int(preise[0]), "kein Werkstoff: nichts geschieht")
+	state.add_material(&"mithrilerz", 1)
+	_check(Smith.heben(state, teil) == &"" and state.gold == 0 and state.material_count(&"mithrilerz") == 0, "genau passend: beides ist bezahlt")
+	weit = _auf_level(teil, 1)
+	weit.hebungen = 0
+	weit.herkunft_level = 0
+	state.inventory.assign([weit])
+	state.gold = 1000000000
+	state.add_material(&"mithrilerz", 3)
+	_check(Smith.heben(state, weit) == Smith.GRUND_WERKSTOFF and weit.item_level == 1 and state.material_count(&"mithrilerz") == 3,
+		"vier Hebungen mit drei Werkstoffen: nichts geschieht")
+	state.add_material(&"mithrilerz", 1)
+	_check(Smith.heben(state, weit) == &"" and weit.item_level == 34 and weit.hebungen == 4 and state.material_count(&"mithrilerz") == 0
+		and state.gold == 1000000000 - LootGenerator.kampf_preis(16.25, stufe), "mit vieren: ein Druck, vier Hebungen bezahlt")
+	state.free()
+
+
+func _gehoben_oft(vorlage: ItemInstance, hebungen: int) -> ItemInstance:
+	var kopie := ItemInstance.from_dict(vorlage.to_dict())
+	kopie.hebungen = hebungen
+	kopie.herkunft_level = vorlage.ursprungs_level()
+	return kopie
+
+
+## Neuwurf: ein Kristall der passenden Stufe, sonst der nächsthöheren, nie ein niedrigerer.
+## Alles andere nimmt weiter genau seine Stufe.
+func _test_neuwurf_kristalle() -> void:
+	print("Neu würfeln: Kristalle ab der passenden Stufe:")
+	var state := _zustand()
+	var szene = load("res://scripts/ui/smith_scene.gd")
+	var stand := func() -> Array:
+		return range(1, 6).map(func(s: int) -> int: return state.material_count(MaterialLibrary.werkstoff(&"kristall", s)))
+	var vorrat := func(mengen: Array) -> void:
+		state.materials.clear()
+		for s in mengen.size():
+			if int(mengen[s]) > 0:
+				state.add_material(MaterialLibrary.werkstoff(&"kristall", s + 1), int(mengen[s]))
+	# Ein Teil auf Level 20 (Stufe 2) würfeln, bis nichts mehr geht.
+	var teil := _item(&"schwert", 20, [&"robust", &"abwehr"], Enums.Rarity.RARE)
+	var gold := Smith.reroll_gold(teil)
+	state.gold = gold * 10
+	vorrat.call([3, 2, 1, 0, 1])
+	var folge := []
+	var anzeige_ok := true
+	for i in 4:
+		var zahlung := Smith.reroll_zahlung(state, teil)
+		var text: String = szene._kosten_text(zahlung)
+		var vorher: Array = stand.call()
+		if Smith.neu_wuerfeln(state, teil, _rng(i)) != &"":
+			break
+		var nachher: Array = stand.call()
+		for s in 5:
+			if nachher[s] != vorher[s]:
+				var id := MaterialLibrary.werkstoff(&"kristall", s + 1)
+				folge.append([s + 1, int(vorher[s]) - int(nachher[s])])
+				anzeige_ok = anzeige_ok and zahlung["materials"] == {id: 1} and text == "%d G, 1 %s" % [gold, MaterialLibrary.display_name(id)]
+	_check(folge == [[2, 1], [2, 1], [3, 1], [5, 1]], "die passende Stufe zuerst, dann die nächsthöhere, je Wurf einer %s" % [folge])
+	_check(anzeige_ok, "die Kosten nennen vorher genau den Kristall, der dann fehlt")
+	var affixe := teil.affixes.duplicate()
+	_check(stand.call() == [3, 0, 0, 0, 0] and state.gold == gold * 6 and Smith.reroll_pruefen(state, teil) == Smith.GRUND_KRISTALL
+		and Smith.neu_wuerfeln(state, teil, _rng(9)) == Smith.GRUND_KRISTALL and teil.affixes == affixe
+		and stand.call() == [3, 0, 0, 0, 0] and state.gold == gold * 6, "nur noch niedrigere Kristalle: kein Wurf, nichts bezahlt, nichts verändert")
+	_check(Smith.reroll_zahlung(state, teil) == {"gold": gold, "materials": {&"mondkristall": 1}} and not state.can_pay(Smith.reroll_zahlung(state, teil)),
+		"dann nennen die Kosten den passenden Kristall")
+	vorrat.call([0, 0, 0, 1, 0])
+	state.gold = gold - 1
+	_check(Smith.neu_wuerfeln(state, teil, _rng(1)) == Smith.GRUND_GOLD and stand.call() == [0, 0, 0, 1, 0] and state.gold == gold - 1,
+		"ohne Gold: der Grund ist das Gold, der Kristall bleibt")
+	state.gold = 1 << 40
+	teil.affixes.assign([teil.affixes[0]])
+	teil.gezielt_id = teil.affixes[0].id
+	teil.rarity = Enums.Rarity.MAGIC
+	_check(Smith.neu_wuerfeln(state, teil, _rng(1)) == Smith.GRUND_NICHTS and stand.call() == [0, 0, 0, 1, 0], "nur der gezielte Affix: nichts zu würfeln, nichts bezahlt")
+	# Höchste Stufe: nur sie selbst zählt.
+	var hoch := _item(&"schwert", 90, [&"robust", &"abwehr"], Enums.Rarity.RARE)
+	vorrat.call([9, 9, 9, 9, 0])
+	_check(Smith.neu_wuerfeln(state, hoch, _rng(1)) == Smith.GRUND_KRISTALL and stand.call() == [9, 9, 9, 9, 0], "Level 90: Stufe 4 reicht nicht")
+	vorrat.call([9, 9, 9, 9, 1])
+	_check(Smith.neu_wuerfeln(state, hoch, _rng(1)) == &"" and stand.call() == [9, 9, 9, 9, 0], "Level 90: der Ätherkristall wird verbraucht")
+
+	_test_neuwurf_stufe(state, stand, vorrat)
+
+	# Mehrere Stücke auf einmal: gemischt, ganz oder gar nicht; für Splitter dieselbe Funktion.
+	for art: StringName in [&"kristall", &"splitter"]:
+		state.materials.clear()
+		for menge: Array in [[1, 2], [2, 1], [4, 3]]:
+			state.add_material(MaterialLibrary.werkstoff(art, menge[0]), menge[1])
+		var id := func(s: int) -> StringName: return MaterialLibrary.werkstoff(art, s)
+		_check(Smith.verbrauch_ab(state, art, 3, 1) == {id.call(1): 2, id.call(2): 1}
+			and Smith.verbrauch_ab(state, art, 5, 1) == {id.call(1): 2, id.call(2): 1, id.call(4): 2}
+			and Smith.verbrauch_ab(state, art, 3, 2) == {id.call(2): 1, id.call(4): 2}
+			and Smith.verbrauch_ab(state, art, 2, 3) == {id.call(4): 2}, "%s: gemischt, die niedrigste passende Stufe zuerst" % art)
+		_check(Smith.vorrat_ab(state, art, 1) == 6 and Smith.vorrat_ab(state, art, 2) == 4 and Smith.vorrat_ab(state, art, 5) == 0
+			and Smith.verbrauch_ab(state, art, 7, 1).is_empty() and Smith.verbrauch_ab(state, art, 5, 2).is_empty()
+			and Smith.verbrauch_ab(state, art, 1, 5).is_empty(), "%s: zu wenig ab dieser Stufe: nichts" % art)
+	state.materials.clear()
+	state.add_material(&"kristallstaub", 2)
+	state.add_material(&"mondkristall", 1)
+	_check(szene._kosten_text({"gold": 9, "materials": Smith.verbrauch_ab(state, &"kristall", 3, 1)}) == "9 G, 2 %s, 1 %s"
+		% [MaterialLibrary.display_name(&"kristallstaub"), MaterialLibrary.display_name(&"mondkristall")], "gemischter Verbrauch steht Stück für Stück im Text")
+
+	# Nichts anderes wird billiger: Schmieden, Nachschmieden, Aufträge und Tausch bei vollem Vorrat aller anderen Stufen.
+	var billiger := []
+	var fuelle_ohne := func(stufe: int) -> void:
+		state.materials.clear()
+		for mat in MaterialLibrary.MATERIALS:
+			if MaterialLibrary.art(mat) not in [&"erz", &"leder", &"kristall"] or int(MaterialLibrary.MATERIALS[mat]["stufe"]) != stufe:
+				state.add_material(mat, 99)
+	state.gold = 1 << 40
+	state.party.assign(TestContent.make_party())
+	for stufe in range(1, 6):
+		var level: int = [10, 20, 34, 50, 90][stufe - 1]
+		fuelle_ohne.call(stufe)
+		var vorher := JSON.stringify(state.materials)
+		for kategorie in Smith.KATEGORIEN:
+			if state.can_pay(Smith.kosten(kategorie["id"], stufe, level)):
+				billiger.append(["schmieden", kategorie["id"], stufe])
+		for held: Combatant in state.party:
+			held.level = level
+		var ring := _item(&"ring", maxi(1, level - 5), [&"fokus"])
+		state.inventory.assign([ring])
+		if Smith.heben(state, ring) != Smith.GRUND_WERKSTOFF:
+			billiger.append(["heben", stufe])
+		for art: StringName in [&"erz", &"leder", &"kristall"]:
+			var id := MaterialLibrary.werkstoff(art, stufe)
+			var auftrag := {"type": "deliver", "material": id, "count": 1, "reward": {"kind": "gold", "gold": 5}}
+			state.merchant_orders.assign([auftrag])
+			if state.claim_order(auftrag):
+				billiger.append(["auftrag", id])
+			if DungeonEreignisse.tauschen({"gibt": [&"heilkraut", 1], "nimmt": [[id, 1]], "trank": false}, state):
+				billiger.append(["tausch", id])
+		if JSON.stringify(state.materials) != vorher:
+			billiger.append(["verbraucht", stufe])
+	_check(billiger.is_empty(), "Schmieden, Nachschmieden, Aufträge und Tausch nehmen keinen edleren Werkstoff %s" % [billiger.slice(0, 4)])
+	state.free()
+
+
+## Kristall-Stufe eines Neuwurfs: nach dem höheren von Item-Level und Party-Level
+## (hebe_ziel), das Gold nach dem Item-Level.
+func _test_neuwurf_stufe(state: Node, stand: Callable, vorrat: Callable) -> void:
+	var held := HeroLibrary.create_hero("Held", &"krieger")
+	state.party.assign([held])
+	var falsch := []
+	for fall: Array in [[20, 1, 2], [20, 20, 2], [20, 26, 2], [20, 27, 3], [20, 45, 4], [20, 90, 5], [1, 12, 1], [1, 13, 2],
+			[12, 3, 1], [50, 20, 4], [90, 1, 5]]:  # [Item-Level, Party-Level, Stufe]
+		var teil := _item(&"schwert", fall[0], [&"robust", &"abwehr"], Enums.Rarity.RARE)
+		var stufe: int = fall[2]
+		held.level = fall[1]
+		state.gold = 1 << 40
+		var gold := roundi((15 + int(fall[0]) * 5) * Scaling.factor(fall[0]))
+		var darunter := range(1, 6).map(func(s: int) -> int: return 9 if s < stufe else 0)
+		vorrat.call(darunter)
+		if Smith.reroll_stufe(state, teil) != stufe or Smith.neu_wuerfeln(state, teil, _rng(1)) != Smith.GRUND_KRISTALL \
+				or Smith.reroll_zahlung(state, teil) != {"gold": gold, "materials": {MaterialLibrary.werkstoff(&"kristall", stufe): 1}}:
+			falsch.append([fall, "nur niedrigere"])
+		for s in range(stufe, 6):
+			vorrat.call(darunter)
+			state.add_material(MaterialLibrary.werkstoff(&"kristall", s), 1)
+			var vorher: int = state.gold
+			if Smith.neu_wuerfeln(state, teil, _rng(s)) != &"" or stand.call() != darunter or state.gold != vorher - gold:
+				falsch.append([fall, s])
+	_check(falsch.is_empty(), "die Stufe folgt dem höheren von Item-Level und Party-Level, das Gold dem Item-Level %s" % [falsch.slice(0, 3)])
+	# Niemand sitzt fest: Was eine Party braucht, fällt, wo sie üblicherweise kämpft, oder steht beim Händler.
+	var fest := []
+	for level in range(1, 201):
+		held.level = level
+		var braucht := Smith.reroll_stufe(state, _item(&"schwert", 1, []))
+		if MaterialLibrary.stufe_fuer_karte(Smith.stufe_fuer_party(level)) < braucht and not Haendler.fuehrt(MaterialLibrary.werkstoff(&"kristall", braucht)):
+			fest.append(level)
+	_check(fest.is_empty() and Haendler.fuehrt(&"kristallstaub"), "Party-Level 1 bis 200: passende Kristalle fallen auf ihren Ebenen oder stehen beim Händler %s" % [fest])
+	# Koop: Ein Gast mit hohem Level hebt die Stufe nicht. Der Gast selbst rechnet in seiner
+	# Stadt mit den eigenen Helden, auch solange er im Lauf eines Hosts ist.
+	var zwanzig := _item(&"schwert", 20, [])
+	held.level = 30
+	var gast := HeroLibrary.create_hero("Gast", &"krieger")
+	gast.set_meta(&"guest_peer", 7)
+	gast.level = 90
+	state.party.append(gast)
+	var stufe_host := Smith.reroll_stufe(state, zwanzig)
+	state.party.assign([held])
+	state.coop_guest_run = true
+	_check(stufe_host == 3 and Smith.reroll_stufe(state, zwanzig) == 3, "Koop: es zählen die eigenen Helden, beim Host und beim Gast")
+	state.coop_guest_run = false
+	state.party.clear()
+	_check(Smith.reroll_stufe(state, zwanzig) == 2, "ohne Party zählt das Item-Level")
+
+
+## Umweg gegen direkten Weg, in normalen Kämpfen der Party von `state` (leerer Vorrat): ein
+## Teil auf Level `ab` neu würfeln, einen legendären Affix setzen und auf das Party-Level
+## heben, oder dasselbe an einem Teil auf Party-Level. Kristalle und Werkstoffe zum
+## Händlerwert; edlere und Splitter führt er nicht, sie stehen mit 0 darin.
+func _umweg(state: Node, ab: int, wuerfe: int) -> Dictionary:
+	var party := Smith.hebe_ziel(state)
+	var kampf := LootGenerator.kampf_gold(Smith.stufe_fuer_party(party))
+	var legendaer := Affix.new()
+	legendaer.rarity = Enums.Rarity.LEGENDARY
+	var e := {}
+	for weg in [["direkt", party], ["umweg", ab]]:
+		var teil := _item(&"schwert", weg[1], [&"flammend"])
+		var wurf := Smith.reroll_zahlung(state, teil)
+		var heben := Smith.heben_kosten(teil, party)
+		e[weg[0] + "_stufe"] = Smith.reroll_stufe(state, teil)
+		e[weg[0] + "_wurf"] = wuerfe * int(wurf["gold"]) / kampf
+		e[weg[0] + "_kristall"] = wuerfe * Haendler.material_preis(wurf["materials"].keys()[0], party) / kampf
+		e[weg[0] + "_setzen"] = int(Smith.setzen_kosten(teil, legendaer)["gold"]) / kampf
+		e[weg[0] + "_heben"] = 0.0 if weg[1] == party else int(heben["gold"]) / kampf
+		e[weg[0]] = e[weg[0] + "_wurf"] + e[weg[0] + "_kristall"] + e[weg[0] + "_setzen"] + e[weg[0] + "_heben"]
+	return e
+
+
+func _test_umweg() -> void:
+	print("Umweg über ein niedriges Teil (in normalen Kämpfen):")
+	var state := _zustand()
+	var held := HeroLibrary.create_hero("Held", &"krieger")
+	state.party.assign([held])
+	for party in [20, 45, 90]:
+		held.level = party
+		var e := _umweg(state, 1, 20)
+		print("    Party %d, 20 Neuwürfe, je 20 Kristalle ab %s: Umweg ab Level 1: Gold %.2f + Heben %.2f, direkt: Gold %.2f"
+			% [party, MaterialLibrary.stufen_name(e["umweg_stufe"]), e["umweg_wurf"], e["umweg_heben"], e["direkt_wurf"]])
+		print("      Einen legendären Affix setzen: Umweg %.2f + Heben, 25 Splitter der Stufe 1, direkt %.2f, 25 der Stufe %d; 20 Würfe und Setzen: %.2f gegen %.2f"
+			% [e["umweg_setzen"], e["direkt_setzen"], Smith.splitter_stufe(party), e["umweg"], e["direkt"]])
+		_check(e["umweg_wurf"] + e["umweg_heben"] > e["direkt_wurf"] and e["umweg_setzen"] + e["umweg_heben"] > e["direkt_setzen"],
+			"Party %d: in Gold ist der Umweg teurer" % party)
+	# Kristalle: jeder Abstand braucht dieselben. In Gold spart ein Umweg mit 20 Würfen fast nichts.
+	var andere := []
+	var groesster := [0.0]
+	for party in range(2, 151):
+		held.level = party
+		for ab in range(1, party):
+			var e := _umweg(state, ab, 20)
+			if e["umweg_stufe"] != e["direkt_stufe"] or e["umweg_stufe"] != Smith.stufe_fuer_level(party) or e["umweg_kristall"] != e["direkt_kristall"]:
+				andere.append([party, ab])
+			var spart: float = e["direkt_wurf"] - e["umweg_wurf"] - e["umweg_heben"]
+			if spart > groesster[0]:
+				groesster = [spart, party, ab]
+	_check(andere.is_empty(), "jeder Umweg nimmt dieselben Kristalle wie der direkte Weg %s" % [andere.slice(0, 3)])
+	_check(groesster[0] < 0.5, "mit 20 Würfen spart kein Umweg einen halben Kampf Gold %s" % [groesster])
+	# Jeder Abstand über 20 Level, auch mit vielen Würfen.
+	var billiger := []
+	for party in range(22, 151):
+		held.level = party
+		# Die Enden der Kristall-Stufen und die kürzesten Sprünge mit drei und vier Hebungen.
+		for ab: int in [1, 12, 26, 42, 62, party - 31, party - 30, party - 21]:
+			if ab < 1 or ab > party - 21:
+				continue
+			for wuerfe in [0, 20, 100]:
+				var e := _umweg(state, ab, wuerfe)
+				if e["umweg"] <= e["direkt"]:
+					billiger.append([party, ab, wuerfe])
+	_check(billiger.is_empty(), "Abstand über 20 Level: mit bis zu 100 Würfen und einem Setzen in Gold nie billiger %s" % [billiger.slice(0, 3)])
+	state.free()
+
+
+## Spielstand oder Netz mit falschen Typen: Das Teil lädt mit brauchbaren Werten, das
+## Laden bricht nicht ab.
+func _test_unlesbare_teile() -> void:
+	print("Teile mit falschen Typen:")
+	var gut: Dictionary = JSON.parse_string(JSON.stringify(_item(&"ring", 20, [&"fokus", &"boss_kristall_splitter"]).to_dict()))
+	var unsinn := [null, true, 5, -3.5, "x", "", [], {}, [[]], {"a": 1}, INF]
+	var falsch := []
+	for wert in unsinn:
+		if ItemInstance.from_dict(gut.merged({"base_id": wert}, true)) != null or ItemInstance.ist_bekannt(gut.merged({"base_id": wert}, true)):
+			falsch.append(["base_id", wert])
+		var teil := ItemInstance.from_dict(gut.merged({"affix_ids": wert}, true))
+		if teil == null or not teil.affixes.is_empty() or teil.item_level != 20 or not JSON.parse_string(JSON.stringify(teil.to_dict())) is Dictionary:
+			falsch.append(["affix_ids", wert])
+		teil = ItemInstance.from_dict(gut.merged({"affix_ids": [wert, "fokus"], "affix_rolls": [1.5, 1.3]}, true))
+		if teil == null or teil.affixes.size() != 1 or teil.affixes[0].id != &"fokus" or not is_equal_approx(teil.affix_roll(0), 1.3):
+			falsch.append(["eine affix_id", wert])
+		teil = ItemInstance.from_dict(gut.merged({"affix_rolls": wert}, true))
+		if teil == null or teil.affixes.size() != 2 or teil.affix_rolls != ([1.0, 1.0] as Array[float]):
+			falsch.append(["affix_rolls", wert])
+		var zahl: bool = (wert is int or wert is float) and is_finite(float(wert))
+		teil = ItemInstance.from_dict(gut.merged({"affix_rolls": [wert, 1.4]}, true))
+		if teil == null or not is_equal_approx(teil.affix_roll(0), float(wert) if zahl else 1.0) or not is_equal_approx(teil.affix_roll(1), 1.4):
+			falsch.append(["ein affix_roll", wert])
+		teil = ItemInstance.from_dict(gut.merged({"item_level": wert}, true))
+		if teil == null or teil.item_level != (maxi(1, int(wert)) if zahl else 1) or teil.affixes.size() != 2 or teil.get_display_name().is_empty():
+			falsch.append(["item_level", wert])
+		teil = ItemInstance.from_dict(gut.merged({"rarity": wert}, true))
+		if teil == null or not LootGenerator.RARITY_COLORS.has(teil.rarity):
+			falsch.append(["rarity", wert])
+	for feld in ["affix_ids", "affix_rolls", "item_level", "rarity"]:
+		var ohne := gut.duplicate(true)
+		ohne.erase(feld)
+		if ItemInstance.from_dict(ohne) == null:
+			falsch.append([feld, "fehlt"])
+	_check(falsch.is_empty(), "jedes Feld mit %d falschen Werten: brauchbares Teil oder null %s" % [unsinn.size(), falsch.slice(0, 4)])
+	_check(ItemInstance.from_dict({}) == null, "leere Daten: null")
+	# Fremde Affixe einer anderen Spielversion bleiben erhalten.
+	var fremd := ItemInstance.from_dict(gut.merged({"affix_ids": ["fokus", "aus_der_zukunft"]}, true))
+	_check(fremd.affixes.size() == 1 and fremd.to_dict()["affix_ids"] == ["fokus", "aus_der_zukunft"], "unbekannte Affix-IDs werden zurückgeschrieben")
+
+	# Über die offenen Wahlen nach einem ersten Sieg: Das Teil fehlt oder ist brauchbar, der Rest bleibt.
+	falsch.clear()
+	for wert in unsinn:
+		for feld in ["base_id", "affix_ids", "affix_rolls", "item_level", "rarity"]:
+			var roh := {"ebene": 2, "boss": "baer", "teil": gut.merged({feld: wert}, true), "rune": "rune_selten", "buendel": {"eisenerz": 4}}
+			var wahlen := BossWahl.liste_lesen([roh, roh])
+			if wahlen.size() != 2 or wahlen[1]["rune"] != &"rune_selten" or (wahlen[0]["teil"] == null) != (feld == "base_id"):
+				falsch.append([feld, wert])
+		if BossWahl.liste_lesen([{"ebene": 2, "boss": "baer", "teil": wert, "rune": "rune_selten", "buendel": {}}]).size() != 1:
+			falsch.append(["teil", wert])
+	_check(falsch.is_empty(), "boss_wahlen: jede Wahl lädt mit Rune und Bündel %s" % [falsch.slice(0, 4)])
+	# Ein ganzer Stand: Taschen, Warteliste, angelegt und offene Wahl zugleich.
+	var state := _schmiede_stand([20])
+	state.party[0].equipment[Enums.EquipSlot.RING_1] = _item(&"ring", 20, [&"fokus"])
+	state.inventory.assign([_item(&"ring", 20, [&"fokus"])])
+	var daten: Dictionary = JSON.parse_string(JSON.stringify(state.to_save_dict()))
+	var kaputt := gut.merged({"base_id": 7}, true)
+	var krumm := gut.merged({"affix_rolls": "x", "affix_ids": [[], "fokus"], "item_level": []}, true)
+	daten["inventory"].append_array([kaputt, krumm])
+	daten["beute_warteliste"] = [krumm, kaputt]
+	for eintrag in daten["party"][0]["equipment"]:
+		eintrag["item"]["affix_rolls"] = {"a": 1}
+		eintrag["item"]["item_level"] = "hoch"
+	daten["boss_wahlen"] = [{"ebene": 2, "boss": "baer", "teil": krumm, "rune": 3, "buendel": []}]
+	var geladen := _zustand()
+	geladen.apply_save_dict(daten)
+	_check(geladen.inventory.size() == 2 and geladen.inventory[1].item_level == 1 and geladen.inventory[1].affixes.size() == 1
+		and geladen.beute_warteliste.size() == 1 and geladen.unbekannte_items.size() == 2 and geladen.boss_wahlen.size() == 1
+		and geladen.boss_wahlen[0]["teil"].item_level == 1 and geladen.gold == state.gold
+		and geladen.party[0].equipment[Enums.EquipSlot.RING_1].item_level == 1, "ein Stand mit unlesbaren Teilen lädt ganz")
+	geladen.free()
+	state.free()
+
+
+func _test_heben_kein_gewinn() -> void:
+	print("Nachschmieden bringt nie Gewinn:")
+	# Splitter: Ein billiges Teil gibt nach der Hebung keine edleren.
+	var state := _schmiede_stand([70])
+	var teil := _item(&"schwert", 10, [&"flammend", &"brutal"], Enums.Rarity.RARE)
+	state.inventory.assign([teil])
+	for id in [&"splitter_1", &"splitter_5"]:
+		state.materials.erase(id)
+	Smith.heben(state, teil)
+	var ertrag := Smith.zerlege_ertrag(teil)
+	var ergebnis := Smith.zerlegen(state, [teil])
+	_check(ergebnis["stufen"] == {1: ertrag} and state.material_count(&"splitter_1") == ertrag and state.material_count(&"splitter_5") == 0,
+		"Level 10 auf 70 gehoben: %d Splitter der Stufe 1, keine der Stufe 5" % ertrag)
+	# Auch nach Speichern und Laden.
+	teil = ItemInstance.from_dict(JSON.parse_string(JSON.stringify(teil.to_dict())))
+	_check(teil.item_level == 70 and Smith.zerlege_stufe(teil) == 1, "nach dem Laden zählt weiter die Ursprungsstufe")
+	# Gemachtes (Schmiede, Händler, Medaillen-Tausch) bleibt gemacht.
+	var medaille := _item(&"schwert", 10, [&"geweiht"], Enums.Rarity.EPIC)
+	medaille.gemacht = true
+	state.inventory.assign([medaille])
+	_check(Smith.heben(state, medaille) == &"" and medaille.gemacht and Smith.zerlege_ertrag(medaille) == 0,
+		"ein Teil aus dem Medaillen-Tausch gibt auch gehoben keine Splitter")
+	state.free()
+	# Verkauf: Der Preis steigt nie um so viel, wie die billigste Hebung kostet.
+	var gewinn := []
+	var knappster := 0.0
+	for r in RAENGE:
+		var probe := _item(&"schwert", 1, [], r)
+		for ziel in range(2, 121):
+			var danach := LootGenerator.sell_price(_auf_level(probe, ziel))
+			for ab in [1, maxi(1, ziel / 2), maxi(1, ziel - 10), ziel - 1]:
+				var preis: int = Smith.heben_kosten(_auf_level(probe, ab), ziel)["gold"]
+				var mehr := danach - LootGenerator.sell_price(_auf_level(probe, ab))
+				knappster = maxf(knappster, float(mehr) / preis)
+				if mehr >= preis:
+					gewinn.append([r, ab, ziel])
+	_check(gewinn.is_empty() and knappster > 0.0, "Heben und Verkaufen: höchstens %d %% des Preises kommen zurück %s"
+		% [ceili(knappster * 100), gewinn.slice(0, 3)])
+	# Aufträge verlangen weder Teile noch Splitter: nichts, was eine Hebung wertvoller macht.
+	var fremd := []
+	var rng := _rng(5)
+	for i in 400:
+		var auftrag := MerchantOrders.make_order(1 + i % 80, rng)
+		if auftrag["type"] == "deliver" and MaterialLibrary.art(auftrag["material"]) == &"splitter" or auftrag.has("item"):
+			fremd.append(auftrag)
+	_check(fremd.is_empty(), "kein Auftrag verlangt Teile oder Splitter %s" % [fremd.slice(0, 2)])
+
+
+func _auf_level(vorlage: ItemInstance, level: int) -> ItemInstance:
+	var kopie := ItemInstance.from_dict(vorlage.to_dict())
+	kopie.item_level = level
+	return kopie
+
+
+# --- Boss-Essenz und Prägen ------------------------------------------------------------------------
+
+## Ein erster Sieg über die Ahnin (Echo 10: drei Essenzen) und den Leeren König (eine).
+func _essenzen_geben(gs: Node) -> void:
+	gs.grosse_bosse = {&"ahnin": {"zeit": 1700000000, "level": 9}, &"koenig": {"zeit": 1700000000, "level": 18}}
+	gs.echo = {5: 3}
+	gs.essenzen_verbraucht = {}
+
+
+func _test_essenzen() -> void:
+	print("Boss-Essenzen: aus dem Stand gerechnet:")
+	var state := _zustand()
+	_check(state.essenzen_verdient(&"ahnin") == 0, "ohne Sieg keine")
+	state.echo = {5: 12}
+	_check(state.essenzen_verdient(&"ahnin") == 0, "Echo aus der Zeit vor dem ersten Sieg gibt allein keine")
+	state.grosse_bosse = {&"ahnin": {"zeit": 1700000000, "level": 9}}
+	var gezaehlt := []
+	for siege in [0, 1, 2, 3, 4, 5, 6, 500]:
+		state.echo = {5: siege}
+		gezaehlt.append(state.essenzen_verdient(&"ahnin"))
+	_check(gezaehlt == [1, 1, 2, 3, 3, 4, 4, 4], "erster Sieg 1, bei 2, 3 und 5 gezählten je eine mehr, höchstens 4 %s" % [gezaehlt])
+	_check(state.essenzen_verdient(&"koenig") == 0 and state.essenzen_verdient(&"gibt_es_nicht") == 0
+		and state.essenzen_frei(&"gibt_es_nicht") == 0, "je Boss für sich, Unbekanntes gibt nichts")
+	state.echo = {5: 2}
+	_check(state.essenz_verbrauchen(&"ahnin") and state.essenz_verbrauchen(&"ahnin") and not state.essenz_verbrauchen(&"ahnin")
+		and state.essenzen_frei(&"ahnin") == 0 and state.essenzen_verbraucht == {&"ahnin": 2}, "zwei verdient, zwei verbraucht, keine dritte")
+	state.echo = {5: 3}
+	_check(state.essenzen_frei(&"ahnin") == 1, "die nächste kommt mit dem Echo dazu")
+	state.free()
+	# Echte Siege: Der erste zählt als Nummer 1, außer die Party war überlegen.
+	for fall: Array in [[9, [1, 2, 3, 3, 4, 4], 6], [90, [1, 1, 2, 3, 3, 4], 5]]:  # [Level beim ersten Sieg, Essenzen je Sieg, Echo]
+		state = _zustand()
+		state.party = TestContent.make_party()
+		state.tiefste_ebene = 12
+		state.start_run(12, 1)
+		while int(state.current_run["floor"]) < 14:
+			state.ebene_wechseln(int(state.current_run["floor"]) + 1)
+		var je_sieg := []
+		for i in 6:
+			for held: Combatant in state.party:
+				held.level = fall[0] if i == 0 else 9
+			state.boss_besiegt(14)
+			je_sieg.append(state.essenzen_verdient(&"ahnin"))
+		_check(je_sieg == fall[1] and state.echo == {5: fall[2]}, "erster Sieg mit Level %d, dann fünf mit Level 9: Essenzen %s, Echo %s" % [fall[0], je_sieg, state.echo])
+		state.free()
+
+
+func _test_praegen() -> void:
+	print("Prägen: Affixe, Regeln, Preis:")
+	var fehler := []
+	for id in GrosseBosse.REIHE:
+		var affixe := Smith.praege_affixe(id)
+		if affixe.size() != 2 or GrosseBosse.wessen(id).is_empty() or GrosseBosse.grundtyp(id) == &"":
+			fehler.append(id)
+		for affix in affixe:
+			var plaetze := 0
+			for k in Smith.KATEGORIEN:
+				for base_id in k["bases"]:
+					plaetze += 1 if Smith.praege_passt(_item(base_id, 10, []), affix) == &"" else 0
+			if plaetze == 0:
+				fehler.append(affix.id)
+	_check(fehler.is_empty(), "jeder große Boss hat zwei Affixe, jeder passt auf eine Basis, und einen Namensteil %s" % [fehler])
+
+	var state := _schmiede_stand([34])
+	_essenzen_geben(state)
+	var rache := ItemLibrary.get_affix(&"boss_kristall_splitter")
+	var glanz := ItemLibrary.get_affix(&"boss_kristall_glanz")
+	var ring := _item(&"ring", 20, [&"fokus"])
+	state.inventory.assign([ring])
+	var gold: int = state.gold
+	var preis: int = Smith.praege_kosten(ring, &"ahnin")["gold"]
+	_check(preis == LootGenerator.kampf_preis(10.0, 20) and GrosseBosse.stufe(&"ahnin") < 20, "rund 10 Kämpfe auf der Stufe des Teils (20): %d Gold" % preis)
+	_check(int(Smith.praege_kosten(_item(&"ring", 1, []), &"ahnin")["gold"]) == LootGenerator.kampf_preis(10.0, GrosseBosse.stufe(&"ahnin"))
+		and int(Smith.praege_kosten(_item(&"ring", 1, []), &"torwaechter")["gold"]) > preis, "ist der Boss höher, zählt seine Stufe")
+	var gehoben := _gehoben_oft(_item(&"ring", 20, []), 1)
+	gehoben.item_level = 34
+	_check(int(Smith.praege_kosten(gehoben, &"ahnin")["gold"]) == LootGenerator.kampf_preis(10.0, Smith.stufe_fuer_party(34)),
+		"ein auf Party-Level 34 gehobenes Teil zählt wie die Gegnerstufe dieser Party")
+	_check(Smith.praegen(state, ring, &"ahnin", rache, _rng(3)) == &"" and state.gold == gold - preis and state.essenzen_frei(&"ahnin") == 2
+		and ring.affixes.size() == 2 and ring.affixes[1].id == &"boss_kristall_splitter" and ring.essenz == &"ahnin",
+		"geprägt: Gold und eine Essenz bezahlt, der Affix kommt dazu")
+	_check(ring.affix_rolls.size() == 2 and ring.affix_roll(1) >= LootGenerator.AFFIX_ROLL_MIN and ring.affix_roll(1) <= LootGenerator.AFFIX_ROLL_MAX,
+		"die Güte liegt im normalen Bereich (%.2f)" % ring.affix_roll(1))
+	for sprache in ["de", "en"]:
+		Loc.set_language(sprache)
+		_check(ring.get_display_name().contains(Loc.pick("der Blinden Ahnin", "of the Blind Ancestress"))
+			and BossBeute.eigenschaft_text(ring, 1).begins_with(Loc.pick("Geprägt (Die Blinde Ahnin): wirft", "Imprinted (The Blind Ancestress): reflects")),
+			"der Name nennt den großen Boss: %s" % ring.get_display_name())
+	Loc.set_language("de")
+	ItemLibrary.reset_cache()
+	rache = ItemLibrary.get_affix(&"boss_kristall_splitter")
+	glanz = ItemLibrary.get_affix(&"boss_kristall_glanz")
+	var beute := _item(&"ring", 20, [&"boss_kristall_splitter"])
+	_check(beute.get_display_name().contains("der Kristallkönigin") and BossBeute.eigenschaft_text(beute, 0).begins_with("Boss-Beute (Kristallkönigin)"),
+		"Boss-Beute ohne Essenz behält ihren Namen: %s" % beute.get_display_name())
+	# Höchstens ein Boss-Affix: ein vorhandener weicht, der Rest bleibt.
+	state.inventory.append(beute)
+	_check(Smith.praegen(state, ring, &"ahnin", glanz, _rng(4)) == &"" and Smith.boss_affix_stelle(ring) == 1 and ring.affixes.size() == 2
+		and ring.affixes[0].id == &"fokus" and is_equal_approx(ring.affix_roll(0), 1.2) and ring.affixes[1].id == &"boss_kristall_glanz",
+		"zweite Prägung ersetzt den Boss-Affix, der andere Affix bleibt")
+	_check(Smith.praegen(state, beute, &"koenig", ItemLibrary.get_affix(&"boss_nekromant_raub"), _rng(5)) == &"" and beute.affixes.size() == 1
+		and beute.essenz == &"koenig" and beute.get_display_name().contains("des Leeren Königs"), "auch ein gefundener Boss-Affix weicht")
+	# Neuwürfeln lässt den geprägten Affix samt Namen stehen.
+	ring.rarity = Enums.Rarity.RARE
+	var guete := ring.affix_roll(1)
+	Smith.reroll(ring, _rng(6))
+	var stelle := Smith.boss_affix_stelle(ring)
+	_check(stelle >= 0 and ring.affixes[stelle].id == &"boss_kristall_glanz" and is_equal_approx(ring.affix_roll(stelle), guete)
+		and ring.get_display_name().contains("der Blinden Ahnin"), "Neuwürfeln lässt den geprägten Affix stehen")
+
+	# Sperren: jede lässt Teil, Gold und Essenzen unberührt.
+	_check(state.essenzen_frei(&"ahnin") == 1 and state.essenzen_frei(&"koenig") == 0, "noch eine Essenz der Ahnin, keine des Königs")
+	var schwert := _item(&"schwert", 20, [&"flammend"])
+	var panzer := _item(&"ruestung_schwer", 20, [&"p_ruestung_1"])
+	state.inventory.append_array([schwert, panzer])
+	gold = state.gold
+	var stand := JSON.stringify([schwert.to_dict(), panzer.to_dict()])
+	_check(Smith.praegen(state, schwert, &"koenig", ItemLibrary.get_affix(&"boss_nekromant_schatten"), _rng(1)) == Smith.GRUND_ESSENZ,
+		"ohne freie Essenz geht nichts")
+	_check(Smith.praegen(state, schwert, &"ahnin", ItemLibrary.get_affix(&"boss_golem_haut"), _rng(1)) == Smith.GRUND_AFFIX
+		and Smith.praegen(state, schwert, &"ahnin", null, _rng(1)) == Smith.GRUND_AFFIX, "nur die Affixe dieses Bosses")
+	_check(Smith.praegen(state, panzer, &"ahnin", glanz, _rng(1)) == Smith.GRUND_SLOT, "MP-Ersparnis gibt es nicht auf Rüstungen")
+	_check(Smith.praegen(state, _item(&"ring", 5, []), &"ahnin", rache, _rng(1)) == Smith.GRUND_BESITZ, "nur eigene Teile")
+	state.gold = 5
+	_check(Smith.praegen(state, schwert, &"ahnin", rache, _rng(1)) == Smith.GRUND_GOLD and state.gold == 5, "ohne Gold geht nichts")
+	state.gold = gold
+	_check(JSON.stringify([schwert.to_dict(), panzer.to_dict()]) == stand and state.essenzen_frei(&"ahnin") == 1,
+		"nach allen Sperren sind Teile und Essenzen unverändert")
+
+	# „+x Rüstung“ neben „+x % Rüstung“: erlaubt wie bei Boss-Beute, im Kampf und in der Anzeige richtig gerechnet.
+	state.grosse_bosse[&"glocke"] = {"zeit": 1700000000, "level": 40}
+	var plus := ItemLibrary.get_affix(&"boss_golem_panzer")
+	var ohne_plus := panzer.get_total_armor()
+	_check(Smith.praegen(state, panzer, &"glocke", plus, _rng(1)) == &"" and panzer.affixes.size() == 2 and panzer.affixes[1] == plus,
+		"„+x Rüstung“ lässt sich neben „+x % Rüstung“ prägen")
+	var boss_fund := _item(&"ruestung_schwer", 20, [&"p_ruestung_1"])
+	for i in 50:
+		if boss_fund.affixes.size() == 2 and boss_fund.affixes[1] == plus:
+			break
+		boss_fund = _item(&"ruestung_schwer", 20, [&"p_ruestung_1"])
+		BossBeute.boss_affix_hinzufuegen(boss_fund, GrosseBosse.grundtyp(&"glocke"), _rng(i))
+	_check(boss_fund.affixes.size() == 2 and boss_fund.affixes[1] == plus, "Boss-Beute darf dasselbe Paar tragen")
+	boss_fund.affix_rolls.assign(panzer.affix_rolls)
+	var traeger: Combatant = state.party[0]
+	traeger.equipment.clear()
+	var nackt := traeger.total_armor()
+	traeger.equipment[Enums.EquipSlot.ARMOR] = panzer
+	var prozent: int = panzer.get_prozent(&"ruestung")
+	var summe := (maxi(0, traeger.armor) + panzer.get_total_armor()) * (1.0 + (traeger.training_armor_percent() + prozent) / 100.0)
+	var im_kampf := traeger.total_armor()
+	var gegen_hieb := traeger.armor_against(Enums.PhysicalSubtype.SLASH)
+	_check(prozent > 0 and im_kampf == roundi(summe) and im_kampf > nackt + panzer.get_total_armor(),
+		"im Kampf: (%d vom Teil samt Boss-Affix) + %d %% = %d Rüstung" % [panzer.get_total_armor(), prozent, im_kampf])
+	_check(absi(panzer.get_total_armor() - ohne_plus - panzer.affix_wert(1)) <= 1 and ItemInfo.affix_text(panzer, 1).contains(str(panzer.affix_wert(1))),
+		"die Karte zeigt den Zuwachs: %d » %d, „%s“" % [ohne_plus, panzer.get_total_armor(), ItemInfo.affix_text(panzer, 1)])
+	traeger.equipment[Enums.EquipSlot.ARMOR] = boss_fund
+	_check(traeger.total_armor() == im_kampf and traeger.armor_against(Enums.PhysicalSubtype.SLASH) == gegen_hieb
+		and ItemInfo.werte(boss_fund) == ItemInfo.werte(panzer), "Kampf und Anzeige wie bei gleicher Boss-Beute")
+
+	# Obergrenze: neun Plätze mit Rache in bester Güte bleiben bei BossBeute.DECKEL.
+	var held: Combatant = state.party[0]
+	held.equipment.clear()
+	for platz in Enums.EquipSlot.values():
+		var stueck := _item(&"ring", 20, [&"boss_kristall_splitter"])
+		stueck.affix_rolls[0] = 1.6
+		stueck.essenz = &"ahnin"
+		held.equipment[platz] = stueck
+	_check(BossBeute.wert(held, &"rache") == int(BossBeute.DECKEL[&"rache"]), "die Obergrenze gilt auch für geprägte Affixe (%d %%)" % BossBeute.wert(held, &"rache"))
+	state.free()
 
 
 # --- Reiter und Fenster --------------------------------------------------------------------------
@@ -638,6 +1374,19 @@ func _im_blick(c: Node) -> bool:
 	return scroll.get_global_rect().grow(1.0).encloses(control.get_global_rect())
 
 
+## Der Hauptknopf des Reiters steht im Bild, ohne dass jemand gescrollt hat.
+func _ohne_scrollen_da(schmiede: Node) -> bool:
+	var scroll := _scroll_vorfahr(schmiede._tat_knopf)
+	return scroll != null and scroll.scroll_vertical == 0 and _im_blick(schmiede._tat_knopf)
+
+
+func _label_mit(wurzel: Node, text: String) -> Label:
+	for knoten in wurzel.find_children("*", "Label", true, false):
+		if (knoten as Label).text.contains(text) and not knoten.is_queued_for_deletion():
+			return knoten
+	return null
+
+
 func _vorbereiten(gs: Node) -> Array[ItemInstance]:
 	gs.party.assign(TestContent.make_party())
 	gs.gold = 1000000
@@ -668,7 +1417,7 @@ func _test_reiter(gs: Node, sprache: String) -> void:
 	var schmiede: Node = load("res://scenes/hub/smith.tscn").instantiate()
 	root.add_child(schmiede)
 	await _bilder(3)
-	_check(schmiede._tabs.size() == Smith.KATEGORIEN.size() + 3 and schmiede._tab_leiste is HFlowContainer
+	_check(schmiede._tabs.size() == Smith.KATEGORIEN.size() + 5 and schmiede._tab_leiste is HFlowContainer
 		and schmiede._tabs.has(&"zerlegen") and schmiede._tabs.has(&"affix_setzen"),
 		"%d Reiter, die Leiste bricht um" % schmiede._tabs.size())
 
@@ -732,10 +1481,15 @@ func _test_reiter(gs: Node, sprache: String) -> void:
 	var m5 := _item(&"ruestung_schwer", 60, [&"robust", &"wandel_bedacht"], Enums.Rarity.RARE)  # besonders (Wandel)
 	var m6 := _item(&"schwert", 20, [&"brutal"])               # gezielt gesetzt
 	m6.gezielt_id = &"brutal"
-	gs.inventory.assign([m1, m2, m3, m4, m5, m6])
+	var m7 := _item(&"schwert", 20, [&"grausam"])              # nachgeschmiedet
+	m7.hebungen = 1
+	m7.herkunft_level = 10
+	var m8 := _item(&"schwert", 20, [&"flammend", &"brutal"], Enums.Rarity.RARE)  # nachgeschmiedet
+	m8.hebungen = 1
+	m8.herkunft_level = 10
 	for schalter in [true, false]:
 		einst.beute_filter = BeuteFilter.normalisieren({"an": schalter, "seltenheit": [], "werte": ["ruestung"]})
-		gs.inventory.assign([m1, m2, m3, m4, m5, m6])
+		gs.inventory.assign([m1, m2, m3, m4, m5, m6, m7, m8])
 		schmiede._fragt = ""
 		schmiede._refresh()
 		await _bilder(3)
@@ -743,34 +1497,42 @@ func _test_reiter(gs: Node, sprache: String) -> void:
 		_check(sammel.size() == 1 and not sammel[0].disabled and sammel[0].text.contains("2 ")
 			and sammel[0].text.contains("+4"), "Sammelknopf (Auto-Verkauf %s) nennt 2 Teile und +4 Splitter" % schalter)
 		var seltene := _knoepfe(schmiede, [Loc.pick("Alle seltenen Teile zerlegen (", "Dismantle all rare items (")])
-		_check(seltene.size() == 1 and seltene[0].disabled, "„seltenen Teile“: das Wandel-Teil ist besonders, nichts zu nehmen")
+		_check(seltene.size() == 1 and seltene[0].disabled, "„seltenen Teile“: Wandel-Teil und Nachgeschmiedetes bleiben, nichts zu nehmen")
 		if sammel.size() == 1 and schalter:
 			sammel[0].pressed.emit()
 			await _bilder(3)
-			_check(gs.inventory.size() == 6 and not _knoepfe(schmiede, [Loc.pick("Wirklich ", "Really ")]).is_empty(),
+			_check(gs.inventory.size() == 8 and not _knoepfe(schmiede, [Loc.pick("Wirklich ", "Really ")]).is_empty(),
 				"Sammelknopf: der erste Druck fragt nur nach")
 			# Doppelklick: sofort ein zweiter Druck zählt nicht.
 			_knoepfe(schmiede, [Loc.pick("Wirklich ", "Really ")])[0].pressed.emit()
 			await _bilder(3)
-			_check(gs.inventory.size() == 6, "Sammelknopf: ein Druck sofort nach der Rückfrage zerlegt nichts")
+			_check(gs.inventory.size() == 8, "Sammelknopf: ein Druck sofort nach der Rückfrage zerlegt nichts")
 			await _warte_frage()
 			_knoepfe(schmiede, [Loc.pick("Wirklich ", "Really ")])[0].pressed.emit()
 			await _bilder(3)
-			_check(gs.inventory.size() == 4 and gs.inventory.has(m2) and gs.inventory.has(m3) and gs.inventory.has(m5)
-				and gs.inventory.has(m6),
-				"Sammelknopf nimmt nur freie Teile; Behalten-Liste, Boss-, Wandel-Affix und gezielter Affix bleiben")
-	# Einzelzeile eines gezielt gesetzten Teils: immer erst die Rückfrage.
-	gs.inventory.assign([m6])
-	schmiede._fragt = ""
-	schmiede._refresh()
-	await _bilder(3)
-	var gezielt_zeile := _knoepfe(schmiede, [Loc.pick("Zerlegen (+", "Dismantle (+")])
-	_check(gezielt_zeile.size() == 1, "gezielt gesetztes Teil steht als Zeile in der Liste")
-	if gezielt_zeile.size() == 1:
-		gezielt_zeile[0].pressed.emit()
+			_check(gs.inventory == ([m2, m3, m5, m6, m7, m8] as Array[ItemInstance]),
+				"Sammelknopf nimmt nur freie Teile; Behalten-Liste, Boss-, Wandel-, gezielter Affix und Nachgeschmiedetes bleiben")
+	# Einzelzeile eines gezielt gesetzten oder nachgeschmiedeten Teils: immer erst die Rückfrage.
+	for teil: ItemInstance in [m6, m7]:
+		var was := "gezielt gesetztes Teil" if teil == m6 else "nachgeschmiedetes Teil"
+		gs.inventory.assign([teil])
+		schmiede._fragt = ""
+		schmiede._refresh()
 		await _bilder(3)
-		_check(gs.inventory.size() == 1 and _knoepfe(schmiede, [Loc.pick("Wirklich? (", "Really? (")]).size() == 1,
-			"gezielt gesetztes Teil: der erste Druck fragt nur nach")
+		var zeile := _knoepfe(schmiede, [Loc.pick("Zerlegen (+", "Dismantle (+")])
+		_check(zeile.size() == 1 and _text_da(schmiede, "  ·  " + (Loc.pick("gezielter Affix", "targeted affix") if teil == m6
+			else Loc.pick("nachgeschmiedet", "upgraded"))), "%s steht mit seinem Vermerk in der Liste" % was)
+		if zeile.size() == 1:
+			zeile[0].pressed.emit()
+			await _bilder(3)
+			_check(gs.inventory.size() == 1 and _knoepfe(schmiede, [Loc.pick("Wirklich? (", "Really? (")]).size() == 1,
+				"%s: der erste Druck fragt nur nach" % was)
+			await _warte_frage()
+			var frage := _knoepfe(schmiede, [Loc.pick("Wirklich? (", "Really? (")])
+			if teil == m7 and frage.size() == 1:
+				frage[0].pressed.emit()
+				await _bilder(3)
+				_check(gs.inventory.is_empty(), "%s: der zweite Druck zerlegt" % was)
 	einst.beute_filter = BeuteFilter.standard()
 
 	# --- Affix setzen ---
@@ -1029,8 +1791,207 @@ func _test_neu_wuerfeln(gs: Node, sprache: String) -> void:
 			await _bilder(3)
 			_check(schmiede._ergebnis == null and schmiede._reroll_item == nur_gezielt,
 				"eine neue Wahl löscht das Ergebnis der Tafel")
+	# Kristalle: Der Knopf nennt den, der verbraucht wird; Vorrat und Sperrgrund stimmen dazu.
+	gs.inventory.assign([normal])
+	gs.gold = 100000
+	for s in range(1, 6):
+		gs.materials[MaterialLibrary.werkstoff(&"kristall", s)] = [7, 1, 0, 1, 0][s - 1]
+	schmiede._reroll_item = normal
+	schmiede._ergebnis = null
+	schmiede._refresh()
+	await _bilder(3)
+	var stahl := MaterialLibrary.stufen_name(2)
+	var folge := []
+	for rest in [2, 1]:
+		var wurf := _knoepfe(schmiede, [Loc.pick("Neu würfeln  —", "Reroll  —")])
+		if wurf.size() != 1 or wurf[0].disabled:
+			break
+		var kristall := &"mondkristall" if rest == 2 else &"seelenkristall"
+		var passt: bool = wurf[0].text.ends_with(", 1 " + MaterialLibrary.display_name(kristall)) \
+			and _text_da(schmiede, Loc.pick("Vorrat: %d Kristalle ab Stufe %s", "In stock: %d crystals of tier %s or better") % [rest, stahl])
+		wurf[0].pressed.emit()
+		await _bilder(3)
+		folge.append(passt and gs.material_count(kristall) == 0 and gs.material_count(&"kristallstaub") == 7)
+	_check(folge == [true, true], "der Knopf nennt den Kristall, den der Wurf verbraucht, der Vorrat zählt ab der passenden Stufe %s" % [folge])
+	var leer := _knoepfe(schmiede, [Loc.pick("Neu würfeln  —", "Reroll  —")])
+	_check(leer.size() == 1 and leer[0].disabled and leer[0].text.ends_with(", 1 " + MaterialLibrary.display_name(&"mondkristall"))
+		and _text_da(schmiede, Loc.pick("Vorrat: 0 Kristalle ab Stufe %s", "In stock: 0 crystals of tier %s or better") % stahl)
+		and _text_da(schmiede, Loc.pick("Kein Kristall ab Stufe %s", "No crystal of tier %s or better") % stahl),
+		"nur niedrigere übrig: Knopf gesperrt, der Grund steht da")
+	if leer.size() == 1:
+		gold_vorher = gs.gold
+		leer[0].pressed.emit()  # auch ein erzwungenes Signal darf nichts bezahlen
+		await _bilder(2)
+		_check(gs.gold == gold_vorher and gs.material_count(&"kristallstaub") == 7, "gesperrt: nichts bezahlt")
+	gs.add_material(&"sternkristall", 1)
+	gs.gold = 1
+	schmiede._refresh()
+	await _bilder(3)
+	leer = _knoepfe(schmiede, [Loc.pick("Neu würfeln  —", "Reroll  —")])
+	_check(leer.size() == 1 and leer[0].disabled and leer[0].text.ends_with(", 1 " + MaterialLibrary.display_name(&"sternkristall"))
+		and _text_da(schmiede, Loc.pick("Gold fehlt", "Not enough gold")) and not _text_da(schmiede, Loc.pick("Kein Kristall", "No crystal")),
+		"zu wenig Gold: der Grund ist das Gold")
+	var wonach := Loc.pick("Item-Level 20, durchschnittliches Party-Level %d", "item level 20, average party level %d")
+	_check(_text_da(schmiede, wonach % 1), "die Seite nennt beide Werte, nach denen sich die Kristall-Stufe richtet")
+	# Party auf Level 34 über dem Teil auf Level 20: die Stufe der Party gilt.
+	for held: Combatant in gs.party:
+		held.level = 34
+	gs.gold = 100000
+	for s in range(1, 6):
+		gs.materials[MaterialLibrary.werkstoff(&"kristall", s)] = [7, 4, 1, 0, 0][s - 1]
+	schmiede._refresh()
+	await _bilder(3)
+	var mithril := MaterialLibrary.stufen_name(3)
+	var hoch := _knoepfe(schmiede, [Loc.pick("Neu würfeln  —", "Reroll  —")])
+	_check(hoch.size() == 1 and not hoch[0].disabled and hoch[0].text.ends_with(", 1 " + MaterialLibrary.display_name(&"sternkristall"))
+		and _text_da(schmiede, wonach % 34) and _text_da(schmiede, Loc.pick("Vorrat: 1 Kristalle ab Stufe %s", "In stock: 1 crystals of tier %s or better") % mithril),
+		"Party 34, Teil Level 20: Knopf, Vorrat und Hinweis nennen die Stufe der Party")
+	if hoch.size() == 1:
+		hoch[0].pressed.emit()
+		await _bilder(3)
+	hoch = _knoepfe(schmiede, [Loc.pick("Neu würfeln  —", "Reroll  —")])
+	_check(gs.material_count(&"sternkristall") == 0 and gs.material_count(&"mondkristall") == 4 and hoch.size() == 1 and hoch[0].disabled
+		and _text_da(schmiede, Loc.pick("Kein Kristall ab Stufe %s", "No crystal of tier %s or better") % mithril),
+		"verbraucht wird der Sternkristall, mit Mondkristallen allein ist der Knopf gesperrt")
 	schmiede.queue_free()
 	await _bilder(2)
+
+
+func _text_da(wurzel: Node, text: String) -> bool:
+	for knoten in wurzel.find_children("*", "Label", true, false):
+		if not knoten.is_queued_for_deletion() and (knoten as Label).text.contains(text):
+			return true
+	return false
+
+
+func _test_reiter_heben(gs: Node, sprache: String) -> void:
+	print("Schmiede, Reiter Nachschmieden (%s):" % sprache)
+	_vorbereiten(gs)
+	for held: Combatant in gs.party:
+		held.level = 34
+		held.equipment.clear()
+	var amulett := _item(&"amulett", 8, [&"boss_kristall_glanz"])
+	gs.party[1].equipment[Enums.EquipSlot.AMULET] = amulett
+	var schwert := _item(&"schwert", 20, [&"flammend"])
+	gs.inventory.assign([schwert, _item(&"schwert", 60, []), _item(&"axt", 34, [])])
+	gs.add_material(&"mithrilerz", 5)
+	gs.add_material(&"sternkristall", 5)
+	gs.gold = 1000000
+	var schmiede: Node = load("res://scenes/hub/smith.tscn").instantiate()
+	root.add_child(schmiede)
+	await _bilder(3)
+	schmiede._tabs[&"nachschmieden"].pressed.emit()
+	await _bilder(3)
+	var wahl: OptionButton = schmiede._links.find_children("*", "OptionButton", true, false)[-1]
+	_check(wahl.item_count == 2 and wahl.get_item_text(0).contains(gs.party[1].display_name) and not wahl.get_item_text(1).contains("—"),
+		"zur Wahl stehen nur Teile unter Level 34, Angelegtes zuerst mit Trägername")
+	_check(schmiede._heben_item == amulett and _text_da(schmiede, "Level 8 » 34"), "Vorschau: Level 8 » 34")
+	var zeilen: Array = schmiede._hebe_zeilen(schwert, Smith.gehoben(schwert, 34))
+	var schaden := "%d » %d" % [schwert.get_total_damage(), Smith.gehoben(schwert, 34).get_total_damage()]
+	_check(zeilen.size() == 2 and String(zeilen[0]).ends_with(schaden) and String(zeilen[1]).contains(" » +"),
+		"Schwert: Schaden und Feuer-Affix stehen vorher und nachher da %s" % [zeilen])
+	wahl.item_selected.emit(1)
+	await _bilder(3)
+	_check(_text_da(schmiede, String(zeilen[0])) and _text_da(schmiede, String(zeilen[1])), "die gewählten Werte stehen im Fenster")
+	var kosten := Smith.heben_kosten(schwert, 34)
+	var naechste := Smith.heben_kosten(Smith.gehoben(schwert, 34), 35)
+	_check((schmiede._tat_knopf as Button).text.contains("%d G" % kosten["gold"]) and _text_da(schmiede, "%d G" % naechste["gold"]),
+		"Preis am Knopf (%d) und Preis der nächsten Hebung (%d)" % [kosten["gold"], naechste["gold"]])
+	_check(_ohne_scrollen_da(schmiede), "Knopf mit Preis ohne Scrollen im Bild")
+	_check(_text_da(schmiede, Loc.pick("Je angefangene 10 Level zählt eine Hebung.", "Every 10 levels or part thereof count as one upgrade."))
+		and _text_da(schmiede, Loc.pick("Sprung um 14 Level: zählt 2 Hebungen", "Jump of 14 levels: counts as 2 upgrades")),
+		"die Seite nennt die Regel und die gezählten Hebungen")
+	var preis := _label_mit(schmiede, Loc.pick("Preis jetzt: %d G", "Price now: %d G") % kosten["gold"])
+	var danach := _label_mit(schmiede, "%d G" % naechste["gold"])
+	_check(preis != null and danach != null and preis.global_position.y < schmiede._tat_knopf.global_position.y
+		and schmiede._tat_knopf.global_position.y < danach.global_position.y,
+		"Reihenfolge: Preis dieser Hebung, Knopf, Preis der nächsten")
+	var raus := _ausserhalb(schmiede)
+	_check(raus.is_empty(), "alles im Bild %s" % [raus.slice(0, 3)])
+	# E auf dem Knopf hebt; der Fokus bleibt dort, ein weiterer Druck trifft kein anderes Teil.
+	schmiede._tat_knopf.grab_focus()
+	schmiede._tat_knopf.pressed.emit()
+	await _bilder(3)
+	_check(schwert.item_level == 34 and gs.gold == 1000000 - int(kosten["gold"]) and gs.material_count(&"mithrilerz") == 3
+		and schwert.hebungen == 2, "ein Druck hebt und bezahlt beide Hebungen")
+	_check(schmiede._heben_item == schwert and (schmiede._tat_knopf as Button).disabled and root.gui_get_focus_owner() == schmiede._tat_knopf
+		and schmiede._ergebnis == schwert, "das gehobene Teil bleibt gewählt, der Knopf ist gesperrt und hält den Fokus")
+	schmiede._nachschmieden()
+	_check(amulett.item_level == 8 and gs.gold == 1000000 - int(kosten["gold"]), "ein weiterer Druck hebt nichts anderes")
+	raus = _ausserhalb(schmiede)
+	_check(raus.is_empty(), "mit Ergebnis: alles im Bild %s" % [raus.slice(0, 3)])
+	# Nichts zu heben: ein Satz statt einer leeren Liste.
+	amulett.item_level = 34
+	schmiede._ergebnis = null
+	schmiede._refresh()
+	await _bilder(3)
+	_check(schmiede._tat_knopf == null and _text_da(schmiede, Loc.pick("liegt unter Level 34", "is below level 34")), "nichts unter Party-Level: der Reiter sagt es")
+	schmiede.queue_free()
+	await _bilder(2)
+
+
+func _test_reiter_praegen(gs: Node, sprache: String) -> void:
+	print("Schmiede, Reiter Prägen (%s):" % sprache)
+	_vorbereiten(gs)
+	for held: Combatant in gs.party:
+		held.equipment.clear()
+	gs.grosse_bosse = {}
+	gs.echo = {}
+	gs.essenzen_verbraucht = {}
+	var ring := _item(&"ring", 20, [&"boss_troll_regen"])
+	var panzer := _item(&"ruestung_schwer", 20, [])
+	gs.inventory.assign([panzer, ring])
+	var schmiede: Node = load("res://scenes/hub/smith.tscn").instantiate()
+	root.add_child(schmiede)
+	await _bilder(3)
+	schmiede._tabs[&"praegen"].pressed.emit()
+	await _bilder(3)
+	_check(schmiede._tat_knopf == null and _text_da(schmiede, Loc.pick("Noch keine Boss-Essenz", "No boss essence yet")), "ohne Essenz: der Reiter sagt es")
+	_essenzen_geben(gs)
+	schmiede._refresh()
+	await _bilder(3)
+	var essenzen: OptionButton = schmiede._links.find_children("*", "OptionButton", true, false)[0]
+	_check(essenzen.item_count == 2 and essenzen.get_item_text(0) == GrosseBosse.essenz_name(&"ahnin") + " ×3"
+		and essenzen.get_item_text(1) == GrosseBosse.essenz_name(&"koenig") + " ×1" and schmiede._praege_boss == &"ahnin",
+		"zwei Essenzen mit Zahl zur Wahl: %s, %s" % [essenzen.get_item_text(0), essenzen.get_item_text(1)])
+	_check(schmiede._praege_affix == &"boss_kristall_splitter" and schmiede._praege_item == panzer, "erster Affix, erstes passendes Teil")
+	# Der zweite Affix passt nur auf Waffe, Nebenhand und Schmuck.
+	schmiede._praege_waehlen(&"ahnin", &"boss_kristall_glanz", panzer)
+	await _bilder(3)
+	_check(schmiede._praege_item == ring and _text_da(schmiede, Loc.pick("Wird ersetzt:", "Will be replaced:")), "nur passende Teile; der vorhandene Boss-Affix ist angekündigt")
+	_check((schmiede._tat_knopf as Button).text.contains("%d G" % Smith.praege_kosten(ring, &"ahnin")["gold"]) and _ohne_scrollen_da(schmiede),
+		"Knopf mit Preis ohne Scrollen im Bild")
+	var raus := _ausserhalb(schmiede)
+	_check(raus.is_empty(), "alles im Bild %s" % [raus.slice(0, 3)])
+	var gold: int = gs.gold
+	schmiede._tat_knopf.grab_focus()
+	schmiede._tat_knopf.pressed.emit()
+	await _bilder(3)
+	_check(gs.essenzen_frei(&"ahnin") == 3 and gs.gold == gold and (schmiede._tat_knopf as Button).text.begins_with(Loc.pick("Wirklich?", "Really?"))
+		and root.gui_get_focus_owner() == schmiede._tat_knopf, "der erste Druck fragt nur nach")
+	_check(_ohne_scrollen_da(schmiede), "auch die Rückfrage steht ohne Scrollen im Bild")
+	schmiede._tat_knopf.pressed.emit()
+	await _bilder(3)
+	_check(gs.essenzen_frei(&"ahnin") == 3 and gs.gold == gold, "ein Druck sofort nach der Rückfrage zählt nicht")
+	# Eine andere Wahl nimmt die Rückfrage zurück.
+	schmiede._praege_waehlen(&"ahnin", &"boss_kristall_splitter", ring)
+	await _bilder(3)
+	_check(schmiede._fragt == "" and not (schmiede._tat_knopf as Button).text.begins_with(Loc.pick("Wirklich?", "Really?")), "eine andere Wahl nimmt die Rückfrage zurück")
+	schmiede._tat_knopf.pressed.emit()
+	await _bilder(3)
+	await _warte_frage()
+	schmiede._tat_knopf.pressed.emit()
+	await _bilder(3)
+	_check(ring.affixes.size() == 1 and ring.affixes[0].id == &"boss_kristall_splitter" and ring.essenz == &"ahnin" and gs.essenzen_frei(&"ahnin") == 2
+		and gs.gold < gold and schmiede._ergebnis == ring, "der zweite Druck prägt und ersetzt")
+	_check(root.gui_get_focus_owner() == schmiede._tat_knopf and schmiede._fragt == "", "der Fokus bleibt am Knopf, ein weiterer Druck fragt neu")
+	raus = _ausserhalb(schmiede)
+	_check(raus.is_empty(), "mit Ergebnis: alles im Bild %s" % [raus.slice(0, 3)])
+	schmiede.queue_free()
+	await _bilder(2)
+	gs.grosse_bosse = {}
+	gs.echo = {}
+	gs.essenzen_verbraucht = {}
 
 
 ## Dieselben Bilder bei Oberfläche 1,3: nichts darf aus dem Bild ragen.
@@ -1040,16 +2001,33 @@ func _test_layout(gs: Node) -> void:
 		Loc.set_language(sprache)
 		ItemLibrary.reset_cache()
 		_vorbereiten(gs)
+		for held: Combatant in gs.party:
+			held.level = 34  # sonst gäbe es nichts nachzuschmieden
 		var ziel := _item(&"schwert", 20, [&"flammend", &"robust", &"abwehr"], Enums.Rarity.EPIC)
 		gs.inventory.append(ziel)
 		var schmiede: Node = load("res://scenes/hub/smith.tscn").instantiate()
 		root.add_child(schmiede)
 		await _bilder(3)
-		for reiter in [&"zerlegen", &"affix_setzen"]:
+		_essenzen_geben(gs)
+		for reiter in [&"neu_wuerfeln", &"nachschmieden", &"praegen", &"zerlegen", &"affix_setzen"]:
 			schmiede._tabs[reiter].pressed.emit()
 			await _bilder(3)
 			var raus := _ausserhalb(schmiede)
 			_check(raus.is_empty(), "%s %s bei 1,3: alles im Bild %s" % [sprache, reiter, raus.slice(0, 3)])
+			if reiter in [&"nachschmieden", &"praegen"]:
+				# Mit und ohne Gold: Auch der gesperrte Knopf zeigt seinen Preis.
+				gs.add_material(&"mithrilerz", 5)
+				for gold in [1000000, 0]:
+					gs.gold = gold
+					schmiede._tabs[reiter].pressed.emit()
+					await _bilder(3)
+					(_scroll_vorfahr(schmiede._tat_knopf) as ScrollContainer).scroll_vertical = 0
+					await _bilder(2)
+					schmiede._tat_knopf.grab_focus()
+					await _bilder(3)
+					_check((schmiede._tat_knopf as Button).disabled == (gold == 0) and root.gui_get_focus_owner() == schmiede._tat_knopf
+						and _im_blick(schmiede._tat_knopf), "%s %s bei 1,3, %d G: der Fokus holt den Knopf ins Bild" % [sprache, reiter, gold])
+				gs.gold = 1000000
 		schmiede._setzen_item = ziel
 		schmiede._setzen_stelle = 1
 		schmiede._refresh()

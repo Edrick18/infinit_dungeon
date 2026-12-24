@@ -1715,11 +1715,15 @@ func _on_battle_ended(victory: bool) -> void:
 		var medaille_moeglich := is_boss_kampf and not GameState.partei_ueberlegen(tier)
 		if is_boss_kampf:
 			GameState.serien_boss_merken(helden_im_kampf)
+			var gross := GrosseBosse.auf_karte(karte, ebene)
+			var essenzen_vorher := GameState.essenzen_verdient(gross)
 			for eintrag: Array in KampfUi.erstsieg_zeilen(_boss_sieg_buchen(karte, ebene, tier)):
 				if eintrag[1] == &"" and eintrag[2] == &"":
 					box.add_child(eintrag[0])
 				else:
 					_beute_zeile(box, eintrag[0], eintrag[1], null, eintrag[2])
+			if GameState.essenzen_verdient(gross) > essenzen_vorher:
+				box.add_child(KampfUi.essenz_zeile(gross))
 		var xp_total := LootGenerator.xp_fuer(real_foes, is_boss_kampf, run_affixes, -1, serien_faktor)
 		# Nachzügler-Bonus: der niedrigste Held bekommt die Hälfte (VOR dem
 		# Level-Up berechnen — sonst verschiebt der erste Aufstieg die Verteilung).
@@ -1941,6 +1945,10 @@ func _on_battle_ended(victory: bool) -> void:
 			GameState.current_run["defeated"].append(_dungeon_context["enemy_id"])
 		back.text = Loc.pick("Weiter", "Continue")
 		GameState.kampf_abschluss = func() -> void: pass  # Fenster-X: Sieg und Beute bleiben
+		# Die drei Angebote eines ersten Siegs stehen fest: gleich sichern, damit
+		# kein Abbruch sie neu würfelt. Hier ist alles gebucht.
+		if not GameState.boss_wahlen.is_empty():
+			GameState.save_game()
 		# Nach einem Boss zeigt der Dungeon das Rastlager bzw. das Ende der
 		# Portal-Karte (current_run["boss_defeated"]).
 		back.pressed.connect(func() -> void:

@@ -12,7 +12,7 @@ extends SceneTree
 ## Haupt-Dungeon ALLER Spieler geändert. War das Absicht (Kurve, Generator,
 ## WeltHash …): neuen Wert eintragen und Net.PROTOCOL_VERSION erhöhen, sonst
 ## stehen Host und Gast auf verschiedenen Ebenen.
-const PRUEFSUMME_SOLL := 1295139454
+const PRUEFSUMME_SOLL := 564018420
 ## Dieselbe Frage gründlicher: alle Ebenen aus _test_begehbar samt Karte und
 ## Boss. Die Prüfsumme oben kennt nur 15 Ebenen, eine Regel für einzelne Ebenen
 ## (etwa die Schatzebenen) rutscht ihr durch.
@@ -61,6 +61,7 @@ func _initialize() -> void:
 		_test_einstieg(gs)
 		_test_lauf(gs)
 		_test_echo(gs)
+		gs.boss_wahlen.clear()  # nur Läufe und Rastlager, ohne die Wahl davor
 		_test_alte_laeufe(gs)
 		await _test_laeufe_version_3(gs)
 		await _test_rastlager(gs)
@@ -1091,6 +1092,7 @@ func _test_rastlager(gs: Node) -> void:
 	gs.current_run["boss_defeated"] = true
 	gs.serien_boss_merken(gs.party)  # wie der Kampf beim Bosssieg, vor den Sieg-XP
 	gs.boss_besiegt(5)  # wie der Kampf beim Bosssieg: sichert den Fortschritt
+	gs.boss_wahlen.clear()  # die Wahl davor prüft durchlauf_selftest
 	# Die Party kommt verwundet aus dem Bosskampf: einer fast tot und
 	# vergiftet, einer mit halbem Mana, einer gefallen.
 	var held: Combatant = gs.party[0]

@@ -379,6 +379,8 @@ func _on_battle_ended(data: Dictionary) -> void:
 		if erstsieg is Dictionary:
 			for eintrag: Array in KampfUi.erstsieg_zeilen(erstsieg):
 				box.add_child(eintrag[0])
+			# Der erste Sieg bringt immer auch die erste Essenz.
+			box.add_child(KampfUi.essenz_zeile(StringName(String(erstsieg["id"]))))
 		var xp_gold := Label.new()
 		xp_gold.text = "+%d XP   ·   +%d Gold" % [int(_last_gains.get("xp", 0)),
 			int(_last_gains.get("gold", 0))]

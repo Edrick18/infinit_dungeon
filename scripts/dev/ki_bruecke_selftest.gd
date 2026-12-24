@@ -34,6 +34,8 @@ func _initialize() -> void:
 		await _test_portal(gs)
 		await _test_boss_ebenen(gs)
 		await _test_risiko_truhe(gs)
+		await _test_haendler_fenster(gs)
+		await _test_boss_wahl(gs)
 		_aufraeumen(gs)
 	failures += waechter.fehler_melden()
 	if failures == 0:
@@ -486,3 +488,143 @@ func _test_risiko_truhe(gs: Node) -> void:
 	await _bilder(3)
 	_check(current_scene == dungeon and dungeon._events == [andere] and gs.gold > gold, "die Truhe ist offen (+%d Gold), die andere bleibt zu" % (gs.gold - gold))
 	gs.clear_run()
+
+
+# --- Fenster vor der Welt --------------------------------------------------------------------
+
+## Text und Knopf auf einer eigenen Ebene, um zu sehen, was die Brücke davon meldet.
+func _marke(eltern: Node, name: String, ebene: int) -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.layer = ebene
+	var box := VBoxContainer.new()
+	var text := Label.new()
+	text.text = "Text " + name
+	var knopf := Button.new()
+	knopf.text = "Knopf " + name
+	box.add_child(text)
+	box.add_child(knopf)
+	layer.add_child(box)
+	eltern.add_child(layer)
+	return layer
+
+
+## Wartet wie der Mod mit warten=1, bis die Brücke „bereit“ meldet (höchstens 2 s).
+func _auf_bereit() -> bool:
+	for i in 100:
+		if _zustand()["bereit"]:
+			return true
+		await create_timer(0.02, true, false, true).timeout
+	return false
+
+
+func _test_haendler_fenster(gs: Node) -> void:
+	print("Fahrender Händler: Fenster lesen, abwarten und kaufen:")
+	gs.start_run(PORTAL_EBENE, 1)
+	gs.gold = 1 << 40
+	var dungeon: Node = await _dungeon_laden()
+	_check(dungeon != null, "die Dungeon-Szene lädt")
+	if dungeon == null:
+		return
+	var event := {"id": 990, "type": DungeonGenerator.EventType.HAENDLER, "pos": dungeon.player_pos}
+	dungeon._events.append(event)
+	var dahinter := _marke(dungeon, "dahinter", 10)
+	var darueber := _marke(root, "darüber", 90)
+	_check(_knopf_nr(_zustand(), "Knopf dahinter") > 0, "ohne Fenster steht der Knopf der Szene in der Liste")
+	dungeon._haendler_oeffnen(event)
+	var zustand := _zustand()
+	_check(not zustand["bereit"], "gerade geöffnet: noch nicht bereit")
+	_check(await _auf_bereit(), "nach der Sperre des Fensters bereit")
+	_check(_druecken("Ausrüstung") and not _zustand()["bereit"], "Reiter „Ausrüstung“: das Fenster sperrt wieder kurz")
+	_check(await _auf_bereit(), "danach bereit")
+	zustand = _zustand()
+	var waren: Array = dungeon._haendler_fenster.get_meta(&"waren")
+	var teil: ItemInstance = waren[0]["teil"]
+	var verdeckt: ItemInstance = waren[1]["teil"]
+	var texte := String(zustand.get("texte", ""))
+	var erwartet: Array[String] = [teil.get_display_name(), LootGenerator.rarity_name(teil.rarity), "Stufe %d" % teil.item_level]
+	var info: GDScript = load("res://scripts/ui/item_info.gd")
+	for i in teil.affixes.size():
+		erwartet.append(info.affix_text(teil, i))
+	for wert: Array in info.werte(teil):
+		if int(wert[2]) != 0:
+			erwartet.append("+%d" % int(wert[2]))
+	var fehlt := erwartet.filter(func(e: String) -> bool: return not texte.contains(e))
+	_check(erwartet.size() > 6 and fehlt.is_empty(), "Name, Seltenheit, Stufe und Werte des offenen Teils stehen im Text %s" % [fehlt])
+	_check(not texte.contains(verdeckt.get_display_name()) and texte.contains("Verdecktes Teil"), "das verdeckte bleibt verdeckt")
+	var knoepfe := _knopf_texte(zustand)
+	_check(not texte.contains("Text dahinter") and "Knopf dahinter" not in knoepfe, "was das Fenster verdeckt, fehlt")
+	_check(texte.contains("Text darüber") and "Knopf darüber" in knoepfe, "was über dem Fenster liegt, bleibt")
+	knoepfe.erase("Knopf darüber")
+	var preis := int(waren[0]["preis"])
+	_check(knoepfe == ["Tausch", "Kaufen für %d Gold" % preis, "Kaufen für %d Gold" % int(waren[1]["preis"]), "Schließen"],
+		"sonst nur seine eigenen Knöpfe %s" % [knoepfe])
+	_check(_druecken("Kaufen für %d Gold" % preis) and not _zustand()["bereit"], "die Rückfrage sperrt kurz")
+	_check(await _auf_bereit() and _druecken("Wirklich kaufen? (%d Gold)" % preis) and gs.inventory.back() == teil,
+		"sobald „bereit“ kommt, zählt der bestätigende Druck")
+	_check(await _auf_bereit() and String(_zustand()["texte"]).contains("Gekauft: " + teil.get_display_name()), "das Ergebnis steht im Text")
+	_check(_druecken("Schließen"), "„Schließen“")
+	await _bilder(2)
+	zustand = _zustand()
+	_check(dungeon._haendler_fenster == null and zustand["bereit"] and not zustand.has("texte") and _knopf_nr(zustand, "Knopf dahinter") > 0,
+		"danach wieder die Szene")
+	dahinter.queue_free()
+	darueber.queue_free()
+	gs.inventory.clear()
+	await _bilder(2)
+
+
+func _test_boss_wahl(gs: Node) -> void:
+	print("Boss-Wahl über dem Rastlager und in der Stadt:")
+	var bw: GDScript = load("res://scripts/ui/boss_wahl_fenster.gd")
+	var logik: GDScript = load("res://scripts/loot/boss_wahl.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var wahl: Dictionary = logik.angebote(5, gs.party, rng)
+	gs.boss_wahlen.assign([wahl])
+	gs.ebene_wechseln(5)
+	gs.current_run["boss_defeated"] = true
+	var dungeon: Node = await _dungeon_laden()
+	var fenster: Node = bw.offenes(dungeon) if dungeon != null else null
+	_check(fenster != null and dungeon._abschluss != null, "die Wahl steht über dem Rastlager")
+	if fenster == null:
+		return
+	# Neu geöffnet, damit die Sperre sicher noch läuft.
+	bw.schliessen(dungeon)
+	await _bilder(2)
+	_check(_knopf_texte(_zustand()).any(func(t: String) -> bool: return t.begins_with("Weiter hinab")), "ohne die Wahl: die Knöpfe des Rastlagers")
+	fenster = bw.pruefen(dungeon)
+	_check(not _zustand()["bereit"], "gerade geöffnet: noch nicht bereit")
+	_check(await _auf_bereit(), "nach der Sperre bereit")
+	var zustand := _zustand()
+	var texte := String(zustand.get("texte", ""))
+	var teil: ItemInstance = wahl["teil"]
+	var info: GDScript = load("res://scripts/ui/item_info.gd")
+	var erwartet: Array[String] = ["Belohnung wählen"]
+	for i in teil.affixes.size():
+		if teil.affixes[i].boss_id != &"":
+			erwartet.append(info.affix_text(teil, i))
+	for id: StringName in wahl["buendel"]:
+		erwartet.append(("%d × %s" % [int(wahl["buendel"][id]), MaterialLibrary.display_name(id)]).replace(" ", "\u00a0"))
+	var fehlt := erwartet.filter(func(e: String) -> bool: return not texte.contains(e))
+	_check(erwartet.size() == 6 and fehlt.is_empty(), "Boss-Affix und Inhalt des Bündels stehen im Text %s" % [fehlt])
+	var rune := "1 × " + MaterialLibrary.display_name(wahl["rune"])
+	var knoepfe := _knopf_texte(zustand)
+	_check(knoepfe.size() == 3 and String(knoepfe[0]).begins_with(teil.get_display_name()) and knoepfe[1] == rune
+		and not texte.contains("Weiter hinab") and not texte.contains("Rastlager"), "nur die drei Angebote, nichts vom Rastlager dahinter %s" % [knoepfe])
+	var runen: int = gs.material_count(wahl["rune"])
+	_check(_druecken(rune) and gs.material_count(wahl["rune"]) == runen + 1 and gs.boss_wahlen.is_empty(), "sobald „bereit“ kommt, zählt der Druck")
+	await _bilder(2)
+	_check(_knopf_texte(_zustand()).any(func(t: String) -> bool: return t.begins_with("Weiter hinab")), "danach wieder das Rastlager")
+
+	# In der Stadt (nach Abbruch oder Laden) genauso.
+	gs.clear_run()
+	gs.boss_wahlen.assign([logik.angebote(5, gs.party, rng)])
+	change_scene_to_file(STADT)
+	var stadt: Node = await _szene(STADT)
+	await _bilder(3)
+	_check(stadt != null and bw.offenes(stadt) != null and await _auf_bereit() and _knopf_texte(_zustand()).size() == 3
+		and String(_zustand()["texte"]).begins_with("Belohnung wählen"), "Stadt: nur die drei Angebote %s" % [_knopf_texte(_zustand())])
+	gs.boss_wahlen.clear()
+	if stadt != null:
+		bw.schliessen(stadt)
+	await _bilder(2)

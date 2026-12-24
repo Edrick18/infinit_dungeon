@@ -17,6 +17,7 @@ func _init() -> void:
 	_test_boss_fortschritt()
 	_test_erstsieg()
 	_test_erstsieg_teil()
+	_test_boss_wahl()
 	_test_naechster_grosser_boss()
 	_test_gast_gutschrift()
 	_test_recruiting()
@@ -342,6 +343,95 @@ func _test_erstsieg_teil() -> void:
 	_check(_wandel_teile(state.beute_deckeln([] as Array[ItemInstance], 3)["items"]).size() == 1, "Koop-Gast: eigenes Teil")
 	state.erstsieg_als_gast(14, 7)
 	_check((state.beute_deckeln([] as Array[ItemInstance], 3)["items"] as Array).is_empty(), "Koop-Gast: genau einmal")
+	state.free()
+
+
+## Wahl beim ersten Sieg: genau dann, wenn tiefste_ebene wächst, und jede genau einmal.
+func _test_boss_wahl() -> void:
+	print("Wahl beim ersten Sieg:")
+	var state: Node = load("res://autoload/game_state.gd").new()
+	state.party = TestContent.make_party()
+	state.start_run(0, 1)
+	_bis_ebene(state, 2)
+	_check(state.boss_wahlen.is_empty(), "vor dem Sieg: keine")
+	state.boss_besiegt(2)
+	_check(state.boss_wahlen.size() == 1 and int(state.boss_wahlen[0]["ebene"]) == 2
+		and BossWahl.ANGEBOTE.all(func(was: StringName) -> bool: return BossWahl.hat(state.boss_wahlen[0], was)),
+		"gewöhnlicher Boss auf Ebene 3: eine Wahl mit drei Angeboten")
+	state.ebene_wechseln(3)
+	_check(state.boss_wahlen.size() == 1, "der Weg weiter hinab legt keine zweite an")
+	# Große Bosse und eine überlegene Party ebenso; derselbe oder ein flacherer Boss nicht.
+	for held: Combatant in state.party:
+		held.level = 90
+	state.tiefste_ebene = 12
+	state.start_run(12, 1)
+	_bis_ebene(state, 14)
+	state.boss_besiegt(14)
+	_check(state.boss_wahlen.size() == 2 and int(state.boss_wahlen[1]["ebene"]) == 14 and state.boss_wahlen[1]["boss"] == HauptDungeon.boss_figur_id(14),
+		"großer Boss, überlegene Party: ebenso, die ältere bleibt vorn")
+	state.boss_besiegt(14)
+	state.start_run(0, 1)
+	_bis_ebene(state, 2)
+	state.boss_besiegt(2)
+	_check(state.boss_wahlen.size() == 2, "zweiter Sieg und flacherer Boss: keine")
+	# Portal-Boss: ein Lauf mit Portal, dessen Tiefe über dem Einstieg läge.
+	state.current_run["portal"] = {}
+	state.current_run["stapel"] = [{}]
+	state.boss_besiegt(17)
+	_check(state.im_portal() and state.boss_wahlen.size() == 2 and state.tiefste_ebene == 15, "Portal-Boss: keine")
+	state.current_run.erase("portal")
+	state.current_run.erase("stapel")
+	# Im Lauf eines Hosts bucht nur boss_wahl_als_gast.
+	state.koop_lauf_beginnen(state.lauf_dict_neu(17, 7))
+	state.boss_besiegt(17)
+	_check(state.boss_wahlen.size() == 2, "als Gast: boss_besiegt legt keine an")
+	# [Einstieg vorher, besiegter Boss (Ebenen-Index), Boss der Wahl (Ebenen-Index, -1 = keine)]
+	for fall in [[15, 17, 17], [18, 17, -1], [18, 14, -1], [0, 17, 2], [12, 32, 14], [3, -1, -1]]:
+		state.boss_wahlen.clear()
+		state.tiefste_ebene = fall[0]
+		state.tiefste_ebene_gutschreiben(fall[1])
+		state.boss_wahl_als_gast(fall[1], fall[0])
+		var kommt: bool = int(fall[2]) >= 0
+		_check(state.boss_wahlen.size() == (1 if kommt else 0) and (not kommt or (int(state.boss_wahlen[0]["ebene"]) == int(fall[2])
+			and state.boss_wahlen[0]["boss"] == HauptDungeon.boss_figur_id(fall[2])
+			and state.boss_wahlen[0]["nur_einstieg"] == (fall[2] != fall[1]))),
+			"Gast, Einstieg bis Ebene %d, Boss auf Ebene %d: %s" % [int(fall[0]) + 1, int(fall[1]) + 1,
+				"Wahl der Ebene %d" % (int(fall[2]) + 1) if kommt else "keine"])
+	# Immer beim selben tiefen Boss geholfen: je Boss-Ebene genau eine, bis der Einstieg dort ist.
+	state.boss_wahlen.clear()
+	state.tiefste_ebene = 0
+	for i in 8:
+		var vorher: int = state.tiefste_ebene
+		state.tiefste_ebene_gutschreiben(17)
+		state.boss_wahl_als_gast(17, vorher)
+	_check(state.boss_wahlen.map(func(w: Dictionary) -> int: return int(w["ebene"])) == [2, 5, 8, 11, 14, 17],
+		"achtmal beim Boss der Ebene 18 geholfen: je Boss-Ebene von 3 bis 18 genau eine Wahl")
+	state.koop_lauf_beenden()
+	# Nehmen: genau eines, genau einmal.
+	state.reset_to_new_game()
+	_check(state.boss_wahlen.is_empty(), "ein neues Spiel hat keine offene")
+	state.party = TestContent.make_party()
+	state.materials.clear()
+	state.inventory.clear()
+	state.start_run(0, 1)
+	for ebene in [2, 5, 8]:
+		state.tiefste_ebene = ebene - 2
+		state.boss_besiegt(ebene)
+	var teil: ItemInstance = state.boss_wahlen[1]["teil"]
+	var buendel: Dictionary = (state.boss_wahlen[2]["buendel"] as Dictionary).duplicate()
+	_check(not state.boss_wahl_nehmen(3, BossWahl.RUNE) and not state.boss_wahl_nehmen(-1, BossWahl.RUNE)
+		and not state.boss_wahl_nehmen(0, &"alles") and state.boss_wahlen.size() == 3 and state.materials.is_empty(),
+		"falsche Nummer oder unbekanntes Angebot: nichts ändert sich")
+	_check(state.boss_wahl_nehmen(0, BossWahl.RUNE) and state.materials == {&"rune_selten": 1} and state.inventory.is_empty()
+		and state.boss_wahlen.size() == 2 and int(state.current_run["bilanz"].get("materialien", 0)) == 1, "Rune: eine Rune, sonst nichts, die Wahl ist weg")
+	for i in state.TASCHEN_LIMIT:
+		state.inventory.append(ItemLibrary.make_item(&"schwert", 1))
+	_check(state.boss_wahl_nehmen(0, BossWahl.TEIL) and state.beute_warteliste == ([teil] as Array[ItemInstance])
+		and state.materials == {&"rune_selten": 1} and int(state.current_run["bilanz"]["items"].get(Enums.Rarity.RARE, 0)) == 1,
+		"Teil bei vollen Taschen: es wartet, nichts geht verloren")
+	state.materials.clear()
+	_check(state.boss_wahl_nehmen(0, BossWahl.BUENDEL) and state.materials == buendel and buendel.size() == 4, "Bündel: Splitter und Werkstoffe %s" % [buendel])
+	_check(state.boss_wahlen.is_empty() and not state.boss_wahl_nehmen(0, BossWahl.BUENDEL) and state.materials == buendel, "ein zweites Mal gibt es nichts")
 	state.free()
 
 

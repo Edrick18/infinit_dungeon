@@ -382,6 +382,7 @@ func _test_rastlager(gs: Node) -> void:
 		return
 	gs.current_run["boss_defeated"] = true
 	gs.boss_besiegt(2)
+	gs.boss_wahlen.clear()  # die Wahl davor prüft durchlauf_selftest
 	dungeon = await _dungeon_oeffnen()
 	if dungeon == null:
 		return

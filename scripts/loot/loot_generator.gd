@@ -241,19 +241,48 @@ static func gold_for_kill(tier: int, loot_mult: float, rng: RandomNumberGenerato
 		* Scaling.factor(tier))
 
 
-## Boss-Lohn (Lutz 2026-12-22, „Bosse zahlen mehr“): Bis zu dieser Stufe (Ebenen 13
-## bis 15) bekommt der Boss auf Gold und XP denselben Ausgleich wie normale Gruppen
-## (DungeonGenerator.beute_faktor), sonst zahlte der schwerste Kampf des Abschnitts
-## am wenigsten. Darüber bleibt sein Betrag stehen, bis der eigene Wert ihn von
-## selbst erreicht (Gold ab Stufe 19, XP ab 22): Kein tieferer Boss und kein
-## stärkeres Echo gibt weniger. Nur für den Boss selbst, nicht für seine
-## Begleiter; Funde, Material und der Deckel des Echos bleiben, wie sie sind.
-const BOSS_LOHN_STUFE := 7
-
-
 ## Mittleres Gold eines Gegners dieser Stufe (die 3 ist die Mitte des Würfels).
 static func _gold_grundwert(stufe: int) -> float:
 	return (11.0 + stufe * 4.0) * Scaling.factor(stufe)
+
+
+## Gold eines normalen Kampfs dieser Stufe im Mittel, ohne Serie, Glück und
+## Blitzsieg: Grundwert × Ausgleich × Gegner je Gruppe (samt Merkmalen), gemessen
+## am 2026-12-23 auf Ebene 3 bis 150 (±15 %). Es wächst schneller als
+## Scaling.gold_preis, weil Gruppen in der Tiefe größer werden und mehr zahlen.
+static func kampf_gold(stufe: int) -> float:
+	var s := maxi(1, stufe)
+	return _gold_grundwert(s) * DungeonGenerator.beute_faktor(s) * minf(5.6, 2.0 + 0.18 * (s - 1))
+
+
+## Preis, der auf jeder Tiefe gleich viele normale Kämpfe kostet: für Ausgaben, die
+## nicht mit der Tiefe billig werden sollen. Waren des Dorfs: Scaling.gold_preis.
+static func kampf_preis(kaempfe: float, stufe: int) -> int:
+	return maxi(1, roundi(kaempfe * kampf_gold(stufe)))
+
+
+## Boss-Gold (Lutz 2026-12-23, „Gold und Belohnungen“): So viele normale Kämpfe
+## zahlt der Boss selbst auf jeder Tiefe, der große Boss mehr. Sein eigener
+## Beutefaktor (Combatant.beute_grund) ist darin aufgegangen; Echo, Serie und
+## Glück kommen darauf. Seine Begleiter zahlen BOSS_BEGLEITER_GOLD je Körper,
+## Funde und Material rechnen wie bisher mit dem ganzen loot_mult.
+const BOSS_KAEMPFE := 2.0
+const BOSS_KAEMPFE_GROSS := 3.0
+const BOSS_BEGLEITER_GOLD := 2
+## Bis zu dieser Stufe (Portal-Karten der Ebenen 4 bis 15) zahlt ein Boss mit
+## mehreren Merkmalen mindestens, was sein eigener Beutefaktor ergibt: Dort lägen
+## zwei Kämpfe sonst unter dem Gold, das er vor dieser Regel gab.
+const BOSS_GOLD_FRUEH := 10
+
+
+## Faktor auf gold_for_kill des Bosses, im Mittel BOSS_KAEMPFE × kampf_gold.
+## grund: sein eigener Beutefaktor (Combatant.beute_grund), siehe BOSS_GOLD_FRUEH.
+static func boss_gold_faktor(stufe: int, gross := false, grund := 0.0) -> float:
+	var s := maxi(1, stufe)
+	var faktor := (BOSS_KAEMPFE_GROSS if gross else BOSS_KAEMPFE) * kampf_gold(s) / _gold_grundwert(s)
+	if s <= BOSS_GOLD_FRUEH:
+		faktor = maxf(faktor, 2.0 * grund * DungeonGenerator.beute_faktor(s))
+	return faktor
 
 
 ## XP eines Gegners dieses Levels ohne alle Faktoren.
@@ -261,19 +290,19 @@ static func _xp_grundwert(level: int) -> float:
 	return 8.0 + level * 4.0 + level * level / 20.0
 
 
-static func boss_gold_faktor(stufe: int) -> float:
-	return _boss_lohn(stufe, _gold_grundwert(stufe), _gold_grundwert(BOSS_LOHN_STUFE))
+## Boss-XP (Lutz 2026-12-22, „Bosse zahlen mehr“): Bis zu dieser Stufe (Ebenen 13
+## bis 15) bekommt der Boss selbst auf seine XP denselben Ausgleich wie normale
+## Gruppen (DungeonGenerator.beute_faktor). Darüber bleibt sein Betrag stehen, bis
+## der eigene Wert ihn von selbst erreicht (ab Stufe 22): Kein tieferer Boss und
+## kein stärkeres Echo gibt weniger. Begleiter bekommen nichts davon.
+const BOSS_XP_STUFE := 7
 
 
 ## level: Level des Bosses, beim Echo also samt Stufenbonus.
 static func boss_xp_faktor(level: int) -> float:
-	return _boss_lohn(level, _xp_grundwert(level), _xp_grundwert(BOSS_LOHN_STUFE))
-
-
-static func _boss_lohn(stufe: int, grundwert: float, grundwert_voll: float) -> float:
-	if stufe <= BOSS_LOHN_STUFE:
-		return DungeonGenerator.beute_faktor(stufe)
-	return maxf(1.0, DungeonGenerator.beute_faktor(BOSS_LOHN_STUFE) * grundwert_voll / grundwert)
+	if level <= BOSS_XP_STUFE:
+		return DungeonGenerator.beute_faktor(level)
+	return maxf(1.0, DungeonGenerator.beute_faktor(BOSS_XP_STUFE) * _xp_grundwert(BOSS_XP_STUFE) / _xp_grundwert(level))
 
 
 static func _ist_boss_koerper(foe: Combatant) -> bool:
@@ -426,12 +455,14 @@ static func xp_fuer(enemies: Array[Combatant], is_boss: bool, run_affixes: Array
 ## wie ein Beutefaktor des Gegners auf Gold, Item- und Material-Chance. Die
 ## festen Boss-Zugaben (Mindestzahl Items, Boss-Materialien, Rune, Boss-Affix)
 ## bleiben unberührt; mit 1.0 ist die Würfelfolge dieselbe wie ohne Serie.
-## gross: großer Boss (boss_mindestens). "items" ist ungekürzt, "deckel" nennt,
-## wie viele davon als Gegenstand bleiben (funde_deckeln, je Empfänger).
+## gross: großer Boss (Gold: BOSS_KAEMPFE_GROSS, Funde: boss_mindestens). "items" ist
+## ungekürzt, "deckel" nennt, wie viele davon als Gegenstand bleiben (funde_deckeln,
+## je Empfänger).
 static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool,
 		rng: RandomNumberGenerator, luck := 0, legacy := false, serie := 1.0,
 		gross := false) -> Dictionary:
 	var gold := 0
+	var boss_gold := 0
 	var items: Array[ItemInstance] = []
 	var material_ids: Array[StringName] = []
 	var drop_mult := 1.0 + luck * 0.005
@@ -440,8 +471,11 @@ static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool
 	var dichte := 1.0 if is_boss else DungeonGenerator.beute_faktor(tier)
 	for enemy in enemies:
 		var beute_mult := enemy.loot_mult * serie
-		var gold_faktor := boss_gold_faktor(tier) if is_boss and _ist_boss_koerper(enemy) else dichte
-		gold += roundi(gold_for_kill(tier, beute_mult, rng) * gold_faktor)
+		if is_boss and _ist_boss_koerper(enemy):
+			boss_gold += roundi(gold_for_kill(tier, beute_mult / enemy.beute_grund, rng)
+				* boss_gold_faktor(tier, gross, enemy.beute_grund))
+		else:
+			gold += roundi(gold_for_kill(tier, beute_mult, rng) * dichte)
 		var item_chance := ITEM_DROP_CHANCE * beute_mult * drop_mult * dichte
 		while item_chance > 0.0:
 			if rng.randf() < item_chance:
@@ -452,7 +486,8 @@ static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool
 			if rng.randf() < material_chance:
 				material_ids.append(material_for_enemy(enemy, rng, tier))
 			material_chance -= 1.0
-	gold = roundi(gold * (1.0 + luck * 0.004))
+	var glueck := 1.0 + luck * 0.004
+	gold = roundi(gold * glueck)
 	if is_boss:
 		while items.size() < BOSS_ITEM_COUNT:
 			items.append(roll_item(tier, rng))
@@ -462,7 +497,7 @@ static func roll_battle_loot(enemies: Array[Combatant], tier: int, is_boss: bool
 		var rune := MaterialLibrary.roll_rune(rng)
 		if rune != &"":
 			material_ids.append(rune)
-		gold *= 2
+		gold = gold * BOSS_BEGLEITER_GOLD + roundi(boss_gold * glueck)
 		boss_mindestens(items, gross, rng)
 		# Boss-Beute: Chance auf einen Boss-Affix je Item (BossBeute).
 		BossBeute.beute_wuerfeln(items, BossBeute.boss_von(enemies), rng,
@@ -500,14 +535,7 @@ static func wandel_teil(stufe: int, helden: Array[Combatant], rng: RandomNumberG
 		if Wandel.nutzbar(held, affix):
 			wandel.append(affix)
 	var affix: Affix = wandel[rng.randi_range(0, wandel.size() - 1)]
-	var basen: Array[ItemBase] = [ItemLibrary.get_base(&"ring"), ItemLibrary.get_base(&"amulett")]
-	if held != null:
-		for slot in held.equipment:
-			var getragen: ItemInstance = held.equipment[slot]
-			var basis := ItemLibrary.get_base(getragen.base.id) if getragen != null else null
-			if basis != null and basis not in basen \
-					and (affix.allowed_slots.is_empty() or basis.slot in affix.allowed_slots):
-				basen.append(basis)
+	var basen := _basen_fuer(held, [affix])
 	var item := ItemInstance.new()
 	item.base = basen[rng.randi_range(0, basen.size() - 1)]
 	item.rarity = Enums.Rarity.RARE
@@ -519,6 +547,37 @@ static func wandel_teil(stufe: int, helden: Array[Combatant], rng: RandomNumberG
 	return item
 
 const _JEDE_STUFE := 1 << 30
+
+
+## Basen, mit denen dieser Held gleich etwas anfangen kann: Schmuck und was er schon
+## trägt, soweit einer der Affixe auf den Platz passt.
+static func _basen_fuer(held: Combatant, affixe: Array[Affix]) -> Array[ItemBase]:
+	var basen: Array[ItemBase] = [ItemLibrary.get_base(&"ring"), ItemLibrary.get_base(&"amulett")]
+	if held == null:
+		return basen
+	for slot in held.equipment:
+		var getragen: ItemInstance = held.equipment[slot]
+		var basis := ItemLibrary.get_base(getragen.base.id) if getragen != null else null
+		if basis != null and basis not in basen and affixe.any(func(affix: Affix) -> bool:
+				return affix.allowed_slots.is_empty() or basis.slot in affix.allowed_slots):
+			basen.append(basis)
+	return basen
+
+
+## Ein seltenes Teil mit sicherem Boss-Affix aus dem Pool dieses Bosses, auf einer
+## Basis, die einer der Helden gebrauchen kann (BossWahl). Item-Level und die zwei
+## übrigen Affixe wie bei der Beute eines Bosses dieser Stufe.
+static func boss_teil(stufe: int, boss_id: StringName, helden: Array[Combatant],
+		rng: RandomNumberGenerator) -> ItemInstance:
+	var held: Combatant = helden[rng.randi_range(0, helden.size() - 1)] if not helden.is_empty() else null
+	var basen := _basen_fuer(held, ItemLibrary.boss_affixe(BossBeute.pool_boss(boss_id)))
+	var item := ItemInstance.new()
+	item.base = basen[rng.randi_range(0, basen.size() - 1)]
+	item.rarity = Enums.Rarity.RARE
+	item.item_level = stufe
+	apply_random_affixes(item, rng)
+	BossBeute.boss_affix_hinzufuegen(item, boss_id, rng)
+	return item
 
 
 static func _anheben(item: ItemInstance, rarity: Enums.Rarity, rng: RandomNumberGenerator) -> void:

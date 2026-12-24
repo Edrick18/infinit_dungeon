@@ -123,6 +123,7 @@ func _ready() -> void:
 		_bilanz_fuellen()
 		GameState.current_run["boss_defeated"] = true
 		GameState.boss_besiegt(int(GameState.current_run["floor"]))
+		GameState.boss_wahlen.clear()  # nur das Rastlager, nicht die Wahl davor
 		GameState.serien_boss_merken(GameState.party)
 	# --treppe: Held steht neben der Treppe der aktuellen Ebene (Ebenenwechsel testen).
 	if "--treppe" in OS.get_cmdline_user_args() and GameState.current_run.has("card"):

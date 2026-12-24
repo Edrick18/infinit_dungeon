@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_test_portal_praemie_sicher()
 	_test_boss_beute_ort()
 	_test_grosser_boss_gast()
+	_test_schmiede_teile()
 	_test_abstimmung_kommen_gehen()
 	_test_stand_und_laufende()
 	_test_kein_alleingang()
@@ -754,7 +755,7 @@ func _test_grosser_boss_gast() -> void:
 	var lyra := r.gaeste[0]
 	var gs := r.gaeste_gs[0]
 	# [eigener Einstieg vorher, Boss-Ebene (Index), Portal?, erwarteter Boss]
-	for fall in [[0, 14, false, &""], [12, 14, true, &""], [12, 14, false, &"ahnin"], [15, 14, false, &""],
+	for fall in [[0, 14, false, &""], [0, 17, false, &""], [12, 14, true, &""], [12, 14, false, &"ahnin"], [15, 14, false, &""],
 			[60, 74, false, &""], [72, 74, false, &"glocke"], [75, 77, false, &""]]:
 		gs.tiefste_ebene = fall[0]
 		var gold: int = gs.gold
@@ -769,10 +770,45 @@ func _test_grosser_boss_gast() -> void:
 			and gs.grosse_bosse.size() == bekannt + (0 if fall[3] == &"" else 1),
 			"Einstieg bis Ebene %d, %s auf Ebene %d: %s" % [int(fall[0]) + 1, "Portal-Boss" if fall[2] else "Boss", int(fall[1]) + 1,
 				"zählt, +%d Gold" % int(erstsieg.get("gold", 0)) if fall[3] != &"" else "zählt nicht"])
+		# Wächst der Einstieg, gibt es die Wahl des Bosses, über den er gewachsen ist.
+		var waechst: bool = not fall[2] and int(fall[1]) + 1 > int(fall[0])
+		var wahl_ebene: int = int(fall[0]) + 2
+		_check(gs.boss_wahlen.size() == (1 if waechst else 0) and (not waechst or (int(gs.boss_wahlen[0]["ebene"]) == wahl_ebene
+			and gs.boss_wahlen[0]["nur_einstieg"] == (wahl_ebene != int(fall[1])))),
+			"dazu %s" % ("die Wahl der Ebene %d" % (wahl_ebene + 1) if waechst else "keine Wahl"))
+		gs.boss_wahlen.clear()
 		if fall[3] != &"":
 			_check(int(gs.grosse_bosse.get(fall[3], {}).get("level", 0)) == level and gs.party[0].level > level,
 				"gemerkt ist das Party-Level vor den Sieg-XP (%d, danach %d)" % [level, gs.party[0].level])
-	_check(gs.material_count(&"rune_legendaer") == 1 and r.host_gs.grosse_bosse.is_empty(), "Rune im eigenen Stand, der Stand des Hosts bleibt")
+	_check(gs.material_count(&"rune_legendaer") == 1 and r.host_gs.grosse_bosse.is_empty() and r.host_gs.boss_wahlen.is_empty(),
+		"Rune im eigenen Stand, der Stand des Hosts bleibt")
+	_check(gs.essenzen_frei(&"ahnin") == 1 and gs.essenzen_frei(&"glocke") == 1 and gs.essenzen_frei(&"koenig") == 0
+		and r.host_gs.essenzen_frei(&"ahnin") == 0, "je erstem Sieg hat der Gast eine eigene Boss-Essenz, der Host keine")
+	_schliessen(r)
+
+
+## Gehobene und geprägte Teile: am Helden des Gasts und in der Beute vom Host.
+func _test_schmiede_teile() -> void:
+	print("Teile aus der Schmiede im Netz:")
+	var r := _runde(1)
+	var lyra := r.gaeste[0]
+	var gs := r.gaeste_gs[0]
+	var ring := ItemLibrary.make_item(&"ring", 9)
+	ring.affixes = [ItemLibrary.get_affix(&"boss_kristall_splitter")] as Array[Affix]
+	ring.affix_rolls = [1.4] as Array[float]
+	ring.essenz = &"ahnin"
+	ring.hebungen = 2
+	ring.herkunft_level = 3
+	var held: Combatant = gs.party[0]
+	held.equipment[Enums.EquipSlot.AMULET] = ring
+	lyra.held_abgleichen()
+	var kopie: Combatant = r.host.guest_hero(r.host.guest_ids()[0])
+	var kam := _pump(r.netze(), func() -> bool: return kopie.equipment.has(Enums.EquipSlot.AMULET))
+	_check(kam and (kopie.equipment[Enums.EquipSlot.AMULET] as ItemInstance).to_dict() == ring.to_dict(), "der Host sieht das Teil des Gasts mit allen Feldern")
+	# Das Aufnehmen fragt den Auto-Verkauf, den es ohne Autoloads nicht gibt: nur gelesen.
+	var gewinn: Dictionary = lyra._gewinn_lesen(JSON.parse_string(JSON.stringify({"gold": 1, "items": [ring.to_dict()]})))
+	_check(gewinn["items"].size() == 1 and ItemInstance.from_dict(gewinn["items"][0]).to_dict() == ring.to_dict(),
+		"Beute vom Host behält beim Gast alle Felder")
 	_schliessen(r)
 
 

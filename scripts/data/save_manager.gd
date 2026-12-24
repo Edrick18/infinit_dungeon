@@ -35,6 +35,11 @@ const SLOT_COUNT := 5
 ## "karten_alt"); die Umwandlung steht in StandMigration.
 ## Weiter 3 trotz des Feldes "grosse_bosse": Ein Spiel von davor ließe es beim
 ## Speichern weg, dann zählen die großen Bosse mit Namen wieder als offen.
+## Ebenso "essenzen_verbraucht" (dann sind verbrauchte Essenzen wieder frei) und
+## die Schmiede-Felder je Gegenstand ("gezielt", "gemacht", "hebungen", "herkunft",
+## "essenz": Der Gegenstand bleibt, nur diese Angaben fehlen).
+## Ebenso "boss_wahlen": Ein Spiel von davor verliert beim Speichern die offenen
+## Wahlen nach ersten Siegen, sonst nichts.
 const VERSION := 3
 
 ## Zustände von lesen().
@@ -73,6 +78,8 @@ const FELD_FORM := {
 	"tiefste_ebene": ZAHL,
 	"echo": OBJEKT,
 	"grosse_bosse": OBJEKT,
+	"essenzen_verbraucht": OBJEKT,
+	"boss_wahlen": OBJEKTE,
 	"karten_alt": OBJEKTE,
 	"karten_alt_archiv": OBJEKTE,
 	# Nur in Ständen bis Version 2 (Eingabe der Migration).

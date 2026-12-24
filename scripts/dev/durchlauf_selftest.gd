@@ -46,6 +46,7 @@ var bekannte := 0
 var _treppe_gefragt := false  ## die Treppe hat nachgefragt und wurde mit „Hinabsteigen“ genommen
 var _portal_ebene := -1       ## Ebenen-Index mit einem Portal im Lauf _portal_seed
 var _portal_seed := 0
+var _wahl_in_datei := ""      ## offene Boss-Wahlen im Spielstand, während das Sieg-Fenster offen ist
 
 
 func _initialize() -> void:
@@ -260,6 +261,16 @@ func _lauf_starten(gs: Node, ebene := 0, run_seed := 1) -> Node:
 	return await _szene(DUNGEON, alte)
 
 
+## Die Gruppen der Ebene gelten im Lauf als besiegt, auch nach jedem Neuladen der
+## Szene. Sonst stehen sie nach einem Kampf oder dem Laden wieder da, und eine dicht
+## beim Helden beginnt je nach Bildrate sofort ihren Kampf (Szene weg).
+func _ebene_raeumen(gs: Node, dungeon: Node) -> void:
+	for gruppe: Dictionary in dungeon._enemies:
+		gs.current_run["defeated"].append(dungeon._floor_id(gruppe["id"]))
+	dungeon._enemies.clear()
+	dungeon._gegner_max = 0
+
+
 ## Held auf einen Gegner stellen: Die Dungeon-Szene meldet den Kontakt und
 ## wechselt in die Kampfszene.
 func _kontakt(dungeon: Node, ort: Vector2) -> Node:
@@ -437,6 +448,7 @@ func _boss_bis_rastlager(dungeon: Node) -> Node:
 	await _kampf_spielen(kampf, _angriff)
 	await _ergebnis_abwarten(kampf)
 	_check(kampf.battle.is_over and not kampf.battle._living(kampf.battle.players).is_empty(), "die Party besiegt den Boss")
+	_wahl_in_datei = JSON.stringify(SaveManager.lesen(SaveManager.path_for_slot(TEST_SLOT))["daten"].get("boss_wahlen", []))
 	if not await _ergebnis_schliessen(kampf, Loc.pick("Weiter", "Continue")):
 		_check(false, "Ergebnisfenster des Bosskampfs schließt mit „Weiter“")
 		return null
@@ -654,6 +666,11 @@ func _test_lauf(gs: Node) -> void:
 		"nach dem Bosssieg öffnet im Dungeon das Rastlager")
 	if dungeon == null or dungeon._abschluss == null:
 		return
+	dungeon = await _test_boss_wahl(gs, dungeon)
+	if dungeon == null or dungeon._abschluss == null:
+		return
+	party = gs.party
+	vergifteter = party[1]
 	_check(gs.tiefste_ebene == 3 and gs.echo_siege(1) == 1 and gs.einstiegs_ebenen() == ([0, 3] as Array[int]),
 		"der Einstieg ab Ebene 4 ist gesichert, das Echo des ersten Bosses steigt")
 	var lager_zeilen := _zeilen(dungeon._abschluss)
@@ -698,6 +715,29 @@ func _test_lauf(gs: Node) -> void:
 	_check(dungeon != null and dungeon._abschluss != null, "Rastlager nach dem zweiten Boss")
 	if dungeon == null or dungeon._abschluss == null:
 		return
+	# Mit vollen Taschen folgt auf die Wahl das Taschen-Fenster; danach reagiert das Rastlager wieder.
+	var teil: ItemInstance = gs.boss_wahlen[0]["teil"] if gs.boss_wahlen.size() == 1 else null
+	var taschen: Array[ItemInstance] = gs.inventory.duplicate()
+	while gs.inventory.size() < gs.TASCHEN_LIMIT:
+		gs.inventory.append(ItemLibrary.make_item(&"schwert", 1))
+	await _sperre_abwarten(dungeon)
+	await _taste(KEY_E)
+	_check(teil != null and gs.boss_wahlen.is_empty() and gs.beute_warteliste == ([teil] as Array[ItemInstance]),
+		"auch hier eine Wahl: E nimmt das Teil, bei vollen Taschen wartet es")
+	var verkaufen := Loc.pick("Gewöhnliche verkaufen", "Sell commons")
+	_check(is_instance_valid(dungeon._taschen_fenster) and _fokus_text().begins_with(verkaufen), "das Taschen-Fenster steht da („%s“)" % _fokus_text())
+	await _zweiter_druck(dungeon)
+	_check(_fokus_text().begins_with(verkaufen), "ein zweiter E-Druck gleich danach drückt darin nichts („%s“)" % _fokus_text())
+	await _taste(KEY_S)
+	await _taste(KEY_S)
+	await _taste(KEY_E)
+	await _taste(KEY_E)
+	_check(gs.beute_warteliste.is_empty() and not is_instance_valid(dungeon._taschen_fenster), "„Liegen lassen“ schließt es")
+	await _zweiter_druck(dungeon)
+	if not is_instance_valid(dungeon) or current_scene != dungeon:
+		_check(false, "ein zweiter E-Druck nach dem Taschen-Fenster löst im Rastlager nichts aus")
+		return
+	gs.inventory = taschen
 	_check(gs.tiefste_ebene == 6, "der Einstieg ab Ebene 7 ist gesichert")
 	# Mit der Tastatur auf „Zurück in die Stadt“ und bestätigen.
 	var heim := Loc.pick("Zurück in die Stadt", "Back to town")
@@ -737,6 +777,99 @@ func _test_lauf(gs: Node) -> void:
 	_check(dungeon != null and int(dungeon.floor_index) == 6 and not dungeon.map.has_boss and gs.serie() == 0
 		and int(gs.current_run["bilanz"]["kaempfe"]) == 0, "der neue Lauf beginnt auf Ebene 7, Serie und Bilanz von vorn")
 	gs.clear_run()
+
+
+## Wahl beim ersten Sieg über dem Rastlager: gesichert, bevor das Sieg-Fenster zu ist,
+## nach dem Laden dieselben Angebote, keine Taste führt daran vorbei.
+func _test_boss_wahl(gs: Node, dungeon: Node) -> Node:
+	var skript = load("res://scripts/ui/boss_wahl_fenster.gd")
+	var fenster = skript.offenes(dungeon)
+	_check(fenster != null and gs.boss_wahlen.size() == 1 and int(gs.boss_wahlen[0]["ebene"]) == 2, "darüber steht die Wahl für den Boss der Ebene 3")
+	if fenster == null:
+		return dungeon
+	# Über JSON wie aus der Datei (Zahlen als Kommazahlen).
+	var angebote := JSON.stringify(JSON.parse_string(JSON.stringify(BossWahl.liste_schreiben(gs.boss_wahlen))))
+	_check(_wahl_in_datei == angebote, "im Spielstand lag sie schon, als das Sieg-Fenster noch offen war")
+	await _sperre_abwarten(dungeon)
+	for taste in [KEY_ESCAPE, KEY_I, KEY_K, KEY_ESCAPE]:
+		await _taste(taste)
+	_check(skript.offenes(dungeon) == fenster and current_scene == dungeon and gs.boss_wahlen.size() == 1 and fenster.is_ancestor_of(root.gui_get_focus_owner()),
+		"Esc, Inventar- und Werkstatt-Taste führen nicht daran vorbei")
+	# Prozess weg, neu geladen: dieselben Angebote.
+	gs.reset_to_new_game()
+	_check(gs.boss_wahlen.is_empty() and gs.load_game()
+		and JSON.stringify(JSON.parse_string(JSON.stringify(BossWahl.liste_schreiben(gs.boss_wahlen)))) == angebote,
+		"nach dem Laden dieselben drei Angebote")
+	change_scene_to_file(DUNGEON)
+	dungeon = await _szene(DUNGEON, dungeon)
+	fenster = skript.offenes(dungeon) if dungeon != null else null
+	_check(fenster != null and dungeon._abschluss != null, "das Fenster steht wieder über dem Rastlager")
+	if fenster == null:
+		return dungeon
+	# Co-op: Eine Abstimmung der anderen verdeckt die Wahl nur und bleibt bedienbar.
+	var ich: String = root.get_node(^"Net").my_hero_name()
+	dungeon._abstimmung_anzeigen({"id": 1, "art": "verlassen", "floor": 2, "von": "Lyra", "teilnehmer": ["Lyra", ich], "ja": ["Lyra"]})
+	await _bilder(3)
+	_check(skript.offenes(dungeon) == null and _fokus_text() == Loc.pick("Bereit", "Ready") and gs.boss_wahlen.size() == 1,
+		"eine Abstimmung nimmt den Platz des Fensters, der Fokus liegt auf „Bereit“ („%s“)" % _fokus_text())
+	dungeon._abstimmung_ende({"id": 1, "art": "verlassen", "floor": 2, "teilnehmer": ["Lyra", ich], "ok": false, "nein": "Lyra"})
+	await _bilder(3)
+	fenster = skript.offenes(dungeon)
+	_check(fenster != null and fenster.is_ancestor_of(root.gui_get_focus_owner())
+		and JSON.stringify(JSON.parse_string(JSON.stringify(BossWahl.liste_schreiben(gs.boss_wahlen)))) == angebote,
+		"nach der Abstimmung steht dieselbe Wahl wieder da")
+	if fenster == null:
+		return dungeon
+	await _sperre_abwarten(dungeon)
+	var runen: int = gs.material_count(&"rune_selten")
+	await _taste(KEY_S)
+	await _taste(KEY_E)
+	_check(gs.material_count(&"rune_selten") == runen + 1 and gs.boss_wahlen.is_empty() and skript.offenes(dungeon) == null,
+		"S und E: eine Rune, das Fenster ist zu")
+	_check(current_scene == dungeon and _fokus_text().begins_with(Loc.pick("Zurück in die Stadt", "Back to town")),
+		"nach Abstimmung und Wahl liegt der Fokus im Rastlager („%s“)" % _fokus_text())
+	var geladen: Node = load("res://autoload/game_state.gd").new()
+	_check(geladen.load_game(SaveManager.path_for_slot(TEST_SLOT)) and geladen.boss_wahlen.is_empty()
+		and geladen.material_count(&"rune_selten") == runen + 1, "sofort gespeichert: ein Neustart gibt sie nicht noch einmal")
+	geladen.free()
+	await _zweiter_druck(dungeon)
+	var bleibt: bool = is_instance_valid(dungeon) and current_scene == dungeon
+	_check(bleibt and _fokus_text().begins_with(Loc.pick("Zurück in die Stadt", "Back to town")),
+		"ein zweiter E-Druck gleich danach löst im Rastlager nichts aus, der Fokus bleibt")
+	if not bleibt:
+		return null
+	# Scheitert eine Abstimmung, an der man nicht beteiligt war, bleibt der Fokus stehen.
+	var fremd := {"id": 2, "art": "treppe", "floor": 4, "teilnehmer": ["Lyra", "Mika"], "ok": false, "nein": "Mika"}
+	_knopf(dungeon._abschluss, Loc.pick("Weiter hinab", "Descend further")).grab_focus()
+	dungeon._abstimmung_ende(fremd)
+	await _bilder(2)
+	_check(_fokus_text().begins_with(Loc.pick("Weiter hinab", "Descend further")),
+		"gescheiterte Abstimmung anderer: der Fokus bleibt auf „Weiter hinab“ („%s“)" % _fokus_text())
+	root.gui_release_focus()
+	dungeon._abstimmung_ende(fremd)
+	await _bilder(2)
+	_check(_fokus_text().begins_with(Loc.pick("Zurück in die Stadt", "Back to town")), "hat kein Knopf den Fokus, bekommt ihn die Rückkehr")
+	return dungeon
+
+
+## Drückt E, solange die Sperre nach einem eben geschlossenen Fenster gilt (sie wird dafür
+## festgehalten, sonst hinge die Prüfung an der Bildrate), und hebt sie danach auf.
+func _zweiter_druck(szene: Node) -> void:
+	var sperren := szene.get_children().filter(func(k: Node) -> bool: return k is DruckSperre)
+	for sperre: DruckSperre in sperren:
+		sperre._bis += 60000
+	await _taste(KEY_E)
+	for sperre: Variant in sperren:
+		if is_instance_valid(sperre):
+			sperre._bis = 0
+	await _bilder(2)
+
+
+## Wartet die Eingabesperre des offenen Wahl-Fensters ab.
+func _sperre_abwarten(szene: Node) -> void:
+	var fenster = load("res://scripts/ui/boss_wahl_fenster.gd").offenes(szene)
+	while fenster != null and Time.get_ticks_msec() < fenster._gesperrt_bis:
+		await process_frame
 
 
 # --- Portal ------------------------------------------------------------------------
@@ -1326,8 +1459,7 @@ func _test_bewachte_truhe(gs: Node) -> void:
 	if event.is_empty():
 		gs.clear_run()
 		return
-	dungeon._enemies.clear()
-	dungeon._gegner_max = 0
+	_ebene_raeumen(gs, dungeon)  # eine Gruppe steht 30 Punkte neben der Truhe
 	var id: int = dungeon._floor_id(event["id"])
 	var wachen_id: int = dungeon._waechter_id(event)
 	var stufe := int(dungeon._stufe())

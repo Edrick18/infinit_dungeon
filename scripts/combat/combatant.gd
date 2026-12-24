@@ -97,6 +97,11 @@ func natuerliche_einheit() -> float:
 
 ## Loot-Multiplikator (Elite-/Boss-Gegner droppen mehr), nur für Gegner relevant.
 var loot_mult := 1.0
+## Boss: der Teil von loot_mult, den er als Boss mitbringt (Grundtyp, Merkmale,
+## Element, großer Boss). Sein Gold ist in normalen Kämpfen bemessen
+## (LootGenerator.boss_gold_faktor) und wächst nur mit dem Rest, also mit Echo,
+## Karten-Rarität, „Gefährlich“ und Sonderregel.
+var beute_grund := 1.0
 
 ## Untot-Tag: Heiliger Schaden macht Bonusschaden gegen Untote.
 var is_undead := false

@@ -7,6 +7,7 @@ extends RefCounted
 ##    prozedural erzeugter Held (Name, Startwerte, Ausrüstung nach Gegnerstufe).
 ##  • Fahrender Händler: tauscht Materialien gegen andere Materialien oder
 ##    Tränke; Angebote nach Biom und Gegnerstufe der Ebene, jedes einmal.
+##    Dazu Ausrüstung gegen Gold, je Händler höchstens ein Teil.
 ## Ob sie erscheinen, hängt an der Gegnerstufe der EBENE
 ## (DungeonGenerator.gegner_stufe).
 ## Platzierung, Held und Angebote folgen dem Karten-Seed (eigener Würfel je
@@ -361,3 +362,88 @@ static func tauschen(angebot: Dictionary, state: Node) -> bool:
 	if not bool(angebot["trank"]):
 		state.add_material(gibt, int(angebot["gibt"][1]))
 	return true
+
+
+# --- Fahrender Händler: Ausrüstung gegen Gold (Lutz 2026-12-23) ------------------------
+
+## Zwei Waren auf der Gegnerstufe der Ebene, gekauft wird je Händler höchstens eine:
+##  • offen: ein episches Teil, vor dem Kauf ganz zu sehen.
+##  • verdeckt: Basis, Seltenheit und Affixe zeigen sich erst nach dem Kauf.
+## Jede hat einen eigenen Würfel aus Karte, Ebene und Ereignis und verschiebt keinen
+## anderen Wurf. Die offene steht damit fest wie die Tauschangebote, in jedem Lauf
+## dieselbe. In den Würfel der verdeckten geht der Lauf-Seed mit ein: im selben Lauf
+## unveränderlich, im nächsten eine andere, sonst wäre sie nach einem Kauf bekannt.
+## Preise in normalen Kämpfen (LootGenerator.kampf_preis), auf jeder Tiefe gleich viele.
+## Der Kauf steht in derselben Liste wie der Tausch (current_run["haendler_genutzt"]),
+## mit einer Kennung weit hinter den Stellen der Angebote.
+const KAUF_OFFEN := 100
+const KAUF_VERDECKT := 101
+const OFFEN_KAEMPFE := 3.0
+const VERDECKT_KAEMPFE := 1.0
+## Seltenheit des verdeckten Teils in Prozent (Summe 100). Maßstab ist das offene
+## Teil: episch = 3 Kämpfe, jede Seltenheit dreimal so viel wert wie die darunter.
+## So ist es im Mittel 1,09 Kämpfe wert und kostet einen. Verkauft bringt auch ein
+## legendäres weniger, als es gekostet hat.
+const VERDECKT_CHANCEN := {
+	Enums.Rarity.MAGIC: 50, Enums.Rarity.RARE: 35, Enums.Rarity.EPIC: 13, Enums.Rarity.LEGENDARY: 2,
+}
+
+
+## Die beiden Waren eines Händlers: [{"art": KAUF_*, "preis": Gold, "teil": ItemInstance}],
+## die offene zuerst. run_seed: Seed des laufenden Laufs (current_run["run_seed"]).
+## Jeder Aufruf baut die Teile neu, im selben Lauf immer dieselben.
+static func waren(card: DungeonCard, floor_index: int, event_id: int, run_seed: int) -> Array:
+	var stufe := DungeonGenerator.gegner_stufe(card, floor_index)
+	var liste: Array = []
+	for art: int in [KAUF_OFFEN, KAUF_VERDECKT]:
+		var offen := art == KAUF_OFFEN
+		var rng := RandomNumberGenerator.new()
+		rng.seed = WeltHash.mische([card.seed, floor_index, event_id, "haendler_offen"] if offen
+			else [card.seed, floor_index, event_id, "haendler_verdeckt", run_seed])
+		var teil := LootGenerator.roll_item_with_rarity(stufe,
+			Enums.Rarity.EPIC if offen else verdeckt_seltenheit(rng), rng)
+		teil.gemacht = true  # Gekauftes gibt beim Zerlegen keine Splitter
+		liste.append({"art": art, "teil": teil,
+			"preis": LootGenerator.kampf_preis(OFFEN_KAEMPFE if offen else VERDECKT_KAEMPFE, stufe)})
+	return liste
+
+
+static func verdeckt_seltenheit(rng: RandomNumberGenerator) -> Enums.Rarity:
+	var wurf := rng.randi_range(1, 100)
+	for seltenheit: Enums.Rarity in VERDECKT_CHANCEN:
+		wurf -= int(VERDECKT_CHANCEN[seltenheit])
+		if wurf <= 0:
+			return seltenheit
+	return Enums.Rarity.MAGIC
+
+
+## „50 % Magisch“ — eine Zeile der Chancen des verdeckten Teils.
+static func chance_text(seltenheit: Enums.Rarity) -> String:
+	return Loc.pick("%d %% %s", "%d%% %s") % [int(VERDECKT_CHANCEN.get(seltenheit, 0)), LootGenerator.rarity_name(seltenheit)]
+
+
+## Welche Ware dieses Händlers schon gekauft ist (KAUF_*), -1 = keine.
+static func gekauft(genutzt: Array) -> int:
+	for art: int in [KAUF_OFFEN, KAUF_VERDECKT]:
+		if art in genutzt:
+			return art
+	return -1
+
+
+## Kauft eine Ware: Das Gold geht ab, das Teil kommt in die Taschen (volle: es wartet
+## wie jeder Fund), der Kauf steht in `genutzt`. false = hier ist schon etwas gekauft
+## oder das Gold reicht nicht, dann bleibt alles unberührt. Speichern macht der Aufrufer.
+static func kaufen(ware: Dictionary, genutzt: Array, state: Node) -> bool:
+	if gekauft(genutzt) >= 0 or not state.pay({"gold": int(ware["preis"])}):
+		return false
+	genutzt.append(int(ware["art"]))
+	state.item_aufnehmen(ware["teil"])
+	return true
+
+
+## Nichts mehr zu holen: alle Angebote getauscht und eine Ware gekauft.
+static func ausverkauft(angebote_liste: Array, genutzt: Array) -> bool:
+	for i in angebote_liste.size():
+		if i not in genutzt:
+			return false
+	return gekauft(genutzt) >= 0

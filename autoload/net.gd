@@ -65,7 +65,8 @@ const MAX_GUESTS := 3  # Party-Größe 4 = eigener Held + bis zu 3 Gäste
 ##    Verfluchter Bock auf 6, Arena auf 14, dazu gestaffelte Rollen
 ## 8: Schadensvorschau für den Gast (cmd_vorschau, vorschau), Schadensfaktor im
 ##    Taumeln im Kampfstand, neue Regeln und Werte großer Bosse
-const PROTOCOL_VERSION := 8
+## 9: Große Bosse ab Ebene 30 neu eingestellt (Leben, Schaden, Dornengrenze)
+const PROTOCOL_VERSION := 9
 
 ## Ort-ID der Präsenz ("floor"): >= 0 Ebene des Haupt-Dungeons (Index), ab
 ## PORTAL_ORT_BASIS eine Portal-Karte, -1 = weg, ORT_STADT = auf dem Stadtplatz.
@@ -1837,8 +1838,9 @@ func _apply_guest_event(peer_id: int, data: Dictionary) -> void:
 
 ## DQ9-Regel: Der Gast nimmt XP/Gold/Items/Materialien mit nach Hause —
 ## direkt in den EIGENEN Spielstand. Hat er einen Boss des Haupt-Dungeons
-## mitbesiegt, wächst auch sein Einstieg (höchstens um einen Abschnitt); liegt
-## ein großer Boss dann in Reichweite, zählt sein Erstsieg (gains["erstsieg"]).
+## mitbesiegt, wächst auch sein Einstieg (höchstens um einen Abschnitt), und er
+## bekommt die Wahl des Bosses, über den er gewachsen ist (boss_wahlen). Liegt ein
+## besiegter großer Boss dann in Reichweite, zählt sein Erstsieg (gains["erstsieg"]).
 func _apply_gains(gains: Dictionary) -> void:
 	var gs := _game_state()
 	if gs == null:
@@ -1865,6 +1867,7 @@ func _apply_gains(gains: Dictionary) -> void:
 		if gains.has("boss_ebene") and not _wahr(gains.get("portal")):
 			var einstieg_vorher := int(gs.tiefste_ebene)
 			gs.tiefste_ebene_gutschreiben(_zahl(gains["boss_ebene"], -1))
+			gs.boss_wahl_als_gast(_zahl(gains["boss_ebene"], -1), einstieg_vorher)
 			if int(gs.tiefste_ebene) > einstieg_vorher:
 				gains["neuer_einstieg"] = int(gs.tiefste_ebene) + 1  # Anzeige, ab 1
 			# Großer Boss mit Namen: eigener Erstsieg, Belohnung schon gutgeschrieben.

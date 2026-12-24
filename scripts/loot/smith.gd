@@ -8,7 +8,9 @@ extends RefCounted
 ## - Edlere Werkstoffe erlauben höhere Level und erhöhen die CHANCE auf
 ##   bessere Rarität, garantieren sie aber nicht.
 ## - Eine Rune (seltener Boss-Drop) garantiert eine Mindest-Rarität.
-## Dazu: Affixe eines Items neu würfeln (Material-/Gold-Sink fürs Endgame).
+## Dazu: Affixe eines Items neu würfeln (Material-/Gold-Sink fürs Endgame), Funde
+## zu Splittern zerlegen und damit einen Affix setzen, ein Teil auf das Party-Level
+## heben (Nachschmieden) und einen Boss-Affix aus einer Boss-Essenz prägen.
 
 ## Pro Werkstoff-Stufe über 1: so wahrscheinlich steigt die Rarität um eins.
 const RARITAET_BONUS_JE_STUFE := 0.3
@@ -139,7 +141,7 @@ static func raritaets_chancen(stufe: int, rune: StringName) -> Dictionary:
 	return result
 
 
-## Werkstoff-Stufe, die zu einem Item-Level passt (fürs Neuwürfeln).
+## Werkstoff-Stufe, die zu einem Item-Level passt.
 static func stufe_fuer_level(level: int) -> int:
 	for i in MaterialLibrary.STUFE_MAX_LEVEL.size():
 		var grenze: int = MaterialLibrary.STUFE_MAX_LEVEL[i]
@@ -148,12 +150,84 @@ static func stufe_fuer_level(level: int) -> int:
 	return 5
 
 
-## Kosten fürs Neuwürfeln: Gold nach Item-Level + ein Kristall passender Stufe.
-static func reroll_cost(item: ItemInstance) -> Dictionary:
-	return {
-		"gold": roundi((15 + item.item_level * 5) * Scaling.factor(item.item_level)),
-		"materials": {MaterialLibrary.werkstoff(&"kristall", stufe_fuer_level(item.item_level)): 1},
-	}
+# --- Verbrauch ab einer Stufe: Kristalle beim Neuwürfeln, Splitter beim Setzen --------
+# Hier zählen auch edlere Stücke, die niedrigste passende Stufe geht zuerst. Schmieden,
+# Nachschmieden, Aufträge und Tausch nehmen genau ihre Stufe (GameState.pay).
+
+## Stücke dieser Material-Art der Stufe `stufe_min` und höher im Vorrat von `state`.
+static func vorrat_ab(state: Node, art: StringName, stufe_min: int) -> int:
+	var summe := 0
+	for s in range(clampi(stufe_min, 1, 5), 6):
+		summe += int(state.material_count(MaterialLibrary.werkstoff(art, s)))
+	return summe
+
+
+## Was `anzahl` Stück ab Stufe `stufe_min` aus dem Vorrat nehmen: {id: Anzahl}, die
+## niedrigste passende Stufe zuerst. Reicht der Vorrat nicht für alle: {}.
+static func verbrauch_ab(state: Node, art: StringName, anzahl: int, stufe_min: int) -> Dictionary:
+	var mats := {}
+	if vorrat_ab(state, art, stufe_min) < anzahl:
+		return mats
+	var rest := anzahl
+	for s in range(clampi(stufe_min, 1, 5), 6):
+		var id := MaterialLibrary.werkstoff(art, s)
+		var nimm := mini(rest, int(state.material_count(id)))
+		if nimm > 0:
+			mats[id] = nimm
+			rest -= nimm
+	return mats
+
+
+# --- Neu würfeln ----------------------------------------------------------------------
+
+## Kristalle je Neuwurf.
+const REROLL_KRISTALLE := 1
+const GRUND_NICHTS := &"nichts"          ## es gibt nichts zu würfeln (reroll_wuerfelt)
+const GRUND_KRISTALL := &"kristall"      ## kein Kristall ab reroll_stufe
+
+
+## Gold für einen Neuwurf, nach dem Item-Level.
+static func reroll_gold(item: ItemInstance) -> int:
+	return roundi((15 + item.item_level * 5) * Scaling.factor(item.item_level))
+
+
+## Kristall-Stufe für einen Neuwurf: nach dem höheren von Item-Level und Party-Level
+## (hebe_ziel, dasselbe Maß wie beim Nachschmieden; Lutz 2026-12-24). Nach dem Item-Level
+## allein würfelte man ein niedriges Teil mit Kristallstaub vom Händler und höbe es dann.
+static func reroll_stufe(state: Node, item: ItemInstance) -> int:
+	return stufe_fuer_level(maxi(item.item_level, hebe_ziel(state)))
+
+
+## Was ein Neuwurf jetzt verbraucht: Gold und Kristalle der reroll_stufe, danach der
+## nächsthöheren. Reicht der Vorrat nicht, steht der passende Kristall da (nicht bezahlbar).
+static func reroll_zahlung(state: Node, item: ItemInstance) -> Dictionary:
+	var stufe := reroll_stufe(state, item)
+	var kristalle := verbrauch_ab(state, &"kristall", REROLL_KRISTALLE, stufe)
+	if kristalle.is_empty():
+		kristalle = {MaterialLibrary.werkstoff(&"kristall", stufe): REROLL_KRISTALLE}
+	return {"gold": reroll_gold(item), "materials": kristalle}
+
+
+## &"" = der Neuwurf ist möglich und bezahlbar, sonst der Grund (GRUND_*).
+static func reroll_pruefen(state: Node, item: ItemInstance) -> StringName:
+	if reroll_wuerfelt(item) <= 0:
+		return GRUND_NICHTS
+	var kosten := reroll_zahlung(state, item)
+	if not state.can_pay({"gold": kosten["gold"]}):
+		return GRUND_GOLD
+	return &"" if state.can_pay(kosten) else GRUND_KRISTALL
+
+
+## Zahlt den Neuwurf und würfelt. Rückgabe wie reroll_pruefen (&"" = gewürfelt); bei
+## einem Grund bleibt alles unberührt.
+static func neu_wuerfeln(state: Node, item: ItemInstance, rng: RandomNumberGenerator) -> StringName:
+	var grund := reroll_pruefen(state, item)
+	if grund != &"":
+		return grund
+	if not state.pay(reroll_zahlung(state, item)):
+		return GRUND_KRISTALL
+	reroll(item, rng)
+	return &""
 
 
 ## Wie viele Affixe würfelt „Neu würfeln“ bei diesem Item tatsächlich neu? Die
@@ -244,6 +318,11 @@ static func splitter_stufe(level: int) -> int:
 	return stufe_fuer_level(level)
 
 
+## Stufe der Splitter, die dieses Teil beim Zerlegen gibt.
+static func zerlege_stufe(item: ItemInstance) -> int:
+	return splitter_stufe(item.ursprungs_level())
+
+
 ## Splitter, die dieses Teil beim Zerlegen gibt: Summe über seine Affixe, nach
 ## deren Seltenheit. Selbst Gemachtes und Teile ohne Affix: 0.
 static func zerlege_ertrag(item: ItemInstance) -> int:
@@ -256,7 +335,8 @@ static func zerlege_ertrag(item: ItemInstance) -> int:
 
 
 ## Zerlegt die Teile aus den Taschen von `state` (GameState) zu Splittern der
-## Stufe ihres Item-Levels. Teile ohne Ertrag und Teile außerhalb der Taschen
+## Stufe ihres Ursprungs-Levels: Nachschmieden macht aus billigen Teilen keine edlen
+## Splitter. Teile ohne Ertrag und Teile außerhalb der Taschen
 ## bleiben unberührt. Danach rückt die Warteliste nach. Liefert {"teile": Zahl der
 ## zerlegten Teile, "splitter": Summe, "stufen": {Stufe: Splitter}}.
 static func zerlegen(state: Node, items: Array) -> Dictionary:
@@ -265,7 +345,7 @@ static func zerlegen(state: Node, items: Array) -> Dictionary:
 		var ertrag := zerlege_ertrag(item)
 		if ertrag <= 0 or not state.inventory.has(item):
 			continue
-		var stufe := splitter_stufe(item.item_level)
+		var stufe := zerlege_stufe(item)
 		state.inventory.erase(item)
 		state.add_material(splitter_id(stufe), ertrag)
 		ergebnis["teile"] = int(ergebnis["teile"]) + 1
@@ -278,10 +358,7 @@ static func zerlegen(state: Node, items: Array) -> Dictionary:
 
 ## Splitter der Stufe `stufe_min` und höher im Vorrat von `state`.
 static func splitter_vorrat(state: Node, stufe_min: int) -> int:
-	var summe := 0
-	for s in range(clampi(stufe_min, 1, 5), 6):
-		summe += int(state.material_count(splitter_id(s)))
-	return summe
+	return vorrat_ab(state, &"splitter", stufe_min)
 
 
 ## Zieht `anzahl` Splitter ab Stufe `stufe_min` ab, die niedrigste passende Stufe
@@ -289,17 +366,8 @@ static func splitter_vorrat(state: Node, stufe_min: int) -> int:
 static func splitter_abziehen(state: Node, anzahl: int, stufe_min: int) -> bool:
 	if anzahl <= 0:
 		return true
-	if splitter_vorrat(state, stufe_min) < anzahl:
-		return false
-	var rest := anzahl
-	for s in range(clampi(stufe_min, 1, 5), 6):
-		var id := splitter_id(s)
-		var nimm := mini(rest, int(state.material_count(id)))
-		if nimm > 0 and state.pay({"materials": {id: nimm}}):
-			rest -= nimm
-		if rest <= 0:
-			break
-	return rest <= 0
+	var mats := verbrauch_ab(state, &"splitter", anzahl, stufe_min)
+	return not mats.is_empty() and state.pay({"materials": mats})
 
 
 ## Kann dieser Affix auf dem Item ersetzt werden? Boss-Affixe, Regelbrecher und
@@ -366,7 +434,7 @@ static func setzen_kosten(item: ItemInstance, affix: Affix) -> Dictionary:
 	return {
 		"splitter": int(SPLITTER_KOSTEN.get(affix.rarity, 0)),
 		"stufe": splitter_stufe(item.item_level),
-		"gold": int(reroll_cost(item)["gold"]) * (1 + int(affix.rarity)),
+		"gold": reroll_gold(item) * (1 + int(affix.rarity)),
 	}
 
 
@@ -414,4 +482,233 @@ static func affix_setzen(state: Node, item: ItemInstance, index: int, affix: Aff
 	item.affix_rolls[index] = snappedf(rng.randf_range(LootGenerator.AFFIX_ROLL_MIN,
 		LootGenerator.AFFIX_ROLL_MAX), 0.01) if affix.rollt() else 1.0
 	item.gezielt_id = affix.id
+	return &""
+
+
+# --- Nachschmieden: ein Teil auf das Party-Level heben -------------------------------
+# Es steigt nur das Item-Level: Basis, Seltenheit, Affixe samt Güte, Boss-Affix,
+# Regelbrecher, Wandel und gezielter Affix bleiben, die Werte wachsen wie bei einem
+# gleich guten Teil dieses Levels. Ein weiter Sprung zählt mehrere Hebungen: Sonst
+# würfelte man ein Teil auf Level 1 für Kleingeld perfekt und höbe es zum Preis einer.
+# Das Teil merkt sich die Zahl der Hebungen (jede macht die nächste teurer) und sein
+# Ursprungs-Level (Stufe seiner Splitter).
+
+## Normale Kämpfe, die die erste Hebung kostet, und der Faktor je früherer Hebung.
+const HEBEN_KAEMPFE := 2.0
+const HEBEN_FAKTOR := 1.5
+## Je angefangene so viele Level zählt ein Sprung eine Hebung.
+const HEBEN_SPRUNG := 10
+## Höchster Preis (sicher als JSON-Zahl speicherbar).
+const PREIS_MAX := 9_000_000_000_000_000
+
+const GRUND_BESITZ := &"besitz"          ## weder in den Taschen noch von eigenen Helden getragen
+const GRUND_LEVEL := &"level"            ## steht schon auf dem Ziel-Level oder darüber
+const GRUND_WERKSTOFF := &"werkstoff"
+
+
+## Teile, die Nachschmieden und Prägen nehmen: Ausrüstung der eigenen Helden (beide
+## Waffensätze, Party vor Bank), dann die Taschen. Die Warteliste zählt nicht.
+static func eigene_teile(state: Node) -> Array[ItemInstance]:
+	var teile: Array[ItemInstance] = []
+	for eintrag: Array in getragenes(state):
+		teile.append(eintrag[1])
+	teile.append_array(state.inventory)
+	return teile
+
+
+## Der eigene Held, der das Teil trägt, sonst null.
+static func traeger(state: Node, item: ItemInstance) -> Combatant:
+	for eintrag: Array in getragenes(state):
+		if eintrag[1] == item:
+			return eintrag[0]
+	return null
+
+
+## [[Held, Teil], …] der eigenen Helden (ohne die Helden von Koop-Gästen).
+static func getragenes(state: Node) -> Array:
+	var result := []
+	var helden: Array[Combatant] = state.eigene_helden()
+	helden.append_array(state.reserve)
+	for held in helden:
+		for satz: Dictionary in [held.equipment, held.weapon_set_b]:
+			for slot in satz:
+				if satz[slot] != null:
+					result.append([held, satz[slot]])
+	return result
+
+
+## Level, auf das Nachschmieden hebt: das durchschnittliche Party-Level. Helden von
+## Koop-Gästen können es senken, aber nicht über den Schnitt der eigenen heben.
+static func hebe_ziel(state: Node) -> int:
+	return mini(int(state.average_party_level()), int(state.eigenes_party_level()))
+
+
+## Gegnerstufe, auf der eine Party dieses Levels üblicherweise kämpft. Funde haben als
+## Item-Level die Stufe ihrer Ebene, eine Party liegt darüber: gemessen am 2026-12-23
+## Level 9 auf Stufe 7, 16 auf 14, 34 auf 29, 58 auf 53, 68 auf 63. Der Preis der
+## Hebung hängt an dieser Stufe, sonst wären es auf Party-Level rund drei Kämpfe.
+static func stufe_fuer_party(level: int) -> int:
+	return maxi(1, level - mini(5, level / 8))
+
+
+## Gegnerstufe, nach der ein Teil beim Prägen zählt: Funde ihr Item-Level, gehobene
+## Teile die übliche Stufe ihres Party-Levels, nie weniger als vor der Hebung.
+static func teil_stufe(item: ItemInstance) -> int:
+	return maxi(item.ursprungs_level(), stufe_fuer_party(item.item_level))
+
+
+## Kategorie (KATEGORIEN), zu der eine Basis gehört; {} = keine.
+static func kategorie_von(base_id: StringName) -> Dictionary:
+	for k in KATEGORIEN:
+		if base_id in k["bases"]:
+			return k
+	return {}
+
+
+## Wie viele Hebungen der Sprung des Teils auf `ziel` zählt (0 = es ist nicht darunter).
+static func hebe_zahl(item: ItemInstance, ziel: int) -> int:
+	return ceili(maxi(0, ziel - item.item_level) / float(HEBEN_SPRUNG))
+
+
+## Kosten des Sprungs auf `ziel`, alle gezählten Hebungen zusammen und zum Preis des
+## Ziel-Levels: Gold von HEBEN_KAEMPFE Kämpfen × HEBEN_FAKTOR je früherer Hebung
+## (geometrische Summe) und je Hebung ein Werkstoff der Stufe des Ziel-Levels (die
+## erste Art im Rezept der Kategorie).
+static func heben_kosten(item: ItemInstance, ziel: int) -> Dictionary:
+	var anzahl := hebe_zahl(item, ziel)
+	var kaempfe := HEBEN_KAEMPFE * pow(HEBEN_FAKTOR, item.hebungen) \
+		* (pow(HEBEN_FAKTOR, anzahl) - 1.0) / (HEBEN_FAKTOR - 1.0)
+	var stufe := stufe_fuer_party(ziel)
+	var gold := PREIS_MAX
+	if kaempfe * LootGenerator.kampf_gold(stufe) < PREIS_MAX:
+		gold = LootGenerator.kampf_preis(kaempfe, stufe)
+	var rezept: Dictionary = kategorie_von(item.base.id).get("rezept", {&"erz": 1})
+	return {"gold": gold, "materials": {
+		MaterialLibrary.werkstoff(rezept.keys()[0], stufe_fuer_level(ziel)): anzahl}}
+
+
+## Das Teil, wie es nach der Hebung auf `ziel` aussähe (Kopie für die Vorschau).
+static func gehoben(item: ItemInstance, ziel: int) -> ItemInstance:
+	var kopie := ItemInstance.from_dict(item.to_dict())
+	if kopie != null:
+		_auf_level(kopie, ziel)
+	return kopie
+
+
+static func _auf_level(item: ItemInstance, ziel: int) -> void:
+	item.herkunft_level = item.ursprungs_level()
+	item.hebungen += hebe_zahl(item, ziel)
+	item.item_level = ziel
+
+
+## &"" = das Teil lässt sich heben und bezahlen, sonst der Grund (GRUND_*).
+static func heben_pruefen(state: Node, item: ItemInstance) -> StringName:
+	if item == null or not eigene_teile(state).has(item):
+		return GRUND_BESITZ
+	var ziel := hebe_ziel(state)
+	if item.item_level >= ziel:
+		return GRUND_LEVEL
+	var kosten := heben_kosten(item, ziel)
+	if not state.can_pay({"gold": kosten["gold"]}):
+		return GRUND_GOLD
+	return &"" if state.can_pay(kosten) else GRUND_WERKSTOFF
+
+
+## Hebt das Teil auf hebe_ziel und zahlt. Rückgabe wie heben_pruefen (&"" =
+## gehoben); bei einem Grund bleibt alles unberührt.
+static func heben(state: Node, item: ItemInstance) -> StringName:
+	var grund := heben_pruefen(state, item)
+	if grund != &"":
+		return grund
+	var ziel := hebe_ziel(state)
+	if not state.pay(heben_kosten(item, ziel)):
+		return GRUND_GOLD
+	_auf_level(item, ziel)
+	var held := traeger(state, item)
+	if held != null:
+		held.recompute_derived()  # Attribute des Teils wirken auf HP und MP
+	return &""
+
+
+# --- Prägen: ein Boss-Affix aus einer Boss-Essenz ------------------------------------
+# Eine Essenz (GameState.essenzen_frei) setzt einen der Boss-Affixe ihres großen
+# Bosses auf ein Teil der Wahl. Es bleibt bei höchstens einem Boss-Affix je Teil: ein
+# vorhandener wird ersetzt. Güte, Plätze und Obergrenzen (BossBeute.DECKEL) sind
+# dieselben wie bei Boss-Beute; wie dort steht ein Boss-Affix neben jedem anderen Affix
+# („+x Rüstung“ neben „+x % Rüstung“: erst die Summe, dann die Prozente).
+
+## Normale Kämpfe, die eine Prägung kostet.
+const PRAEGE_KAEMPFE := 10.0
+
+const GRUND_ESSENZ := &"essenz"          ## keine freie Essenz dieses Bosses
+const GRUND_SLOT := &"slot"              ## diesen Affix gibt es nicht auf diesem Platz
+
+
+## Boss-Affixe, die die Essenz dieses großen Bosses prägen kann.
+static func praege_affixe(boss_id: StringName) -> Array[Affix]:
+	return ItemLibrary.boss_affixe(GrosseBosse.grundtyp(boss_id))
+
+
+## Stelle des Boss-Affixes im Affix-Feld des Teils, −1 = keiner.
+static func boss_affix_stelle(item: ItemInstance) -> int:
+	for i in item.affixes.size():
+		if item.affixes[i].boss_id != &"":
+			return i
+	return -1
+
+
+## &"" = diesen Affix gibt es auf dem Platz des Teils, sonst GRUND_SLOT. Dieselbe
+## Bedingung wie BossBeute.boss_affix_hinzufuegen.
+static func praege_passt(item: ItemInstance, affix: Affix) -> StringName:
+	if not affix.allowed_slots.is_empty() and item.base.slot not in affix.allowed_slots:
+		return GRUND_SLOT
+	return &""
+
+
+## Kosten einer Prägung (ohne die Essenz): Gold von PRAEGE_KAEMPFE Kämpfen auf der
+## höheren Stufe aus Teil und Boss.
+static func praege_kosten(item: ItemInstance, boss_id: StringName) -> Dictionary:
+	return {"gold": LootGenerator.kampf_preis(PRAEGE_KAEMPFE,
+		maxi(teil_stufe(item), GrosseBosse.stufe(boss_id)))}
+
+
+## &"" = die Prägung ist möglich und bezahlbar, sonst der Grund (GRUND_*).
+static func praege_pruefen(state: Node, item: ItemInstance, boss_id: StringName, affix: Affix) -> StringName:
+	if item == null or not eigene_teile(state).has(item):
+		return GRUND_BESITZ
+	if int(state.essenzen_frei(boss_id)) <= 0:
+		return GRUND_ESSENZ
+	if affix == null or not praege_affixe(boss_id).has(affix):
+		return GRUND_AFFIX
+	var grund := praege_passt(item, affix)
+	if grund != &"":
+		return grund
+	return &"" if state.can_pay(praege_kosten(item, boss_id)) else GRUND_GOLD
+
+
+## Prägt `affix` auf das Teil: zahlt Gold und eine Essenz, würfelt die Güte und
+## ersetzt einen vorhandenen Boss-Affix. Rückgabe wie praege_pruefen (&"" = geprägt);
+## bei einem Grund bleibt alles unberührt.
+static func praegen(state: Node, item: ItemInstance, boss_id: StringName, affix: Affix,
+		rng: RandomNumberGenerator) -> StringName:
+	var grund := praege_pruefen(state, item, boss_id, affix)
+	if grund != &"":
+		return grund
+	if not state.pay(praege_kosten(item, boss_id)):
+		return GRUND_GOLD
+	state.essenz_verbrauchen(boss_id)
+	while item.affix_rolls.size() < item.affixes.size():
+		item.affix_rolls.append(1.0)
+	var stelle := boss_affix_stelle(item)
+	if stelle < 0:
+		stelle = item.affixes.size()
+		item.affixes.append(affix)
+		item.affix_rolls.append(1.0)
+	item.affixes[stelle] = affix
+	item.affix_rolls[stelle] = snappedf(rng.randf_range(LootGenerator.AFFIX_ROLL_MIN,
+		LootGenerator.AFFIX_ROLL_MAX), 0.01)
+	item.essenz = boss_id
+	var held := traeger(state, item)
+	if held != null:
+		held.recompute_derived()
 	return &""

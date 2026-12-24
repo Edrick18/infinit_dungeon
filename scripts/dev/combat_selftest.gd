@@ -4,9 +4,13 @@ extends SceneTree
 ## Alle Tests laufen mit deaktivierten Krits und festem RNG-Seed (deterministisch).
 
 var failures := 0
+## Zählt Laufzeitfehler vom ersten bis zum letzten Test: Sie brechen nur die laufende
+## Testfunktion ab, ohne ihn bliebe der Test danach trotzdem grün.
+var _waechter: FehlerWaechter
 
 
 func _init() -> void:
+	_waechter = FehlerWaechter.anmelden()
 	_test_derived_values()
 	_test_turn_order()
 	_test_basic_attack()
@@ -40,6 +44,7 @@ func _initialize() -> void:
 	_test_treffer_schritte()
 	_test_zahlen_stil()
 	await _test_schrift_rueckmeldung()
+	failures += _waechter.fehler_melden()
 	if failures == 0:
 		print("SELFTEST OK — alle Kampfsystem-Tests bestanden")
 		quit(0)

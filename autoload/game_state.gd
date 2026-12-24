@@ -45,6 +45,12 @@ var echo: Dictionary = {}
 ## Erste Siege über die großen Bosse mit Namen: Boss-ID (GrosseBosse) »
 ## {"zeit": Unix-Zeit, "level": Party-Level im Kampf}. Fehlt einer, ist er offen.
 var grosse_bosse: Dictionary = {}
+## Verbrauchte Boss-Essenzen: Boss-ID (GrosseBosse) » Zahl. Die verdienten stehen
+## nirgends, sie folgen aus grosse_bosse und echo (essenzen_verdient).
+var essenzen_verbraucht: Dictionary = {}
+## Offene Wahlen nach ersten Siegen über Bosse des Haupt-Dungeons (BossWahl),
+## älteste zuerst. Jede bleibt mit ihren Angeboten hier, bis gewählt ist.
+var boss_wahlen: Array[Dictionary] = []
 ## Rohdaten der Karten aus Ständen vor dem Haupt-Dungeon (Lager und Archiv).
 ## Das Spiel liest sie nicht; to_save_dict schreibt sie unverändert zurück.
 var karten_alt: Array = []
@@ -438,6 +444,8 @@ func reset_to_new_game() -> void:
 	tiefste_ebene = 0
 	echo.clear()
 	grosse_bosse = {}
+	essenzen_verbraucht = {}
+	boss_wahlen.clear()
 	_erstsieg_teil = null
 	karten_alt = []
 	karten_alt_archiv = []
@@ -1633,9 +1641,10 @@ static func _serie_lesen(wert: Variant) -> int:
 ## Boss der Ebene (current_run["floor"]) besiegt. Zählt in der Chronik; im
 ## Haupt-Dungeon geht der Einstieg danach bis hinter diesen Boss, sein Echo
 ## wächst, wenn die Party nicht überlegen war, und ein großer Boss mit Namen
-## gibt beim ersten Mal seine Belohnung (auch einer überlegenen Party). Im Lauf
-## eines Co-op-Hosts passiert nichts (Gäste: tiefste_ebene_gutschreiben,
-## erstsieg_als_gast, Chronik über Net).
+## gibt beim ersten Mal seine Belohnung (auch einer überlegenen Party). Kommt die
+## Party damit tiefer als je zuvor, liegt danach eine Wahl bereit (boss_wahlen). Im
+## Lauf eines Co-op-Hosts passiert nichts (Gäste: tiefste_ebene_gutschreiben,
+## boss_wahl_als_gast, erstsieg_als_gast, Chronik über Net).
 ## Liefert immer {"erstsieg": …}: {} oder {"id", "gold", "rune"} (_erstsieg_buchen).
 func boss_besiegt(ebene: int) -> Dictionary:
 	if coop_guest_run:
@@ -1650,6 +1659,7 @@ func boss_besiegt(ebene: int) -> Dictionary:
 	if ebene + 1 > tiefste_ebene:
 		tiefste_ebene = ebene + 1
 		current_run["neuer_rekord"] = true
+		_boss_wahl_anlegen(ebene)
 	var stufe := DungeonGenerator.gegner_stufe(karte, ebene) if karte is DungeonCard \
 		else HauptDungeon.stufe(ebene)
 	if not partei_ueberlegen(stufe):
@@ -1700,6 +1710,46 @@ func erstsieg_als_gast(boss_ebene: int, level: int) -> Dictionary:
 	if boss_ebene + 1 > tiefste_ebene:
 		return {}
 	return _erstsieg_buchen(GrosseBosse.auf_ebene(boss_ebene), level)
+
+
+## Würfelt die drei Angebote für den Boss dieser Ebene (Index); ab hier stehen sie fest.
+## nur_einstieg: siehe BossWahl.
+func _boss_wahl_anlegen(ebene: int, nur_einstieg := false) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var wahl := BossWahl.angebote(ebene, eigene_helden(), rng)
+	wahl["nur_einstieg"] = nur_einstieg
+	boss_wahlen.append(wahl)
+
+
+## Co-op-Gast hat den Boss auf boss_ebene (Index, nie im Portal) mitbesiegt. Ist sein
+## eigener Einstieg dadurch gewachsen (einstieg_vorher: Stand vor
+## tiefste_ebene_gutschreiben), bekommt er die Wahl des Bosses, über den er gewachsen
+## ist: beim Boss der Ebene 18 und Einstieg ab Ebene 1 die der Ebene 3. So gibt es zu
+## jeder Boss-Ebene genau eine.
+func boss_wahl_als_gast(boss_ebene: int, einstieg_vorher: int) -> void:
+	for ebene in range(einstieg_vorher, tiefste_ebene):
+		if DungeonGenerator.boss_nummer(ebene) > 0:
+			_boss_wahl_anlegen(ebene, ebene != boss_ebene)
+
+
+## Nimmt aus der offenen Wahl mit dieser Nummer (Stelle in boss_wahlen) ein Angebot
+## (BossWahl.ANGEBOTE); die anderen beiden verfallen. false = die Wahl oder das
+## Angebot gibt es nicht, dann ändert sich nichts. Danach speichert der Aufrufer.
+func boss_wahl_nehmen(nummer: int, was: StringName) -> bool:
+	if nummer < 0 or nummer >= boss_wahlen.size() or not BossWahl.hat(boss_wahlen[nummer], was):
+		return false
+	var wahl: Dictionary = boss_wahlen.pop_at(nummer)
+	if was == BossWahl.TEIL:
+		var teil: ItemInstance = wahl["teil"]
+		item_aufnehmen(teil)
+		bilanz_item(teil.rarity)
+		return true
+	var materialien: Dictionary = {wahl["rune"]: 1} if was == BossWahl.RUNE else wahl["buendel"]
+	for id in materialien:
+		add_material(id, int(materialien[id]))
+		bilanz_add("materialien", int(materialien[id]))
+	return true
 
 
 ## Zeilen zu einem Erstsieg fürs Ergebnisfenster (Host und Gast): Titel, Gold,
@@ -1764,6 +1814,35 @@ func echo_wirksam(ebene: int) -> int:
 	if gross != &"" and not grosse_bosse.has(gross):
 		return 0
 	return echo_siege(DungeonGenerator.boss_nummer(ebene))
+
+
+## Boss-Essenzen, die dieser Stand von einem großen Boss mit Namen verdient hat:
+## eine für den ersten Sieg, je eine beim zweiten, dritten und fünften gezählten
+## (GrosseBosse.ESSENZ_ECHO_SIEGE), also höchstens vier. Der erste Sieg zählt mit, außer
+## die Party war überlegen (boss_besiegt). Gerechnet aus grosse_bosse und echo, darum
+## haben auch ältere Stände sie. Ohne ersten Sieg 0.
+func essenzen_verdient(id: StringName) -> int:
+	if not GrosseBosse.gibt_es(id) or not grosse_bosse.has(id):
+		return 0
+	var siege := echo_siege(DungeonGenerator.boss_nummer(int(GrosseBosse.BOSSE[id]["ebene"])))
+	var anzahl := 1
+	for zaehlstand in GrosseBosse.ESSENZ_ECHO_SIEGE:
+		if siege >= zaehlstand:
+			anzahl += 1
+	return anzahl
+
+
+## Verdiente Essenzen dieses Bosses, die noch nicht verbraucht sind.
+func essenzen_frei(id: StringName) -> int:
+	return maxi(0, essenzen_verdient(id) - int(essenzen_verbraucht.get(id, 0)))
+
+
+## Verbraucht eine Essenz dieses Bosses (Smith.praegen). false = keine frei.
+func essenz_verbrauchen(id: StringName) -> bool:
+	if essenzen_frei(id) <= 0:
+		return false
+	essenzen_verbraucht[id] = int(essenzen_verbraucht.get(id, 0)) + 1
+	return true
 
 
 ## Liegt das höchste Level der Party mindestens UEBERLEGEN_AB über der Stufe?
@@ -2154,6 +2233,10 @@ func to_save_dict() -> Dictionary:
 	for id in grosse_bosse:
 		grosse_dict[String(id)] = (grosse_bosse[id] as Dictionary).duplicate()
 
+	var essenzen_dict := {}
+	for id in essenzen_verbraucht:
+		essenzen_dict[String(id)] = int(essenzen_verbraucht[id])
+
 	var orders_list: Array = []
 	for order in merchant_orders:
 		orders_list.append(MerchantOrders.to_dict(order))
@@ -2175,6 +2258,8 @@ func to_save_dict() -> Dictionary:
 		"tiefste_ebene": tiefste_ebene,
 		"echo": echo_dict,
 		"grosse_bosse": grosse_dict,
+		"essenzen_verbraucht": essenzen_dict,
+		"boss_wahlen": BossWahl.liste_schreiben(boss_wahlen),
 		"karten_alt": karten_alt,
 		"karten_alt_archiv": karten_alt_archiv,
 		"merchant_orders": orders_list,
@@ -2298,6 +2383,8 @@ func apply_save_dict(data: Dictionary) -> void:
 				echo[int(str(schluessel))] = siege
 	# Vor dem Lauf: Das Echo seiner Ebene hängt davon ab (echo_wirksam).
 	grosse_bosse = _grosse_bosse_lesen(data.get("grosse_bosse"))
+	essenzen_verbraucht = _essenzen_lesen(data.get("essenzen_verbraucht"))
+	boss_wahlen = BossWahl.liste_lesen(data.get("boss_wahlen"))
 	karten_alt = _liste_lesen(data.get("karten_alt")).duplicate(true)
 	karten_alt_archiv = _liste_lesen(data.get("karten_alt_archiv")).duplicate(true)
 
@@ -2421,6 +2508,18 @@ static func _grosse_bosse_lesen(wert: Variant) -> Dictionary:
 		if zeit > 0 and level > 0:
 			siege[id] = {"zeit": zeit, "level": level}
 	return siege
+
+
+## Verbrauchte Boss-Essenzen; Stände ohne das Feld: keine.
+static func _essenzen_lesen(wert: Variant) -> Dictionary:
+	var verbraucht := {}
+	if wert is Dictionary:
+		for schluessel in wert:
+			var id := StringName(str(schluessel))
+			var anzahl := mini(_zahl_lesen(wert[schluessel]), GrosseBosse.essenzen_max())
+			if GrosseBosse.gibt_es(id) and anzahl > 0:
+				verbraucht[id] = anzahl
+	return verbraucht
 
 
 static func _liste_lesen(wert: Variant) -> Array:

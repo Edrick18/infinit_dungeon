@@ -82,6 +82,7 @@ func _initialize() -> void:
 		await _test_mitspieler()
 		await _test_kopf_tafel()
 		await _test_hinweis_haelt_an()
+		await _test_boss_wahl(gs)
 		_test_quelltext()
 		gs.clear_run()
 	failures += waechter.fehler_melden()
@@ -1779,6 +1780,112 @@ func _test_hinweis_haelt_an() -> void:
 	stadt._process(0.5)
 	Input.action_release(&"move_down")
 	_check(stadt.held_pos.y > vorher.y, "danach läuft der Held wieder (%s → %s)" % [vorher, stadt.held_pos])
+
+
+## Offene Wahlen nach ersten Siegen (nach dem Laden, Abbruch, Koop): Die Stadt zeigt sie
+## nacheinander, kein Weg führt daran vorbei, und jede gibt genau ein Ding.
+func _test_boss_wahl(gs: Node) -> void:
+	print("Wahl beim ersten Sieg in der Stadt:")
+	var skript = load("res://scripts/ui/boss_wahl_fenster.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var inventar_vorher: Array[ItemInstance] = gs.inventory.duplicate()
+	var material_vorher: Dictionary = gs.materials.duplicate()
+	gs.inventory.clear()
+	gs.materials.clear()
+	gs.boss_wahlen.assign([BossWahl.angebote(2, gs.party, rng), BossWahl.angebote(5, gs.party, rng), BossWahl.angebote(47, gs.party, rng)])
+	gs.boss_wahlen[1]["nur_einstieg"] = true  # als Gast über den Boss der Ebene 6 hinaus gewachsen
+	var teil: ItemInstance = gs.boss_wahlen[0]["teil"]
+	var buendel: Dictionary = (gs.boss_wahlen[2]["buendel"] as Dictionary).duplicate()
+	# Ein Hinweis vom Laden steht zuerst.
+	gs.lade_hinweis = {"slot": 1, "zustand": SaveManager.DEFEKT}
+	var mit_hinweis: bool = not gs.lade_hinweis_text().is_empty()
+	change_scene_to_file(STADT)
+	await _bilder(4)
+	var stadt: Node = current_scene
+	_check(mit_hinweis and stadt.hinweis_offen() and skript.offenes(stadt) == null, "erst der Hinweis vom Laden")
+	var ok := _knopf(stadt, "OK")
+	if ok != null:
+		ok.pressed.emit()
+	await _bilder(3)
+	var fenster = skript.offenes(stadt)
+	_check(fenster != null and stadt.fenster_offen(), "danach die Wahl")
+	if fenster == null:
+		return
+	var knoepfe: Array = fenster.find_children("*", "Button", true, false)
+	_check(knoepfe.size() == 3 and root.gui_get_focus_owner() == knoepfe[0], "drei Knöpfe, der Fokus auf dem ersten")
+	_check(_zeile_beginnt(fenster, Loc.pick("Erster Sieg auf Ebene 3: ", "First victory on floor 3: ")), "darüber der erste Sieg")
+	# Sperre: Der Druck, der das Sieg-Fenster schloss, wählt nichts.
+	fenster._gesperrt_bis = Time.get_ticks_msec() + skript.SPERRE_MS
+	await _taste(KEY_E)
+	_check(gs.boss_wahlen.size() == 3 and Time.get_ticks_msec() < fenster._gesperrt_bis and gs.inventory.is_empty(), "E in den ersten 0,4 s wählt nichts")
+	knoepfe[0].pressed.emit()
+	_check(gs.boss_wahlen.size() == 3, "auch kein anderer Druck")
+	# Kein Weg daran vorbei: Esc, Laufen, Orte.
+	await _sperre_abwarten(fenster)
+	await _taste(KEY_ESCAPE)
+	var vorher: Vector2 = stadt.held_pos
+	Input.action_press(&"move_down")
+	stadt._process(0.5)
+	Input.action_release(&"move_down")
+	_check(skript.offenes(stadt) == fenster and not is_instance_valid(stadt._fenster) and stadt.held_pos == vorher
+		and gs.boss_wahlen.size() == 3 and not stadt.ki_gehe_zu(&"schmiede"), "Esc, Laufen und Orte: das Fenster bleibt, dahinter geschieht nichts")
+	# Verlassen ohne Wahl (neue Szene, wie nach Abbruch und Laden): dieselbe steht wieder da.
+	change_scene_to_file(STADT)
+	await _bilder(4)
+	stadt = current_scene
+	fenster = skript.offenes(stadt)
+	_check(fenster != null and gs.boss_wahlen.size() == 3 and is_same(gs.boss_wahlen[0]["teil"], teil), "neu betreten: dieselbe Wahl")
+	if fenster == null:
+		return
+	await _sperre_abwarten(fenster)
+	await _taste(KEY_E)
+	_check(gs.inventory == ([teil] as Array[ItemInstance]) and gs.materials.is_empty() and gs.boss_wahlen.size() == 2, "E nimmt das gezeigte Teil, sonst nichts")
+	_check(Time.get_ticks_msec() < fenster._gesperrt_bis and skript.offenes(stadt) == fenster, "die nächste Wahl folgt, wieder mit Sperre")
+	fenster._gesperrt_bis += 60000
+	await _taste(KEY_E)
+	_check(gs.boss_wahlen.size() == 2 and gs.inventory.size() == 1, "ein zweiter Druck gleich danach nimmt daraus nichts")
+	fenster._gesperrt_bis = 0
+	_check(_zeile_beginnt(fenster, Loc.pick("Einstieg erreicht: Ebene 7", "Entry reached: floor 7"))
+		and not _zeile_beginnt(fenster, Loc.pick("Erster Sieg", "First victory")), "Boss nicht selbst besiegt: Da steht nur der erreichte Einstieg")
+	await _sperre_abwarten(fenster)
+	await _taste(KEY_S)
+	await _taste(KEY_E)
+	_check(gs.materials == {&"rune_selten": 1} and gs.boss_wahlen.size() == 1, "S und E: die Rune")
+	await _sperre_abwarten(fenster)
+	await _taste(KEY_S)
+	await _taste(KEY_S)
+	await _taste(KEY_E)
+	_check(gs.boss_wahlen.is_empty() and buendel.keys().all(func(id: StringName) -> bool: return gs.material_count(id) == int(buendel[id]))
+		and gs.inventory.size() == 1, "zweimal S und E: das Bündel %s" % [buendel])
+	# Der Held steht am Dungeon-Tor: Ein zweiter Druck gleich danach öffnet es nicht.
+	var sperren := stadt.get_children().filter(func(k: Node) -> bool: return k is DruckSperre)
+	for sperre: DruckSperre in sperren:
+		sperre._bis += 60000
+	await _taste(KEY_E)
+	_check(stadt._nah == &"portal" and current_scene == stadt and not is_instance_valid(stadt._fenster),
+		"ein zweiter Druck gleich danach öffnet das Dungeon-Tor nicht")
+	for sperre: DruckSperre in sperren:
+		sperre._bis = 0
+	await _bilder(3)
+	_check(stadt.get_children().all(func(k: Node) -> bool: return not k is DruckSperre), "die Sperre räumt sich weg")
+	_check(skript.offenes(stadt) == null and not stadt.fenster_offen(), "alles gewählt: das Fenster ist zu")
+	await _taste(KEY_E)
+	_check(is_instance_valid(stadt._fenster), "danach öffnet E das Tor wie sonst")
+	change_scene_to_file(STADT)
+	await _bilder(4)
+	_check(skript.offenes(current_scene) == null, "und kommt nicht wieder")
+	gs.inventory = inventar_vorher
+	gs.materials = material_vorher
+
+
+func _zeile_beginnt(fenster: Node, anfang: String) -> bool:
+	return fenster._mitte.find_children("*", "Label", true, false).any(func(l: Label) -> bool: return l.text.begins_with(anfang))
+
+
+func _sperre_abwarten(fenster: Node) -> void:
+	while Time.get_ticks_msec() < fenster._gesperrt_bis:
+		await process_frame
 
 
 ## Quelltext: Stadt-Reiter entfernt, Gast-Ansicht hat weiter den Stadt-Knopf.

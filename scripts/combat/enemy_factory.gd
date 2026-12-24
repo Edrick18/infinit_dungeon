@@ -670,6 +670,7 @@ static func _grosser_boss_bauen(card: DungeonCard, id: StringName, archetype: En
 	var regel := GrosseBosse.regel_fuer(id)
 	var boss := grosser_boss_koerper(id, archetype, tier, card.biome, rng)
 	boss.loot_mult *= 1.5 * GROSSER_BOSS_BEUTE
+	boss.beute_grund = boss.loot_mult
 	if card.legendary:
 		boss.loot_mult *= card.legacy_beute_faktor()
 		boss.xp_mult *= card.legacy_xp_faktor()
@@ -781,6 +782,7 @@ static func make_encounter(card: DungeonCard, rng: RandomNumberGenerator,
 		boss.loot_mult *= 1.5
 		if gross:
 			boss.loot_mult *= GROSSER_BOSS_BEUTE
+		boss.beute_grund = boss.loot_mult
 		# Echo: je früherem Sieg mehr Beute und XP, bis zum Deckel
 		# (DungeonCard.LEGACY_BELOHNUNG_DECKEL, wie der Stufenbonus).
 		if card.legendary:

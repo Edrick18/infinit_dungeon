@@ -610,6 +610,17 @@ static func erstsieg_zeilen(erstsieg: Dictionary) -> Array:
 	return zeilen
 
 
+## Sieg-Fenster: Dieser Sieg hat eine Boss-Essenz eingebracht
+## (GameState.essenzen_verdient).
+static func essenz_zeile(id: StringName) -> Label:
+	var zeile := Label.new()
+	zeile.text = Loc.pick("Essenz: %s", "Essence: %s") % GrosseBosse.anzeige_name(id)
+	zeile.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	zeile.add_theme_color_override("font_color", UiTheme.BELOHNUNG)
+	return zeile
+
+
 ## Meldung zum Kampfbeginn („Wolf ×2 und Golem erscheinen!“).
 static func auftritt_meldung(namen: Array) -> String:
 	if namen.is_empty():
